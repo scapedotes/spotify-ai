@@ -13,11 +13,17 @@ listen to next.
 
 ## Data status — measured 2026-09-26
 
+The learning tables (`app_feedback`, `taste_profiles`, `taste_snapshots`,
+`learning_runs`, `sync_state`, `chat_sessions`, `chat_messages`,
+`semantic_vibe_vectors`, `cultural_references`) fill from the scheduled jobs
+rather than an import — see `docs/personalization-learning-loop.md` for their
+current counts.
+
 Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11):
 
 | Table | Rows | Notes |
 |---|---|---|
-| `listening_history` | 271,563 | 2009-02-17 → 2026-07-14 (17.4 years, 8,394.7 h) |
+| `listening_history` | 271,613 | 2009-02-17 → 2026-09-25 (17.6 years); the live sync appends new plays |
 | `tracks` | 79,909 | 54,047 of them played at least once |
 | `artists` | 17,698 | |
 | `albums` | 41,755 | |
@@ -230,6 +236,14 @@ The layer that makes this more than an analytics dashboard:
 | `ai/recommender.py` + `ai/cold_path_promotion.py` | Hybrid pgvector + LLM recommendations, with promoted cold-path candidates |
 | `enrichment/sentiment_service.py`, `services/vibe_quiz_service.py` | Listening sentiment and self-reported vibe, used to steer taste matching |
 | `services/spotify_sync.py` + `background_scheduler.py` | Continuous play-history sync, so new listening keeps flowing in |
+| `services/ingest_service.py` | Recently-played, liked songs, playlists, follows, top items and artist genres, each with a `sync_state` cursor and a `learning_runs` audit row |
+| `services/taste_engine.py` | Versioned taste profile: recency-decayed plays, audio-feature means/spreads, explicit feedback, mood mix, context patterns, novelty and diversity; per-period snapshots with drift |
+| `services/recommend_service.py` | Taste-ranked picks with per-track explanations and two lanes (new ground / familiar); explicit feedback bends the ranking immediately |
+| `services/insight_service.py` | Mood journey, listening sessions, drift series and semantic vibe search |
+| `services/learning_scheduler.py` | Runs ingest → enrich → taste → snapshots on their own timers |
+
+Architecture, measured numbers and the decisions behind them:
+`docs/personalization-learning-loop.md`.
 
 ## Deployment
 
@@ -248,6 +262,7 @@ Cloud Scheduler for enrichment. Deployed revision verified serving
 | `docs/database-architecture.md` | Schema reference, vector indexes |
 | `docs/data-import-status.md` | Import ledger, source exports, coverage gaps |
 | `docs/gcp-deployment-plan.md` | Google Cloud plan and runbook |
+| `docs/personalization-learning-loop.md` | The learning loop: rails, ingest, taste model, recommendations, insights, enrichment |
 | `docs/superpowers/` | Design specs and plans for the memory/learning subprojects |
 | `ROADMAP.md` | Capability roadmap |
 | `AGENTS.md` / `CLAUDE.md` | Working agreements for this repo |

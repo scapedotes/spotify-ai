@@ -4,7 +4,13 @@
 
 The Spotify AI Analytics platform transforms personal Spotify listening history into an interactive, semantically driven conversational analytics and recommendation engine. Starting from a personal extended-streaming-history export, the project has evolved through 7 implementation phases spanning core infrastructure, external data orchestration, cloud-agnostic abstraction, web UI polish, and feature expansion. The deployed instance currently holds 220,204 plays spanning 2010-05-03 to 2024-05-05 — see `README.md` § Data status and `docs/data-import-status.md` for the measured state and the open coverage gaps.
 
-**Current state (July 2026):** All 27 tasks complete. 590 passing tests across 58 files. 11 user-facing pages. 6 LLM providers, 5 database providers, 5 cloud storage providers. 13 intent handlers. 6 external content scrapers. Full Spotify OAuth integration. Version 0.3.0 (next: 0.4.0).
+**Current state (September 2026):** Version 0.7.0. 76 test files. 12 user-facing
+pages. 25 base tables plus 4 materialized views. Dual LLM rails (Vertex-native
+chat + LiteLLM background pool). The personalization and learning loop is
+implemented and running on its own timers — see § 5b and
+`docs/personalization-learning-loop.md`. The earlier capability counts (27
+tasks, 590 tests, 6 LLM providers, 6 scrapers) describe the July 2026 state and
+are kept for history.
 
 ## 2. Architecture & Stack Decisions
 
@@ -189,6 +195,33 @@ The project has built-in compliance mechanisms for EU GDPR and Swedish IMY enfor
 | Data portability | CSV export of any analytics query via `/api/export` |
 | Right to deletion | Memory browser delete endpoint (`DELETE /api/memory/{id}`) |
 | Consent management | Spotify OAuth with explicit scope consent screen |
+
+## 5b. Phase 9 — Personalization and learning loop (implemented)
+
+The learning subsystem is live; the full architecture and measured numbers are
+in `docs/personalization-learning-loop.md`.
+
+- **Two LLM rails**: interactive chat runs Vertex-native `google-genai`
+  (`gemini-3.7-flash`, thinking-token floor) with OpenCode Go failover;
+  enrichment, vibe vectors, lyric sentiment, compatibility and memory
+  extraction run on the LiteLLM `:8000` rotating-key background rail.
+- **Continuous ingest** (`recently_played` 15 min, liked songs 30 min,
+  playlists/follows/genres 6 h, top items daily) with `sync_state` cursors and
+  `learning_runs` auditing, driven by `learning_scheduler`.
+- **Taste engine**: recency-decayed, feedback-adjusted profile versions with
+  snapshots and drift; candidate ranking on the normalised HNSW space.
+- **Recommendations with a closed loop**: explanations composed from measured
+  signals, two lanes (new ground / familiar), and explicit feedback that
+  excludes and demotes on the *next* request.
+- **Insights**: mood journey, session analytics, drift series, semantic vibe
+  search.
+- **Enrichment is play-weighted** and never fabricates rows on an outage.
+
+**Recorded decision — no BigQuery.** Postgres 17 + pgvector + materialized views
+answer every analytics question at ~220 MB / 271k plays. BigQuery would add a
+sync pipeline, a duplicated dataset and per-query cost for no missing
+capability. Revisit only if rows reach the hundreds of millions or if
+cross-source joins appear that Postgres cannot serve.
 
 **Gaps to resolve in Phase 8**:
 - Add user-facing privacy policy endpoint
