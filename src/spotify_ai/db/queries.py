@@ -18,6 +18,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.core.type_utils import safe_float, safe_str
 
+#: What "recent" means when the caller binds no ``:data_anchor``.  Trailing-window
+#: queries must anchor on the *data*, not the wall clock: this dataset stops in
+#: the past, so anchoring on ``CURRENT_DATE`` answers "the last 30 days" with
+#: nothing at all (KI-006).  ``anchor_play`` is its own alias, so the subquery is
+#: uncorrelated and legal in every query below.
+_ANCHOR_TS = "(SELECT MAX(anchor_play.ts) FROM listening_history anchor_play)"
+_ANCHOR_DATE = (
+    "(SELECT MAX(CAST(anchor_play.ts AS DATE)) FROM listening_history anchor_play)"
+)
+
 
 # ---------------------------------------------------------------------------
 # Top artists
@@ -33,7 +43,7 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
     to NULL by the service.
     """
     return text(
-        """
+        f"""
         SELECT
             a.name,
             COUNT(DISTINCT lh.id)                    AS plays,
@@ -51,7 +61,7 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id
-        WHERE lh.ts >= COALESCE(:data_anchor, CURRENT_TIMESTAMP) - INTERVAL '1' DAY * :period_days
+        WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
         GROUP BY a.id, a.name
         ORDER BY plays DESC
         LIMIT :limit
@@ -67,7 +77,7 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
 def get_top_tracks(period_days: int = 30, limit: int = 20) -> TextClause:
     """Return top tracks by play count over the trailing *period_days*."""
     return text(
-        """
+        f"""
         SELECT
             t.name,
             a.name                AS artist_name,
@@ -76,7 +86,7 @@ def get_top_tracks(period_days: int = 30, limit: int = 20) -> TextClause:
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id
-        WHERE lh.ts >= COALESCE(:data_anchor, CURRENT_TIMESTAMP) - INTERVAL '1' DAY * :period_days
+        WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
         GROUP BY t.id, t.name, a.name
         ORDER BY plays DESC
         LIMIT :limit
@@ -186,13 +196,13 @@ def get_daily_trend(days: int = 30) -> TextClause:
     Uses ``daily_listening`` materialised view (join on date).
     """
     return text(
-        """
+        f"""
         SELECT
             day                                           AS date,
             SUM(plays)                                    AS plays,
             SUM(hours_listened)                           AS hours
         FROM daily_listening
-        WHERE day >= COALESCE(CAST(:data_anchor AS DATE), CURRENT_DATE) - INTERVAL '1' DAY * :days
+        WHERE day >= COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE}) - INTERVAL '1' DAY * :days
         GROUP BY day
         ORDER BY day
         """
@@ -205,13 +215,13 @@ def get_daily_skip_rate(days: int = 30) -> TextClause:
     Uses the ``skipped`` boolean column directly.
     """
     return text(
-        """
+        f"""
         SELECT
             CAST(lh.ts AS DATE)                                   AS date,
             CAST(SUM(CASE WHEN lh.skipped = TRUE THEN 1 ELSE 0 END) AS DOUBLE PRECISION)
                 / NULLIF(COUNT(*), 0)                     AS skip_rate
         FROM listening_history lh
-        WHERE lh.ts >= COALESCE(CAST(:data_anchor AS DATE), CURRENT_DATE) - INTERVAL '1' DAY * :days
+        WHERE lh.ts >= COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE}) - INTERVAL '1' DAY * :days
         GROUP BY CAST(lh.ts AS DATE)
         ORDER BY date
         """
@@ -421,11 +431,11 @@ def get_listening_streak(period_days: int = 365) -> TextClause:
         current_streak, longest_streak, streak_start, streak_end
     """
     return text(
-        """
+        f"""
         WITH daily_plays AS (
             SELECT CAST(lh.ts AS DATE) AS listen_date
             FROM listening_history lh
-            WHERE lh.ts >= COALESCE(:data_anchor, CURRENT_TIMESTAMP) - INTERVAL '1' DAY * :period_days
+            WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
             GROUP BY CAST(lh.ts AS DATE)
             HAVING COUNT(*) > 0
         ),

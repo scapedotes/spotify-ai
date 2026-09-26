@@ -1,10 +1,12 @@
 """Tests for ``DATA_ANCHOR_DATE`` support across queries and service.
 
 Verifies that:
-- The 4 trailing-period query functions emit ``COALESCE(:data_anchor, ...)``
-  instead of raw ``CURRENT_TIMESTAMP`` / ``CURRENT_DATE``.
-- ``AnalyticsService`` passes the anchor date into bind params when set,
-  and omits it (falls through to the SQL default) when ``None``.
+- The trailing-period query functions emit ``COALESCE(:data_anchor, ...)`` and
+  fall back to the **newest play in the dataset**, never to the wall clock: this
+  dataset stops in the past, so a ``CURRENT_DATE`` fallback answers "the last 30
+  days" with nothing (KI-006).
+- ``AnalyticsService`` passes the anchor date into bind params when set, and
+  omits it (falling through to the SQL default) when ``None``.
 """
 
 import asyncio
@@ -12,10 +14,15 @@ from datetime import date
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.db.queries import (
+    _ANCHOR_DATE,
+    _ANCHOR_TS,
     get_daily_skip_rate,
     get_daily_trend,
+    get_listening_streak,
     get_top_artists,
     get_top_tracks,
 )
@@ -24,32 +31,56 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 # =========================================================================
-# Query-level: SQL text contains COALESCE(:data_anchor, ...)
+# Query-level: COALESCE(:data_anchor, <the newest play>)
 # =========================================================================
 
 
 class TestQueryAnchorSQL:
-    """Each trailing-period query should reference ``:data_anchor``."""
+    """Each trailing-period query binds ``:data_anchor`` with a data fallback."""
+
+    def _trailing_window_queries(self) -> list[TextClause]:
+        """Every query whose window is relative to "now"."""
+        return [
+            get_top_artists(period_days=30, limit=20),
+            get_top_tracks(period_days=30, limit=20),
+            get_daily_trend(days=30),
+            get_daily_skip_rate(days=30),
+            get_listening_streak(period_days=30),
+        ]
 
     def test_top_artists_has_data_anchor(self) -> None:
-        stmt = get_top_artists(period_days=30, limit=20)
-        sql = str(stmt)
-        assert "COALESCE(:data_anchor, CURRENT_TIMESTAMP)" in sql
+        assert f"COALESCE(:data_anchor, {_ANCHOR_TS})" in str(
+            get_top_artists(period_days=30, limit=20)
+        )
 
     def test_top_tracks_has_data_anchor(self) -> None:
-        stmt = get_top_tracks(period_days=30, limit=20)
-        sql = str(stmt)
-        assert "COALESCE(:data_anchor, CURRENT_TIMESTAMP)" in sql
+        assert f"COALESCE(:data_anchor, {_ANCHOR_TS})" in str(
+            get_top_tracks(period_days=30, limit=20)
+        )
 
     def test_daily_trend_has_data_anchor(self) -> None:
-        stmt = get_daily_trend(days=30)
-        sql = str(stmt)
-        assert "COALESCE(CAST(:data_anchor AS DATE), CURRENT_DATE)" in sql
+        assert f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})" in str(
+            get_daily_trend(days=30)
+        )
 
     def test_daily_skip_rate_has_data_anchor(self) -> None:
-        stmt = get_daily_skip_rate(days=30)
-        sql = str(stmt)
-        assert "COALESCE(CAST(:data_anchor AS DATE), CURRENT_DATE)" in sql
+        assert f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})" in str(
+            get_daily_skip_rate(days=30)
+        )
+
+    @pytest.mark.parametrize("index", range(5))
+    def test_no_trailing_window_anchors_on_the_wall_clock(self, index: int) -> None:
+        """ "Recent" must mean recent data, not today (the dataset ends in the past)."""
+        sql = str(self._trailing_window_queries()[index])
+        assert "CURRENT_TIMESTAMP" not in sql
+        assert "CURRENT_DATE" not in sql
+
+    @pytest.mark.parametrize("index", range(5))
+    def test_fallback_is_an_uncorrelated_subquery(self, index: int) -> None:
+        """The fallback carries its own alias, so it is legal in every query."""
+        sql = str(self._trailing_window_queries()[index])
+        assert "SELECT MAX(" in sql
+        assert "FROM listening_history anchor_play" in sql
 
 
 class TestQueryBindParams:
