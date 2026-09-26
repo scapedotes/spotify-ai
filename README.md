@@ -17,32 +17,66 @@ Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11)
 
 | Table | Rows | Notes |
 |---|---|---|
-| `listening_history` | 239,486 | 2010-05-03 → 2025-03-13 (14.9 years, 7,377 h) |
-| `tracks` | 46,276 | |
-| `albums` | 23,645 | |
-| `artists` | 10,741 | |
-| `track_features` | 36,559 | 79.0% of tracks; all 9 float features + 12-dim `feature_vector` |
+| `listening_history` | 271,563 | 2009-02-17 → 2026-07-14 (17.4 years, 8,394.7 h) |
+| `tracks` | 79,909 | 54,047 of them played at least once |
+| `artists` | 17,698 | |
+| `albums` | 41,755 | |
+| `track_features` | 64,505 | 80.7% of the catalog, 71.5% of played tracks, 80.0% of plays |
+| `user_playlists` | 791 | |
+| `playlist_tracks` | 271,436 | every membership in the export is present |
+| `saved_tracks` | 7,807 | Liked Songs |
+| `saved_albums` | 3,740 | |
+| `followed_artists` | 93 | |
+| `followed_users` | 9 | |
 | `semantic_vibe_vectors` | 0 | LLM-generated, not yet run |
-| `conversation_memory` | 0 | |
-| `cultural_references` | 0 | |
-| `user_playlists` / `saved_tracks` / `followed_artists` | 0 | not yet imported |
+| `conversation_memory` / `cultural_references` | 0 | |
 
-**Two gaps remain.**
+Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 · 2013 4,161 ·
+2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
+2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 ·
+2026 13,323 (to 14 July).
 
-1. **History ends 2025-03-13.** The newest export on disk is dated 2025-03-15, so
-   nothing after that exists locally: a fresh Spotify export is needed for the
-   2025-03 → 2026-09 span (~18 months).
-2. **9,717 tracks (21%) have no audio features,** carrying 35,464 plays. They are
-   spread across every year (4,191 of them played in 2024). Spotify's audio-features
-   data is not in the streaming-history export; it was joined from separate
-   Skiley-style exports, which predate the most recent listening.
+Every year matches the archive's deduplicated count exactly — `scripts/reconcile_history.py`
+re-derives that comparison and will report `0` duplicates and `0` unaccounted rows
+when the history is in sync.
 
-Reproduce with:
+**One gap remains.** 15,398 played tracks (20% of plays) have no audio features.
+The streaming-history export never carried features, and every feature file on
+disk has been consumed (`merged_data_audio_features.csv`, the two
+`*with_audio_features` history joins, and the five Skiley playlist exports).
+The Spotify Web API cannot fill the rest: a client-credentials token is accepted
+but `GET /v1/audio-features` answers **403** for this app, Spotify having
+restricted that endpoint to apps created before November 2024. 15,296 of the
+15,398 sit in a playlist, so a Skiley-style export of the playlists/library
+(with features) is the path that would close it.
+
+## Keeping the history true to the archive
+
+A Spotify account can hold several export generations, and they do not agree on
+timestamps: the same play appears as `2013-01-05 16:36:34+00:00` in one and
+`2013-01-05T16:36:33Z` in another — one second apart, so `(ts, track_id, ms_played)`
+does not collide and a naive import doubles the table. Loading the newest archive
+next to the older generation's rows produced exactly that: 88,383 near-duplicate
+pairs, all 1–2 s apart, and **zero** rows unique to the older export. Keep the
+newest generation, drop the rest:
 
 ```bash
-uv run python scripts/import_extended_csv.py --csv <Streaming_History_Audio_*.csv>
-uv run python scripts/backfill_audio_features_from_csv.py --source <features.csv>
+uv run python scripts/reconcile_history.py --dry-run   # sample the pairs, change nothing
+uv run python scripts/reconcile_history.py --execute   # keep the archive's play set
 ```
+
+Import and reconciliation together:
+
+```bash
+uv run python scripts/import_extended_csv.py --csv <per-year export>.csv
+uv run python scripts/backfill_audio_features_from_csv.py --source <features>.csv
+uv run python scripts/import_account_archive.py --source-dir "<export>/Spotify Account Data"
+```
+
+`scripts/import_account_archive.py` fills playlists, Liked Songs, saved albums,
+followed artists and followed users. The stock `scripts/import_playlists.py`
+does the same job one row per statement, which over the Cloud SQL proxy runs at
+roughly 20 rows/s (~4 hours for 340k playlist items); the archived version batches.
 
 Source exports (Spotify extended streaming history + audio-feature joins) are
 enumerated with their coverage in `docs/data-import-status.md`.

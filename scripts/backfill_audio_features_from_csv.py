@@ -60,22 +60,33 @@ FLOAT_COLUMNS = (
 # --- the 3 nullable varchar columns ---------------------------------------
 TEXT_COLUMNS = ("key", "mode", "time_signature")
 
-# Source files use different spellings for the same field.
+# Source files use different spellings for the same field. Skiley's playlist
+# exports carry the same values under ``trackFeature*`` names.
 COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
-    "danceability": ("danceability",),
-    "energy": ("energy",),
-    "loudness": ("loudness",),
-    "speechiness": ("speechiness",),
-    "acousticness": ("acousticness",),
-    "instrumentalness": ("instrumentalness",),
-    "liveness": ("liveness",),
-    "valence": ("valence",),
-    "tempo": ("tempo",),
-    "key": ("key",),
-    "mode": ("mode",),
-    "time_signature": ("time_signature", "time signature"),
+    "danceability": ("danceability", "trackfeaturedanceability"),
+    "energy": ("energy", "trackfeatureenergy"),
+    "loudness": ("loudness", "trackfeatureloudness"),
+    "speechiness": ("speechiness", "trackfeaturespeechiness"),
+    "acousticness": ("acousticness", "trackfeatureacousticness"),
+    "instrumentalness": ("instrumentalness", "trackfeatureinstrumentalness"),
+    "liveness": ("liveness", "trackfeatureliveness"),
+    "valence": ("valence", "trackfeaturevalence"),
+    "tempo": ("tempo", "trackfeaturetempo"),
+    "key": ("key", "trackfeaturekey"),
+    "mode": ("mode", "trackfeaturemode"),
+    "time_signature": (
+        "time_signature",
+        "time signature",
+        "trackfeaturetimesignature",
+    ),
 }
-URI_ALIASES = ("track uri", "track_uri", "spotify_track_uri", "uri")
+URI_ALIASES = (
+    "track uri",
+    "track_uri",
+    "trackuri",
+    "spotify_track_uri",
+    "uri",
+)
 
 VECTOR_SQL = (
     "UPDATE track_features SET feature_vector = ARRAY["
