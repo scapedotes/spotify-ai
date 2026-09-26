@@ -54,7 +54,11 @@ steps:
       - --service-account=spotify-ai-run@project-a6cd5f66-cb83-4cbd-a21.iam.gserviceaccount.com
       # No --allow-unauthenticated: the app has no user accounts of its own, so
       # it stays behind Cloud Run IAM until that decision is made deliberately.
-      - --vpc-egress=all-traffic
+      # Private ranges only: the Cloud SQL instance is on a private IP, but
+      # `all-traffic` would also route the Vertex/Google API calls into the VPC,
+      # whose subnet has no Cloud NAT and no Private Google Access — every model
+      # call then dies as "All connection attempts failed". Measured 2026-09-26.
+      - --vpc-egress=private-ranges-only
       - --network=default
       - --subnet=default
       - --set-cloudsql-instances=project-a6cd5f66-cb83-4cbd-a21:europe-north2:spotify-ai-db

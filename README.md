@@ -9,19 +9,24 @@ The goal is not a dashboard. It is a system that starts with a complete copy of 
 memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what I actually
 listen to next.
 
-> **Status, 2026-09-26.** The local app is healthy and the test suite is green (1,225 passed). The
-> Google Cloud deployment is live but **stale and incomplete**: its chat cannot answer anything, it
-> is not reachable from a browser, and its background schedulers are dormant. Those gaps are
-> itemised with evidence in [`docs/known-issues.md`](docs/known-issues.md) and are Phase 0 of
-> [`ROADMAP.md`](ROADMAP.md). Current state of the deployment:
+> **Status, 2026-09-26.** The local app is healthy and the test suite is green (1,219 passed — the
+> previously documented 1,225 did not reproduce; see `docs/PROGRESS.md`). The Google Cloud
+> deployment **answers questions with real numbers again**: revision `spotify-ai-00004-shc` runs the
+> image built from this branch, and `scripts/deploy.sh` verifies it after every deploy with
+> `smoke/test_deployed.py` (all six checks pass). What is still missing there: a human access path
+> (no IAP — a browser still gets 403), schedulers that run outside a live instance, durable exports,
+> alerting, and CI. Those gaps are itemised with evidence in
+> [`docs/known-issues.md`](docs/known-issues.md) and are Phase 0 of
+> [`ROADMAP.md`](ROADMAP.md). Measured state of the deployment:
 > [`docs/deployment-status.md`](docs/deployment-status.md).
 
 ## What works today, and what does not
 
 | | Verified 2026-09-26 |
 |---|---|
-| **Works** | 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1,225 passed in ~2:15–2:54 (host-load dependent) |
-| **Does not work** | Deployed chat (answers `boto3 is not installed` — `LLM_PROVIDER=proxy` is unreachable from Cloud Run) · the deployed image predates this session's fixes · no browser access to the deployment (anonymous → 403, no IAP) · cloud schedulers only tick while an instance is alive · exports are container-local · rate limiting is per-IP and proxy-blind · vibe vectors cover 229 of 79,996 tracks · 1 cultural reference · 18 memory rows · CI has never run for this branch |
+| **Works** | 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1,219 passed + 3 skipped in ~4:14 (host-load dependent) |
+| **Deployed** | `spotify-ai-00004-shc`, image tag `9f2a04e` (this branch) · chat answers with real SQL and real numbers on the deployed URL (271,613 plays verified) · smoke test passes 6/6 · dedicated runtime SA `spotify-ai-run` with `cloudsql.client` + `aiplatform.user` · Vertex rail `google_genai` |
+| **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · cloud schedulers only tick while an instance is alive · exports are container-local · rate limiting is per-IP and proxy-blind · no alerting on failing jobs · CI has never run for this branch · vibe vectors cover 229 of 79,996 tracks · 1 cultural reference · ~18 memory rows |
 
 ## Data status — measured 2026-09-26
 
@@ -175,7 +180,7 @@ Checks:
 
 ```bash
 uv run ruff format && uv run ruff check --fix
-uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1225 passed, 2:15–2:54 measured
+uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1219 passed, 3 skipped, ~4:14 measured
 ```
 
 The suite is deterministic and offline: `tests/conftest.py` pins the API key off, the Spotify broker

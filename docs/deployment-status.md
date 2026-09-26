@@ -5,19 +5,25 @@ Everything below was read from the live project with `gcloud` or probed over HTT
 This file is the *state*; the *plan* is `docs/gcp-deployment-plan.md` and the *work* is
 roadmap Phase 0.
 
+> **Re-measured the same day, after the Phase 0 pass.** The revision, the image tag, the runtime
+> identity and the egress setting all changed (see the table and the "Fixed" section below). The
+> chat on the deployed URL now answers with real numbers, and `scripts/deploy.sh` verifies that
+> automatically on every deploy.
+
+
 ## What exists
 
 | Resource | State |
 |---|---|
 | Cloud Run service `spotify-ai` | Ready. Canonical URL `https://spotify-ai-rhstl3e6ra-ma.a.run.app`. |
-| Revisions | `spotify-ai-00002-ghp` (2026-09-26T05:29:39Z, image tag `app:11dc1f9`), `spotify-ai-00001-wgn` (05:23:27Z). |
+| Revisions | `spotify-ai-00004-shc` (**current**, image tag `app:9f2a04e` — this branch's tip when deployed), `spotify-ai-00003-…`, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the stale one). |
 | Request timeout | **3600 s** — set for SSE chat streams. |
 | Scaling | `minScale` unset (→ 0), `maxScale` 3. |
 | Ingress | `all`. |
-| Service account | `965165278348-compute@developer.gserviceaccount.com` (the project default — see KI-015). |
+| Service account | **`spotify-ai-run@project-a6cd5f66-cb83-4cbd-a21.iam.gserviceaccount.com`** with `cloudsql.client`, `aiplatform.user`, `secretmanager.secretAccessor`, `logging.logWriter`. The project default compute SA (see KI-015) is no longer attached. |
 | IAM invoker policy | **Empty.** Only project-level owners can invoke (verified: SA identity token → 200, anonymous → 403). |
 | Cloud SQL | `spotify-ai-db`, POSTGRES_17, RUNNABLE, `db-g1-small`, ZONAL, 20 GB, backups **on**, PITR **on**, deletion protection **on**, private IP `10.21.0.3`. |
-| DB connectivity | Direct VPC egress (`--vpc-egress=all-traffic`, network/subnet `default`), so `GCP_HOST=10.21.0.3` works and no `/cloudsql` socket patch is needed. |
+| DB connectivity | VPC egress **`private-ranges-only`** on network/subnet `default`, so `GCP_HOST=10.21.0.3` works and no `/cloudsql` socket patch is needed. It *was* `all-traffic`, which also sent every Google API call into a subnet with `privateIpGoogleAccess=False` and no NAT — so no model call could ever leave the container (KI-021). |
 | Artifact Registry | `europe-north2-docker.pkg.dev/project-a6cd5f66-cb83-4cbd-a21/spotify-ai/app`. |
 | Secrets | `GCP_PASSWORD`, `APPWRITE_API_KEY`, `API_KEY`, `SPOTIFY_CLIENT_SECRET` injected as Secret Manager references. |
 | Build path | `deploy/gcp/cloudbuild.yaml` (Cloud Build builds the image — the WSL host has no Docker daemon, and the fastembed model download happens inside Google's network). |
@@ -28,7 +34,8 @@ Deployed environment variables (values as configured; secrets are references):
 ```
 CLOUD_PROVIDER=google      GCP_HOST=10.21.0.3        GCP_PORT=5432
 GCP_DB=spotify             GCP_USER=spotify_ai       GCP_PROJECT_ID=project-a6cd5f66-cb83-4cbd-a21
-GCP_REGION=europe-north2   LLM_PROVIDER=proxy        CLOUD_STORAGE_PROVIDER=local
+GCP_REGION=europe-north2   LLM_PROVIDER=google_genai CLOUD_STORAGE_PROVIDER=local
+GCP_VERTEXAI_LOCATION=global   GCP_VERTEXAI_MODEL_ID=gemini-3.7-flash
 SPOTIFY_BROKER_URL=https://auth.lunaclone.me         SPOTIFY_REDIRECT_URI=https://auth.lunaclone.me/callback
 APPWRITE_ENDPOINT=https://fra.cloud.appwrite.io/v1   APPWRITE_PROJECT_ID=69e55525003b3a548682
 APPWRITE_DATABASE_ID=lunaclone
@@ -43,22 +50,43 @@ APPWRITE_DATABASE_ID=lunaclone
 - `GET /api/system/status` with `X-API-Key` → live telemetry (`database.total_queries=12`,
   `avg_duration_ms=27.09`, `cache.active_entries=7`).
 - Static assets, templates, the whole analytics surface, the scheduler's bookkeeping tables.
+- **Chat / NL→SQL, verified on the deployed URL 2026-09-26.** `POST /api/chat/query` for *"How many
+  plays do I have in total?"* streams `intent: query_db`, then
+  `sql: SELECT SUM(plays) AS total_plays FROM daily_listening;`, then an answer containing
+  **271,613 plays**. The smoke test reproduces this on every deploy and fails if the answer carries
+  no number or leaks rail error text.
+- Deployed figures match the local database (the deployment reads the same Cloud SQL instance).
 
-## What does not work in the cloud (verified today)
+## Fixed since the audit (all re-verified on the deployed URL)
 
-1. **Chat / NL→SQL.** `LLM_PROVIDER=proxy` points at a LiteLLM/9Router process on the WSL host that
-   Cloud Run cannot reach; the failover lands on the Bedrock adapter, which is not installed in the
-   `--extra gcp` image, so every question is answered with
-   `Failed to generate a SQL query: boto3 is not installed…`. → **KI-001**, roadmap **P0-1**.
-2. **The deployed code is stale.** The image tag `11dc1f9` is not a commit in this repository; the
-   deployed `chat.js` predates today's renderer fix; `/favicon.ico` 404s. → **KI-002**, roadmap **P0-2**.
-3. **No human access path.** Anonymous → 403; identity token → 200. No IAP, no page login. →
-   **KI-003**, roadmap **P0-3**.
-4. **Background work is dormant at scale-to-zero** (in-process schedulers). → **KI-004**, **P0-4**.
-5. **Exports are not durable** (`CLOUD_STORAGE_PROVIDER=local`). → **KI-005**, **P0-5**.
-6. **`DATA_ANCHOR_DATE` unset.** → **KI-006**, **P0-6**.
-7. **Rate limiting is per-IP and proxy-blind** — in the cloud that collapses to a single global
+1. **Chat / NL→SQL.** Was `LLM_PROVIDER=proxy` (a LiteLLM process on the WSL host Cloud Run cannot
+   reach) with the Bedrock failover unavailable in the `--extra gcp` image, so every question
+   answered `Failed to generate a SQL query: boto3 is not installed…`. Now `google_genai` on Vertex,
+   and it answers. Two prerequisites had to land with it: the runtime identity needed
+   `roles/aiplatform.user` (KI-015) and the service needed a route to Google APIs at all (KI-021).
+   → **KI-001**, roadmap **P0-1: done (verified on the deployed URL)**.
+2. **The deployed code is stale.** The image tag is now this branch's tip, the smoke test asserts it
+   on every deploy, and `/favicon.ico` redirects. → **KI-002**, **P0-2: done**.
+3. **`DATA_ANCHOR_DATE` unset.** Not set — *derived* instead: the five trailing-window queries fall
+   back to the newest play in the dataset (`MAX(anchor_play.ts)`), so no configured date can rot.
+   Measured: the trailing 30 days held 0 plays before, 30 rows after. → **KI-006**, **P0-6: done**.
+4. **No post-deploy verification.** `scripts/deploy.sh` now builds, deploys, waits for Ready,
+   asserts the running image tag, and runs `smoke/test_deployed.py`; measured against the stale
+   revision it failed 3 of 6 checks (tag, chat number, rail error) and it now passes 6/6.
+   → **P0-10: done**.
+
+## What still does not work in the cloud (re-verified 2026-09-26)
+
+1. **No human access path.** Anonymous → 403; identity token → 200. No IAP, no page login: a person
+   with a browser and no terminal still cannot use the app. → **KI-003**, roadmap **P0-3**.
+2. **Background work is dormant at scale-to-zero** (in-process schedulers). → **KI-004**, **P0-4**.
+3. **Exports are not durable** (`CLOUD_STORAGE_PROVIDER=local`). → **KI-005**, **P0-5**.
+4. **Rate limiting is per-IP and proxy-blind** — in the cloud that collapses to a single global
    bucket. → **KI-007**, **KI-008**, roadmap **P0-7**.
+5. **Nothing alerts.** Four `status='error'` rows sit in `learning_runs`; no uptime check, no log-based
+   alert. → **KI-014**, roadmap **P0-11**.
+6. **CI has still never run for this branch** — and its format step would have failed on the tip
+   (30 files were unformatted for the pinned ruff). → **KI-013**, roadmap **P0-9**.
 
 ## Cost posture (list prices, europe-north2)
 
@@ -78,19 +106,21 @@ and why Vertex-native is the cheaper answer.
 ## Redeploy procedure (what Phase 0 will automate)
 
 ```bash
-# 1. build + push with a real tag
+scripts/deploy.sh                  # build, deploy, wait, assert the tag, smoke test
+scripts/deploy.sh --skip-smoke     # build + deploy only
+```
+
+It tags the image with `git rev-parse --short HEAD`, warns when the tree is dirty (because then the
+tag does not describe everything in the image), waits for `Ready`, fails if the running image is not
+the tag it just built, and then runs `smoke/test_deployed.py`. The manual equivalent, if you need it:
+
+```bash
 gcloud builds submit --config deploy/gcp/cloudbuild.yaml \
   --project project-a6cd5f66-cb83-4cbd-a21 \
   --substitutions=_TAG=$(git rev-parse --short HEAD)
-
-# 2. deploy the new image
-gcloud run deploy spotify-ai --region europe-north2 \
-  --image europe-north2-docker.pkg.dev/project-a6cd5f66-cb83-4cbd-a21/spotify-ai/app:$(git rev-parse --short HEAD)
-
-# 3. prove it, don't assume it
-smoke/test_deployed.py             # does not exist yet — roadmap P0-10
+uv run python smoke/test_deployed.py --tag $(git rev-parse --short HEAD)
 ```
 
-Gaps in that procedure today: the tag is not verified against `HEAD` afterwards, and there is no
-post-deploy smoke test, which is exactly how a stale revision and a dead chat rail both went
-unnoticed.
+A deploy-only change (an env var, a flag such as the egress fix above) does not need a rebuild:
+`gcloud run services update spotify-ai --region europe-north2 <flag>` creates a revision on the same
+image, and the smoke test's tag check then passes unchanged.

@@ -80,10 +80,16 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Evidence.** Not present in the deployed env list; `src/spotify_ai/config/settings.py:253`
   defaults it to `None`, and `AnalyticsService(data_anchor_date=…)` is threaded through
   `web/pages.py:79`, `api/analytics_routes.py:44`, `cli/main.py:38`.
-- **Impact.** Endpoints that default to "the current month" can legitimately return empty. The
-  anchor exists precisely to prevent that; leaving it unset in production reintroduces the class of
-  bug it was added for.
-- **Fix.** Roadmap **P0-6**: set it, or make the "recent" default derive from `max(listening_history.ts)`.
+- **Impact, now measured.** Endpoints that default to "the current month" return empty. Measured
+  2026-09-26 against Cloud SQL: with no anchor bound, the trailing-30-day window held **0 plays**,
+  because the SQL fell back to `CURRENT_DATE` and the dataset ends 2026-09-25.
+- **Fix.** Roadmap **P0-6**, done the second way — derived, not configured. Fixed 2026-09-26 in
+  `src/spotify_ai/db/queries.py`: the five trailing-window queries fall back to
+  `(SELECT MAX(anchor_play.ts) FROM listening_history anchor_play)` instead of the wall clock, so no
+  environment variable can rot. Re-measured after the change, same call, no anchor configured:
+  `top_artists(period_days=30)` → `[('My Chemical Romance', 21), ('Frayser Boy', 5), ('Agoria', 2)]`
+  and `daily_trend(days=30)` → 30 rows ending 2026-09-25. Nine tests pin it, one per query
+  asserting no trailing window anchors on the clock.
 
 ---
 
@@ -149,10 +155,33 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 ### KI-013 · CI has never run for this work
 - **Evidence.** `.github/workflows/tests.yml` triggers on `push`/`pull_request` to `master|main`
   only; all 14 commits live on `feat/personalization-learning-loop`. No coverage step, no
-  post-deploy smoke test.
+  post-deploy smoke test. Its **format step would also have failed**: re-measured 2026-09-26,
+  `uv run ruff format --check` rewrites 30 files on this branch's tip (the pinned ruff targets
+  Python 3.14 and applies PEP 758 parenthesis-free `except` clauses).
 - **Impact.** The green suite that was verified locally is not verified by anyone else, and the
   branch could not have been merged without a manual run.
 - **Fix.** Roadmap **P0-9** (all branches + coverage) and **P0-10** (deploy smoke test).
+
+### KI-021 · The container has no route to any Google API
+- **Evidence.** The revision ran with `run.googleapis.com/vpc-access-egress=all-traffic` onto subnet
+  `default` (10.226.0.0/20), which has **`privateIpGoogleAccess=False`**, and the project has **no
+  Cloud Routers / Cloud NAT**. Every outbound call to a public Google endpoint therefore had nowhere
+  to go. Measured on the deployed URL 2026-09-26 with `LLM_PROVIDER=google_genai` correctly set:
+
+  ```
+  data: {"type": "intent", "content": "query_db"}
+  data: {"type": "text", "content": "Failed to generate a SQL query: All connection attempts failed"}
+  ```
+
+  `All connection attempts failed` is httpx, not Vertex — the request never left the container.
+- **Impact.** No LLM rail could ever work from this service, whichever provider was configured: it
+  also explains why the original `LLM_PROVIDER=proxy` had no chance. It is invisible to `/health`
+  and to every page check, which is how it survived a deployment.
+- **Fix.** `--vpc-egress=private-ranges-only` (the DB is on a private IP; Google APIs egress the
+  normal way), set 2026-09-26 in `deploy/gcp/cloudbuild.yaml` and on the live service, which
+  redeployed as revision `spotify-ai-00004-shc` on the same image tag. Covers roadmap **P0-1**'s
+  prerequisite (the flag is part of **P0-2**'s deploy); enabling Private Google Access on the subnet
+  or adding Cloud NAT are the alternatives.
 
 ### KI-014 · A failing background job notifies nobody
 - **Evidence.** `learning_runs` holds four `status='error'` rows from 2026-09-26 10:01–10:31
@@ -164,9 +193,16 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ### KI-015 · Cloud Run runs as the default compute service account
 - **Evidence.** `spec.template.spec.serviceAccountName` = `965165278348-compute@developer.gserviceaccount.com`.
-- **Impact.** The service holds project-wide default permissions it does not need (it needs Cloud SQL
-  access, one bucket, and Vertex). A compromised container inherits them.
-- **Fix.** Roadmap **P0-8**: a dedicated SA with three narrowly-scoped roles.
+  Its roles, read 2026-09-26: `artifactregistry.writer`, `cloudbuild.builds.builder`, `cloudsql.client`,
+  `iam.serviceAccountUser`, `logging.logWriter`, `run.admin`, `run.builder`, `storage.objectViewer`.
+- **Impact, now measured.** The service holds project-wide default permissions it does not need (it
+  needs Cloud SQL access, one bucket, and Vertex) **and it lacks `roles/aiplatform.user`** — so a
+  Vertex call from the deployed service fails with 403. Setting `LLM_PROVIDER` alone would not have
+  fixed the deployed chat; the identity had to change too, which is why P0-8 and P0-1 land together.
+- **Fix.** Roadmap **P0-8**: a dedicated SA with narrowly-scoped roles. Created 2026-09-26:
+  `spotify-ai-run@project-a6cd5f66-cb83-4cbd-a21.iam.gserviceaccount.com` with `cloudsql.client`,
+  `aiplatform.user`, `secretmanager.secretAccessor`, `logging.logWriter`; the revision is pinned to
+  it in `deploy/gcp/cloudbuild.yaml`.
 
 ### KI-016 · Product memory is nearly empty
 - **Evidence.** `conversation_memory`: **18 rows** (12 `observation`, 3 `behavioral_pattern`,

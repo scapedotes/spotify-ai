@@ -6,6 +6,57 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-26 · Phase 0, first pass — the deployed app answers again (`118dcb8`, `2dde281`, `5f4eaed`, `9f2a04e`)
+
+**What changed.** Four commits, all on `feat/personalization-learning-loop`. P0-1 was re-proven at
+runtime rather than re-read, and it was not the adapter that was broken — five defects were: the
+system prompt went into `contents` as a bare string (Gemini rejects the request), roles were never
+normalised, tool-call ids were synthesised from the function name so duplicates collided, a replayed
+tool turn lost the `thought_signature` Gemini 3.x attaches to a function call (HTTP 400), and a small
+`max_output_tokens` was eaten by reasoning tokens so the health check called a working model
+unhealthy. All five fixed, plus the same id collision in the `google_genai` rail that is actually in
+production. P0-6 was fixed the robust way instead of the configured one: the five trailing-window
+queries now fall back to the newest play in the dataset, so no date can rot. P0-10 landed as
+`scripts/deploy.sh` + `smoke/test_deployed.py`. The deployment now runs `app:9f2a04e` on revision
+`spotify-ai-00004-shc` as the dedicated `spotify-ai-run` SA (P0-8) with `LLM_PROVIDER=google_genai`.
+`uv run ruff format` also rewrote 30 files that no earlier pass touched.
+
+**Measured afterwards.**
+- Two-turn tool loop against Vertex (`gemini-3.7-flash`, location `global`): turn 1 returns
+  `track_count-0` carrying a signature, turn 2 answers *"There are 1,337 distinct tracks for
+  Radiohead in your listening history."*; `health_check()` is **True** (it was **False** before the
+  thinking floor).
+- Trailing 30 days with no anchor configured, Cloud SQL: **0 plays** → `top_artists(30d)` returns
+  `[('My Chemical Romance', 21), ('Frayser Boy', 5), ('Agoria', 2)]` and `daily_trend(30d)` returns
+  30 rows ending 2026-09-25.
+- Smoke test against the **stale** revision: 3/6 fail (tag `11dc1f9`, no number in the answer,
+  `boto3` leaked) — KI-001 and KI-002 reproduced by machine. Against the new revision: **6/6 pass**,
+  the chat answer carrying **271,613**.
+- Deployed chat via `curl`: `intent: query_db` → `sql: SELECT SUM(plays) AS total_plays FROM
+  daily_listening;` → *"You have a grand total of **271,613 plays**…"*.
+- Offline suite: **1,219 passed, 3 skipped** in 4:14. The documented **1,225 did not reproduce**
+  (1,195 before this session's 24 new tests); test files are 89 (81 + 8 e2e), not 88. Both corrected
+  in the README and the roadmap baseline.
+- Two defects the register did not have: **KI-021** (`--vpc-egress=all-traffic` onto a subnet with
+  `privateIpGoogleAccess=False` and no NAT, so *no* Google API call could leave the container — the
+  chat said `Failed to generate a SQL query: All connection attempts failed`) and the fact that the
+  default compute SA lacks `roles/aiplatform.user` (folded into KI-015). KI-001, KI-002, KI-006,
+  KI-015 and KI-021 are updated in the register; P0-1, P0-2, P0-6, P0-8 and P0-10 are **done
+  (verified on the deployed URL)**.
+- Doc-reference check re-run: 117 cross-references, 0 unresolved, 21/21 register issues cited.
+
+**Unverified.** M1 is **not** met: there is still no human access path (P0-3), so "a person with no
+terminal can open the app" remains false — a browser gets 403 and only an identity token works. The
+legacy `google_vertexai` rail has **no caller in the request path**, so its correctness is proven at
+the adapter level only, and no tool loop has been exercised in the cloud (the smoke test covers chat
+only). P0-4, P0-5, P0-7, P0-9 and P0-11 are untouched. The cloud scheduler, cold-start behaviour and
+cost were not re-measured. Locally, `tests/` **including** `tests/e2e` errors 44 times (no Playwright
+browser installed) and the run then segfaults at interpreter exit (139) — neither isolated nor fixed.
+The local dev server on :8765 had died before this session touched it and was restarted by hand; it
+is not supervised by anything.
+
+---
+
 ## 2026-09-26 · Second and third reviews — roadmap scored 9.4, document set 9.2, and the six defects they forced
 
 **Second review (write access to `ROADMAP.md`).** A second agent folded the first review's findings
