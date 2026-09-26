@@ -101,6 +101,7 @@ dev = [
     "hypothesis>=6.136.0",
     "ruff>=0.15.21",
     "pytest-asyncio>=1.4.0",
+    "pytest-cov>=6.0.0",
     "httpx2>=0.28.1",
     "playwright>=1.49.0",
     "pytest-xdist>=3.6.1",

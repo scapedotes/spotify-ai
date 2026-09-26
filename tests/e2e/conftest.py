@@ -17,11 +17,61 @@ import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
 # ── Paths ──────────────────────────────────────────────────────────────────
-CHROMIUM_PATH = "/home/ubuntu/.cache/ms-playwright/chromium-1234/chrome-linux/chrome"
+#: Name of the environment variable that pins the Chromium binary explicitly.
+CHROMIUM_PATH_ENV = "PLAYWRIGHT_CHROMIUM_PATH"
 BASE_URL = "http://localhost:8765"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 SERVER_PORT = 8765
+
+
+def chromium_executable() -> Path | None:
+    """Resolve the Chromium binary Playwright should drive, or ``None``.
+
+    This used to be one hardcoded absolute path inside a CI image's home
+    directory, so on any other machine the suite errored 44 times at setup
+    ("Failed to launch chromium because executable doesn't exist at
+    /home/ubuntu/...") instead of saying it had no browser.  Resolution now
+    follows the environment: an explicit override, then the Playwright
+    registry's own answer for the installed version, then the newest
+    ``chromium-*`` build on disk.
+    """
+    override = os.environ.get(CHROMIUM_PATH_ENV, "").strip()
+    if override:
+        return Path(override)
+
+    try:
+        with sync_playwright() as pw:
+            registered = Path(pw.chromium.executable_path)
+        if registered.exists():
+            return registered
+    except Exception:  # pragma: no cover - only when Playwright itself is absent
+        pass
+
+    cache_roots = (
+        Path.home() / ".cache" / "ms-playwright",
+        Path("/root/.cache/ms-playwright"),
+    )
+    for root in cache_roots:
+        candidates = sorted(root.glob("chromium-*/chrome-linux/chrome"), reverse=True)
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+    return None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _require_chromium() -> None:
+    """Skip the e2e suite — loudly, with a reason — when there is no browser.
+
+    A missing browser is an environment fact, not a product defect: it must not
+    paint a green suite red, and it must not hide behind a silent pass either.
+    """
+    if chromium_executable() is None:
+        pytest.skip(
+            "no Chromium for Playwright: run `uv run playwright install chromium` "
+            f"or point {CHROMIUM_PATH_ENV} at a binary"
+        )
 
 
 def _free_port() -> None:
@@ -109,7 +159,7 @@ def browser() -> Browser:
     """
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
-            executable_path=CHROMIUM_PATH,
+            executable_path=chromium_executable(),
             headless=True,
             args=["--no-sandbox", "--disable-dev-shm-usage"],
         )

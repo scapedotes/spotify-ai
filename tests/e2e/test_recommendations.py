@@ -34,11 +34,17 @@ class TestRecommendationsPage:
     def test_seed_track_section_visible(self, page: Page, server: None) -> None:
         """The seed track card with search input should be visible."""
         page.goto(f"{BASE_URL}/recommend", wait_until="domcontentloaded")
-        seed_card = page.locator(".card").first
+        # Not ``.card`` first: the first card is the recommendation list, which
+        # is filled asynchronously, so this read the list's loading placeholder
+        # and failed for a reason unrelated to the seed selector.
+        seed_card = page.locator(".card").filter(has_text="Seed Track").first
         expect(seed_card).to_be_visible()
         card_title = seed_card.locator(".card-title")
         expect(card_title).to_be_visible()
         assert "Seed Track" in card_title.text_content()
+        search = seed_card.locator("input#seed-search")
+        expect(search).to_be_visible()
+        expect(search).to_have_attribute("placeholder", "Search your top tracks...")
 
     def test_page_subtitle(self, page: Page, server: None) -> None:
         """The page subtitle should describe the page."""
