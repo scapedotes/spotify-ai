@@ -25,13 +25,29 @@ from spotify_ai.core.type_utils import safe_float, safe_str
 
 
 def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
-    """Return top artists by play count over the trailing *period_days*."""
+    """Return top artists by play count over the trailing *period_days*.
+
+    ``genre_hint`` carries the artist's first few genre tags (comma-separated),
+    or NULL when the artist has no synced genres — the leaderboard renders it
+    under the artist name, so it has to be selected here rather than defaulted
+    to NULL by the service.
+    """
     return text(
         """
         SELECT
             a.name,
             COUNT(DISTINCT lh.id)                    AS plays,
-            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            NULLIF(
+                (
+                    SELECT string_agg(g, ', ')
+                    FROM (
+                        SELECT jsonb_array_elements_text(a.genres) AS g
+                        LIMIT 3
+                    ) AS first_genres
+                ),
+                ''
+            )                                        AS genre_hint
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id

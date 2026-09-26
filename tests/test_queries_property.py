@@ -84,6 +84,19 @@ class TestTopArtists:
         stmt = get_top_artists(period_days=period_days, limit=20)
         _assert_textclause(stmt, "INTERVAL")
 
+    def test_selects_genre_hint_from_artist_genres(self) -> None:
+        """``genre_hint`` must come from the query, not from the service default.
+
+        The service maps ``r.get("genre_hint")`` onto the response, so a query
+        that never selects the column leaves every leaderboard entry without a
+        genre — invisible to tests that fabricate their own result rows.
+        """
+        sql = str(get_top_artists(period_days=365, limit=10))
+        assert "genre_hint" in sql
+        assert "jsonb_array_elements_text(a.genres)" in sql
+        # An artist with no synced genres must yield NULL, not an empty string.
+        assert "NULLIF" in sql
+
 
 # ---------------------------------------------------------------------------
 # Top Tracks

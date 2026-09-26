@@ -225,7 +225,10 @@ async def page_explore(
             what="explore_artists",
         ),
         "genres": await _safe(
-            request, service.genre_distribution, [], what="explore_genres"
+            request,
+            lambda: service.genre_distribution(period_days=period),
+            [],
+            what="explore_genres",
         ),
         "platforms": await _safe(
             request, service.platform_breakdown, [], what="explore_platforms"
@@ -339,8 +342,19 @@ async def fragment_genres(
     service: AnalyticsService = ServiceDep,
     period: int = Query(30, ge=1, le=3650),
 ) -> HTMLResponse:
-    """Genre distribution (lifetime — the service has no period parameter)."""
-    genres = await _safe(request, service.genre_distribution, [], what="genres")
+    """Genre distribution over a trailing period.
+
+    The period must be forwarded: the chart is meaningless at the 30-day
+    default when recent listening is quiet (a handful of plays makes one
+    genre look dominant), and the surrounding dashboard is usually showing a
+    longer window.
+    """
+    genres = await _safe(
+        request,
+        lambda: service.genre_distribution(period_days=period),
+        [],
+        what="genres",
+    )
     return _render(
         request, "partials/_genres.html", {"genres": genres, "period": period}
     )
