@@ -117,16 +117,14 @@ class LyricsService:
     ) -> str | None:
         """Fetch lyrics from the keyless provider, or None when it has none."""
         client = await self._client()
-        url = _LYRICS_OVH_URL.format(
-            artist=quote(artist_name), title=quote(track_name)
-        )
+        url = _LYRICS_OVH_URL.format(artist=quote(artist_name), title=quote(track_name))
         try:
             resp = await client.get(url, headers={"Accept": "application/json"})
             if resp.status_code == 404:
                 return None
             resp.raise_for_status()
             payload: dict[str, Any] = resp.json()
-        except (httpx.HTTPError, ValueError):
+        except httpx.HTTPError, ValueError:
             logger.info(
                 "Keyless lyrics lookup failed for %s - %s", artist_name, track_name
             )

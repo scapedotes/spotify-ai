@@ -138,7 +138,10 @@ class TestHybridRecommender:
                 result = await recommender.recommend("spotify:track:abc", top_n=1)
                 assert len(result) == 1
                 assert result[0]["track_name"] == "Track A"
-                assert result[0]["reason"] == f"Audio similarity: {candidates[0]["similarity"] * 100:.1f}%"
+                assert (
+                    result[0]["reason"]
+                    == f"Audio similarity: {candidates[0]['similarity'] * 100:.1f}%"
+                )
 
         import asyncio
 

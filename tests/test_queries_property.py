@@ -133,7 +133,10 @@ class TestHistoryExport:
         assert "ORDER BY lh.ts DESC" in sql
         assert "LIMIT :limit" in sql
 
-    @given(period_days=integers(min_value=1, max_value=3650), limit=integers(min_value=1, max_value=1000))
+    @given(
+        period_days=integers(min_value=1, max_value=3650),
+        limit=integers(min_value=1, max_value=1000),
+    )
     @settings(max_examples=10)
     def test_always_a_textclause_with_both_bounds(
         self, period_days: int, limit: int

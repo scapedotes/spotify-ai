@@ -8,6 +8,9 @@ router = APIRouter()
 # handler on the same path shadowed it and every liveness check reported healthy
 # even with the database down.  The app-level handler is the only one.
 
+
 @router.get("/status")
 def status():
-    return JSONResponse(content={"status": "ok"}, status_code=200, media_type="application/json")
+    return JSONResponse(
+        content={"status": "ok"}, status_code=200, media_type="application/json"
+    )

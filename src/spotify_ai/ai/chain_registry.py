@@ -1,8 +1,9 @@
-
 from typing import Dict, Any, List
+
 
 class ValidatedLearning:
     """Represents a validated learning outcome or model."""
+
     def __init__(self, learning_id: str, model_path: str, metrics: Dict[str, Any]):
         self.learning_id = learning_id
         self.model_path = model_path
@@ -11,8 +12,10 @@ class ValidatedLearning:
     def __repr__(self):
         return f"ValidatedLearning(id='{self.learning_id}', model='{self.model_path}')"
 
+
 class HotAgent:
     """Represents a HOT agent, typically for real-time, high-priority tasks."""
+
     def __init__(self, agent_id: str, description: str):
         self.agent_id = agent_id
         self.description = description
@@ -24,8 +27,10 @@ class HotAgent:
     def __repr__(self):
         return f"HotAgent(id='{self.agent_id}', learnings={len(self.linked_learnings)})"
 
+
 class ColdAgent:
     """Represents a COLD agent, typically for batch processing, analytical tasks, or long-term learning."""
+
     def __init__(self, agent_id: str, description: str):
         self.agent_id = agent_id
         self.description = description
@@ -35,13 +40,17 @@ class ColdAgent:
         self.linked_learnings.append(learning)
 
     def __repr__(self):
-        return f"ColdAgent(id='{self.agent_id}', learnings={len(self.linked_learnings)})"
+        return (
+            f"ColdAgent(id='{self.agent_id}', learnings={len(self.linked_learnings)})"
+        )
+
 
 class ChainRegistry:
     """
     A central registry for managing agents and linking validated learnings to them.
     Supports both HOT (real-time) and COLD (batch/analytical) agents.
     """
+
     def __init__(self):
         self.hot_agents: Dict[str, HotAgent] = {}
         self.cold_agents: Dict[str, ColdAgent] = {}
@@ -61,9 +70,13 @@ class ChainRegistry:
         self.cold_agents[agent_id] = agent
         return agent
 
-    def add_validated_learning(self, learning_id: str, model_path: str, metrics: Dict[str, Any]) -> ValidatedLearning:
+    def add_validated_learning(
+        self, learning_id: str, model_path: str, metrics: Dict[str, Any]
+    ) -> ValidatedLearning:
         if learning_id in self.learnings:
-            raise ValueError(f"Validated Learning with ID '{learning_id}' already exists.")
+            raise ValueError(
+                f"Validated Learning with ID '{learning_id}' already exists."
+            )
         learning = ValidatedLearning(learning_id, model_path, metrics)
         self.learnings[learning_id] = learning
         return learning
@@ -84,9 +97,13 @@ class ChainRegistry:
                 raise ValueError(f"Cold Agent with ID '{agent_id}' not found.")
             agent.link_learning(learning)
         else:
-            raise ValueError(f"Unknown agent type: '{agent_type}'. Must be 'hot' or 'cold'.")
+            raise ValueError(
+                f"Unknown agent type: '{agent_type}'. Must be 'hot' or 'cold'."
+            )
 
-    def get_agent_learnings(self, agent_id: str, agent_type: str) -> List[ValidatedLearning]:
+    def get_agent_learnings(
+        self, agent_id: str, agent_type: str
+    ) -> List[ValidatedLearning]:
         if agent_type.lower() == "hot":
             agent = self.hot_agents.get(agent_id)
             if agent:
@@ -99,4 +116,3 @@ class ChainRegistry:
 
     def __repr__(self):
         return f"ChainRegistry(hot_agents={len(self.hot_agents)}, cold_agents={len(self.cold_agents)}, learnings={len(self.learnings)})"
-

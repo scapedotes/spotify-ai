@@ -73,7 +73,7 @@ def parse_duration(value: Any) -> int | None:
                 return None
         else:
             ms = int(round(float(raw)))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return ms if MIN_MS <= ms <= MAX_MS else None
 
@@ -87,8 +87,10 @@ def read_source(path: Path, wanted: set[str]) -> dict[str, int]:
         uri_col = _resolve(header, URI_ALIASES)
         dur_col = _resolve(header, DURATION_ALIASES)
         if not uri_col or not dur_col:
-            print(f"  {path.name}: no usable URI/duration column "
-                  f"(uri={uri_col!r}, duration={dur_col!r})")
+            print(
+                f"  {path.name}: no usable URI/duration column "
+                f"(uri={uri_col!r}, duration={dur_col!r})"
+            )
             return found
         for record in reader:
             uri = _norm(record.get(uri_col))
@@ -171,8 +173,10 @@ def main() -> None:
         avg = conn.execute(text("SELECT avg(duration_ms) FROM tracks")).scalar_one()
 
     print(f"\nfilled {filled:,} rows in {time.time() - started:.1f}s")
-    print(f"tracks still without a duration: {remaining:,} "
-          f"({played_missing:,} of them played at least once)")
+    print(
+        f"tracks still without a duration: {remaining:,} "
+        f"({played_missing:,} of them played at least once)"
+    )
     print(f"average duration now: {avg:,.0f} ms")
 
 

@@ -60,9 +60,7 @@ def _reset() -> None:
     global_query_cache.misses = 0
 
 
-def _make_fetchall_result(
-    columns: list[str], rows: list[tuple[Any, ...]]
-) -> MagicMock:
+def _make_fetchall_result(columns: list[str], rows: list[tuple[Any, ...]]) -> MagicMock:
     """Create a result mock suitable for ``_fetch_all``."""
     r = MagicMock()
     r.keys.return_value = columns
@@ -70,9 +68,7 @@ def _make_fetchall_result(
     return r
 
 
-def _make_fetchone_result(
-    columns: list[str], row: tuple[Any, ...] | None
-) -> MagicMock:
+def _make_fetchone_result(columns: list[str], row: tuple[Any, ...] | None) -> MagicMock:
     """Create a result mock suitable for ``_fetch_one``."""
     r = MagicMock()
     r.keys.return_value = columns
@@ -80,7 +76,9 @@ def _make_fetchone_result(
     return r
 
 
-def make_mock_session(columns: list[str], fetchall_rows: list[tuple[Any, ...]] | None = None):
+def make_mock_session(
+    columns: list[str], fetchall_rows: list[tuple[Any, ...]] | None = None
+):
     """Build a MagicMock AsyncSession whose ``execute`` yields *fetchall_rows*.
 
     Every query in these tests goes through ``AnalyticsService._fetch_all``, so
@@ -379,9 +377,7 @@ class TestListeningStats:
         session.execute = AsyncMock(side_effect=[daily_result, unique_result])
 
         svc = AnalyticsService(session)
-        result = _asyncio_run(
-            svc.listening_stats(date(2026, 3, 15), date(2026, 3, 15))
-        )
+        result = _asyncio_run(svc.listening_stats(date(2026, 3, 15), date(2026, 3, 15)))
 
         assert result.period.from_date == date(2026, 3, 15)
         assert result.period.to_date == date(2026, 3, 15)
@@ -999,7 +995,9 @@ class TestSearchTracks:
         assert result[0].display == "Queen -- Bohemian Rhapsody"
 
     def test_empty_query_returns_empty_list(self) -> None:
-        session = make_mock_session(["id", "name", "artist_name", "duration_ms", "display"])
+        session = make_mock_session(
+            ["id", "name", "artist_name", "duration_ms", "display"]
+        )
         svc = AnalyticsService(session)
 
         result = _asyncio_run(svc.search_tracks(""))
@@ -1007,7 +1005,9 @@ class TestSearchTracks:
         session.execute.assert_not_called()
 
     def test_whitespace_query_returns_empty_list(self) -> None:
-        session = make_mock_session(["id", "name", "artist_name", "duration_ms", "display"])
+        session = make_mock_session(
+            ["id", "name", "artist_name", "duration_ms", "display"]
+        )
         svc = AnalyticsService(session)
 
         result = _asyncio_run(svc.search_tracks("   \t  "))
@@ -1276,8 +1276,18 @@ class TestInsightsSummary:
         )
 
         results = [
-            total_plays, total_hours, unique_artists, unique_tracks, span, avg_daily,
-            monthly, dow, platform, skip_rate, artists, tracks,
+            total_plays,
+            total_hours,
+            unique_artists,
+            unique_tracks,
+            span,
+            avg_daily,
+            monthly,
+            dow,
+            platform,
+            skip_rate,
+            artists,
+            tracks,
         ]
         session = MagicMock(spec=AsyncSession)
         session.execute = AsyncMock(side_effect=results)
@@ -1367,10 +1377,18 @@ class TestDashboardSummary:
         )
 
         results = [
-            artists, tracks,
-            total_plays, total_hours, unique_artists, unique_tracks, span, avg_daily,
-            hourly, platform,
-            trend, skip_rate,
+            artists,
+            tracks,
+            total_plays,
+            total_hours,
+            unique_artists,
+            unique_tracks,
+            span,
+            avg_daily,
+            hourly,
+            platform,
+            trend,
+            skip_rate,
         ]
         session = MagicMock(spec=AsyncSession)
         session.execute = AsyncMock(side_effect=results)
@@ -1426,21 +1444,18 @@ class TestDashboardSummary:
         empty_hourly = _make_fetchall_result(
             ["hour", "plays", "avg_duration_seconds"], []
         )
-        empty_platform = _make_fetchall_result(
-            ["platform", "plays", "hours"], []
-        )
-        empty_trend = _make_fetchall_result(
-            ["date", "plays", "hours"], []
-        )
-        empty_skip = _make_fetchall_result(
-            ["date", "skip_rate"], []
-        )
+        empty_platform = _make_fetchall_result(["platform", "plays", "hours"], [])
+        empty_trend = _make_fetchall_result(["date", "plays", "hours"], [])
+        empty_skip = _make_fetchall_result(["date", "skip_rate"], [])
 
         results = [
-            empty_artists, empty_tracks,
+            empty_artists,
+            empty_tracks,
             *none_results,
-            empty_hourly, empty_platform,
-            empty_trend, empty_skip,
+            empty_hourly,
+            empty_platform,
+            empty_trend,
+            empty_skip,
         ]
         session.execute = AsyncMock(side_effect=results)
 

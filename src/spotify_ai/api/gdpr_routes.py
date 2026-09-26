@@ -74,7 +74,9 @@ def _sanitise_table_name(table: str) -> str:
     iterates over a different collection in the future.
     """
     if table not in _DATA_TABLES:
-        raise ValueError(f"Table {table!r} is not in the approved GDPR data tables list")
+        raise ValueError(
+            f"Table {table!r} is not in the approved GDPR data tables list"
+        )
     return table
 
 

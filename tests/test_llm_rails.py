@@ -152,7 +152,9 @@ class TestGoogleGenAIClient:
             [{"role": "system", "content": "MEMORIES: loves cold wave"}]
         )
         assert chat == []
-        assert "loves cold wave" in GoogleGenAIClient._system_instruction("", system_texts)
+        assert "loves cold wave" in GoogleGenAIClient._system_instruction(
+            "", system_texts
+        )
 
     def test_thinking_floor_is_enforced(self) -> None:
         """Small token budgets are raised so thinking tokens cannot eat the answer."""

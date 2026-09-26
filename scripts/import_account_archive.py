@@ -66,7 +66,9 @@ def _norm(value: Any) -> str:
     return (value or "").strip()
 
 
-def load_playlists(src: Path) -> tuple[list[dict], list[tuple[str, str, str, str, str, int]]]:
+def load_playlists(
+    src: Path,
+) -> tuple[list[dict], list[tuple[str, str, str, str, str, int]]]:
     """Return (playlist records, item tuples) with playlists deduped by name."""
     playlists: dict[str, dict] = {}
     items: list[tuple[str, str, str, str, str, int]] = []
@@ -111,7 +113,9 @@ def ensure_index() -> None:
             )
         ).scalar_one()
         if dupes:
-            print(f"  [index] {dupes} duplicate (playlist_id, position) pairs exist — skipping index")
+            print(
+                f"  [index] {dupes} duplicate (playlist_id, position) pairs exist — skipping index"
+            )
             return
         conn.execute(
             text(
@@ -185,7 +189,9 @@ def sync_entities(needed: dict[str, tuple[str, str, str]]) -> dict[str, int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-dir", required=True, help="'Spotify Account Data' directory")
+    parser.add_argument(
+        "--source-dir", required=True, help="'Spotify Account Data' directory"
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -198,11 +204,15 @@ def main() -> None:
     print(f"playlists (deduped by name): {len(playlists):,}")
     print(f"playlist items with a track URI: {len(items):,}")
 
-    lib = json.loads((src / "YourLibrary.json").read_text(encoding="utf-8", errors="replace"))
+    lib = json.loads(
+        (src / "YourLibrary.json").read_text(encoding="utf-8", errors="replace")
+    )
     saved_tracks = lib.get("tracks", [])
     saved_albums = lib.get("albums", [])
     followed_artists = lib.get("artists", [])
-    follows = json.loads((src / "Follow.json").read_text(encoding="utf-8", errors="replace"))
+    follows = json.loads(
+        (src / "Follow.json").read_text(encoding="utf-8", errors="replace")
+    )
     following = follows.get("userIsFollowing", [])
     print(
         f"library: {len(saved_tracks):,} saved tracks, {len(saved_albums):,} albums, "
@@ -227,8 +237,12 @@ def main() -> None:
                     index_elements=["spotify_id"],
                     set_={
                         "name": pg_insert(UserPlaylist.__table__).excluded.name,
-                        "track_count": pg_insert(UserPlaylist.__table__).excluded.track_count,
-                        "last_modified": pg_insert(UserPlaylist.__table__).excluded.last_modified,
+                        "track_count": pg_insert(
+                            UserPlaylist.__table__
+                        ).excluded.track_count,
+                        "last_modified": pg_insert(
+                            UserPlaylist.__table__
+                        ).excluded.last_modified,
                     },
                 )
             )
@@ -242,7 +256,9 @@ def main() -> None:
 
     # ---- playlist items → tracks --------------------------------------
     with sync_engine.connect() as conn:
-        uri_to_id = dict(conn.execute(text("SELECT spotify_uri, id FROM tracks")).fetchall())
+        uri_to_id = dict(
+            conn.execute(text("SELECT spotify_uri, id FROM tracks")).fetchall()
+        )
     needed = {}
     for _name, uri, tname, aname, alname, _pos in items:
         if uri not in uri_to_id and uri not in needed:
@@ -273,7 +289,9 @@ def main() -> None:
     db_pairs = set()
     max_pos: dict[int, int] = {}
     with sync_engine.connect() as conn:
-        uri_by_id = dict(conn.execute(text("SELECT id, spotify_uri FROM tracks")).fetchall())
+        uri_by_id = dict(
+            conn.execute(text("SELECT id, spotify_uri FROM tracks")).fetchall()
+        )
         for pid, pos, tid in conn.execute(
             text("SELECT playlist_id, position, track_id FROM playlist_tracks")
         ).fetchall():
@@ -323,7 +341,9 @@ def main() -> None:
     saved_album_rows = []
     album_missing = {}
     with sync_engine.connect() as conn:
-        album_ids = dict(conn.execute(text("SELECT spotify_uri, id FROM albums")).fetchall())
+        album_ids = dict(
+            conn.execute(text("SELECT spotify_uri, id FROM albums")).fetchall()
+        )
     for item in saved_albums:
         aname = _norm(item.get("artist"))
         alname = _norm(item.get("album"))
@@ -340,12 +360,16 @@ def main() -> None:
                 .values([{"spotify_uri": u, "name": n} for u, n in chunk])
                 .on_conflict_do_nothing(index_elements=["spotify_uri"])
             )
-        album_ids = dict(conn.execute(text("SELECT spotify_uri, id FROM albums")).fetchall())
+        album_ids = dict(
+            conn.execute(text("SELECT spotify_uri, id FROM albums")).fetchall()
+        )
 
     followed_rows = []
     artist_missing = {}
     with sync_engine.connect() as conn:
-        artist_ids = dict(conn.execute(text("SELECT spotify_uri, id FROM artists")).fetchall())
+        artist_ids = dict(
+            conn.execute(text("SELECT spotify_uri, id FROM artists")).fetchall()
+        )
     for item in followed_artists:
         name = _norm(item.get("name"))
         if not name:
@@ -361,14 +385,14 @@ def main() -> None:
                 .values([{"spotify_uri": u, "name": n} for u, n in chunk])
                 .on_conflict_do_nothing(index_elements=["spotify_uri"])
             )
-        artist_ids = dict(conn.execute(text("SELECT spotify_uri, id FROM artists")).fetchall())
+        artist_ids = dict(
+            conn.execute(text("SELECT spotify_uri, id FROM artists")).fetchall()
+        )
 
     stats = {}
     with sync_engine.begin() as conn:
         st = [
-            {"track_id": uri_to_id[u]}
-            for u in dict.fromkeys(st_rows)
-            if u in uri_to_id
+            {"track_id": uri_to_id[u]} for u in dict.fromkeys(st_rows) if u in uri_to_id
         ]
         for chunk in _chunks(st, BATCH):
             conn.execute(

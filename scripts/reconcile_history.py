@@ -40,7 +40,9 @@ def main() -> None:
     print(f"recorded duplicate ids: {len(ids):,}")
 
     with sync_engine.connect() as conn:
-        before = conn.execute(text("SELECT count(*) FROM listening_history")).scalar_one()
+        before = conn.execute(
+            text("SELECT count(*) FROM listening_history")
+        ).scalar_one()
         print(f"db rows before: {before:,}")
 
         # Evidence: show the pairs being collapsed, with track names.
@@ -91,9 +93,13 @@ def main() -> None:
         counts = refresh_matviews(conn)
 
     with sync_engine.connect() as conn:
-        after = conn.execute(text("SELECT count(*) FROM listening_history")).scalar_one()
+        after = conn.execute(
+            text("SELECT count(*) FROM listening_history")
+        ).scalar_one()
         span = conn.execute(
-            text("SELECT min(ts), max(ts), count(DISTINCT track_id) FROM listening_history")
+            text(
+                "SELECT min(ts), max(ts), count(DISTINCT track_id) FROM listening_history"
+            )
         ).one()
         residual = conn.execute(
             text(

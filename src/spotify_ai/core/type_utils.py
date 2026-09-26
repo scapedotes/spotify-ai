@@ -9,7 +9,7 @@ def safe_float(val: Any, default: float = 0.0) -> float:
         return default
     try:
         return float(val)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return default
 
 

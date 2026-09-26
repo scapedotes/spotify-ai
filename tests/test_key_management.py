@@ -1,10 +1,13 @@
-
 import unittest
 import time
-from src.spotify_ai.core.key_management import DummyKeyProvider, KeyPool, NoAvailableKeysError
+from src.spotify_ai.core.key_management import (
+    DummyKeyProvider,
+    KeyPool,
+    NoAvailableKeysError,
+)
+
 
 class TestKeyManagement(unittest.TestCase):
-
     def test_dummy_key_provider_get_key(self):
         provider = DummyKeyProvider("TestProvider", ["key1", "key2"])
         self.assertEqual(provider.get_key(), "key1")
@@ -12,7 +15,9 @@ class TestKeyManagement(unittest.TestCase):
         self.assertEqual(provider.get_key(), "key1")
 
     def test_dummy_key_provider_record_usage_and_rate_limit(self):
-        provider = DummyKeyProvider("TestProvider", ["key1"], rate_limit_window=1, rate_limit_threshold=2)
+        provider = DummyKeyProvider(
+            "TestProvider", ["key1"], rate_limit_window=1, rate_limit_threshold=2
+        )
         key = provider.get_key()
         self.assertEqual(key, "key1")
 
@@ -55,21 +60,25 @@ class TestKeyManagement(unittest.TestCase):
         # One key each: the point of this test is pool rotation and the
         # exhausted-pool error, and a spare key on provider1 would legitimately
         # be returned instead of raising.
-        provider1 = DummyKeyProvider("Provider1", ["key1A"], rate_limit_window=1, rate_limit_threshold=1)
-        provider2 = DummyKeyProvider("Provider2", ["key2A"], rate_limit_window=1, rate_limit_threshold=1)
+        provider1 = DummyKeyProvider(
+            "Provider1", ["key1A"], rate_limit_window=1, rate_limit_threshold=1
+        )
+        provider2 = DummyKeyProvider(
+            "Provider2", ["key2A"], rate_limit_window=1, rate_limit_threshold=1
+        )
         key_pool = KeyPool([provider1, provider2])
 
         # First call should get from provider1
         key, p = key_pool.get_key()
         self.assertEqual(key, "key1A")
         self.assertEqual(p.name, "Provider1")
-        key_pool.record_usage(key, p) # This will rate limit key1A
+        key_pool.record_usage(key, p)  # This will rate limit key1A
 
         # Second call should rotate to provider2
         key, p = key_pool.get_key()
         self.assertEqual(key, "key2A")
         self.assertEqual(p.name, "Provider2")
-        key_pool.record_usage(key, p) # This will rate limit key2A
+        key_pool.record_usage(key, p)  # This will rate limit key2A
 
         # Now provider1's key1A is rate-limited, and provider2's key2A is rate-limited
         # The pool should try provider1 again, find key1A rate-limited, then try provider2, find key2A rate-limited,
@@ -106,7 +115,8 @@ class TestKeyManagement(unittest.TestCase):
         with self.assertRaises(ValueError):
             KeyPool([])
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()
 
 

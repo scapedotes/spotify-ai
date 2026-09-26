@@ -66,9 +66,7 @@ SQL = "SELECT SUM(plays) AS total_plays\nFROM daily_listening;"
 
 def _sse(*events: dict) -> str:
     """Encode events the way the API does: ``data:`` line, blank line, CRLF."""
-    return "".join(
-        f"data: {json.dumps(event)}\r\n\r\n" for event in events
-    )
+    return "".join(f"data: {json.dumps(event)}\r\n\r\n" for event in events)
 
 
 def _route_stream(page: Page, body: str) -> None:
@@ -101,7 +99,9 @@ def page(browser: Browser) -> Iterator[Page]:
     context.close()
 
 
-def _ask(page: Page, question: str = "How many plays did I have in September 2026?") -> None:
+def _ask(
+    page: Page, question: str = "How many plays did I have in September 2026?"
+) -> None:
     page.goto(f"{BASE_URL}/chat", wait_until="networkidle")
     page.fill("#chat-input", question)
     page.wait_for_timeout(200)
@@ -173,9 +173,7 @@ class TestStreamedReply:
             ),
         )
         _ask(page)
-        page.wait_for_function(
-            "!document.getElementById('chat-error').hidden"
-        )
+        page.wait_for_function("!document.getElementById('chat-error').hidden")
         assert "boom" in page.inner_text("#chat-error")
 
     def test_a_handler_error_is_not_swallowed(self, page: Page) -> None:
@@ -186,7 +184,9 @@ class TestStreamedReply:
         nothing to say.
         """
         errors: list[str] = []
-        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.on(
+            "console", lambda m: errors.append(m.text) if m.type == "error" else None
+        )
         _route_stream(
             page,
             _sse(

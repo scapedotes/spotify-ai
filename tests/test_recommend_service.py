@@ -290,7 +290,9 @@ class TestScoreRow:
                 "valence": {"normalised": 0.5, "std": 0.5},
             }
         )
-        row = self._row(energy=0.9, valence=0.5, artist_id=None, artist_name="n/a", genres=[])
+        row = self._row(
+            energy=0.9, valence=0.5, artist_id=None, artist_name="n/a", genres=[]
+        )
         weights = TasteEngine._affinity_weights(picky)
         tight = TasteEngine._score_row(
             row, prefs=dict(picky["feature_prefs"]), weights=weights, feedback_scores={}

@@ -375,9 +375,7 @@ def get_avg_daily_plays() -> TextClause:
 # ---------------------------------------------------------------------------
 
 
-def get_tracks_needing_vibe_vectors(
-    limit: int = 100, min_plays: int = 1
-) -> TextClause:
+def get_tracks_needing_vibe_vectors(limit: int = 100, min_plays: int = 1) -> TextClause:
     """Return tracks that don't have a ``semantic_vibe_vectors`` entry yet.
 
     Parameters:

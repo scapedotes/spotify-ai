@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def _mock_db_session():
     """Shared mock session mimicking a healthy database."""
+
     class MockRow:
         _mapping = {"id": 1, "name": "test"}
 

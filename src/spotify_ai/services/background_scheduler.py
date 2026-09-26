@@ -42,7 +42,9 @@ class BackgroundScheduler:
             settings: App settings.  Defaults to ``Settings()`` if omitted.
         """
         self._settings = settings or Settings()
-        self._interval = max(60, self._settings.enrichment_scheduler_interval_minutes * 60)
+        self._interval = max(
+            60, self._settings.enrichment_scheduler_interval_minutes * 60
+        )
         self._mode = self._settings.enrichment_scheduler_mode
         self._limit = self._settings.enrichment_scheduler_limit
         self._enabled = self._settings.enrichment_scheduler_enabled
@@ -93,7 +95,9 @@ class BackgroundScheduler:
             except asyncio.CancelledError:
                 pass
             self._task = None
-        logger.info("Background scheduler stopped — %d runs completed.", self._run_count)
+        logger.info(
+            "Background scheduler stopped — %d runs completed.", self._run_count
+        )
 
     def status(self) -> dict[str, object]:
         """Return the scheduler's current status as a dict."""
@@ -108,10 +112,18 @@ class BackgroundScheduler:
             "next_run": self._next_run.isoformat() if self._next_run else None,
             "last_error": self._last_error,
             "last_result": {
-                "tracks_processed": self._last_result.tracks_processed if self._last_result else 0,
-                "vibe_enriched": self._last_result.vibe_enriched if self._last_result else 0,
-                "lyrics_enriched": self._last_result.lyrics_enriched if self._last_result else 0,
-                "audio_enriched": self._last_result.audio_enriched if self._last_result else 0,
+                "tracks_processed": self._last_result.tracks_processed
+                if self._last_result
+                else 0,
+                "vibe_enriched": self._last_result.vibe_enriched
+                if self._last_result
+                else 0,
+                "lyrics_enriched": self._last_result.lyrics_enriched
+                if self._last_result
+                else 0,
+                "audio_enriched": self._last_result.audio_enriched
+                if self._last_result
+                else 0,
                 "errors": self._last_result.errors if self._last_result else 0,
             },
         }
@@ -121,7 +133,9 @@ class BackgroundScheduler:
     async def _loop(self) -> None:
         """Main scheduler loop — sleeps then runs, forever, until stopped."""
         while self._running:
-            self._next_run = datetime.now(UTC) + datetime.timedelta(seconds=self._interval)
+            self._next_run = datetime.now(UTC) + datetime.timedelta(
+                seconds=self._interval
+            )
             await asyncio.sleep(self._interval)
             if not self._running:
                 break
