@@ -441,7 +441,12 @@ class LLMClient:
         return LLMResponse(
             text=response.text,
             tool_calls=[
-                ToolCall(id=tc.id, name=tc.name, input=tc.input)
+                ToolCall(
+                    id=tc.id,
+                    name=tc.name,
+                    input=tc.input,
+                    signature=tc.signature,
+                )
                 for tc in (response.tool_calls or [])
             ],
             stop_reason=response.stop_reason,

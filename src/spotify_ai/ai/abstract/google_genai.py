@@ -112,9 +112,7 @@ class GoogleGenAIClient(LLMClient):
         return system_texts, chat
 
     @classmethod
-    def _system_instruction(
-        cls, system_prompt: str, system_texts: List[str]
-    ) -> str:
+    def _system_instruction(cls, system_prompt: str, system_texts: List[str]) -> str:
         """Join the caller's prompt with any context that arrived as messages."""
         parts = [system_prompt, *system_texts]
         return "\n\n".join(part for part in parts if part)
@@ -233,11 +231,14 @@ class GoogleGenAIClient(LLMClient):
         )
 
         tool_calls: List[ToolCall] = []
-        for call in getattr(response, "function_calls", None) or []:
+        for index, call in enumerate(getattr(response, "function_calls", None) or []):
             name = getattr(call, "name", "") or ""
             tool_calls.append(
                 ToolCall(
-                    id=name,
+                    # Positional id: two calls to the same function in one
+                    # response must not collide, or a replayed transcript
+                    # cannot tell their results apart.
+                    id=f"{name}-{index}",
                     name=name,
                     input=dict(getattr(call, "args", None) or {}),
                 )
