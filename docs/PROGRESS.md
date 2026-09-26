@@ -6,6 +6,49 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-26 · Phase 0, third pass — durable exports, proven by downloading one (`P0-5`)
+
+**What changed.** `P0-5`, and two defects that only a real export could reveal.
+
+The export bucket is `project-a6cd5f66-cb83-4cbd-a21-exports` (`europe-north2`, uniform access,
+public access prevention **enforced**, lifecycle delete after 30 days under `spotify-ai/exports/`);
+the dedicated runtime SA holds `roles/storage.objectAdmin` **on that bucket only**; and the service
+runs `CLOUD_STORAGE_PROVIDER=google` with `GCP_STORAGE_BUCKET` / `GCP_STORAGE_PROJECT_ID` (revision
+`spotify-ai-00007-ldr`, smoke test 6/6). Because public access is prevented, the way a file leaves
+the project is a **V4 signed URL** — new on the Google client, the service, the facade and the CLI
+(`spotify-ai cloud export --signed-url-ttl 10` prints one per file). 28 tests cover it
+(`tests/test_cloud_abstract.py`, `TestSignedDownloadUrls`).
+
+**Measured afterwards.**
+- A real export wrote **271,613 rows / 35,362,026 bytes** as CSV plus a 78 KB summary JSON to
+  `gs://…-exports/spotify-ai/exports/` in 98 s.
+- The signed URL fetched that CSV **with no credentials and no session** (`curl`): HTTP 200,
+  35,362,026 bytes, and `cmp` against the stored object says byte-identical.
+- The bucket is public-access-prevented (`public_access_prevention: enforced`) and its lifecycle rule
+  is present (`age: 30, matchesPrefix: ["spotify-ai/exports/"]`).
+- **KI-005's recorded evidence was wrong**, and finding that out changed the fix: the register said
+  exports "fall back to `/tmp`", but there is no `/tmp`/`tempfile`/`gettempdir` reference in
+  `src/spotify_ai/cloud/` at all and the UI's `GET /api/export` streams from a `StringIO`. What
+  `CLOUD_STORAGE_PROVIDER=local` actually did was raise — `ValueError: Unsupported cloud storage
+  provider: 'local'` (reproduced) — so the durable path *could not run at all* in the deployment, and
+  a shrug-inducing symptom had kept it open.
+- Two defects surfaced only because the export was run for real: a single-request upload of 34 MiB
+  died with `Connection aborted: The write operation timed out` (the uplink measured **1.6 MiB/s**, so
+  a two-minute single request cannot finish it) — now 8 MiB resumable chunks with a 600 s per-request
+  ceiling; and the key round-trip double-prefixed paths to `spotify-ai/spotify-ai/exports/…`, because
+  `export_analytics_csv` returns *prefixed* keys and the CLI signs them — prefixing is idempotent now,
+  with a regression test naming the doubled path.
+
+**Unverified.**
+- The lifecycle rule's **effect** (objects gone after 30 days) is configured but not observed; the
+  bucket also has a 7-day soft-delete retention, so a lifecycle deletion is recoverable for a week.
+- The criterion "an export created on one instance downloads from another" is verified in the part
+  that matters — the file lives in a bucket, not on an instance's disk, and an unauthenticated
+  download worked from this host — but the export path itself is CLI-only (no endpoint triggers it),
+  so no *Cloud Run* instance produced one. The deployed revision carries the same storage settings.
+- The rate limiter's forwarded-header path (P0-7) is still only proven by unit tests: no request log
+  shows a real client's `X-Forwarded-For` reaching the service.
+
 ## 2026-09-26 · Phase 0, second pass — the rate limiter, and CI that still cannot run (`0056835`, `e5f289e`)
 
 **What changed.** Two items, one of them only half-closable.

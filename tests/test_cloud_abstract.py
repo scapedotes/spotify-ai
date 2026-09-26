@@ -7,6 +7,8 @@ requiring a real cloud storage endpoint.
 from unittest.mock import MagicMock
 from io import BytesIO
 
+import pytest
+
 from spotify_ai.cloud.abstract.factory import CloudStorageClientFactory
 from spotify_ai.cloud.abstract.interfaces import CloudStorageClient, CloudStorageConfig
 from spotify_ai.cloud.abstract.service import UniversalCloudStorageService
@@ -302,3 +304,118 @@ class TestCloudStorageFacadeIntegration:
         )
         assert client._provider == "aws"
         assert client._config["bucket_name"] == "mybucket"
+
+
+class TestSignedDownloadUrls:
+    """Signed URLs are how an export leaves a bucket nobody can read.
+
+    The export bucket enforces public access prevention, so a file cannot be
+    handed over as a public object; a V4 signed URL is the portable way to let
+    someone — another instance, another machine, a browser — download it without
+    credentials, and it expires on its own.
+    """
+
+    def test_google_client_signs_a_v4_url_for_the_prefixed_key(self):
+        from datetime import timedelta
+
+        from spotify_ai.cloud.abstract.google_cloud_storage import (
+            GoogleCloudStorageClient,
+        )
+
+        client = object.__new__(GoogleCloudStorageClient)
+        client._prefix = "spotify-ai/"
+        blob = MagicMock()
+        blob.generate_signed_url.return_value = "https://storage.example/signed"
+        bucket = MagicMock()
+        bucket.blob.return_value = blob
+        client._bucket = bucket
+
+        url = client.signed_download_url("exports/history.csv", ttl_minutes=5)
+
+        assert url == "https://storage.example/signed"
+        bucket.blob.assert_called_once_with("spotify-ai/exports/history.csv")
+        kwargs = blob.generate_signed_url.call_args.kwargs
+        assert kwargs["version"] == "v4"
+        assert kwargs["method"] == "GET"
+        assert kwargs["expiration"] == timedelta(minutes=5)
+
+    def test_service_delegates_the_ttl(self):
+        mock_client = MagicMock(spec=CloudStorageClient)
+        mock_client.signed_download_url.return_value = "https://storage.example/signed"
+
+        # Built without running __init__: the constructor would create a real
+        # Storage client from an empty config (and want credentials), while the
+        # delegation under test only touches ``client``.
+        svc = object.__new__(UniversalCloudStorageService)
+        svc.client = mock_client
+
+        assert svc.signed_download_url("exports/history.csv", ttl_minutes=30) == (
+            "https://storage.example/signed"
+        )
+        mock_client.signed_download_url.assert_called_once_with(
+            "exports/history.csv", ttl_minutes=30
+        )
+
+    def test_a_provider_that_cannot_sign_says_so(self):
+        class UnsignableClient(CloudStorageClient):
+            """A minimal provider: every abstract method, no signing support."""
+
+            def __init__(self, config):
+                self.config = config
+
+            def upload_fileobj(self, file_obj, key) -> None:
+                pass
+
+            def upload_json(self, data, key) -> None:
+                pass
+
+            def download_json(self, key):
+                return {}
+
+            def list_objects(self, prefix=None):
+                return []
+
+            def delete_object(self, key) -> bool:
+                return True
+
+            def health_check(self) -> bool:
+                return True
+
+        client = UnsignableClient({})
+        with pytest.raises(NotImplementedError):
+            client.signed_download_url("exports/history.csv")
+
+    def test_the_default_ttl_is_a_quarter_of_an_hour(self):
+        mock_client = MagicMock(spec=CloudStorageClient)
+        svc = object.__new__(UniversalCloudStorageService)
+        svc.client = mock_client
+
+        svc.signed_download_url("exports/history.csv")
+
+        mock_client.signed_download_url.assert_called_once_with(
+            "exports/history.csv", ttl_minutes=15
+        )
+
+    def test_a_key_that_already_carries_the_prefix_is_not_prefixed_twice(self):
+        """The first real export to a bucket signed `spotify-ai/spotify-ai/…`.
+
+        ``export_analytics_csv`` hands back prefixed keys, and the CLI turned
+        those into URLs, so the prefix had to become idempotent.
+        """
+        from spotify_ai.cloud.abstract.google_cloud_storage import (
+            GoogleCloudStorageClient,
+        )
+
+        client = object.__new__(GoogleCloudStorageClient)
+        client._prefix = "spotify-ai/"
+
+        assert (
+            client._full_key("exports/history.csv") == "spotify-ai/exports/history.csv"
+        )
+        assert (
+            client._full_key("spotify-ai/exports/history.csv")
+            == "spotify-ai/exports/history.csv"
+        )
+        assert client._full_key("/spotify-ai/exports/history.csv") == (
+            "spotify-ai/exports/history.csv"
+        )

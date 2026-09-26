@@ -34,7 +34,8 @@ Deployed environment variables (values as configured; secrets are references):
 ```
 CLOUD_PROVIDER=google      GCP_HOST=10.21.0.3        GCP_PORT=5432
 GCP_DB=spotify             GCP_USER=spotify_ai       GCP_PROJECT_ID=project-a6cd5f66-cb83-4cbd-a21
-GCP_REGION=europe-north2   LLM_PROVIDER=google_genai CLOUD_STORAGE_PROVIDER=local
+GCP_REGION=europe-north2   LLM_PROVIDER=google_genai CLOUD_STORAGE_PROVIDER=google
+GCP_STORAGE_BUCKET=project-a6cd5f66-cb83-4cbd-a21-exports   RATE_LIMIT_TRUST_FORWARDED_HEADERS=true
 GCP_VERTEXAI_LOCATION=global   GCP_VERTEXAI_MODEL_ID=gemini-3.7-flash
 SPOTIFY_BROKER_URL=https://auth.lunaclone.me         SPOTIFY_REDIRECT_URI=https://auth.lunaclone.me/callback
 APPWRITE_ENDPOINT=https://fra.cloud.appwrite.io/v1   APPWRITE_PROJECT_ID=69e55525003b3a548682
@@ -74,19 +75,31 @@ APPWRITE_DATABASE_ID=lunaclone
    asserts the running image tag, and runs `smoke/test_deployed.py`; measured against the stale
    revision it failed 3 of 6 checks (tag, chat number, rail error) and it now passes 6/6.
    → **P0-10: done**.
+5. **Exports.** `CLOUD_STORAGE_PROVIDER=local` raised `ValueError: Unsupported cloud storage
+   provider: 'local'` — the register's "falls back to `/tmp`" was wrong (there is no `/tmp` write in
+   the storage layer, and the UI export streams from memory). Now `google` storage with bucket
+   `…-exports` (public access prevention enforced, 30-day lifecycle on the export prefix) and V4
+   signed downloads. Verified: a 35,362,026-byte export was written, then fetched by an
+   **unauthenticated `curl`** — HTTP 200, byte-identical to the stored object. → **KI-005**,
+   **P0-5: done**.
+6. **The rate limiter.** One bucket per client address, retuned to whichever limit arrived last, and
+   blind to forwarded headers — in the cloud that is one global bucket for the internet. Now a
+   bucket per `(category, client)`, the forwarded client address behind a declared proxy, a bounded
+   LRU map and a real `Retry-After`; `RATE_LIMIT_TRUST_FORWARDED_HEADERS=true` is set on revision
+   `spotify-ai-00007-ldr`. → **KI-007/KI-008**, **P0-7: done** (verified by tests, not yet by a
+   real client's forwarded address).
 
 ## What still does not work in the cloud (re-verified 2026-09-26)
 
 1. **No human access path.** Anonymous → 403; identity token → 200. No IAP, no page login: a person
    with a browser and no terminal still cannot use the app. → **KI-003**, roadmap **P0-3**.
 2. **Background work is dormant at scale-to-zero** (in-process schedulers). → **KI-004**, **P0-4**.
-3. **Exports are not durable** (`CLOUD_STORAGE_PROVIDER=local`). → **KI-005**, **P0-5**.
-4. **Rate limiting is per-IP and proxy-blind** — in the cloud that collapses to a single global
-   bucket. → **KI-007**, **KI-008**, roadmap **P0-7**.
-5. **Nothing alerts.** Four `status='error'` rows sit in `learning_runs`; no uptime check, no log-based
+3. **Nothing alerts.** Four `status='error'` rows sit in `learning_runs`; no uptime check, no log-based
    alert. → **KI-014**, roadmap **P0-11**.
-6. **CI has still never run for this branch** — and its format step would have failed on the tip
-   (30 files were unformatted for the pinned ruff). → **KI-013**, roadmap **P0-9**.
+4. **Nothing has ever run in CI** — not on this branch (the trigger was missing) and not on
+   `master` either: every Actions job in this repository is refused before its first step over the
+   account's billing, and branch protection is unavailable on a private repo on the free plan.
+   → **KI-013**, roadmap **P0-9**.
 
 ## Cost posture (list prices, europe-north2)
 

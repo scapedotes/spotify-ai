@@ -69,12 +69,40 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   instance alive. In the cloud the "continuous learning loop" is effectively dormant.
 - **Fix.** Roadmap **P0-4**: Cloud Run Jobs + Cloud Scheduler, with run records.
 
-### KI-005 · Exports are written to container-local storage
-- **Evidence.** Deployed env `CLOUD_STORAGE_PROVIDER=local`; `src/spotify_ai/cloud/abstract/…`
-  falls back to `/tmp` paths.
-- **Impact.** A CSV export can vanish between requests; multi-instance serving may 404 a download
-  created a moment earlier.
-- **Fix.** Roadmap **P0-5**: `CLOUD_STORAGE_PROVIDER=google` + a bucket, signed URLs for downloads.
+### KI-005 · Exports had nowhere to go (and the reason was not the one recorded)
+**Status: fixed 2026-09-26 (verified end to end).**
+
+- **Evidence — and a correction.** The register said the storage layer "falls back to `/tmp` paths".
+  It does not: there is no `/tmp`, `tempfile` or `gettempdir` reference anywhere in
+  `src/spotify_ai/cloud/` or in the analytics service, and the UI's `GET /api/export` builds its CSV
+  in a `StringIO` and streams it, so it never touched a disk at all. What `CLOUD_STORAGE_PROVIDER=local`
+  actually did was **fail outright**:
+
+  ```
+  ValueError: Unsupported cloud storage provider: 'local'
+  ```
+
+  so any path that constructed a storage client in the deployed revision raised instead of writing
+  anywhere. (Reproduced 2026-09-26 with `CLOUD_STORAGE_PROVIDER=local` against the current code.)
+- **Impact.** The durable export path — `export_analytics_csv`, which the CLI drives — could not run
+  in the deployment at all, and the register's account of why was wrong, which is how it stayed
+  open: "it writes to `/tmp`" invites a shrug, "the provider name is invalid" does not.
+- **Fix.** Roadmap **P0-5**, done: bucket `project-a6cd5f66-cb83-4cbd-a21-exports`
+  (`europe-north2`, uniform access, public access prevention enforced, lifecycle delete after 30 days
+  for `spotify-ai/exports/`), the dedicated runtime SA granted `roles/storage.objectAdmin` **on that
+  bucket only**, and the service switched to
+  `CLOUD_STORAGE_PROVIDER=google` + `GCP_STORAGE_BUCKET` + `GCP_STORAGE_PROJECT_ID`
+  (revision `spotify-ai-00007-ldr`; smoke test still 6/6). Downloads are **V4 signed URLs**
+  (`signed_download_url`, new on the client, service and facade, printed by
+  `spotify-ai cloud export --signed-url-ttl`), which is the only way out of a bucket that enforces
+  public access prevention.
+- **Verified, not assumed.** `spotify-ai cloud export` wrote a 271,613-row, 35,362,026-byte CSV plus
+  a summary JSON to `gs://…-exports/spotify-ai/exports/`; the signed URL fetched it with **no
+  credentials and no session** — HTTP 200, 35,362,026 bytes, `cmp` byte-identical to the stored
+  object. Two real defects surfaced only because it was run: a single-request upload of 34 MiB died
+  with `Connection aborted: The write operation timed out` (now 8 MiB resumable chunks with a 600 s
+  request ceiling), and the key round-trip double-prefixed the path to
+  `spotify-ai/spotify-ai/exports/…` (prefixing is idempotent now).
 
 ### KI-006 · `DATA_ANCHOR_DATE` is unset in the cloud
 - **Evidence.** Not present in the deployed env list; `src/spotify_ai/config/settings.py:253`

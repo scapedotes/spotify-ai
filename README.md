@@ -26,9 +26,9 @@ listen to next.
 
 | | Verified 2026-09-26 |
 |---|---|
-| **Works** | 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1246 passed + 13 skipped (coverage 71 %), plus 46 browser e2e tests |
+| **Works** | exports are durable and downloadable without credentials (GCS bucket, 30-day lifecycle, V4 signed URLs; a 35 MB export was written and re-fetched anonymously) · rate limiting is per category per client, not one global bucket · 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1246 passed + 13 skipped (coverage 71 %), plus 46 browser e2e tests |
 | **Deployed** | `spotify-ai-00004-shc`, image tag `9f2a04e` (this branch) · chat answers with real SQL and real numbers on the deployed URL (271,613 plays verified) · smoke test passes 6/6 · dedicated runtime SA `spotify-ai-run` with `cloudsql.client` + `aiplatform.user` · Vertex rail `google_genai` |
-| **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · cloud schedulers only tick while an instance is alive · exports are container-local · rate limiting is per-IP and proxy-blind · no alerting on failing jobs · CI has never run for this branch · vibe vectors cover 229 of 79,996 tracks · 1 cultural reference · ~18 memory rows |
+| **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · cloud schedulers only tick while an instance is alive · no alerting on a failing job · **no CI has ever run** (the account's Actions billing refuses every job) · vibe vectors cover 229 of 79,996 tracks · 1 cultural reference · ~18 memory rows |
 
 ## Data status — measured 2026-09-26
 

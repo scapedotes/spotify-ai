@@ -41,6 +41,10 @@ class UniversalCloudStorageService:
         """Check if the cloud storage connection is healthy."""
         return self.client.health_check()
 
+    def signed_download_url(self, key: str, ttl_minutes: int = 15) -> str:
+        """A time-limited credential-free URL for *key*."""
+        return self.client.signed_download_url(key, ttl_minutes=ttl_minutes)
+
     def get_provider_info(self) -> Dict[str, str]:
         """Return information about the current cloud storage provider."""
         return {

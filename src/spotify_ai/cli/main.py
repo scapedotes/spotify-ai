@@ -120,8 +120,16 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("cloud", help="S3 export and backup")
     c_sub = c.add_subparsers(dest="subcommand", required=True)
 
-    c_sub.add_parser("export", help="Export listening history and analytics to S3")
-    c_sub.add_parser("list", help="List S3 exports")
+    c_export = c_sub.add_parser(
+        "export", help="Export listening history and analytics to cloud storage"
+    )
+    c_export.add_argument(
+        "--signed-url-ttl",
+        type=int,
+        default=15,
+        help="Minutes the printed download URL stays valid (default 15)",
+    )
+    c_sub.add_parser("list", help="List cloud storage exports")
 
     # -- data --
     d = sub.add_parser("data", help="Import and inspect streaming data")
@@ -282,9 +290,20 @@ def _handle_cloud_export(args: argparse.Namespace) -> None:
             return await client.export_analytics_csv(session)
 
     result = asyncio.run(_do_export())
-    print("Exported to S3:")
+    print(f"Exported to {client._provider} storage:")
     for label, key in result.items():
-        print(f"  {label}: s3://{client._bucket}/{key}")
+        print(f"  {label}: {client._bucket}/{key}")
+
+    # A URL that works from anywhere without credentials, which is the point of
+    # putting exports in a bucket whose public access is prevented.  Providers
+    # that cannot sign say so instead of printing a URL that would not work.
+    try:
+        ttl = getattr(args, "signed_url_ttl", 15)
+        print(f"\nDownload (valid {ttl} minutes, no credentials needed):")
+        for label, key in result.items():
+            print(f"  {label}: {client.signed_download_url(key, ttl_minutes=ttl)}")
+    except NotImplementedError as exc:
+        print(f"\nNo download URL: {exc}")
 
 
 def _handle_cloud_list(args: argparse.Namespace) -> None:
