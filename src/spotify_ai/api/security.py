@@ -34,13 +34,35 @@ EXCLUDED_PATHS = {
 
 
 #: Same-origin page surfaces — served to the browser by our own templates.
+#: Every entry names the page whose JavaScript calls it.  A surface that is
+#: missing here is invisible to the UI: the page's own fetch gets a 401 and the
+#: feature looks broken (that is how ``/chat`` shipped dead — see
+#: ``tests/test_api_security.py::TestEveryPageCallIsAllowed``, which scans the
+#: templates and fails when a page starts calling an endpoint that is not here).
 UI_API_PREFIXES = (
-    "/api/ui/",
-    "/api/recommend/",
-    "/api/taste/",
-    "/api/feedback/",
-    "/api/insights/",
-    "/api/memory",
+    "/api/ui/",  # recommend, oembed — shared UI helpers
+    "/api/chat/",  # chat.js + recommend.html — NL→SQL query, recommend, history
+    "/api/recommend/",  # recommend.html — picks and the feedback loop
+    "/api/taste/",  # recommend.html, insights.html — taste profile
+    "/api/feedback/",  # recommend.html — thumbs up/down
+    "/api/insights/",  # insights.html — mood journey, sessions, vibe search
+    "/api/memory",  # memory.html — RAG memory browser
+    "/api/quiz/",  # quiz.html — questions, submit, export
+    "/api/compatibility/",  # compatibility.html — compare, blend
+    "/api/cultural/",  # cultural.html — references, scrape-now
+    "/api/visualizer/",  # visualizer.html — sample tracks
+    "/api/enrich",  # dashboard.html — enrichment status/history/trigger
+    "/api/export",  # explore.html — CSV export of the current view
+    "/api/spotify/playlists/",  # recommend.html — playlist export and sync
+)
+
+
+#: Page actions that are not read-only, so they cannot live in
+#: ``UI_READONLY_API_PATHS`` (which is GET/HEAD-only by construction).  They are
+#: still our own UI's buttons: allowed for a proven same-origin browser call,
+#: still key-protected for every other caller.
+UI_ACTION_API_PATHS = (
+    "/api/system/cache/flush",  # system_status.html — "Flush cache" button
 )
 
 
@@ -69,7 +91,14 @@ def _is_ui_path(path: str, method: str = "GET") -> bool:
     """True when *path* belongs to a surface our own pages call."""
     if path.startswith(UI_API_PREFIXES):
         return True
+    if path in UI_ACTION_API_PATHS:
+        return True
     return method.upper() in {"GET", "HEAD"} and path in UI_READONLY_API_PATHS
+
+
+def is_page_surface(path: str, method: str = "GET") -> bool:
+    """Public form of :func:`_is_ui_path` — used by the page-call guard test."""
+    return _is_ui_path(path, method)
 
 
 def _is_same_origin_browser(request: Request) -> bool:

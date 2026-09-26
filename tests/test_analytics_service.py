@@ -19,6 +19,7 @@ from spotify_ai.analytics.schemas import (
     DailyTrend,
     DayOfWeekBreakdown,
     GenreDistribution,
+    HistoryExportRow,
     HourlyPattern,
     InsightsSummary,
     ListeningStats,
@@ -1511,3 +1512,63 @@ class TestDataAnchorCacheKey:
         svc = AnalyticsService(MagicMock(spec=AsyncSession))
         key = svc._cache_key("method", b=2, a=1)
         assert key == "method:a=1:b=2"
+
+
+# =============================================================================
+# export_history
+# =============================================================================
+
+
+class TestExportHistory:
+    """The CSV export reads rows through ``export_history``.
+
+    The route was written against this method before it existed, so ``/api/export``
+    answered 503 ("service degraded") for every download.  These tests pin the
+    row contract the route's ``csv.writer`` consumes.
+    """
+
+    def setup_method(self) -> None:
+        _reset()
+
+    def test_maps_rows_onto_history_export_rows(self) -> None:
+        columns = ["track_name", "artist_name", "platform", "played_at"]
+        played = datetime(2026, 9, 25, 14, 21, 42)
+        rows = [("Bulletproof Heart", "My Chemical Romance", "spotify", played)]
+        session = make_mock_session(columns, fetchall_rows=rows)
+        svc = AnalyticsService(session)
+
+        result = _asyncio_run(svc.export_history(period_days=365, limit=100))
+
+        assert len(result) == 1
+        assert isinstance(result[0], HistoryExportRow)
+        assert result[0].track_name == "Bulletproof Heart"
+        assert result[0].artist_name == "My Chemical Romance"
+        assert result[0].platform == "spotify"
+        assert result[0].played_at == played
+        # The route calls ``.isoformat()`` on this, so it must be a datetime.
+        assert result[0].played_at.isoformat().startswith("2026-09-25T14:21:42")
+
+    def test_empty_history_is_an_empty_list(self) -> None:
+        session = make_mock_session(
+            ["track_name", "artist_name", "platform", "played_at"]
+        )
+        svc = AnalyticsService(session)
+
+        assert _asyncio_run(svc.export_history()) == []
+
+    def test_passes_the_window_and_limit_to_the_query(self) -> None:
+        session = make_mock_session(
+            ["track_name", "artist_name", "platform", "played_at"]
+        )
+        svc = AnalyticsService(session)
+
+        _asyncio_run(svc.export_history(period_days=30, limit=7))
+
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "make_interval(days => :period_days)" in sql
+        assert "LIMIT :limit" in sql
+        # The query binds its own parameters, so the window travels inside the
+        # statement rather than as a params dict on ``execute``.
+        assert stmt._bindparams["period_days"].value == 30
+        assert stmt._bindparams["limit"].value == 7

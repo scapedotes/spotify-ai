@@ -584,6 +584,40 @@ def search_tracks(query: str, limit: int = 20) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+
+
+def get_history_export(period_days: int = 365, limit: int = 100) -> TextClause:
+    """Return recent plays for the CSV export, newest first.
+
+    Parameters:
+        period_days: Trailing window in days.
+        limit: Max rows to return.
+
+    Returns a query selecting ``t.name AS track_name``,
+    ``COALESCE(a.name, '(unknown)') AS artist_name``, ``lh.platform`` and
+    ``lh.ts AS played_at``.  The timestamp is aliased because the export's
+    contract — and the CSV header the route writes — calls it ``played_at``.
+    """
+    return text(
+        """
+        SELECT
+            t.name AS track_name,
+            COALESCE(a.name, '(unknown)') AS artist_name,
+            COALESCE(lh.platform, '(unknown)') AS platform,
+            lh.ts AS played_at
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE lh.ts >= now() - make_interval(days => :period_days)
+        ORDER BY lh.ts DESC
+        LIMIT :limit
+        """
+    ).bindparams(period_days=period_days, limit=limit)
+
+
+# ---------------------------------------------------------------------------
 # Audio features
 # ---------------------------------------------------------------------------
 

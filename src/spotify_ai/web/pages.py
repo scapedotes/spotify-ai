@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -180,6 +180,17 @@ async def page_dashboard_alias(
 async def page_chat(request: Request) -> HTMLResponse:
     """Conversational analytics — the page talks to ``/api/chat/*``."""
     return _render(request, "chat.html")
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> RedirectResponse:
+    """Browsers ask for this even when the page declares an SVG icon.
+
+    Without it every page logs a 404 in the console, which buries the real
+    errors.  The declared icon is ``/static/favicon.svg``; this only catches
+    clients that still probe the legacy path.
+    """
+    return RedirectResponse("/static/favicon.svg", status_code=307)
 
 
 @router.get("/insights", response_class=HTMLResponse, include_in_schema=False)

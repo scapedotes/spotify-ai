@@ -18,6 +18,7 @@ from spotify_ai.analytics.schemas import (
     DashboardSummary,
     DayOfWeekBreakdown,
     GenreDistribution,
+    HistoryExportRow,
     HourlyPattern,
     InsightsSummary,
     ListeningStats,
@@ -36,6 +37,7 @@ from spotify_ai.db.queries import (
     get_daily_trend,
     get_day_of_week_breakdown,
     get_genre_distribution,
+    get_history_export,
     get_hourly_patterns,
     get_listening_stats_daily,
     get_listening_streak,
@@ -485,6 +487,19 @@ class AnalyticsService:
             )
             for r in rows
         ]
+
+    async def export_history(
+        self, period_days: int = 365, limit: int = 100
+    ) -> list[HistoryExportRow]:
+        """Return recent plays for the CSV export, newest first.
+
+        Not cached: the export is a one-off download whose window and limit the
+        caller chooses, and caching every combination would only evict the
+        dashboard's own keys.
+        """
+        stmt = get_history_export(period_days=period_days, limit=limit)
+        rows = await self._fetch_all(stmt)
+        return [HistoryExportRow(**r) for r in rows]
 
     async def monthly_trend(self) -> list[MonthlyTrend]:
         """Return monthly play counts and hours over all history.

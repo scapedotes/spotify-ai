@@ -181,7 +181,7 @@ Checks:
 
 ```bash
 uv run ruff format && uv run ruff check --fix
-uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1158 passed in ~2.5 min
+uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1225 passed in ~2.5 min
 ```
 
 The suite is deterministic and offline: `tests/conftest.py` pins the API key

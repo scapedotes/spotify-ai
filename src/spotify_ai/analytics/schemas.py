@@ -266,3 +266,18 @@ class SearchResult(BaseModel):
         default=None, ge=0, description="Track duration in milliseconds"
     )
     display: str = Field(description="Formatted display string: ``Artist -- Track``")
+
+
+class HistoryExportRow(BaseModel):
+    """One play, as it appears in the CSV export.
+
+    ``listening_history`` names its timestamp column ``ts``; the export's
+    contract — and its CSV header — calls it ``played_at``.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    platform: str = Field(description="Playback platform, or ``(unknown)``")
+    played_at: datetime.datetime = Field(description="When the play happened")

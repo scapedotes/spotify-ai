@@ -11,6 +11,7 @@ from spotify_ai.db.queries import (
     get_daily_skip_rate,
     get_daily_trend,
     get_genre_distribution,
+    get_history_export,
     get_top_artists,
     get_top_tracks,
     get_tracks_needing_audio_features,
@@ -96,6 +97,51 @@ class TestTopArtists:
         assert "jsonb_array_elements_text(a.genres)" in sql
         # An artist with no synced genres must yield NULL, not an empty string.
         assert "NULLIF" in sql
+
+
+# ---------------------------------------------------------------------------
+# History export
+# ---------------------------------------------------------------------------
+
+
+class TestHistoryExport:
+    """``/api/export`` writes its CSV from these columns, by name.
+
+    ``listening_history`` timestamps plays in ``ts``; the route calls
+    ``record.played_at``, so the query has to alias the column.  Getting this
+    wrong is not a visible SQL error — the export just 503s behind the degrade
+    policy, which is how it shipped dead.
+    """
+
+    def test_selects_the_columns_the_csv_writes(self) -> None:
+        sql = str(get_history_export(period_days=365, limit=100))
+        for column in ("track_name", "artist_name", "platform", "played_at"):
+            assert column in sql, column
+        assert "lh.ts AS played_at" in sql
+
+    def test_reads_the_plays_table_joined_to_tracks(self) -> None:
+        sql = str(get_history_export(period_days=30, limit=10))
+        assert "FROM listening_history lh" in sql
+        assert "JOIN tracks t ON t.id = lh.track_id" in sql
+        # An unknown artist must still export a row rather than dropping it.
+        assert "LEFT JOIN artists a" in sql
+        assert "COALESCE" in sql
+
+    def test_windows_by_days_and_orders_newest_first(self) -> None:
+        sql = str(get_history_export(period_days=90, limit=25))
+        assert "make_interval(days => :period_days)" in sql
+        assert "ORDER BY lh.ts DESC" in sql
+        assert "LIMIT :limit" in sql
+
+    @given(period_days=integers(min_value=1, max_value=3650), limit=integers(min_value=1, max_value=1000))
+    @settings(max_examples=10)
+    def test_always_a_textclause_with_both_bounds(
+        self, period_days: int, limit: int
+    ) -> None:
+        stmt = get_history_export(period_days=period_days, limit=limit)
+        _assert_textclause(stmt, "LIMIT")
+        assert stmt._bindparams["period_days"].value == period_days
+        assert stmt._bindparams["limit"].value == limit
 
 
 # ---------------------------------------------------------------------------

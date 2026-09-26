@@ -1,12 +1,20 @@
 """Tests for API key authentication and rate limiting middleware."""
 
+import re
 import time
+from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from spotify_ai.api.main import create_app
-from spotify_ai.api.security import AuthRateLimitMiddleware, TokenBucket
+from spotify_ai.api.security import (
+    PUBLIC_API_PATHS,
+    AuthRateLimitMiddleware,
+    TokenBucket,
+    is_page_surface,
+)
 from spotify_ai.config.settings import Settings
 
 
@@ -270,3 +278,143 @@ class TestSameOriginPageExemption:
 
     def test_other_spotify_endpoints_still_need_a_key(self, auth_client):
         assert auth_client.get("/api/spotify/broker-status").status_code == 401
+
+
+# =========================================================================
+# Every /api call a page makes must be reachable from that page
+# =========================================================================
+
+UI_SOURCE_DIRS = (
+    Path("src/spotify_ai/web/templates"),
+    Path("src/spotify_ai/web/static"),
+)
+
+URL_RE = re.compile(r"""["'`](/api/[A-Za-z0-9_/-]+)""")
+METHOD_RE = re.compile(r"""method:\s*["']([A-Za-z]+)["']""")
+#: How far past the URL to look for a ``method:`` declaration.
+METHOD_WINDOW = 120
+
+
+def _page_api_calls() -> list[tuple[str, str, str]]:
+    """(path, method, source file) for every ``/api/...`` literal in the UI.
+
+    The method comes from a nearby ``method: "POST"`` when the call declares
+    one, and defaults to GET — which is what ``fetch`` does.
+    """
+    calls: list[tuple[str, str, str]] = []
+    for root in UI_SOURCE_DIRS:
+        for file in sorted(root.rglob("*")):
+            if not file.is_file() or file.suffix not in {".html", ".js"}:
+                continue
+            text = file.read_text()
+            for match in URL_RE.finditer(text):
+                url = match.group(1).rstrip("/") or match.group(1)
+                window = text[match.end() : match.end() + METHOD_WINDOW]
+                declared = METHOD_RE.search(window)
+                method = declared.group(1).upper() if declared else "GET"
+                calls.append((url, method, str(file)))
+    return calls
+
+
+@pytest.fixture
+def decision_client(monkeypatch) -> TestClient:
+    """A bare app with a catch-all route: only the middleware decides.
+
+    The real endpoints would hit the database (or the LLM, for ``/api/chat``);
+    this isolates the question these tests ask — is the request let through?
+    """
+    monkeypatch.setenv("API_KEY", "test-key-123")
+    settings = Settings(
+        api_key="test-key-123",
+        rate_limit_analytics=1000,
+        rate_limit_enrichment=1000,
+        rate_limit_chat=1000,
+    )
+    app = FastAPI()
+
+    @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE"])
+    async def catch_all(path: str) -> dict[str, bool]:
+        return {"reached_the_endpoint": True}
+
+    app.add_middleware(AuthRateLimitMiddleware, settings=settings)
+    return TestClient(app)
+
+
+class TestEveryPageCallIsAllowed:
+    """A page whose own fetch 401s is a broken page, not a security win.
+
+    ``/chat`` shipped that way: ``chat.js`` posts to ``/api/chat/query``, the
+    path was never added to the middleware's page surfaces, and every question
+    came back "HTTP 401: Unauthorized".  The same held for the quiz,
+    compatibility, cultural and visualizer pages, CSV export, the playlist
+    buttons and the cache-flush button.  The scan below is what keeps the next
+    page from repeating it.
+    """
+
+    def test_the_scan_finds_the_pages(self) -> None:
+        """Guard the guard: an empty or truncated scan proves nothing."""
+        calls = _page_api_calls()
+        paths = {url for url, _, _ in calls}
+        assert len(calls) >= 20, f"scan found only {len(calls)} calls"
+        assert "/api/chat/query" in paths
+        assert "/api/system/cache/flush" in paths
+
+    def test_no_page_calls_a_key_protected_endpoint(self) -> None:
+        offenders = [
+            f"{method} {url}  ({source})"
+            for url, method, source in _page_api_calls()
+            if url not in PUBLIC_API_PATHS and not is_page_surface(url, method)
+        ]
+        assert not offenders, (
+            "these calls would 401 in a browser — add each surface to "
+            "UI_API_PREFIXES or UI_ACTION_API_PATHS in api/security.py:\n  "
+            + "\n  ".join(offenders)
+        )
+
+    def test_the_predicate_still_protects_everything_else(self) -> None:
+        """The exemption must stay a UI allowlist, not a blanket."""
+        for path, method in (
+            ("/api/gdpr/export", "GET"),
+            ("/api/system/learning/run/taste", "POST"),
+            ("/api/stats", "GET"),
+            ("/api/spotify/broker-status", "GET"),
+        ):
+            assert not is_page_surface(path, method), f"{method} {path}"
+
+    @pytest.mark.parametrize(
+        ("path", "method"),
+        [
+            ("/api/chat/query", "POST"),
+            ("/api/chat/history", "GET"),
+            ("/api/quiz/questions", "GET"),
+            ("/api/compatibility/blend", "GET"),
+            ("/api/cultural/references", "GET"),
+            ("/api/visualizer/sample-tracks", "GET"),
+            ("/api/enrich/status", "GET"),
+            ("/api/export", "GET"),
+            ("/api/spotify/playlists/export", "GET"),
+            ("/api/system/cache/flush", "POST"),
+        ],
+    )
+    def test_page_surfaces_pass_with_a_same_origin_signal(
+        self, decision_client: TestClient, path: str, method: str
+    ) -> None:
+        resp = decision_client.request(
+            method, path, headers={"Sec-Fetch-Site": "same-origin"}
+        )
+        assert resp.status_code != 401, f"{method} {path} is unreachable from its page"
+
+    @pytest.mark.parametrize(
+        ("path", "method"),
+        [
+            ("/api/chat/query", "POST"),
+            ("/api/quiz/questions", "GET"),
+            ("/api/export", "GET"),
+            ("/api/system/cache/flush", "POST"),
+        ],
+    )
+    def test_the_same_surfaces_still_need_a_key_off_a_page(
+        self, decision_client: TestClient, path: str, method: str
+    ) -> None:
+        """No browser signal means no exemption — curl still gets a 401."""
+        assert decision_client.request(method, path).status_code == 401
