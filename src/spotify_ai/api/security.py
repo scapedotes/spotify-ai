@@ -5,10 +5,19 @@ Usage
 Added to the FastAPI app in ``main.py`` via ``app.add_middleware()``.
 Excluded paths: ``/health``, ``/static/*``, ``/docs``, ``/redoc``,
 ``/openapi.json``, and all web frontend routes (no prefix).
+
+The pages themselves are rendered server-side and need no key, but the browser
+JavaScript they ship calls ``/api/*``.  Those calls cannot carry a key (the key
+never reaches the browser), so a *proven same-origin page request* to the
+read-and-write surfaces the UI owns skips the key check: the browser's own
+``Sec-Fetch-Site: same-origin`` (which page JavaScript cannot forge) or a
+matching ``Origin``/``Referer`` host.  Every other ``/api/*`` caller — curl,
+scripts, other origins — still needs the key.
 """
 
 import time
 from collections import defaultdict
+from urllib.parse import urlparse
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -22,6 +31,45 @@ EXCLUDED_PATHS = {
     "/redoc",
     "/openapi.json",
 }
+
+
+#: Same-origin page surfaces — served to the browser by our own templates.
+UI_API_PREFIXES = (
+    "/api/ui/",
+    "/api/recommend/",
+    "/api/taste/",
+    "/api/feedback/",
+    "/api/memory",
+)
+
+
+def _is_ui_path(path: str) -> bool:
+    """True when *path* belongs to a surface our own pages call."""
+    return path.startswith(UI_API_PREFIXES)
+
+
+def _is_same_origin_browser(request: Request) -> bool:
+    """True when the request provably came from a page of our own origin.
+
+    ``Sec-Fetch-Site`` is set by the browser and is a forbidden header for page
+    JavaScript, so it cannot be spoofed by a script; the ``Origin``/``Referer``
+    host comparison is the fallback for older browsers.  A non-browser client
+    sends neither header, so it never qualifies.
+    """
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    if site in {"same-origin", "same-site"}:
+        return True
+    host = (request.headers.get("host") or "").lower()
+    if not host:
+        return False
+    for header in ("origin", "referer"):
+        value = request.headers.get(header)
+        if not value:
+            continue
+        netloc = urlparse(value).netloc.lower()
+        if netloc and netloc == host:
+            return True
+    return False
 
 
 def _is_excluded(path: str) -> bool:
@@ -70,7 +118,8 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
     """Optional API key authentication + per-endpoint token-bucket rate limiting.
 
     If ``api_key`` is configured in settings, requests to ``/api/*`` must
-    include ``X-API-Key`` or ``Authorization: Bearer <key>``.
+    include ``X-API-Key`` or ``Authorization: Bearer *** — except same-origin
+    browser calls to the page-owned UI surfaces, which carry no key by design.
 
     All ``/api/*`` requests are rate-limited per IP using token buckets
     with category-specific limits (analytics, enrichment, chat).
@@ -92,7 +141,8 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         if _is_excluded(path):
             return await call_next(request)
 
-        if self._api_key:
+        page_request = _is_ui_path(path) and _is_same_origin_browser(request)
+        if self._api_key and not page_request:
             auth_header = request.headers.get("Authorization", "")
             api_key_header = request.headers.get("X-API-Key", "")
             provided = ""

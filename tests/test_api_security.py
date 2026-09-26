@@ -192,3 +192,53 @@ class TestRateLimitCategories:
         for _ in range(20):
             resp = restricted_client.get("/health")
             assert resp.status_code in (200, 503)
+
+
+# =========================================================================
+# Same-origin page exemption
+# =========================================================================
+
+
+class TestSameOriginPageExemption:
+    """UI surfaces must be reachable from our own pages without a key."""
+
+    def test_same_origin_page_call_needs_no_key(self, auth_client):
+        resp = auth_client.get(
+            "/api/recommend/loop-state",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        assert resp.status_code != 401
+
+    def test_referer_host_fallback_needs_no_key(self, auth_client):
+        resp = auth_client.get(
+            "/api/taste/profile",
+            headers={"Referer": "http://testserver/insights"},
+        )
+        assert resp.status_code != 401
+
+    def test_cross_site_browser_call_still_needs_a_key(self, auth_client):
+        resp = auth_client.get(
+            "/api/recommend/loop-state",
+            headers={
+                "Sec-Fetch-Site": "cross-site",
+                "Referer": "https://evil.example/recommend",
+            },
+        )
+        assert resp.status_code == 401
+
+    def test_script_call_without_headers_still_needs_a_key(self, auth_client):
+        assert auth_client.get("/api/recommend/loop-state").status_code == 401
+
+    def test_exemption_is_scoped_to_ui_surfaces(self, auth_client):
+        resp = auth_client.get(
+            "/api/stats",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        assert resp.status_code == 401
+
+    def test_key_still_works_on_ui_surfaces(self, auth_client):
+        resp = auth_client.get(
+            "/api/recommend/loop-state",
+            headers={"X-API-Key": "test-key-123"},
+        )
+        assert resp.status_code != 401

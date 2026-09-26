@@ -60,6 +60,10 @@ BOUNDED_FEATURES: frozenset[str] = frozenset(
 LOUDNESS_RANGE = (-60.0, 0.0)
 TEMPO_RANGE = (0.0, 250.0)
 
+#: Floor for the acoustic-spread weighting — keeps a very tight feature from
+#: dominating the whole distance and stops a zero spread from dividing by zero.
+ACOUSTIC_SPREAD_FLOOR = 0.10
+
 FEEDBACK_POSITIVE = ("like", "save", "queue_add", "repeat")
 FEEDBACK_NEGATIVE = ("dislike", "skip", "remove")
 
@@ -995,6 +999,49 @@ class TasteEngine:
         return values
 
     @classmethod
+    def _feedback_partiality(
+        cls, db: Session, window_days: int = 365
+    ) -> tuple[set[int], dict[int, float]]:
+        """Return ``(disliked track ids, per-artist explicit score in [-1, 1])``.
+
+        Explicit signals are the listener's own words, so they outrank anything
+        inferred from plays.  The artist score is the sum of signed weights that
+        artist collected, divided by the strongest absolute score in the window
+        so it always fits ``[-1, 1]``.  A track whose own weight sum is negative
+        is excluded from recommendations entirely.
+        """
+        artist_rows = db.execute(
+            text(
+                """
+                SELECT artist_id, SUM(weight) AS score
+                FROM app_feedback
+                WHERE artist_id IS NOT NULL
+                  AND created_at >= NOW() - (:window_days * INTERVAL '1 day')
+                GROUP BY artist_id
+                """
+            ),
+            {"window_days": window_days},
+        ).all()
+        track_rows = db.execute(
+            text(
+                """
+                SELECT track_id
+                FROM app_feedback
+                WHERE track_id IS NOT NULL
+                  AND created_at >= NOW() - (:window_days * INTERVAL '1 day')
+                GROUP BY track_id
+                HAVING SUM(weight) < 0
+                """
+            ),
+            {"window_days": window_days},
+        ).all()
+        scores = {int(artist_id): float(score) for artist_id, score in artist_rows}
+        peak = max((abs(value) for value in scores.values()), default=0.0)
+        if peak:
+            scores = {key: value / peak for key, value in scores.items()}
+        return {int(track_id) for (track_id,) in track_rows}, scores
+
+    @classmethod
     def rank_candidates(
         cls,
         db: Session,
@@ -1002,6 +1049,7 @@ class TasteEngine:
         limit: int = 25,
         pool: int = 400,
         exclude_recent_days: int = 30,
+        feedback_window_days: int = 365,
     ) -> list[dict[str, Any]]:
         """Rank tracks by how close they sit to the learned taste profile.
 
@@ -1009,15 +1057,19 @@ class TasteEngine:
         ``track_features.feature_vector_norm`` (normalised 12-d space, so the
         distance is meaningful).  The final ordering re-scores that shortlist
         with a normalised per-feature distance against the profile and blends in
-        artist and genre affinity, so names the listener already loves win ties
-        against pure acoustic closeness.  Tracks played within
-        *exclude_recent_days* are left out to keep suggestions forward-looking.
+        artist affinity, genre affinity and the listener's explicit feedback, so
+        a name they love wins ties against pure acoustic closeness while a name
+        they rated down loses them.  Tracks played within *exclude_recent_days*
+        are left out to keep suggestions forward-looking.
         """
         normalised = cls.preferred_vector(profile, normalised=True)
         if normalised is None:
             return []
+        disliked_tracks, feedback_scores = cls._feedback_partiality(
+            db, window_days=feedback_window_days
+        )
         prefs = {
-            feature: (profile["feature_prefs"].get(feature) or {}).get("normalised")
+            feature: (profile["feature_prefs"].get(feature) or {})
             for feature in FEATURE_COLUMNS
         }
         rows = (
@@ -1052,74 +1104,246 @@ class TasteEngine:
             .all()
         )
 
-        artist_scores = {
-            a["artist_id"]: float(a["score"])
-            for a in (profile.get("artist_affinity") or [])
-        }
-        max_artist = max(artist_scores.values()) if artist_scores else 0.0
-        genre_scores = {
-            g["genre"]: float(g["score"]) for g in (profile.get("genre_affinity") or [])
-        }
-        max_genre = max(genre_scores.values()) if genre_scores else 0.0
-
+        weights = cls._affinity_weights(profile)
         ranked: list[dict[str, Any]] = []
         for row in rows:
-            acoustic = cls._acoustic_match(prefs, row)
-            artist_bonus = (
-                artist_scores.get(row["artist_id"], 0.0) / max_artist
-                if max_artist
-                else 0.0
-            )
-            genre_bonus = 0.0
-            if max_genre:
-                hits = [
-                    genre_scores.get(g, 0.0)
-                    for g in (row["genres"] or [])
-                    if g in genre_scores
-                ]
-                genre_bonus = (max(hits) / max_genre) if hits else 0.0
-            score = 0.7 * acoustic + 0.2 * artist_bonus + 0.1 * genre_bonus
+            if row["track_id"] in disliked_tracks:
+                continue
             ranked.append(
-                {
-                    "track_id": row["track_id"],
-                    "spotify_uri": row["spotify_uri"],
-                    "track": row["track"],
-                    "artist": row["artist_name"],
-                    "artist_id": row["artist_id"],
-                    "genres": list(row["genres"] or []),
-                    "similarity": round(float(row["similarity"]), 4),
-                    "acoustic_match": round(acoustic, 4),
-                    "affinity_score": round(score, 4),
-                    "reasons": cls._reasons(
-                        row["artist_name"], artist_bonus, genre_bonus
-                    ),
-                }
+                cls._score_row(
+                    row,
+                    prefs=prefs,
+                    weights=weights,
+                    feedback_scores=feedback_scores,
+                    lane="new_ground",
+                )
             )
         ranked.sort(key=lambda item: item["affinity_score"], reverse=True)
         return ranked[:limit]
 
     @classmethod
-    def _acoustic_match(cls, prefs: dict[str, Any], row: Any) -> float:
-        """Return 1 - mean normalised distance between a track and the profile."""
-        distances: list[float] = []
-        for feature in FEATURE_COLUMNS:
-            target = prefs.get(feature)
-            if target is None or row[feature] is None:
+    def _affinity_weights(
+        cls, profile: dict[str, Any], artist_top_n: int = 30
+    ) -> dict[str, Any]:
+        """Normalised artist/genre affinity lookups used to score a row.
+
+        Artists are capped at *artist_top_n* so the affinity term stays a
+        top-of-library signal instead of drifting into the long tail.
+        """
+        artist_scores = {
+            a["artist_id"]: float(a["score"])
+            for a in (profile.get("artist_affinity") or [])[:artist_top_n]
+            if a.get("artist_id") is not None
+        }
+        genre_scores = {
+            g["genre"]: float(g["score"]) for g in (profile.get("genre_affinity") or [])
+        }
+        return {
+            "artist_scores": artist_scores,
+            "max_artist": max(artist_scores.values(), default=0.0),
+            "genre_scores": genre_scores,
+            "max_genre": max(genre_scores.values(), default=0.0),
+        }
+
+    @classmethod
+    def _score_row(
+        cls,
+        row: Any,
+        *,
+        prefs: dict[str, Any],
+        weights: dict[str, Any],
+        feedback_scores: dict[int, float],
+        lane: str = "new_ground",
+    ) -> dict[str, Any]:
+        """Score one candidate row into the shared ranked-candidate shape.
+
+        Both lanes (fresh matches and familiar re-listens) go through here so
+        their scores stay comparable and the UI can sort them together.
+        """
+        acoustic = cls._acoustic_match(prefs, row)
+        artist_scores = weights["artist_scores"]
+        max_artist = weights["max_artist"]
+        genre_scores = weights["genre_scores"]
+        max_genre = weights["max_genre"]
+        artist_bonus = (
+            artist_scores.get(row["artist_id"], 0.0) / max_artist if max_artist else 0.0
+        )
+        genre_hits: list[str] = []
+        genre_bonus = 0.0
+        if max_genre:
+            hits = [
+                (g, genre_scores.get(g, 0.0))
+                for g in (row["genres"] or [])
+                if g in genre_scores
+            ]
+            if hits:
+                genre_hits = [g for g, _ in sorted(hits, key=lambda h: -h[1])]
+                genre_bonus = max(score for _, score in hits) / max_genre
+        explicit = (
+            feedback_scores.get(row["artist_id"], 0.0) if row["artist_id"] else 0.0
+        )
+        score = 0.7 * acoustic + 0.2 * artist_bonus + 0.1 * genre_bonus + 0.2 * explicit
+        return {
+            "track_id": row["track_id"],
+            "spotify_uri": row["spotify_uri"],
+            "track": row["track"],
+            "artist": row["artist_name"],
+            "artist_id": row["artist_id"],
+            "genres": list(row["genres"] or []),
+            "genre_hits": genre_hits[:3],
+            "similarity": round(float(row.get("similarity") or 0.0), 4),
+            "acoustic_match": round(acoustic, 4),
+            "artist_affinity": round(artist_bonus, 4),
+            "genre_affinity": round(genre_bonus, 4),
+            "explicit_signal": round(explicit, 4),
+            "affinity_score": round(score, 4),
+            "lane": lane,
+            "reasons": cls._reasons(
+                row["artist_name"], artist_bonus, genre_bonus, explicit
+            ),
+        }
+
+    @classmethod
+    def familiar_candidates(
+        cls,
+        db: Session,
+        profile: dict[str, Any],
+        *,
+        limit: int = 6,
+        exclude_recent_days: int = 30,
+        min_plays: int = 2,
+        feedback_window_days: int = 365,
+    ) -> list[dict[str, Any]]:
+        """Return re-listen candidates from the listener's own top artists.
+
+        The vector shortlist favours tracks that have never been played, which is
+        good for discovery and bad for the feeling of being *known*: the names the
+        listener returns to over and over are simply absent.  This lane brings
+        them back — top-affinity artists only, nothing touched inside
+        *exclude_recent_days*, so a suggestion is a genuine re-listen rather than
+        something already playing.
+        """
+        normalised = cls.preferred_vector(profile, normalised=True)
+        artist_scores = cls._affinity_weights(profile)["artist_scores"]
+        if normalised is None or not artist_scores:
+            return []
+        disliked_tracks, feedback_scores = cls._feedback_partiality(
+            db, window_days=feedback_window_days
+        )
+        rows = (
+            db.execute(
+                text(
+                    """
+                    SELECT t.id AS track_id, t.spotify_uri, t.name AS track,
+                           ar.id AS artist_id, ar.name AS artist_name, ar.genres AS genres,
+                           tf.danceability, tf.energy, tf.loudness, tf.speechiness,
+                           tf.acousticness, tf.instrumentalness, tf.liveness, tf.valence, tf.tempo,
+                           1 - (tf.feature_vector_norm <=> CAST(:vec AS vector)) AS similarity,
+                           COUNT(lh.id) AS plays
+                    FROM tracks t
+                    JOIN artists ar ON ar.id = t.artist_id
+                    JOIN track_features tf ON tf.track_id = t.id
+                    JOIN listening_history lh ON lh.track_id = t.id
+                    WHERE t.artist_id = ANY(:artist_ids)
+                      AND tf.feature_vector_norm IS NOT NULL
+                      AND NOT EXISTS (
+                          SELECT 1 FROM listening_history rh
+                          WHERE rh.track_id = t.id
+                            AND rh.ts >= NOW() - (:exclude_recent_days * INTERVAL '1 day')
+                      )
+                    GROUP BY t.id, t.spotify_uri, t.name, ar.id, ar.name, ar.genres,
+                             tf.danceability, tf.energy, tf.loudness, tf.speechiness,
+                             tf.acousticness, tf.instrumentalness, tf.liveness,
+                             tf.valence, tf.tempo, tf.feature_vector_norm
+                    HAVING COUNT(lh.id) >= :min_plays
+                    ORDER BY COUNT(lh.id) DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    "artist_ids": list(artist_scores.keys()),
+                    "exclude_recent_days": exclude_recent_days,
+                    "min_plays": min_plays,
+                    "limit": limit,
+                    "vec": "[" + ",".join(f"{v:.4f}" for v in normalised) + "]",
+                },
+            )
+            .mappings()
+            .all()
+        )
+        prefs = {
+            feature: (profile["feature_prefs"].get(feature) or {})
+            for feature in FEATURE_COLUMNS
+        }
+        weights = cls._affinity_weights(profile)
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            if row["track_id"] in disliked_tracks:
                 continue
-            current = cls._normalise_feature(feature, row[feature])
+            item = cls._score_row(
+                row,
+                prefs=prefs,
+                weights=weights,
+                feedback_scores=feedback_scores,
+                lane="familiar",
+            )
+            item["plays"] = int(row["plays"] or 0)
+            out.append(item)
+        out.sort(key=lambda item: item["affinity_score"], reverse=True)
+        return out
+
+    @classmethod
+    def _feature_span(cls, feature: str) -> float:
+        """Raw width of a feature's scale, used to normalise its spread."""
+        if feature == "loudness":
+            return LOUDNESS_RANGE[1] - LOUDNESS_RANGE[0]
+        if feature == "tempo":
+            return TEMPO_RANGE[1] - TEMPO_RANGE[0]
+        return 1.0
+
+    @classmethod
+    def _acoustic_match(cls, prefs: dict[str, Any], row: Any) -> float:
+        """Return 1 - spread-weighted mean normalised distance to the profile.
+
+        Each feature counts for as much as the listener is *picky* about it: a
+        feature they keep in a narrow band (small normalised spread) is weighted
+        1/(spread + floor), so the same deviation costs more there than on a
+        feature they roam freely in.  Without that weighting every candidate in
+        the normalised space scores ~0.99 and the ranking carries no signal.
+        """
+        weighted_sum = 0.0
+        weight_total = 0.0
+        for feature in FEATURE_COLUMNS:
+            pref = prefs.get(feature)
+            target = pref.get("normalised") if isinstance(pref, dict) else pref
+            raw = row[feature]
+            if target is None or raw is None:
+                continue
+            current = cls._normalise_feature(feature, raw)
             if current is None:
                 continue
-            distances.append(abs(float(target) - current))
-        if not distances:
+            spread = pref.get("std") if isinstance(pref, dict) else None
+            span = cls._feature_span(feature)
+            norm_spread = (float(spread) / span) if (spread and span) else 0.0
+            weight = 1.0 / (norm_spread + ACOUSTIC_SPREAD_FLOOR)
+            weighted_sum += weight * abs(float(target) - current)
+            weight_total += weight
+        if not weight_total:
             return 0.0
-        return max(0.0, 1.0 - sum(distances) / len(distances))
+        return max(0.0, 1.0 - weighted_sum / weight_total)
 
     @staticmethod
-    def _reasons(artist: str, artist_bonus: float, genre_bonus: float) -> list[str]:
+    def _reasons(
+        artist: str, artist_bonus: float, genre_bonus: float, explicit: float = 0.0
+    ) -> list[str]:
         """Human-readable rationale chips for a candidate."""
         reasons = ["acoustically close to your profile"]
         if artist and artist_bonus > 0.5:
             reasons.append(f"you listen to {artist} a lot")
         if genre_bonus > 0.5:
             reasons.append("matches your top genres")
+        if explicit > 0.3:
+            reasons.append(f"your feedback on {artist} is positive")
+        elif explicit < -0.3:
+            reasons.append(f"you rated {artist} down before")
         return reasons

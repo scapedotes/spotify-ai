@@ -28,6 +28,7 @@ from spotify_ai.api.cultural_routes import router as cultural_router
 from spotify_ai.api.enrich_routes import router as enrich_router
 from spotify_ai.api.gdpr_routes import router as gdpr_router
 from spotify_ai.api.quiz_routes import router as quiz_router
+from spotify_ai.api.recommend_routes import router as recommend_router
 
 
 from spotify_ai.api.spotify_routes import root_router as spotify_root_router
@@ -160,6 +161,7 @@ def create_app() -> FastAPI:
     app.include_router(enrich_router)
     app.include_router(gdpr_router)
     app.include_router(quiz_router)
+    app.include_router(recommend_router)
 
     app.include_router(web_router)
     # Server-rendered pages (Jinja2 + HTMX) — mounted before the root-level

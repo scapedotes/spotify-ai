@@ -266,6 +266,11 @@ async def recommend_feedback(
     )
 
     summary = await FeedbackService.summary(db, days=90)
+    from spotify_ai.services.recommend_service import RecommendService
+
+    effect = await RecommendService.feedback_effect(
+        db, track_uri=body.track_uri, signal=signal
+    )
     return {
         "status": "ok" if recorded["ok"] else "unmatched",
         "track_uri": body.track_uri,
@@ -273,6 +278,7 @@ async def recommend_feedback(
         "weight": recorded["weight"],
         "likes": summary["per_signal"].get("like", 0),
         "dislikes": summary["per_signal"].get("dislike", 0),
+        "effect": effect,
     }
 
 
