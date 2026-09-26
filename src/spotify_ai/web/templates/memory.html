@@ -92,6 +92,14 @@
       const memories = data.memories || [];
       _total = data.total || 0;
 
+      // Deleting the last row of the last page leaves a valid-but-empty page.
+      // Step back one instead of rendering "no memories" under a non-zero
+      // count; each step lowers _page, so this cannot loop.
+      if (memories.length === 0 && _page > 0) {
+        _page = Math.max(0, _page - 1);
+        return loadMemories();
+      }
+
       // client-side category filter (on current page)
       const filtered = _category === 'all' ? memories : memories.filter(m => m.category === _category);
 
@@ -178,8 +186,9 @@
     try {
       const resp = await fetch('/api/memory/' + id, { method: 'DELETE' });
       if (resp.ok) {
-        const el = document.getElementById('mem-' + id);
-        if (el) el.remove();
+        // Reload rather than just dropping the row: the count and the paging
+        // buttons are derived from the server's total, which just changed.
+        loadMemories();
       } else {
         alert('Failed to delete memory.');
       }
