@@ -21,7 +21,7 @@ Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11)
 | `tracks` | 79,909 | 54,047 of them played at least once |
 | `artists` | 17,698 | |
 | `albums` | 41,755 | |
-| `track_features` | 64,505 | 80.7% of the catalog, 71.5% of played tracks, 80.0% of plays |
+| `track_features` | 65,844 | 82.4% of the catalog, 74.0% of played tracks, covering 85.0% of plays |
 | `user_playlists` | 791 | |
 | `playlist_tracks` | 271,436 | every membership in the export is present |
 | `saved_tracks` | 7,807 | Liked Songs |
@@ -31,24 +31,30 @@ Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11)
 | `semantic_vibe_vectors` | 0 | LLM-generated, not yet run |
 | `conversation_memory` / `cultural_references` | 0 | |
 
+Per-track fields on `tracks`: `duration_ms` 65,854 · `historical_skip_ratio`
+54,047 (every played track, avg 0.273) · `album_completion_rate` 79,909
+(all tracks, avg 0.910) · `lyrical_sentiment_score` and
+`cultural_relevance_tags` still empty — those are LLM enrichment, not data.
+
 Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 · 2013 4,161 ·
 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
 2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 ·
 2026 13,323 (to 14 July).
 
 Every year matches the archive's deduplicated count exactly — `scripts/reconcile_history.py`
-re-derives that comparison and will report `0` duplicates and `0` unaccounted rows
-when the history is in sync.
+re-derives that comparison and reports `0` duplicates and `0` unaccounted rows.
 
-**One gap remains.** 15,398 played tracks (20% of plays) have no audio features.
-The streaming-history export never carried features, and every feature file on
-disk has been consumed (`merged_data_audio_features.csv`, the two
-`*with_audio_features` history joins, and the five Skiley playlist exports).
-The Spotify Web API cannot fill the rest: a client-credentials token is accepted
-but `GET /v1/audio-features` answers **403** for this app, Spotify having
-restricted that endpoint to apps created before November 2024. 15,296 of the
-15,398 sit in a playlist, so a Skiley-style export of the playlists/library
-(with features) is the path that would close it.
+**One gap remains.** 14,059 played tracks (15% of plays) have no audio features,
+and the same tracks lack durations — no export on disk carries them. The Spotify
+Web API cannot fill them: a client-credentials token is accepted (`/v1/tracks` and
+`/v1/artists` return 200) but `/v1/audio-features` and `/v1/audio-analysis` return
+**403**, Spotify having restricted those endpoints to apps created before
+November 2024. 14,057 of the 14,059 sit in one of the user's own playlists, and
+**five of them hold 13,733 (97.7%)**: `Missing AF Batch 1/5` … `5/5`. Exporting
+those five from Skiley (CSV, with features) is the shortest path to complete
+coverage — `--source` accepts any number of files and fills only what is absent.
+The worklist of exactly which tracks are missing is at
+`~/.hermes/cache/scratch/missing_audio_features.csv`.
 
 ## Keeping the history true to the archive
 
@@ -70,7 +76,9 @@ Import and reconciliation together:
 ```bash
 uv run python scripts/import_extended_csv.py --csv <per-year export>.csv
 uv run python scripts/backfill_audio_features_from_csv.py --source <features>.csv
+uv run python scripts/backfill_track_durations.py --source <features>.csv
 uv run python scripts/import_account_archive.py --source-dir "<export>/Spotify Account Data"
+uv run python scripts/derive_track_metrics.py
 ```
 
 `scripts/import_account_archive.py` fills playlists, Liked Songs, saved albums,

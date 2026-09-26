@@ -16,7 +16,7 @@ span and values inspected rather than trusted from its filename.
 | `tracks` | 79,909 | 54,047 played at least once |
 | `artists` | 17,698 | |
 | `albums` | 41,755 | |
-| `track_features` | 64,505 | 80.7% of the catalog, 71.5% of played tracks, covering 80.0% of plays |
+| `track_features` | 65,844 | 82.4% of the catalog, 74.0% of played tracks, covering 85.0% of plays |
 | `user_playlists` | 791 | deduplicated by name across the export's 1,075 playlist listings |
 | `playlist_tracks` | 271,436 | every membership in the export present; 0 with a NULL `track_id` |
 | `saved_tracks` | 7,807 | Liked Songs |
@@ -93,6 +93,7 @@ separate exports:
 | Source | Usable URIs | Contribution |
 |---|---:|---|
 | `merged_data_audio_features.csv` | 37,358 | primary (36,008 played tracks) |
+| `Liked Songs - Skiley Export.csv` | 7,927 | +1,339 played tracks (`trackFeature*` columns) |
 | `Your_extended_history_file_with_audio_features.csv` | 5,991 | overlap/second pass |
 | `cleaned_spotify_history_with_all_data.csv` | 5,991 | overlap/second pass |
 | 5 × Skiley playlist exports (`trackFeature*` columns) | 26,924 | 25,890 playlist tracks |
@@ -102,19 +103,49 @@ Column spellings differ per source (`Danceability`, `trackFeatureDanceability`,
 them through an alias table, takes the first source that has a URI, upserts the
 row, then rebuilds `feature_vector` where it is NULL.
 
-**Remaining gap: 15,398 played tracks carrying 54,383 plays (20% of all plays).**
-Every feature file on this host has been consumed. The Spotify Web API cannot
-close it: a client-credentials token is issued (HTTP 200) but
-`GET /v1/audio-features` answers **403** — the endpoint is restricted to apps
-created before November 2024. Two files that look like feature sources are not:
-`df_missing_audio_features.csv` and `Songs With Missing Audio Features (1).csv`
-list tracks whose features were *never* filled (all feature columns blank), and
-`Your Extended History With Audio Features.csv` (79.7 MB) is a skeleton with
-empty `Track URI`/feature columns.
+**Remaining gap: 14,059 played tracks carrying 40,866 plays (15% of all plays).**
+Every feature file on this host has been consumed, and the same tracks are also
+missing durations, so both gaps close together.
 
-Path that would close it: 15,296 of the 15,398 sit in one of the user's playlists,
-so a Skiley-style export of the playlists or the library (which carries
-`trackFeature*` values) covers nearly all of them.
+The Spotify Web API is not an option, and that is measured rather than assumed:
+
+| Request (same client-credentials token) | Result |
+|---|---|
+| `GET /v1/tracks?ids=…` | **200** |
+| `GET /v1/artists?ids=…` | **200** |
+| `GET /v1/audio-features?ids=…` | **403** |
+| `GET /v1/audio-analysis/{id}` | **403** |
+
+The token works, so this is the endpoint restriction Spotify applied to apps
+created after November 2024, not an auth problem.
+
+Path that closes it: 14,057 of the 14,059 missing tracks sit in one of the user's
+own playlists, and five of those playlists hold **13,733 of them (97.7%)** —
+`Missing AF Batch 1/5`, `2/5`, `3/5`, `4/5`, `5/5`. Exporting those five from
+Skiley with features is the shortest route to complete coverage. The exact list of
+missing tracks (URI, name, artist, play count) is regenerable, and one copy sits at
+`~/.hermes/cache/scratch/missing_audio_features.csv`.
+
+## Durations and derived per-track metrics
+
+`tracks.duration_ms` was empty for every row because the history export carries no
+durations. `scripts/backfill_track_durations.py` fills it from the same exports,
+parsing both spellings in play (`trackDuration` as `mm:ss` in the Skiley files,
+`Track Duration (ms)` in the older merges) and rejecting anything outside 1 s–60 min:
+65,854 rows filled in 13 s (average 219,138 ms), same 14,055 rows still open as for
+features.
+
+Two more columns are properties of the user's own behaviour rather than of Spotify's
+catalogue, so `scripts/derive_track_metrics.py` computes them from
+`listening_history` — nothing estimated:
+
+| Column | Rows | Definition | Observed |
+|---|---:|---|---|
+| `historical_skip_ratio` | 54,047 | skipped plays ÷ total plays, per track | avg 0.273, range 0.000–1.000 |
+| `album_completion_rate` | 79,909 | distinct tracks played from the album ÷ tracks known to belong to it (1.0 for single-track albums) | avg 0.910 |
+
+`lyrical_sentiment_score` and `cultural_relevance_tags` remain empty: they are
+outputs of the LLM enrichment pipeline, not missing source data.
 
 ## Account data: playlists, library, follows
 
@@ -153,6 +184,7 @@ Marked **imported** where the rows are now in the database.
 | `Full_music-account_spotify.zip` | account data: 1,075 playlist listings, YourLibrary, Follow — **imported** | 17.5 MB | same directory |
 | `Spotify_data_full.zip` | container for the two zips above + technical logs | 79.6 MB | same directory |
 | `Spotify_data_full_audiofeatures_full.zip` | 5 Skiley playlist exports with `trackFeature*` values — **imported** | 7.8 MB | same directory |
+| `Liked Songs - Skiley Export.csv` | 7,927 liked tracks with `trackFeature*`, duration, ISRC, genres — **imported** | 5.0 MB | same directory |
 | `Spotify Technical Log Information` (in `full_technical_spotify.zip`) | 249 device/diagnostic JSON logs, 380 MB — **no user music data, not imported** | 44 MB | same directory (nested) |
 | `merged_data_audio_features.csv` | audio features, 37,358 usable URIs — **imported** | 43 MB | `<OneDrive>/Videos/Spotify-echo/Spotify-echo/data/` |
 | `Your_extended_history_file_with_audio_features.csv` | history + features, 5,991 usable URIs — **imported** | 102 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/` |
@@ -186,10 +218,12 @@ Its 282,972 records match the count that earlier revision quoted.
 
 ## Next steps
 
-1. Export the playlists/library from Skiley (with `trackFeature*` values) to fill
-   the remaining 15,398 played tracks — `scripts/backfill_audio_features_from_csv.py`
-   takes any number of `--source` files and fills only what is absent.
+1. Export `Missing AF Batch 1/5` … `5/5` from Skiley (CSV, with features) — that
+   closes 13,733 of the last 14,059 tracks, and their durations with them:
+   `scripts/backfill_audio_features_from_csv.py --source <file>` then
+   `scripts/backfill_track_durations.py --source <file>`.
 2. Run the vibe-vector and memory enrichment stages (`semantic_vibe_vectors`,
-   `conversation_memory` and `cultural_references` are still empty).
+   `conversation_memory` and `cultural_references` are still empty), which also
+   fills `lyrical_sentiment_score` and `cultural_relevance_tags`.
 3. `scripts/verify_import.py` still hardcodes a "before" baseline from the old
    dataset and needs updating to the figures above before it is trusted.
