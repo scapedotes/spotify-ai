@@ -180,11 +180,12 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ## P2 — hygiene, cost, coverage
 
-### KI-017 · Eleven API endpoints are reachable only with the API key and used by no page
+### KI-017 · Fifteen API paths are reachable only with the API key and used by no page
 - **Evidence.** Route sweep: `/api/genres`, `/api/search`, `/api/platforms`, `/api/patterns/hourly`,
   `/api/summary`, `/api/top-artists`, `/api/top-tracks`, `/api/trends/daily`, `/api/stats`,
   `/api/gdpr/data`, `/api/spotify/{me,connect,refresh,sync-status,broker-status}` all answer **401**
-  to a browser-like request; the page-call guard test
+  to a browser-like request — **15 paths, 17 method-paths** (15 GET, one POST and one DELETE, the
+  extra methods being `/api/spotify/refresh` and `/api/gdpr/data`); the page-call guard test
   (`tests/test_api_security.py::TestEveryPageCallIsAllowed`) confirms no template or script calls
   them. `/api/genres` has no caller anywhere in the repo.
 - **Impact.** A surface that looks like a product API but is invisible to the product. Either it is

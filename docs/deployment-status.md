@@ -88,7 +88,7 @@ gcloud run deploy spotify-ai --region europe-north2 \
   --image europe-north2-docker.pkg.dev/project-a6cd5f66-cb83-4cbd-a21/spotify-ai/app:$(git rev-parse --short HEAD)
 
 # 3. prove it, don't assume it
-scripts/smoke_deployed.sh          # does not exist yet — roadmap P0-10
+smoke/test_deployed.py             # does not exist yet — roadmap P0-10
 ```
 
 Gaps in that procedure today: the tag is not verified against `HEAD` afterwards, and there is no

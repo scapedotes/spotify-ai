@@ -13,7 +13,7 @@ Data layer — Cloud SQL `spotify-ai-db` (Postgres 17.11 + pgvector 0.8.5), 18 t
 |---|---|
 | listening_history | 271,563 plays, 2009-02-17 → 2026-07-14 (8,394.7 h) |
 | tracks / artists / albums | 79,909 / 17,698 / 41,755 |
-| track_features | 79,560 (99.56% of catalog, 99.70% of plays) |
+| track_features | 79,560 (99.45% of catalog, 99.34% of plays) |
 | saved_tracks (Liked Songs) | 7,807 |
 | saved_albums / followed_artists / followed_users | 3,740 / 93 / 9 |
 | user_playlists / playlist_tracks | 791 / 271,436 |

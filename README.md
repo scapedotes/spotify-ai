@@ -36,7 +36,7 @@ Every number below came from a query, not from a previous document. Counters tha
 | `tracks` | 79,996 | 54,064 of them played at least once |
 | `artists` | 17,819 | 3,231 with genres |
 | `albums` | 41,836 | |
-| `track_features` | 79,560 | 99.5 % of the catalog; 358 *played* tracks still lack features |
+| `track_features` | 79,560 | 99.45 % of the catalog; 358 *played* tracks still lack features |
 | `user_playlists` | 796 | |
 | `playlist_tracks` | 273,940 | |
 | `saved_tracks` | 7,928 | Liked Songs |
@@ -53,8 +53,8 @@ Every number below came from a query, not from a previous document. Counters tha
 Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), extensions
 `plpgsql` + `vector`, 260 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
 2013 4,161 · 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
-2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,323
-(to 14 July; the live sync adds the rest).
+2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,373
+(through 2026-09-25; the buckets sum to the 271,613 in the table above, and the live sync appends).
 
 `scripts/reconcile_history.py` re-derives the archive comparison and reports `0` duplicates and `0`
 unaccounted rows.

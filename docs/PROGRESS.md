@@ -6,6 +6,51 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-26 · Second and third reviews — roadmap scored 9.4, document set 9.2, and the six defects they forced
+
+**Second review (write access to `ROADMAP.md`).** A second agent folded the first review's findings
+into the roadmap: vague acceptance criteria made verifiable (P1-2, P1-4, F-10, U-1, U-3, U-8), F-5
+given a fallback path for the missing OAuth scope, F-11 given a decision rule, E-9's CI gate scoped
+to the offline suite, plus three new sections — **What blocks what** (a dependency table naming the
+P0-3↔P0-11 and P1-1↔P1-2 cycles), **Progress reporting** (the three-list entry this log uses), and
+**Does this roadmap cover the brief?**. It scored the roadmap **9.4/10** (actionability 9.3,
+completeness 9.5, correctness 9.5, sequencing 9.4, clarity 9.4); diff 64 insertions, 15 deletions.
+
+**Third review (read-only, same rubric as the first).** **9.2/10** — up from 8.3 — with accuracy 9.0,
+completeness 9.5, actionability 9.0, clarity 9.5, honesty 9.5. It confirmed all eight earlier fixes
+landed, then found six defects, every one now fixed:
+
+1. **KI-017's arithmetic was wrong**: its title said "eleven API endpoints" while its own evidence
+   listed fifteen paths. Re-checked against the route sweep's record — **15 paths, 17 method-paths**
+   (15 GET, one POST and one DELETE). Retitled, and P2-8 (which had inherited "11 orphaned GETs")
+   corrected to match.
+2. **The corrected roadmap was uncommitted** — the brief asked for everything on GitHub. → Committed.
+3. **Phase 0's estimate contradicted its own item column**: "3–4 focused sessions" against four
+   session-sized items plus 10 h = 18–22 h. → Restated as **18–22 h, 6–9 focused sessions**.
+4. **README's plays-per-year histogram was stale**: 2026 read 13,323 *"(to 14 July)"* while the data
+   ends 2026-09-25, and the buckets summed to 271,563 against a stated 271,613. → Re-measured live:
+   the only wrong bucket was 2026 (**13,373**), and the buckets now sum to the table's 271,613
+   exactly (delta 0).
+5. **The brief-coverage map overstated itself**: it claimed Phase 0 + P2-7/P2-8 gave every register
+   defect a fixing item, but KI-009, KI-016, KI-018 and KI-020 had no roadmap citation at all. →
+   Cited from P1-4, P1-2, P2-1 and S-1, and the map now names the true covering set.
+6. **Two names for one file**: `deployment-status.md` called the future smoke artifact
+   `scripts/smoke_deployed.sh`; P0-10 specifies `smoke/test_deployed.py`. → Unified. Same class:
+   README rounded feature coverage to 99.5 % where the register says 99.45 %, and
+   `docs/plan-2026-09-26-personalization.md` carried 99.56 % / 99.70 % for the same two figures
+   (measured: **99.45 % of the catalog, 99.34 % of plays**).
+
+**Checks that now exist** (`~/.hermes/cache/scratch/check_doc_refs.py`, to become R-3's test): every
+roadmap cross-reference resolves to a declared item, every relative link resolves, **every register
+issue is cited by at least one roadmap item**, and a count asserted in a register title must match
+the sweep that produced it. Current run: **PASS** — 71 items, 116 cross-references, 20/20 issues
+cited, 0 count mismatches.
+
+**Unverified.** The three scores are the reviewers' own judgements, not measurements. Nothing else
+in this entry rests on an unmeasured claim.
+
+---
+
 ## 2026-09-26 · Independent review of this documentation set, and the corrections it forced
 
 **What happened.** A separate agent with **read-only** access (no writes, no git) was pointed at
@@ -48,7 +93,7 @@ ZONAL with backups/PITR/deletion protection; the deployed env; and the deployed 
    stamped with an as-of time in the README and the roadmap baseline.
 5. **Two over-precise numbers in `memory-strategy.md`**: Hindsight's 1.08 GiB RSS (load-dependent;
    ~700 MiB idle) and "71 endpoints" (71 OpenAPI paths, 62 bank-scoped). → Both qualified.
-6. **KI-017 had no owner**: eleven orphaned endpoints were to be disposed of, but no roadmap item
+6. **KI-017 had no owner**: fifteen key-only endpoints were to be disposed of, but no roadmap item
    did it. → New **P2-8** endpoint disposition sweep.
 7. **P0-3 could not be verified as written** — its acceptance criterion required an uptime check
    that only P0-11 creates, and it offered IAP *or* a login page with no rule for choosing. →
