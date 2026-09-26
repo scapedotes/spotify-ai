@@ -42,9 +42,9 @@ _SYSTEM_PROMPT = (
 
 _UPSERT_SQL = text("""
     INSERT INTO semantic_vibe_vectors (track_id, semantic_vibe_vector)
-    VALUES (:track_id, :vector::vector(128))
+    VALUES (:track_id, CAST(:vector AS vector(128)))
     ON CONFLICT (track_id) DO UPDATE
-    SET semantic_vibe_vector = :vector::vector(128),
+    SET semantic_vibe_vector = CAST(:vector AS vector(128)),
         vibe_generated_at = NOW()
 """)
 

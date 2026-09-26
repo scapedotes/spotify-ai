@@ -1,16 +1,17 @@
-"""Lyrics enrichment via Genius API with Claude LLM + fallback sentiment.
+"""Lyrics enrichment with LLM + fallback sentiment.
 
 Flow per track:
-  1. Search Genius API for the track
-  2. Scrape lyrics from the Genius lyrics page
-  3. Classify sentiment via LLMClient.invoke()
-  4. If LLM fails or is unparseable, chain VADER -> TextBlob -> 0.0
-  5. Return (sentiment_score, lyrics_text)
+  1. Fetch lyrics — Genius (needs an API key) when configured, otherwise the
+     keyless lyrics.ovh endpoint, so sentiment still lands without a paid key
+  2. Classify sentiment via LLMClient.invoke()
+  3. If the LLM fails or is unparseable, chain VADER -> TextBlob -> 0.0
+  4. Return (sentiment_score, lyrics_text)
 """
 
 import logging
 import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -28,6 +29,8 @@ _GENIUS_API_BASE = "https://api.genius.com"
 _GENIUS_SEARCH_URL = f"{_GENIUS_API_BASE}/search"
 _GENIUS_SONG_URL = f"{_GENIUS_API_BASE}/songs"
 _GENIUS_WEB_BASE = "https://genius.com"
+#: Keyless fallback source — no account, no token, plain JSON.
+_LYRICS_OVH_URL = "https://api.lyrics.ovh/v1/{artist}/{title}"
 
 _SENTIMENT_SYSTEM_PROMPT = (
     "You are a lyric sentiment classifier. "
@@ -84,18 +87,52 @@ class LyricsService:
             ``(sentiment_score, lyrics_text)`` or ``(None, None)`` if no
             lyrics were found.
         """
-        song_id, lyrics_url = await self._search(track_name, artist_name)
-        if song_id is None:
-            logger.info("No Genius result for %s - %s", artist_name, track_name)
-            return None, None
-
-        lyrics = await self._scrape_lyrics(lyrics_url)
+        lyrics = await self._fetch_lyrics(track_name, artist_name)
         if not lyrics:
-            logger.info("Could not scrape lyrics for %s - %s", artist_name, track_name)
+            logger.info("No lyrics found for %s - %s", artist_name, track_name)
             return None, None
 
         score = await self._classify_sentiment(lyrics)
         return score, lyrics
+
+    async def _fetch_lyrics(self, track_name: str, artist_name: str) -> str | None:
+        """Return lyrics text from the best source available.
+
+        Genius needs an API key; when none is configured — or it finds nothing —
+        the keyless provider is tried, so lyric sentiment still lands for tracks
+        the paid source cannot cover.
+        """
+        if self.settings.genius_api_key:
+            song_id, lyrics_url = await self._search(track_name, artist_name)
+            if song_id:
+                lyrics = await self._scrape_lyrics(lyrics_url)
+                if lyrics:
+                    return lyrics
+            else:
+                logger.info("No Genius result for %s - %s", artist_name, track_name)
+        return await self._fetch_keyless_lyrics(track_name, artist_name)
+
+    async def _fetch_keyless_lyrics(
+        self, track_name: str, artist_name: str
+    ) -> str | None:
+        """Fetch lyrics from the keyless provider, or None when it has none."""
+        client = await self._client()
+        url = _LYRICS_OVH_URL.format(
+            artist=quote(artist_name), title=quote(track_name)
+        )
+        try:
+            resp = await client.get(url, headers={"Accept": "application/json"})
+            if resp.status_code == 404:
+                return None
+            resp.raise_for_status()
+            payload: dict[str, Any] = resp.json()
+        except (httpx.HTTPError, ValueError):
+            logger.info(
+                "Keyless lyrics lookup failed for %s - %s", artist_name, track_name
+            )
+            return None
+        lyrics = (payload.get("lyrics") or "").strip()
+        return lyrics or None
 
     # ── Genius Search ────────────────────────────────────────────────────
 
@@ -104,7 +141,11 @@ class LyricsService:
     ) -> tuple[int | None, str | None]:
         """Search Genius for the track and return ``(song_id, lyrics_page_url)``."""
         client = await self._client()
-        headers = {"Authorization": f"Bearer {self.settings.genius_api_key}"}
+        headers = (
+            {"Authorization": f"Bearer {self.settings.genius_api_key}"}
+            if self.settings.genius_api_key
+            else {}
+        )
 
         try:
             resp = await client.get(

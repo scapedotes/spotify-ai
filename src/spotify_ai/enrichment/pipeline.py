@@ -13,6 +13,7 @@ via ``ENRICHMENT_SCHEDULER_ENABLED=true``).
 """
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -51,6 +52,9 @@ class EnrichmentResult:
     lyrics_enriched: int = 0
     cultural_enriched: int = 0
     vibe_enriched: int = 0
+    #: Tracks the vibe pass looked at — separate from ``tracks_processed``,
+    #: which counts the text-enrichment pass.
+    vibe_tracks_seen: int = 0
     tracks_stats_updated: int = 0
     scraper_references_stored: int = 0
     scraper_errors: int = 0
@@ -121,6 +125,7 @@ class EnrichmentPipeline:
         mode: str = "all",
         limit: int = 100,
         spotify_token: str | None = None,
+        min_plays: int | None = None,
     ) -> EnrichmentResult:
         """Run the enrichment pipeline for tracks needing it.
 
@@ -129,11 +134,18 @@ class EnrichmentPipeline:
             mode: ``"all"`` | ``"lyrics"`` | ``"cultural"`` | ``"vibe"`` | ``"stats"`` | ``"scraper"`` | ``"audio"``
             limit: Max tracks to process.
             spotify_token: Optional Spotify Bearer token.
+            min_plays: Skip tracks played fewer times than this.  Defaults to
+                ``settings.enrichment_min_plays``; the work list is ordered by
+                play count either way, so a bounded run always spends its LLM
+                calls on the most-listened tracks first.
 
         Returns:
             An ``EnrichmentResult`` with counts.
         """
         result = EnrichmentResult()
+        min_plays = (
+            self.settings.enrichment_min_plays if min_plays is None else min_plays
+        )
 
         # 0. Track stats backfill (bulk SQL — runs unconditionally for affected modes)
         do_stats = mode in ("all", "stats")
@@ -152,7 +164,9 @@ class EnrichmentPipeline:
         # 1. Fetch tracks needing lyrics / cultural enrichment
         has_text_mode = mode in ("all", "lyrics", "cultural")
         if has_text_mode:
-            tracks = await self._fetch_pending_tracks(session, mode=mode, limit=limit)
+            tracks = await self._fetch_pending_tracks(
+                session, mode=mode, limit=limit, min_plays=min_plays
+            )
             if tracks:
                 logger.info(
                     "Found %d tracks needing lyrics/cultural enrichment", len(tracks)
@@ -199,6 +213,7 @@ class EnrichmentPipeline:
                 session=session,
                 limit=limit,
                 result=result,
+                min_plays=min_plays,
             )
 
         # 3. Audio feature enrichment
@@ -220,9 +235,12 @@ class EnrichmentPipeline:
         session: AsyncSession,
         mode: str = "all",
         limit: int = 100,
+        min_plays: int = 1,
     ) -> list[dict[str, Any]]:
-        """Query for tracks that need enrichment."""
-        query = get_tracks_needing_enrichment(limit=limit, mode=mode)
+        """Query for tracks that need enrichment, most-played first."""
+        query = get_tracks_needing_enrichment(
+            limit=limit, mode=mode, min_plays=min_plays
+        )
         result = await session.execute(query)
         rows = result.fetchall()
         return [row._asdict() for row in rows]
@@ -290,8 +308,10 @@ class EnrichmentPipeline:
             try:
                 tags = await self.cultural_service.enrich_artist(artist_name)
                 if tags:
-                    updates.append("cultural_relevance_tags = :tags")
-                    params["tags"] = tags
+                    # The column is json: a raw text() bind carries the Python
+                    # list as a scalar, so serialise it and cast explicitly.
+                    updates.append("cultural_relevance_tags = CAST(:tags AS json)")
+                    params["tags"] = json.dumps(tags)
                     result.cultural_enriched += 1
             except Exception:
                 logger.exception("Cultural enrichment failed for track %d", track_id)
@@ -323,9 +343,10 @@ class EnrichmentPipeline:
         self,
         session: AsyncSession,
         limit: int = 100,
+        min_plays: int = 1,
     ) -> list[dict[str, Any]]:
-        """Query for tracks that need vibe vectors."""
-        query = get_tracks_needing_vibe_vectors(limit=limit)
+        """Query for tracks that need vibe vectors, most-played first."""
+        query = get_tracks_needing_vibe_vectors(limit=limit, min_plays=min_plays)
         result = await session.execute(query)
         rows = result.fetchall()
         return [row._asdict() for row in rows]
@@ -335,17 +356,20 @@ class EnrichmentPipeline:
         session: AsyncSession,
         limit: int,
         result: EnrichmentResult,
+        min_plays: int = 1,
     ) -> None:
         """Fetch tracks needing vibe vectors and enrich them."""
         vibe_tracks = await self._fetch_pending_vibe_tracks(
-            session,
+            session=session,
             limit=limit,
+            min_plays=min_plays,
         )
         if not vibe_tracks:
             logger.info("No tracks need vibe vectors")
             return
 
         logger.info("Found %d tracks needing vibe vectors", len(vibe_tracks))
+        result.vibe_tracks_seen += len(vibe_tracks)
 
         for batch_start in range(0, len(vibe_tracks), self._batch_size):
             batch = vibe_tracks[batch_start : batch_start + self._batch_size]

@@ -136,7 +136,7 @@ class Track(Base):
     lyrical_sentiment_score: Mapped[float | None] = mapped_column(
         Float, nullable=True, doc="NLP-derived lyrical sentiment (-1.0 to 1.0)"
     )
-    cultural_relevance_tags: Mapped[dict | None] = mapped_column(
+    cultural_relevance_tags: Mapped[list[str] | None] = mapped_column(
         JSON,
         nullable=True,
         doc='Dynamic array e.g. ["pitchfork_bnm", "trap_radio_top40"]',

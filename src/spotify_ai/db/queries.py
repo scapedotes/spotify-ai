@@ -359,25 +359,37 @@ def get_avg_daily_plays() -> TextClause:
 # ---------------------------------------------------------------------------
 
 
-def get_tracks_needing_vibe_vectors(limit: int = 100) -> TextClause:
+def get_tracks_needing_vibe_vectors(
+    limit: int = 100, min_plays: int = 1
+) -> TextClause:
     """Return tracks that don't have a ``semantic_vibe_vectors`` entry yet.
 
     Parameters:
         limit: Max rows to return.
+        min_plays: Skip tracks played fewer than this many times — see
+            :func:`get_tracks_needing_enrichment` for the reasoning.
 
     Returns a query selecting ``tracks.id``, ``tracks.name AS track_name``,
     ``COALESCE(artists.name, '(unknown)') AS artist_name``.
     """
     return text("""
+        WITH plays AS (
+            SELECT track_id, COUNT(*) AS play_count
+            FROM listening_history
+            GROUP BY track_id
+        )
         SELECT t.id, t.name AS track_name,
-               COALESCE(a.name, '(unknown)') AS artist_name
+               COALESCE(a.name, '(unknown)') AS artist_name,
+               COALESCE(p.play_count, 0) AS play_count
         FROM tracks t
         LEFT JOIN artists a ON a.id = t.artist_id
         LEFT JOIN semantic_vibe_vectors svv ON svv.track_id = t.id
+        LEFT JOIN plays p ON p.track_id = t.id
         WHERE svv.track_id IS NULL
-        ORDER BY t.id
+          AND COALESCE(p.play_count, 0) >= :min_plays
+        ORDER BY COALESCE(p.play_count, 0) DESC, t.id
         LIMIT :limit
-    """).bindparams(limit=limit)
+    """).bindparams(limit=limit, min_plays=min_plays)
 
 
 # ---------------------------------------------------------------------------
@@ -468,14 +480,20 @@ def get_tracks_needing_stats(limit: int = 100) -> TextClause:
 # ---------------------------------------------------------------------------
 
 
-def get_tracks_needing_enrichment(limit: int = 100, mode: str = "all") -> TextClause:
-    """Return tracks that need enrichment processing.
+def get_tracks_needing_enrichment(
+    limit: int = 100, mode: str = "all", min_plays: int = 1
+) -> TextClause:
+    """Return tracks that need enrichment processing, most-played first.
 
     Parameters:
         limit: Max rows to return.
         mode: ``lyrics`` — only tracks without lyrical_sentiment_score
               ``cultural`` — only tracks without cultural_relevance_tags
               ``all`` — both conditions (default).
+        min_plays: Skip tracks the listener has played fewer than this many
+            times.  LLM enrichment costs a call per track and an 80k-track
+            library is mostly one-play long tail, so the budget goes to the
+            music that actually gets listened to.
 
     Returns a query selecting ``tracks.id``, ``tracks.name``,
     ``artists.name AS artist_name``, ``tracks.lyrical_sentiment_score``,
@@ -492,21 +510,29 @@ def get_tracks_needing_enrichment(limit: int = 100, mode: str = "all") -> TextCl
         where_clause = f"({lyrics_filter} OR {cultural_filter})"
 
     return text(f"""
+        WITH plays AS (
+            SELECT track_id, COUNT(*) AS play_count
+            FROM listening_history
+            GROUP BY track_id
+        )
         SELECT
             t.id,
             t.name                                          AS track_name,
             COALESCE(a.name, '(unknown)')                   AS artist_name,
             t.lyrical_sentiment_score,
             t.cultural_relevance_tags,
-            t.last_external_sync
+            t.last_external_sync,
+            COALESCE(p.play_count, 0)                       AS play_count
         FROM tracks t
         LEFT JOIN artists a ON a.id = t.artist_id
-        WHERE {where_clause}
+        LEFT JOIN plays p ON p.track_id = t.id
+        WHERE ({where_clause}
            OR t.last_external_sync IS NULL
-           OR t.last_external_sync < CURRENT_TIMESTAMP - INTERVAL '7' DAY
-        ORDER BY t.last_external_sync ASC NULLS FIRST
+           OR t.last_external_sync < CURRENT_TIMESTAMP - INTERVAL '7' DAY)
+          AND COALESCE(p.play_count, 0) >= :min_plays
+        ORDER BY COALESCE(p.play_count, 0) DESC, t.last_external_sync ASC NULLS FIRST
         LIMIT :limit
-    """).bindparams(limit=limit)
+    """).bindparams(limit=limit, min_plays=min_plays)
 
 
 def search_tracks(query: str, limit: int = 20) -> TextClause:

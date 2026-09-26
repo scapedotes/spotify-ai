@@ -15,7 +15,8 @@ from spotify_ai.enrichment.scrapers.base import BaseScraper, ScraperResult
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BILLBOARD_RSS_URL = "https://rss.art19.com/billboard-hot-100"
+# The art19 hot-100 feed is gone (404); Billboard's own site feed is live.
+DEFAULT_BILLBOARD_RSS_URL = "https://www.billboard.com/feed/"
 
 
 class BillboardScraper(BaseScraper):
@@ -41,10 +42,14 @@ class BillboardScraper(BaseScraper):
         """Fetch Billboard RSS and store cultural references."""
         result = ScraperResult()
         try:
-            client = self._get_client()
+            client = await self._client()
             resp = await client.get(self.feed_url)
             if resp.status_code != 200:
-                return await self._process_mock_billboard(session, limit)
+                logger.warning(
+                    "Billboard feed returned %s — nothing stored.", resp.status_code
+                )
+                result.errors += 1
+                return result
 
             root = ET.fromstring(resp.text)
             items = root.findall(".//item")
@@ -78,10 +83,10 @@ class BillboardScraper(BaseScraper):
                     result.references_stored += 1
 
         except Exception as exc:
-            logger.warning(
-                f"Billboard RSS fetch error ({exc}) — running fallback parser."
-            )
-            return await self._process_mock_billboard(session, limit)
+            # Report the outage; never write sample rows, because a fabricated
+            # chart entry would be indistinguishable from a scraped one later.
+            logger.warning("Billboard RSS fetch failed (%s) — nothing stored.", exc)
+            result.errors += 1
 
         return result
 

@@ -265,6 +265,9 @@ class Settings(BaseSettings):
     # ── Enrichment: Pipeline Settings ──────────────────────────────────────────
     enrichment_batch_size: int = 10
     enrichment_batch_delay: float = 1.0
+    # LLM enrichment costs a call per track, so skip the one-play long tail and
+    # spend the budget on music the listener actually returns to.
+    enrichment_min_plays: int = 1
 
     # ── Background Scheduler (auto-run enrichment for new tracks) ──────────────
     enrichment_scheduler_enabled: bool = False
@@ -286,7 +289,8 @@ class Settings(BaseSettings):
     taste_half_life_days: int = 180
 
     # ── Scraper / RSS Configuration ───────────────────────────────────────────────
-    scraper_pitchfork_feed_url: str = "https://pitchfork.com/rss/reviews/albums/"
+    # Pitchfork retired /rss/reviews/albums/ (404); the news feed is live.
+    scraper_pitchfork_feed_url: str = "https://pitchfork.com/feed/feed-news/rss"
     scraper_podcast_feed_urls: str = ""  # comma-separated RSS feed URLs
     scraper_trap_radio_url: str = ""
     scraper_batch_size: int = 10
