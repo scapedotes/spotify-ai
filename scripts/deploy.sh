@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # One-command deploy for the Cloud Run service (roadmap P0-10).
 #
-#   scripts/deploy.sh [--tag <tag>] [--skip-smoke]
+#   scripts/deploy.sh [--tag <tag>] [--skip-smoke] [--skip-jobs]
 #
 # Builds the image with Cloud Build (the WSL distro has no Docker daemon),
 # deploys the revision, waits for it to report Ready, asserts that the running
 # image is the one just built, and then runs ``smoke/test_deployed.py`` against
 # it.  The stale revision and the dead chat both survived earlier sessions
 # because nothing checked after deploying; this script is the check.
+#
+# It then re-points the Cloud Run Jobs at the new image, because they do not
+# follow the service's image by themselves — the first version of them stayed
+# pinned to a build from before `spotify-ai job` existed and every execution
+# exited 2 on an argparse error, while the service looked perfectly healthy.
 #
 # Exit codes: 0 = deployed and smoke-tested, 1 = a step failed.
 
@@ -24,10 +29,12 @@ cd "$PROJECT_ROOT"
 
 TAG=""
 RUN_SMOKE=true
+RUN_JOBS=true
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --tag) TAG="$2"; shift 2 ;;
         --skip-smoke) RUN_SMOKE=false; shift ;;
+        --skip-jobs) RUN_JOBS=false; shift ;;
         *) echo "Unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -77,6 +84,14 @@ fi
 if [[ "$RUN_SMOKE" == true ]]; then
     echo "==> smoke test against ${SERVICE_URL}"
     uv run python smoke/test_deployed.py --tag "$TAG"
+fi
+
+# A Cloud Run Job keeps whatever image it was created with, so the jobs have to
+# be moved forward deliberately after every deploy.  Schedules are left alone:
+# they are stable and re-pointing a cron during a deploy is a needless risk.
+if [[ "$RUN_JOBS" == true ]]; then
+    echo "==> pointing the Cloud Run Jobs at ${TAG}"
+    bash deploy/gcp/jobs.sh --skip-schedules
 fi
 
 echo "==> deployed ${SERVICE}:${TAG} and verified"
