@@ -48,6 +48,10 @@ steps:
       - --image=${_IMAGE}:${_TAG}
       - --region=${_REGION}
       - --platform=managed
+      # Dedicated runtime identity (roadmap P0-8).  It needs aiplatform.user
+      # for the chat rail: the project default compute SA does not have it, so
+      # a Vertex call from it fails with 403.
+      - --service-account=spotify-ai-run@project-a6cd5f66-cb83-4cbd-a21.iam.gserviceaccount.com
       # No --allow-unauthenticated: the app has no user accounts of its own, so
       # it stays behind Cloud Run IAM until that decision is made deliberately.
       - --vpc-egress=all-traffic
@@ -60,7 +64,7 @@ steps:
       - --min-instances=0
       - --max-instances=3
       - --timeout=3600
-      - --set-env-vars=CLOUD_PROVIDER=google,GCP_HOST=10.21.0.3,GCP_PORT=5432,GCP_DB=spotify,GCP_USER=spotify_ai,GCP_PROJECT_ID=project-a6cd5f66-cb83-4cbd-a21,GCP_REGION=europe-north2,LLM_PROVIDER=proxy,CLOUD_STORAGE_PROVIDER=local,SPOTIFY_BROKER_URL=https://auth.lunaclone.me,APPWRITE_ENDPOINT=https://fra.cloud.appwrite.io/v1,APPWRITE_PROJECT_ID=69e55525003b3a548682,APPWRITE_DATABASE_ID=lunaclone,SPOTIFY_REDIRECT_URI=https://auth.lunaclone.me/callback
+      - --set-env-vars=CLOUD_PROVIDER=google,GCP_HOST=10.21.0.3,GCP_PORT=5432,GCP_DB=spotify,GCP_USER=spotify_ai,GCP_PROJECT_ID=project-a6cd5f66-cb83-4cbd-a21,GCP_REGION=europe-north2,LLM_PROVIDER=google_genai,GCP_VERTEXAI_PROJECT_ID=project-a6cd5f66-cb83-4cbd-a21,GCP_VERTEXAI_LOCATION=global,GCP_VERTEXAI_MODEL_ID=gemini-3.7-flash,CLOUD_STORAGE_PROVIDER=local,SPOTIFY_BROKER_URL=https://auth.lunaclone.me,APPWRITE_ENDPOINT=https://fra.cloud.appwrite.io/v1,APPWRITE_PROJECT_ID=69e55525003b3a548682,APPWRITE_DATABASE_ID=lunaclone,SPOTIFY_REDIRECT_URI=https://auth.lunaclone.me/callback
       - --set-secrets=GCP_PASSWORD=spotify-db-password:latest,APPWRITE_API_KEY=appwrite-api-key:latest,API_KEY=spotify-app-api-key:latest,SPOTIFY_CLIENT_SECRET=spotify-client-secret:latest
 
 images:
