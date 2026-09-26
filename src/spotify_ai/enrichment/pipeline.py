@@ -1,0 +1,444 @@
+"""EnrichmentPipeline orchestrator — coordinates lyrics + cultural + vibe + stats enrichment.
+
+Usage::
+
+    pipeline = EnrichmentPipeline()
+    result = await pipeline.run_all(session=async_session, mode="all", limit=100)
+    print(f"Processed {result.tracks_processed} tracks")
+
+The pipeline can be triggered manually via CLI (``spotify-ai enrich``), API
+(``POST /api/enrich/...``), or automatically via
+:class:`spotify_ai.services.background_scheduler.BackgroundScheduler` (opt-in
+via ``ENRICHMENT_SCHEDULER_ENABLED=true``).
+"""
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from spotify_ai.config.settings import Settings
+from spotify_ai.db.queries import (
+    get_tracks_needing_audio_features,
+    get_tracks_needing_enrichment,
+    get_tracks_needing_vibe_vectors,
+)
+from spotify_ai.enrichment.audio_feature_service import AudioFeatureService
+from spotify_ai.enrichment.cultural_service import CulturalService
+from spotify_ai.enrichment.lyrics_service import LyricsService
+from spotify_ai.enrichment.scrapers.scraper_service import ScraperService
+from spotify_ai.enrichment.track_stats_service import TrackStatsService
+from spotify_ai.enrichment.vibe_vector_service import VibeVectorService
+
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Result type
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class EnrichmentResult:
+    """Summary of an enrichment pipeline run."""
+
+    tracks_processed: int = 0
+    lyrics_enriched: int = 0
+    cultural_enriched: int = 0
+    vibe_enriched: int = 0
+    tracks_stats_updated: int = 0
+    scraper_references_stored: int = 0
+    scraper_errors: int = 0
+    audio_enriched: int = 0
+    errors: int = 0
+    details: list[dict[str, Any]] = field(default_factory=list)
+    tracks_vibe_details: list[dict[str, Any]] = field(default_factory=list)
+    tracks_audio_details: list[dict[str, Any]] = field(default_factory=list)
+    scraper_details: list[dict[str, Any]] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Pipeline
+# ---------------------------------------------------------------------------
+
+
+class EnrichmentPipeline:
+    """Orchestrate lyrics, cultural, vibe, audio, and stats enrichment across tracks.
+
+    Processes tracks in configurable batches with a delay between batches
+    to respect external API rate limits.
+    """
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        lyrics_service: LyricsService | None = None,
+        cultural_service: CulturalService | None = None,
+        vibe_vector_service: VibeVectorService | None = None,
+        track_stats_service: TrackStatsService | None = None,
+        scraper_service: ScraperService | None = None,
+        audio_feature_service: AudioFeatureService | None = None,
+    ) -> None:
+        """Initialize the pipeline.
+
+        Args:
+            settings: App settings.
+            lyrics_service: Lyrics enrichment service.
+            cultural_service: Cultural enrichment service.
+            vibe_vector_service: Vibe vector enrichment service.
+            track_stats_service: Track stats backfill service.
+            scraper_service: External cultural reference scraper orchestrator.
+            audio_feature_service: Audio feature extraction service.
+        """
+        self.settings = settings or Settings()
+        self.lyrics_service = lyrics_service or LyricsService(settings=self.settings)
+        self.cultural_service = cultural_service or CulturalService(
+            settings=self.settings,
+        )
+        self.vibe_vector_service = vibe_vector_service or VibeVectorService(
+            settings=self.settings,
+        )
+        self.track_stats_service = track_stats_service or TrackStatsService(
+            settings=self.settings,
+        )
+        self.scraper_service = scraper_service or ScraperService(
+            settings=self.settings,
+        )
+        self.audio_feature_service = audio_feature_service or AudioFeatureService(
+            settings=self.settings,
+        )
+        self._batch_size = self.settings.enrichment_batch_size
+        self._batch_delay = self.settings.enrichment_batch_delay
+
+    async def run_all(
+        self,
+        session: AsyncSession,
+        mode: str = "all",
+        limit: int = 100,
+        spotify_token: str | None = None,
+    ) -> EnrichmentResult:
+        """Run the enrichment pipeline for tracks needing it.
+
+        Args:
+            session: An async SQLAlchemy session (already acquired).
+            mode: ``"all"`` | ``"lyrics"`` | ``"cultural"`` | ``"vibe"`` | ``"stats"`` | ``"scraper"`` | ``"audio"``
+            limit: Max tracks to process.
+            spotify_token: Optional Spotify Bearer token.
+
+        Returns:
+            An ``EnrichmentResult`` with counts.
+        """
+        result = EnrichmentResult()
+
+        # 0. Track stats backfill (bulk SQL — runs unconditionally for affected modes)
+        do_stats = mode in ("all", "stats")
+        if do_stats:
+            try:
+                updated = await self.track_stats_service.backfill(session)
+                result.tracks_stats_updated = updated
+                if updated:
+                    logger.info("Track stats backfill updated %d rows", updated)
+                else:
+                    logger.info("No rows needed track stats backfill")
+            except Exception:
+                logger.exception("Track stats backfill failed")
+                result.errors += 1
+
+        # 1. Fetch tracks needing lyrics / cultural enrichment
+        has_text_mode = mode in ("all", "lyrics", "cultural")
+        if has_text_mode:
+            tracks = await self._fetch_pending_tracks(session, mode=mode, limit=limit)
+            if tracks:
+                logger.info(
+                    "Found %d tracks needing lyrics/cultural enrichment", len(tracks)
+                )
+
+                # Process in batches
+                for batch_start in range(0, len(tracks), self._batch_size):
+                    batch = tracks[batch_start : batch_start + self._batch_size]
+                    await self._process_batch(session, batch, mode, result)
+                    if batch_start + self._batch_size < len(tracks):
+                        await asyncio.sleep(self._batch_delay)
+            else:
+                logger.info("No tracks need lyrics/cultural enrichment")
+
+        # 1b. External cultural reference scrapers ("scraper" mode or included in "all").
+        do_scrape = mode in ("all", "scraper")
+        if do_scrape:
+            try:
+                scraper_result = await self.scraper_service.run_all(
+                    session=session,
+                    limit=limit,
+                )
+                result.scraper_references_stored = scraper_result.references_stored
+                result.scraper_errors = scraper_result.errors
+                result.scraper_details = scraper_result.details
+                if scraper_result.references_stored:
+                    logger.info(
+                        "External scrapers stored %d references",
+                        scraper_result.references_stored,
+                    )
+                if scraper_result.errors:
+                    logger.warning(
+                        "External scrapers had %d errors",
+                        scraper_result.errors,
+                    )
+            except Exception:
+                logger.exception("External scraper phase failed")
+                result.errors += 1
+
+        # 2. Vibe vector enrichment (separate pass after text enrichment)
+        do_vibe = mode in ("all", "vibe")
+        if do_vibe:
+            await self._process_vibe_tracks(
+                session=session,
+                limit=limit,
+                result=result,
+            )
+
+        # 3. Audio feature enrichment
+        do_audio = mode in ("all", "audio")
+        if do_audio:
+            await self._process_audio_tracks(
+                session=session,
+                limit=limit,
+                result=result,
+                spotify_token=spotify_token,
+            )
+
+        return result
+
+    # ── Internal ──────────────────────────────────────────────────────────
+
+    async def _fetch_pending_tracks(
+        self,
+        session: AsyncSession,
+        mode: str = "all",
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Query for tracks that need enrichment."""
+        query = get_tracks_needing_enrichment(limit=limit, mode=mode)
+        result = await session.execute(query)
+        rows = result.fetchall()
+        return [row._asdict() for row in rows]
+
+    async def _process_batch(
+        self,
+        session: AsyncSession,
+        batch: list[dict[str, Any]],
+        mode: str,
+        result: EnrichmentResult,
+    ) -> None:
+        """Process a batch of tracks through enrichment services."""
+        for track in batch:
+            track_id = track["id"]
+            track_name = track["track_name"]
+            artist_name = track["artist_name"]
+
+            try:
+                await self._process_track(
+                    session,
+                    track_id,
+                    track_name,
+                    artist_name,
+                    mode,
+                    result,
+                )
+            except Exception:
+                logger.exception("Error enriching track %d", track_id)
+                result.errors += 1
+
+    async def _process_track(
+        self,
+        session: AsyncSession,
+        track_id: int,
+        track_name: str,
+        artist_name: str,
+        mode: str,
+        result: EnrichmentResult,
+    ) -> None:
+        """Enrich a single track via lyrics and/or cultural services."""
+        result.tracks_processed += 1
+        updates: list[str] = []
+        params: dict[str, Any] = {"track_id": track_id}
+
+        # ── Lyrics ──────────────────────────────────────────────────────
+        do_lyrics = mode in ("all", "lyrics")
+        if do_lyrics:
+            try:
+                score, _lyrics = await self.lyrics_service.enrich_track(
+                    track_id,
+                    track_name,
+                    artist_name,
+                )
+                if score is not None:
+                    updates.append("lyrical_sentiment_score = :score")
+                    params["score"] = score
+                    result.lyrics_enriched += 1
+            except Exception:
+                logger.exception("Lyrics enrichment failed for track %d", track_id)
+                result.errors += 1
+
+        # ── Cultural ────────────────────────────────────────────────────
+        do_cultural = mode in ("all", "cultural")
+        if do_cultural:
+            try:
+                tags = await self.cultural_service.enrich_artist(artist_name)
+                if tags:
+                    updates.append("cultural_relevance_tags = :tags")
+                    params["tags"] = tags
+                    result.cultural_enriched += 1
+            except Exception:
+                logger.exception("Cultural enrichment failed for track %d", track_id)
+                result.errors += 1
+
+        # ── Sync timestamp ──────────────────────────────────────────────
+        if updates:
+            updates.append("last_external_sync = :now")
+            params["now"] = datetime.now(UTC)
+
+            sql = f"""
+                UPDATE tracks
+                SET {", ".join(updates)}
+                WHERE id = :track_id
+            """
+            await session.execute(text(sql), params)
+            result.details.append(
+                {
+                    "track_id": track_id,
+                    "track_name": track_name,
+                    "artist_name": artist_name,
+                    "updates": [u.split("=")[0].strip() for u in updates if "=" in u],
+                }
+            )
+
+        await session.commit()
+
+    async def _fetch_pending_vibe_tracks(
+        self,
+        session: AsyncSession,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Query for tracks that need vibe vectors."""
+        query = get_tracks_needing_vibe_vectors(limit=limit)
+        result = await session.execute(query)
+        rows = result.fetchall()
+        return [row._asdict() for row in rows]
+
+    async def _process_vibe_tracks(
+        self,
+        session: AsyncSession,
+        limit: int,
+        result: EnrichmentResult,
+    ) -> None:
+        """Fetch tracks needing vibe vectors and enrich them."""
+        vibe_tracks = await self._fetch_pending_vibe_tracks(
+            session,
+            limit=limit,
+        )
+        if not vibe_tracks:
+            logger.info("No tracks need vibe vectors")
+            return
+
+        logger.info("Found %d tracks needing vibe vectors", len(vibe_tracks))
+
+        for batch_start in range(0, len(vibe_tracks), self._batch_size):
+            batch = vibe_tracks[batch_start : batch_start + self._batch_size]
+            for track in batch:
+                track_id = track["id"]
+                track_name = track["track_name"]
+                artist_name = track["artist_name"]
+                try:
+                    vector = await self.vibe_vector_service.enrich_track(
+                        track_id=track_id,
+                        track_name=track_name,
+                        artist_name=artist_name,
+                        session=session,
+                    )
+                    if vector is not None:
+                        result.vibe_enriched += 1
+                        result.tracks_vibe_details.append(
+                            {
+                                "track_id": track_id,
+                                "track_name": track_name,
+                                "artist_name": artist_name,
+                            },
+                        )
+                except Exception:
+                    logger.exception(
+                        "Vibe enrichment failed for track %d",
+                        track_id,
+                    )
+                    result.errors += 1
+
+            if batch_start + self._batch_size < len(vibe_tracks):
+                await asyncio.sleep(self._batch_delay)
+
+    async def _fetch_pending_audio_tracks(
+        self,
+        session: AsyncSession,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Query for tracks that need audio features."""
+        query = get_tracks_needing_audio_features(limit=limit)
+        result = await session.execute(query)
+        rows = result.fetchall()
+        return [row._asdict() for row in rows]
+
+    async def _process_audio_tracks(
+        self,
+        session: AsyncSession,
+        limit: int,
+        result: EnrichmentResult,
+        spotify_token: str | None = None,
+    ) -> None:
+        """Fetch tracks needing audio features and enrich them."""
+        audio_tracks = await self._fetch_pending_audio_tracks(
+            session,
+            limit=limit,
+        )
+        if not audio_tracks:
+            logger.info("No tracks need audio features")
+            return
+
+        logger.info("Found %d tracks needing audio features", len(audio_tracks))
+
+        for batch_start in range(0, len(audio_tracks), self._batch_size):
+            batch = audio_tracks[batch_start : batch_start + self._batch_size]
+            for track in batch:
+                track_id = track["id"]
+                track_name = track["track_name"]
+                artist_name = track["artist_name"]
+                spotify_uri = track.get("spotify_uri")
+                try:
+                    res = await self.audio_feature_service.enrich_track(
+                        track_id=track_id,
+                        track_name=track_name,
+                        artist_name=artist_name,
+                        session=session,
+                        spotify_token=spotify_token,
+                        spotify_uri=spotify_uri,
+                    )
+                    if res:
+                        result.audio_enriched += 1
+                        result.tracks_audio_details.append(
+                            {
+                                "track_id": track_id,
+                                "track_name": track_name,
+                                "artist_name": artist_name,
+                            }
+                        )
+                except Exception:
+                    logger.exception(
+                        "Audio feature enrichment failed for track %d",
+                        track_id,
+                    )
+                    result.errors += 1
+
+            if batch_start + self._batch_size < len(audio_tracks):
+                await asyncio.sleep(self._batch_delay)

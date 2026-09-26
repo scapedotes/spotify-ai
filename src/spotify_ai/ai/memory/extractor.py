@@ -1,0 +1,126 @@
+"""MemoryExtractor — post-conversation LLM-based memory extraction.
+
+After each chat turn, the extractor asks the LLM to identify noteworthy
+information (preferences, observations, patterns, and emotional/sentimental
+reactions) and stores them in the conversation_memory table via MemoryStore.
+"""
+
+import json
+import logging
+from typing import Any
+
+from spotify_ai.ai.memory.scorer import score_memory_text
+
+logger = logging.getLogger(__name__)
+
+_VALID_MEMORY_TYPES = frozenset(
+    {"preference", "observation", "behavioral_pattern", "sentimental"}
+)
+
+_EXTRACT_SYSTEM_PROMPT = (
+    "You are a conversation memory analyst. Given a user's question and the "
+    "assistant's answer, extract any notable preferences, observations, "
+    "behavioral patterns, or sentimental/emotional reactions about the user. "
+    "Return a JSON array of objects, each with:\n"
+    '  - "type": one of "preference", "observation", "behavioral_pattern", or "sentimental"\n'
+    '  - "content": a concise statement about the user (e.g. "User enjoys jazz")\n\n'
+    "Rules:\n"
+    "- Only include information that is explicitly stated or clearly implied.\n"
+    "- Each memory should be a single, self-contained fact.\n"
+    "- Use type 'sentimental' for emotional reactions, mood statements, or "
+    "emotionally-charged preferences (e.g. 'User loves the nostalgic feeling "
+    "of 90s hip-hop', 'User finds lo-fi music relaxing').\n"
+    "- If nothing noteworthy is found, return null.\n"
+    "- Return ONLY the JSON array or null — no additional text."
+)
+
+
+class MemoryExtractor:
+    """Extract and persist memories from conversation turns.
+
+    Args:
+        llm: An ``LLMClient`` instance for text generation.
+        memory_store: A ``MemoryStore`` instance for persistence.
+    """
+
+    def __init__(self, llm: Any, memory_store: Any) -> None:
+        self.llm = llm
+        self._store = memory_store
+
+    async def extract(
+        self,
+        session_id: str,
+        question: str,
+        answer: str,
+    ) -> list[dict[str, str]]:
+        """Analyze a conversation turn and store any discovered memories.
+
+        Args:
+            session_id: The session identifier.
+            question: The user's original question.
+            answer: The assistant's response text.
+
+        Returns:
+            A list of extracted memory dicts with keys ``type`` and ``content``.
+            Returns an empty list when no memories were found or on error.
+        """
+        prompt = (
+            f"User question: {question}\n\n"
+            f"Assistant answer: {answer}\n\n"
+            "Extract notable memories from this exchange."
+        )
+
+        try:
+            raw = await self.llm.invoke(
+                _EXTRACT_SYSTEM_PROMPT,
+                [{"role": "user", "content": prompt}],
+                max_tokens=2048,
+                temperature=0.1,
+            )
+        except Exception:
+            logger.exception("Memory extraction LLM call failed")
+            return []
+
+        return await self._parse_and_store(session_id, raw)
+
+    async def _parse_and_store(
+        self,
+        session_id: str,
+        raw: str,
+    ) -> list[dict[str, str]]:
+        """Parse the LLM response and store valid memories."""
+        try:
+            memories = json.loads(raw.strip())
+        except json.JSONDecodeError:
+            logger.warning("Memory extractor received malformed JSON: %.200s", raw)
+            return []
+
+        if memories is None:
+            return []
+
+        if not isinstance(memories, list):
+            logger.warning("Memory extractor expected array, got: %.200s", raw)
+            return []
+
+        stored: list[dict[str, str]] = []
+        for entry in memories:
+            mem_type = entry.get("type", "")
+            content = entry.get("content", "")
+
+            if mem_type not in _VALID_MEMORY_TYPES or not content:
+                continue
+
+            try:
+                sent_score, mood = score_memory_text(content)
+                await self._store.store_memory(
+                    session_id=session_id,
+                    memory_type=mem_type,
+                    memory_text=content,
+                    sentiment_score=sent_score,
+                    mood_tag=mood,
+                )
+                stored.append({"type": mem_type, "content": content})
+            except Exception:
+                logger.exception("Failed to store extracted memory")
+
+        return stored

@@ -1,0 +1,464 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<!-- Dashboard Header -->
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Dashboard</h1>
+    <p class="page-subtitle">Your listening habits at a glance</p>
+  </div>
+  <div class="page-header-right">
+    <button class="btn-icon" onclick="window.location.reload()" title="Refresh data">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    </button>
+  </div>
+</header>
+
+{% if db_offline %}
+<!-- Degraded-mode banner: database is unavailable -->
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The analytics database could not be reached. Dashboard data is temporarily unavailable. Please try again later.</p>
+  </div>
+</div>
+{% else %}
+
+<!-- Stats Bar (auto-refreshes every 30s via HTMX) -->
+<section class="dashboard-section" id="stats-bar-section"
+         hx-get="/dashboard/stats-bar"
+         hx-trigger="every 30s"
+         hx-swap="innerHTML"
+         hx-target="#stats-bar-section">
+  {% with stats = data.total_stats %}
+    {% include "partials/_stats_bar.html" %}
+  {% endwith %}
+</section>
+
+<!-- Now Playing + Streak (two-column) -->
+<section class="dashboard-section">
+  <div class="dashboard-grid-2">
+    <!-- Now Playing placeholder -->
+    <div class="card" id="now-playing-card">
+      <div class="card-header">
+        <h2 class="card-title">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+          Now Playing
+        </h2>
+      </div>
+      <div class="card-body">
+        <div class="now-playing-placeholder">
+          <div class="now-playing-icon">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <h3 class="now-playing-title">Connect your Spotify</h3>
+          <p class="now-playing-subtitle">Link your Spotify account to see what's currently playing and access real-time listening features.</p>
+          <a href="/api/spotify/login" class="spotify-connect-btn">
+            <svg width="18" height="18" viewBox="0 0 168 168" fill="currentColor"><circle cx="84" cy="84" r="84"/><path d="M126 84c0 23.2-18.8 42-42 42S42 107.2 42 84s18.8-42 42-42 42 18.8 42 42Z" fill="#fff"/><path d="M84 54c-16.6 0-30 13.4-30 30s13.4 30 30 30 30-13.4 30-30-13.4-30-30-30Zm12.8 43.3c-.5.8-1.5 1.1-2.4.6-6.7-4.1-15.1-5-25.1-2.7-.9.2-1.9-.3-2.1-1.3-.2-.9.3-1.9 1.3-2.1 10.4-2.4 19.4-1.4 26.6 3 .9.5 1.1 1.6.7 2.5Zm3.4-8.2c-.6 1-1.9 1.4-2.9.8-7.7-4.7-19.5-6.1-28.6-3.3-1.1.3-2.2-.3-2.5-1.4-.3-1.1.3-2.2 1.4-2.5 10.6-3.2 23.6-1.6 32.6 3.9 1 .6 1.4 1.9.8 2.9l-.8.5Zm.3-8.5c-9.2-5.5-24.4-6-32.4-3.3-1.3.4-2.7-.3-3.1-1.6-.4-1.3.3-2.7 1.6-3.1 9.3-3 26.3-2.5 37 3.7 1.2.7 1.6 2.2.9 3.4-.7 1.2-2.2 1.6-3.4.9h-.6Z" fill="#1DB954"/></svg>
+            Connect Spotify
+          </a>
+        </div>
+      </div>
+    </div>
+    <!-- Streak (lazy-loaded via HTMX) -->
+    <div id="streak-section"
+         hx-get="/dashboard/streak"
+         hx-trigger="load"
+         hx-swap="innerHTML"
+         class="card"
+         style="min-height:180px;display:flex;align-items:center;justify-content:center;">
+      <span class="htmx-indicator loading-spinner"></span>
+    </div>
+  </div>
+</section>
+
+    </div>
+  </div>
+</section>
+
+<!-- Top Artists & Top Tracks (two-column) -->
+<section class="dashboard-section dashboard-grid-2">
+  <div class="card" id="top-artists-card">
+    {% with artists = data.top_artists, period = 30 %}
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        Top Artists
+      </h2>
+      <div class="period-selector" role="tablist" aria-label="Time period">
+        <button class="period-btn {% if period == 7 %}active{% endif %}"
+                hx-get="/dashboard/top-artists?period=7"
+                hx-target="#top-artists-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#top-artists-loading"
+                role="tab">7d</button>
+        <button class="period-btn {% if period == 30 %}active{% endif %}"
+                hx-get="/dashboard/top-artists?period=30"
+                hx-target="#top-artists-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#top-artists-loading"
+                role="tab">30d</button>
+        <button class="period-btn {% if period == 90 %}active{% endif %}"
+                hx-get="/dashboard/top-artists?period=90"
+                hx-target="#top-artists-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#top-artists-loading"
+                role="tab">90d</button>
+      </div>
+    </div>
+    {% include "partials/_top_artists.html" %}
+    {% endwith %}
+  </div>
+  <div class="card" id="top-tracks-card">
+    {% with tracks = data.top_tracks, period = 30 %}
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        Top Tracks
+      </h2>
+      <div class="period-selector" role="tablist" aria-label="Time period">
+        <button class="period-btn {% if period == 7 %}active{% endif %}"
+                hx-get="/dashboard/top-tracks?period=7"
+                hx-target="#top-tracks-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#top-tracks-loading"
+                role="tab">7d</button>
+        <button class="period-btn {% if period == 30 %}active{% endif %}"
+                hx-get="/dashboard/top-tracks?period=30"
+                hx-target="#top-tracks-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#top-tracks-loading"
+                role="tab">30d</button>
+        <button class="period-btn {% if period == 90 %}active{% endif %}"
+                hx-get="/dashboard/top-tracks?period=90"
+                hx-target="#top-tracks-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#top-tracks-loading"
+                role="tab">90d</button>
+      </div>
+    </div>
+    {% include "partials/_top_tracks.html" %}
+    {% endwith %}
+  </div>
+</section>
+
+<!-- Daily Trend Chart -->
+<section class="dashboard-section">
+  <div class="card" id="daily-trend-card">
+    {% with trend = data.recent_trend, days = 30 %}
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Daily Listening Trend
+      </h2>
+      <div class="period-selector" role="tablist" aria-label="Time period">
+        <button class="period-btn {% if days == 7 %}active{% endif %}"
+                hx-get="/dashboard/daily-trend?days=7"
+                hx-target="#daily-trend-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#daily-trend-loading"
+                role="tab">7d</button>
+        <button class="period-btn {% if days == 30 %}active{% endif %}"
+                hx-get="/dashboard/daily-trend?days=30"
+                hx-target="#daily-trend-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#daily-trend-loading"
+                role="tab">30d</button>
+        <button class="period-btn {% if days == 90 %}active{% endif %}"
+                hx-get="/dashboard/daily-trend?days=90"
+                hx-target="#daily-trend-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#daily-trend-loading"
+                role="tab">90d</button>
+      </div>
+    </div>
+    {% include "partials/_daily_trend.html" %}
+    {% endwith %}
+  </div>
+</section>
+
+<!-- Genre Distribution & Hourly Heatmap (two-column) -->
+<section class="dashboard-section dashboard-grid-2">
+  <div class="card" id="genres-card">
+    {# Genre distribution isn't in DashboardSummary, so fetch on load via HTMX #}
+    {% with period = 30 %}
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+        Genre Distribution
+      </h2>
+      <div class="period-selector" role="tablist" aria-label="Time period">
+        <button class="period-btn {% if period == 7 %}active{% endif %}"
+                hx-get="/dashboard/genres?period=7"
+                hx-target="#genres-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#genres-loading"
+                role="tab">7d</button>
+        <button class="period-btn active"
+                hx-get="/dashboard/genres?period=30"
+                hx-target="#genres-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#genres-loading"
+                role="tab">30d</button>
+        <button class="period-btn {% if period == 90 %}active{% endif %}"
+                hx-get="/dashboard/genres?period=90"
+                hx-target="#genres-card .card-body"
+                hx-swap="innerHTML"
+                hx-indicator="#genres-loading"
+                role="tab">90d</button>
+      </div>
+    </div>
+    <div class="card-body" hx-get="/dashboard/genres?period=30" hx-trigger="load" hx-swap="innerHTML">
+      <span id="genres-loading" class="htmx-indicator loading-spinner"></span>
+      <div class="loading-placeholder">Loading genre data...</div>
+    </div>
+    {% endwith %}
+  </div>
+  <div class="card" id="hourly-heatmap-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Hourly Listening Heatmap
+      </h2>
+    </div>
+    {% with patterns = data.hourly_patterns %}
+      {% include "partials/_hourly_heatmap.html" %}
+    {% endwith %}
+  </div>
+</section>
+
+<!-- Platform Breakdown -->
+<section class="dashboard-section">
+  <div class="card" id="platforms-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        Platform Breakdown
+      </h2>
+    </div>
+    {% with platforms = data.platform_breakdown %}
+      {% include "partials/_platforms.html" %}
+    {% endwith %}
+  </div>
+</section>
+
+<!-- Enrichment -->
+<section class="dashboard-section">
+  <div class="card" id="enrich-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        Enrichment
+      </h2>
+    </div>
+    <div class="card-body">
+      <p class="card-description">
+        Run the enrichment pipeline to fetch lyrics sentiment scores and
+        cultural-relevance tags for tracks that still need them.
+      </p>
+      <div style="display:flex; gap:0.75rem; margin-bottom:1rem;">
+        <button id="enrich-run-btn" class="btn btn-primary"
+                onclick="startEnrichment()">
+          Run Enrichment
+        </button>
+        <button id="enrich-refresh-btn" class="btn btn-secondary"
+                onclick="refreshEnrichStatus()">
+          Refresh
+        </button>
+      </div>
+      <div id="enrich-status-card"
+           class="card card--inset"
+           style="display:none; padding:0.75rem 1rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong id="enrich-status-label">Status:</strong>
+          <span id="enrich-status-badge" class="badge badge--info">pending</span>
+        </div>
+        <div id="enrich-result-detail" style="margin-top:0.5rem; font-size:0.875rem;"></div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  /* ---- Count-up animation for stat values ---- */
+
+  function animateCountUp(el, target, isFloat) {
+    const duration = 1200;
+    const startTime = performance.now();
+
+    function tick(now) {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      const eased = 1 - (1 - progress) * (1 - progress);
+      const current = eased * target;
+      if (isFloat) {
+        el.textContent = current.toFixed(1);
+      } else {
+        el.textContent = Math.round(current).toLocaleString();
+      }
+      if (progress < 1) {
+        requestAnimationFrame(tick);
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function setupCountUp() {
+    const statsBar = document.querySelector('.stats-bar');
+    if (!statsBar || statsBar._countUpSetup) return;
+    statsBar._countUpSetup = true;
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.querySelectorAll('.stat-value').forEach((el) => {
+            const text = el.textContent.trim();
+            const pureNum = text.replace(/,/g, '');
+            let val;
+            let isFloat;
+            if (pureNum.includes('.')) {
+              val = parseFloat(pureNum);
+              isFloat = true;
+            } else {
+              val = parseInt(pureNum, 10);
+              isFloat = false;
+            }
+            if (!isNaN(val) && val > 0) {
+              el.textContent = isFloat ? '0.0' : '0';
+              animateCountUp(el, val, isFloat);
+            }
+          });
+          observer.disconnect();
+        }
+      });
+    }, { threshold: 0.3 });
+
+    observer.observe(statsBar);
+  }
+
+  document.addEventListener('DOMContentLoaded', setupCountUp);
+  document.addEventListener('htmx:afterSwap', function (evt) {
+    if (evt.detail && evt.detail.target && evt.detail.target.id === 'stats-bar-section') {
+      const newBar = document.querySelector('.stats-bar');
+      if (newBar) {
+        newBar._countUpSetup = false;
+        setupCountUp();
+      }
+    }
+  });
+
+  /* ---- Enrichment helpers ---- */
+
+  let __enrichPollTimer = null;
+
+  /** Kick off a background enrichment run. */
+  async function startEnrichment() {
+    const btn = document.getElementById('enrich-run-btn');
+    btn.disabled = true;
+    btn.textContent = 'Starting...';
+
+    const card = document.getElementById('enrich-status-card');
+    card.style.display = 'block';
+    setEnrichStatus('starting', 'grey');
+
+    try {
+      const resp = await fetch('/api/enrich', { method: 'POST' });
+      const data = await resp.json();
+      setEnrichStatus('started (polling)', 'blue');
+      pollEnrichJob(data.job_id);
+    } catch (err) {
+      setEnrichStatus('Error: ' + err.message, 'red');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run Enrichment';
+    }
+  }
+
+  /** Poll a single job until it completes or fails. */
+  function pollEnrichJob(jobId) {
+    clearTimeout(__enrichPollTimer);
+
+    async function tick() {
+      try {
+        const resp = await fetch('/api/enrich/status/' + encodeURIComponent(jobId));
+        if (!resp.ok) {
+          setEnrichStatus('Job lookup failed', 'red');
+          return;
+        }
+        const job = await resp.json();
+        renderJob(job);
+
+        if (job.status === 'running' || job.status === 'pending') {
+          __enrichPollTimer = setTimeout(tick, 2000);
+        }
+      } catch (err) {
+        setEnrichStatus('Poll error: ' + err.message, 'red');
+      }
+    }
+    tick();
+  }
+
+  /** Fetch the most recent job from history and render it. */
+  async function refreshEnrichStatus() {
+    clearTimeout(__enrichPollTimer);
+    const card = document.getElementById('enrich-status-card');
+    card.style.display = 'block';
+    setEnrichStatus('loading...', 'grey');
+
+    try {
+      const resp = await fetch('/api/enrich/history');
+      const history = await resp.json();
+      if (history.length === 0) {
+        setEnrichStatus('No enrichment runs yet', 'grey');
+        return;
+      }
+      renderJob(history[0]);
+    } catch (err) {
+      setEnrichStatus('Refresh error: ' + err.message, 'red');
+    }
+  }
+
+  /** Render a single job object into the status card. */
+  function renderJob(job) {
+    setEnrichStatus(job.status, statusColor(job.status));
+
+    const detail = document.getElementById('enrich-result-detail');
+    if (job.status === 'completed' && job.result) {
+      const r = job.result;
+      detail.innerHTML =
+        '<p>Tracks processed: ' + r.tracks_processed +
+        '<br>Lyrics enriched: ' + r.lyrics_enriched +
+        '<br>Cultural enriched: ' + r.cultural_enriched +
+        '<br>Errors: ' + r.errors + '</p>';
+    } else if (job.status === 'failed') {
+      detail.innerHTML = '<p style="color:var(--color-error);">' +
+        (job.error || 'Unknown error') + '</p>';
+    } else if (job.status === 'running') {
+      detail.innerHTML = '<p>Processing tracks…</p>';
+    } else {
+      detail.innerHTML = '';
+    }
+  }
+
+  function setEnrichStatus(text, color) {
+    const label = document.getElementById('enrich-status-label');
+    const badge = document.getElementById('enrich-status-badge');
+    label.textContent = 'Status:';
+    badge.textContent = text;
+    badge.style.color = color;
+  }
+
+  function statusColor(s) {
+    if (s === 'completed') return 'green';
+    if (s === 'failed')   return 'red';
+    if (s === 'running' || s === 'pending') return 'blue';
+    return 'grey';
+  }
+</script>
+{% endblock %}

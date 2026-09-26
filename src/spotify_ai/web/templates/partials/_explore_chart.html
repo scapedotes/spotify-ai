@@ -1,0 +1,178 @@
+<span id="explore-chart-loading" class="htmx-indicator loading-spinner" style="position:absolute;top:50%;left:50%;margin:-12px 0 0 -12px;z-index:5;"></span>
+
+{% if chart_data %}
+  {% if chart_type == "bar" %}
+    {% set max_plays = chart_data|map(attribute='plays')|max %}
+    {% set count = chart_data|length %}
+    {% set svg_w = 840 %}
+    {% set svg_h = 340 %}
+    {% set pad_l = 50 %}
+    {% set pad_r = 20 %}
+    {% set pad_t = 20 %}
+    {% set pad_b = 80 %}
+    {% set inner_w = svg_w - pad_l - pad_r %}
+    {% set inner_h = svg_h - pad_t - pad_b %}
+    {% set bar_gap = 4 %}
+    {% set bar_w = ((inner_w - bar_gap * (count - 1)) / count) if count > 0 else 0 %}
+    <div style="width:100%;overflow-x:auto;">
+      <svg viewBox="0 0 {{ svg_w }} {{ svg_h }}" class="explore-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Top tracks bar chart over {{ period }} days">
+        <!-- Y-axis grid lines and labels -->
+        {% for i in range(5) %}
+          {% set y = pad_t + inner_h - (inner_h * i / 4) %}
+          <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ svg_w - pad_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
+          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_plays * i // 4)|int }}</text>
+        {% endfor %}
+
+        <!-- Bars -->
+        {% for track in chart_data %}
+          {% set x = pad_l + loop.index0 * (bar_w + bar_gap) %}
+          {% set h = (track.plays / max_plays * inner_h) if max_plays > 0 else 0 %}
+          {% set y = pad_t + inner_h - h %}
+          <rect x="{{ '%.1f'|format(x) }}" y="{{ '%.1f'|format(y) }}" width="{{ '%.1f'|format(bar_w) }}" height="{{ '%.1f'|format(h) }}" rx="3" fill="var(--accent)" opacity="0.85">
+            <title>{{ track.name }} — {{ track.artist_name }}: {{ track.plays }} plays</title>
+          </rect>
+          <!-- Label (truncated) -->
+          {% set label = track.name[:14] ~ '…' if track.name|length > 15 else track.name %}
+          <text x="{{ '%.1f'|format(x + bar_w / 2) }}" y="{{ pad_t + inner_h + 16 }}" text-anchor="end" fill="var(--text-secondary)" font-size="8" transform="rotate(45, {{ '%.1f'|format(x + bar_w / 2) }}, {{ pad_t + inner_h + 16 }})">{{ label }}</text>
+        {% endfor %}
+
+        <defs>
+          <linearGradient id="explore-bar-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.9"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.4"/>
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+
+    <!-- Summary -->
+    {% set total_plays = chart_data|map(attribute='plays')|sum %}
+    {% set top_track = chart_data|first %}
+    <div class="explore-chart-summary">
+      <span class="trend-stat">Showing <strong>{{ count }}</strong> tracks</span>
+      <span class="trend-stat">Total <strong>{{ total_plays }}</strong> plays in period</span>
+      {% if top_track %}
+      <span class="trend-stat">Top: <strong>{{ top_track.name }}</strong> — {{ top_track.plays }} plays</span>
+      {% endif %}
+    </div>
+
+  {% elif chart_type == "line" %}
+    {% set trend = chart_data %}
+    {% if trend %}
+    {% set max_plays = trend|map(attribute='plays')|max %}
+    {% set count = trend|length %}
+    {% set chart_w = 840 %}
+    {% set chart_h = 240 %}
+    {% set pad_l = 55 %}
+    {% set pad_r = 20 %}
+    {% set pad_t = 20 %}
+    {% set pad_b = 35 %}
+    {% set inner_w = chart_w - pad_l - pad_r %}
+    {% set inner_h = chart_h - pad_t - pad_b %}
+    <div style="width:100%;overflow-x:auto;">
+      <svg viewBox="0 0 {{ chart_w }} {{ chart_h }}" class="explore-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Daily trend line chart over {{ period }} days">
+        <!-- Y-axis grid lines -->
+        {% for i in range(5) %}
+          {% set y = pad_t + inner_h - (inner_h * i / 4) %}
+          <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ chart_w - pad_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
+          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_plays * i // 4)|int }}</text>
+        {% endfor %}
+
+        <!-- X-axis labels (every Nth day) -->
+        {% set label_step = [1, 2, 5, 7, 10, 14]|select('le', count // 3)|list|last or 1 %}
+        {% for day in trend %}
+          {% if loop.index0 % label_step == 0 or loop.last %}
+            {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+            <text x="{{ x }}" y="{{ pad_t + inner_h + 18 }}" text-anchor="middle" fill="var(--text-secondary)" font-size="9">{{ day.date.strftime('%b %-d') }}</text>
+          {% endif %}
+        {% endfor %}
+
+        <!-- Line path -->
+        {% set d_parts = [] %}
+        {% for day in trend %}
+          {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+          {% set y = pad_t + inner_h - (day.plays / max_plays * inner_h) %}
+          {% do d_parts.append('L' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) if not loop.first %}
+          {% do d_parts.append('M' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) if loop.first %}
+        {% endfor %}
+        {% set path_d = d_parts|join(' ') %}
+        {% set last_x = pad_l + ((count - 1) * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+        {% set baseline_y = pad_t + inner_h %}
+        {% set area_d = path_d ~ ' L' ~ '%.1f'|format(last_x) ~ ',' ~ '%.1f'|format(baseline_y) ~ ' L' ~ '%.1f'|format(pad_l) ~ ',' ~ '%.1f'|format(baseline_y) ~ ' Z' %}
+
+        <path d="{{ area_d }}" fill="url(#explore-line-gradient)" opacity="0.25"/>
+        <path d="{{ path_d }}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+        <!-- Data dots -->
+        {% for day in trend %}
+          {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+          {% set y = pad_t + inner_h - (day.plays / max_plays * inner_h) %}
+          <circle cx="{{ '%.1f'|format(x) }}" cy="{{ '%.1f'|format(y) }}" r="3" fill="var(--accent)" stroke="var(--bg-primary)" stroke-width="1.5">
+            <title>{{ day.date.strftime('%b %d') }}: {{ day.plays }} plays</title>
+          </circle>
+        {% endfor %}
+
+        <defs>
+          <linearGradient id="explore-line-gradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.5"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+
+    <!-- Summary -->
+    {% set avg_plays = (trend|map(attribute='plays')|sum / count)|round(1) %}
+    {% set total_plays = trend|map(attribute='plays')|sum %}
+    {% set max_day = trend|sort(attribute='plays', reverse=true)|first %}
+    <div class="explore-chart-summary">
+      <span class="trend-stat">Avg <strong>{{ avg_plays }}</strong> plays/day</span>
+      <span class="trend-stat">Total <strong>{{ total_plays }}</strong> plays</span>
+      {% if max_day %}
+      <span class="trend-stat">Peak <strong>{{ max_day.plays }}</strong> on {{ max_day.date.strftime('%b %-d') }}</span>
+      {% endif %}
+      <span class="trend-stat">Period <strong>{{ period }}</strong> days</span>
+    </div>
+    {% else %}
+    <p class="empty-state">No trend data available for this period.</p>
+    {% endif %}
+
+  {% elif chart_type == "heatmap" %}
+    {% set patterns = chart_data %}
+    {% if patterns %}
+    {% set max_plays = patterns|map(attribute='plays')|max %}
+    <div class="explore-heatmap-container">
+      <div class="heatmap-grid explore-heatmap-grid">
+        {% for h in range(24) %}
+          {% set cell = patterns|selectattr('hour', 'equalto', h)|first %}
+          {% set plays = cell.plays if cell else 0 %}
+          {% set pct = (plays / max_plays * 100) if max_plays > 0 else 0 %}
+          <div class="heatmap-cell"
+               style="--heat: {{ pct / 100 }};"
+               title="{{ '%02d:00'|format(h) }} — {{ plays }} plays{% if cell and cell.avg_duration_seconds %} (avg {{ cell.avg_duration_seconds }}s){% endif %}">
+            <span class="heatmap-hour">{{ '%02d'|format(h) }}</span>
+            <span class="heatmap-value">{{ plays }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="explore-chart-summary">
+      <span class="trend-stat">Peak hour: <strong>{{ patterns|sort(attribute='plays', reverse=true)|first|attr('hour') }}:00</strong> with {{ patterns|sort(attribute='plays', reverse=true)|first|attr('plays') }} plays</span>
+      <span class="trend-stat">Total <strong>{{ patterns|map(attribute='plays')|sum }}</strong> plays across all hours</span>
+    </div>
+    {% else %}
+    <p class="empty-state">No hourly data available.</p>
+    {% endif %}
+  {% endif %}
+
+{% else %}
+  {% if db_offline %}
+  <div class="empty-state-full">
+    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><path d="M6 6h.01M6 18h.01"/></svg>
+    <h2>Database Offline</h2>
+    <p>Chart data is unavailable while the database is unreachable.</p>
+  </div>
+  {% else %}
+  <p class="empty-state">No data available for the current selection.</p>
+  {% endif %}
+{% endif %}

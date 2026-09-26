@@ -1,0 +1,60 @@
+name: tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  merge_group:
+
+jobs:
+  ruff-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run ruff format --check
+
+  ruff-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run ruff check
+
+  pytest:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: spotify_admin
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: spotify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run pytest -v --tb=short
+        env:
+          CLOUD_PROVIDER: aws
+          RDS_HOST: localhost
+          RDS_USER: spotify_admin
+          RDS_PASSWORD: test_password
+          RDS_DB: spotify
+          RDS_PORT: "5432"
+          SPOTIFY_CLIENT_ID: test_client_id
+          SPOTIFY_CLIENT_SECRET: test_client_secret
+          SPOTIFY_REDIRECT_URI: http://localhost:8765/api/spotify/callback
+          PROXY_ENDPOINT: http://localhost:4000/v1
+          PROXY_TOKEN: test_token
+          PROXY_MODEL: test-model

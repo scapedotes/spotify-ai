@@ -1,0 +1,47 @@
+<div class="card" id="streak-card">
+  <div class="card-header">
+    <h2 class="card-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      Listening Streak
+    </h2>
+  </div>
+  <div class="card-body">
+    {% if db_offline %}
+    <div class="empty-state">
+      <p>Streak data unavailable while the database is offline.</p>
+    </div>
+    {% elif streak and streak.current_streak_days > 0 %}
+    <div class="streak-content">
+      <div class="streak-fire">
+        <span class="streak-fire-emoji">🔥</span>
+        <span class="streak-count">{{ streak.current_streak_days }}</span>
+        <span class="streak-unit">day{{ 's' if streak.current_streak_days != 1 else '' }}</span>
+      </div>
+      <div class="streak-dates">
+        <span class="streak-date-label">{{ streak.streak_start.strftime('%b %d') if streak.streak_start else 'N/A' }} — {{ streak.streak_end.strftime('%b %d, %Y') if streak.streak_end else 'N/A' }}</span>
+      </div>
+      <div class="streak-longest">
+        <span class="streak-longest-label">Longest streak</span>
+        <span class="streak-longest-value">{{ streak.longest_streak_days }} day{{ 's' if streak.longest_streak_days != 1 else '' }}</span>
+      </div>
+    </div>
+    {% elif streak %}
+    <div class="streak-content">
+      <div class="streak-fire streak-fire--inactive">
+        <span class="streak-fire-emoji">🔥</span>
+        <span class="streak-count">0</span>
+        <span class="streak-unit">days</span>
+      </div>
+      <div class="streak-longest">
+        <span class="streak-longest-label">Longest streak</span>
+        <span class="streak-longest-value">{{ streak.longest_streak_days }} day{{ 's' if streak.longest_streak_days != 1 else '' }}</span>
+      </div>
+      <p class="streak-ended">Start a new streak by listening today!</p>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <p>No listening data available yet.</p>
+    </div>
+    {% endif %}
+  </div>
+</div>

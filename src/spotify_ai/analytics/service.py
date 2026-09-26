@@ -1,0 +1,612 @@
+"""Analytics service — orchestration layer over raw SQL queries.
+
+``AnalyticsService`` wraps an async SQLAlchemy session, calls the parameterised
+queries defined in :mod:`spotify_ai.db.queries`, and returns Pydantic models.
+"""
+
+import time
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from spotify_ai.analytics.cache import global_query_cache
+from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.analytics.schemas import (
+    DailyTrend,
+    DashboardSummary,
+    DayOfWeekBreakdown,
+    GenreDistribution,
+    HourlyPattern,
+    InsightsSummary,
+    ListeningStats,
+    ListeningStreak,
+    MonthlyTrend,
+    PeriodRange,
+    PlatformUsageItem,
+    SearchResult,
+    TopArtistResponse,
+    TopTrackResponse,
+    TotalStats,
+)
+from spotify_ai.db.queries import (
+    get_avg_daily_plays,
+    get_daily_skip_rate,
+    get_daily_trend,
+    get_day_of_week_breakdown,
+    get_genre_distribution,
+    get_hourly_patterns,
+    get_listening_stats_daily,
+    get_listening_streak,
+    get_monthly_trend,
+    get_overall_skip_rate,
+    get_platform_breakdown,
+    get_timespan_years,
+    get_top_artists,
+    get_top_tracks,
+    get_total_hours,
+    get_total_plays,
+    get_total_unique_artists,
+    get_total_unique_tracks,
+    get_unique_counts_range,
+    search_tracks,
+)
+
+
+class AnalyticsService:
+    """Read-only analytics queries against the Spotify listening data.
+
+    Usage::
+
+        service = AnalyticsService(session)
+        top = await service.top_artists(period_days=30, limit=20)
+    """
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        data_anchor_date: date | None = None,
+    ) -> None:
+        if not isinstance(session, AsyncSession):
+            msg = f"Expected AsyncSession, got {type(session).__name__}"
+            raise TypeError(msg)
+        self._session = session
+        self._data_anchor_date = data_anchor_date
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _coerce_float(val: Any) -> float:
+        """Convert a database value to float, handling ``None`` and ``Decimal``."""
+        if val is None:
+            return 0.0
+        if isinstance(val, Decimal):
+            return float(val)
+        return float(val)
+
+    @staticmethod
+    def _coerce_int(val: Any) -> int:
+        """Convert a database value to int, handling ``None``."""
+        return int(val) if val is not None else 0
+
+    def _cache_key(self, method: str, **params: Any) -> str:
+        """Build a deterministic cache key for an analytics query.
+
+        Includes the method name, all bound parameters, and the optional
+        data anchor date so that caches are automatically invalidated
+        when the anchor shifts.
+        """
+        parts = [method]
+        for k, v in sorted(params.items()):
+            parts.append(f"{k}={v}")
+        if self._data_anchor_date is not None:
+            parts.append(f"anchor={self._data_anchor_date.isoformat()}")
+        return ":".join(parts)
+
+    async def _fetch_all(
+        self, stmt, params: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Execute a statement and return rows as dicts (list may be empty)."""
+        t0 = time.monotonic()
+        result = await self._session.execute(stmt, params or {})
+        duration_ms = (time.monotonic() - t0) * 1000
+        global_telemetry.record_db_query(duration_ms=duration_ms)
+        rows = result.fetchall()
+        if not rows:
+            return []
+        keys = result.keys()
+        return [dict(zip(keys, row, strict=False)) for row in rows]
+
+    async def _fetch_one(
+        self, stmt, params: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """Execute a statement and return a single row as dict, or ``None``."""
+        t0 = time.monotonic()
+        result = await self._session.execute(stmt, params or {})
+        duration_ms = (time.monotonic() - t0) * 1000
+        global_telemetry.record_db_query(duration_ms=duration_ms)
+        row = result.one_or_none()
+        if row is None:
+            return None
+        return dict(zip(result.keys(), row, strict=False))
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def top_artists(
+        self, period_days: int = 30, limit: int = 20
+    ) -> list[TopArtistResponse]:
+        """Return the most-played artists over the trailing *period_days*.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("top_artists", period_days=period_days, limit=limit)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stmt = get_top_artists(period_days=period_days, limit=limit)
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+        rows = await self._fetch_all(stmt, params or None)
+        results = [
+            TopArtistResponse(
+                name=r["name"],
+                plays=self._coerce_int(r["plays"]),
+                hours=round(self._coerce_float(r["hours"]), 2),
+                genre_hint=r.get("genre_hint"),
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def top_tracks(
+        self, period_days: int = 30, limit: int = 20
+    ) -> list[TopTrackResponse]:
+        """Return the most-played tracks over the trailing *period_days*.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("top_tracks", period_days=period_days, limit=limit)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stmt = get_top_tracks(period_days=period_days, limit=limit)
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+        rows = await self._fetch_all(stmt, params or None)
+        results = [
+            TopTrackResponse(
+                name=r["name"],
+                artist_name=r["artist_name"],
+                plays=self._coerce_int(r["plays"]),
+                hours=round(self._coerce_float(r["hours"]), 2),
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def listening_stats(
+        self, from_date: str | date, to_date: str | date
+    ) -> ListeningStats:
+        """Return aggregated plays, hours, and uniqueness for a date range.
+
+        Parameters
+        ----------
+        from_date, to_date:
+            ISO-format date strings (``"2024-01-01"``) or ``datetime.date`` objects.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).  The cache key includes both dates so that
+        repeated queries for the same range are served from cache.
+        """
+        fd = from_date if isinstance(from_date, date) else date.fromisoformat(from_date)
+        td = to_date if isinstance(to_date, date) else date.fromisoformat(to_date)
+
+        key = self._cache_key(
+            "listening_stats", from_date=fd.isoformat(), to_date=td.isoformat()
+        )
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        # Daily totals
+        daily_rows = await self._fetch_all(
+            get_listening_stats_daily(),
+            {"from_date": fd, "to_date": td},
+        )
+        total_plays = sum(self._coerce_int(r["total_plays"]) for r in daily_rows)
+        total_hours = sum(self._coerce_float(r["total_hours"]) for r in daily_rows)
+
+        # Unique counts
+        unique_row = await self._fetch_one(
+            get_unique_counts_range(),
+            {"from_date": fd, "to_date": td},
+        )
+
+        result = ListeningStats(
+            total_plays=total_plays,
+            total_hours=round(total_hours, 2),
+            unique_artists=self._coerce_int(
+                unique_row["unique_artists"] if unique_row else 0
+            ),
+            unique_tracks=self._coerce_int(
+                unique_row["unique_tracks"] if unique_row else 0
+            ),
+            period=PeriodRange(from_date=fd, to_date=td),
+        )
+        global_query_cache.set(key, result)
+        return result
+
+    async def genre_distribution(
+        self, period_days: int = 30
+    ) -> list[GenreDistribution]:
+        """Return play counts broken down by genre tag.
+
+        Percentages are computed relative to the total plays in the period.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("genre_distribution", period_days=period_days)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stmt = get_genre_distribution(period_days=period_days)
+        rows = await self._fetch_all(stmt)
+        total = sum(self._coerce_int(r["plays"]) for r in rows) or 1
+        results = [
+            GenreDistribution(
+                genre=r["genre"],
+                plays=self._coerce_int(r["plays"]),
+                percentage=round(self._coerce_int(r["plays"]) / total * 100, 1),
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def hourly_patterns(self) -> list[HourlyPattern]:
+        """Return listening volume across all hours of the day.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("hourly_patterns")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stmt = get_hourly_patterns()
+        rows = await self._fetch_all(stmt)
+        results = [
+            HourlyPattern(
+                hour=self._coerce_int(r["hour"]),
+                plays=self._coerce_int(r["plays"]),
+                avg_duration_seconds=round(
+                    self._coerce_float(r["avg_duration_seconds"]), 1
+                )
+                if r.get("avg_duration_seconds") is not None
+                else None,
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def daily_trend(self, days: int = 30) -> list[DailyTrend]:
+        """Return daily play counts, hours, and skip rates over the trailing *days*.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("daily_trend", days=days)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+        stmt = get_daily_trend(days=days)
+        rows = await self._fetch_all(stmt, params or None)
+
+        # Build a lookup for skip rates by date
+        skip_rows = await self._fetch_all(
+            get_daily_skip_rate(days=days), params or None
+        )
+        skip_by_date: dict[date, float | None] = {}
+        for sr in skip_rows:
+            d = sr["date"]
+            if isinstance(d, str):
+                d = date.fromisoformat(d)
+            elif isinstance(d, datetime):
+                d = d.date()
+            skip_by_date[d] = (
+                round(self._coerce_float(sr["skip_rate"]), 4)
+                if sr.get("skip_rate") is not None
+                else None
+            )
+
+        results: list[DailyTrend] = []
+        for r in rows:
+            d = r["date"]
+            if isinstance(d, str):
+                d = date.fromisoformat(d)
+            elif isinstance(d, datetime):
+                d = d.date()
+            results.append(
+                DailyTrend(
+                    date=d,
+                    plays=self._coerce_int(r["plays"]),
+                    hours=round(self._coerce_float(r["hours"]), 2),
+                    skip_rate=skip_by_date.get(d),
+                )
+            )
+        global_query_cache.set(key, results)
+        return results
+
+    async def platform_breakdown(self) -> list[PlatformUsageItem]:
+        """Return aggregate listening metrics per platform.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("platform_breakdown")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        rows = await self._fetch_all(get_platform_breakdown())
+        results = [
+            PlatformUsageItem(
+                platform=str(r["platform"]),
+                plays=self._coerce_int(r["plays"]),
+                hours=round(self._coerce_float(r["hours"]), 2),
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def total_stats(self) -> TotalStats:
+        """Return overall lifetime statistics.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("total_stats")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+        total_plays_row = await self._fetch_one(get_total_plays())
+        total_hours_row = await self._fetch_one(get_total_hours())
+        unique_artists_row = await self._fetch_one(get_total_unique_artists())
+        unique_tracks_row = await self._fetch_one(get_total_unique_tracks())
+        span_row = await self._fetch_one(get_timespan_years())
+        avg_daily_row = await self._fetch_one(get_avg_daily_plays())
+
+        result = TotalStats(
+            total_plays=self._coerce_int(
+                total_plays_row["total_plays"] if total_plays_row else 0
+            ),
+            total_hours=round(
+                self._coerce_float(
+                    total_hours_row["total_hours"] if total_hours_row else 0
+                ),
+                2,
+            ),
+            unique_artists=self._coerce_int(
+                unique_artists_row["unique_artists"] if unique_artists_row else 0
+            ),
+            unique_tracks=self._coerce_int(
+                unique_tracks_row["unique_tracks"] if unique_tracks_row else 0
+            ),
+            timespan_years=round(
+                self._coerce_float(span_row["timespan_years"] if span_row else 0), 2
+            ),
+            avg_daily_plays=round(
+                self._coerce_float(
+                    avg_daily_row["avg_daily_plays"] if avg_daily_row else 0
+                ),
+                2,
+            ),
+        )
+        global_query_cache.set(key, result)
+        return result
+
+    async def streak(self, period_days: int = 365) -> ListeningStreak:
+        """Return current and longest listening streaks.
+
+        Handles DB errors gracefully by returning default zeros when the
+        database row is unavailable.
+
+        Parameters
+        ----------
+        period_days:
+            Trailing window for streak computation (default 365).
+        """
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+        try:
+            row = await self._fetch_one(
+                get_listening_streak(period_days=period_days), params or None
+            )
+        except Exception:  # noqa: BLE001
+            row = None
+
+        if row is None:
+            return ListeningStreak(
+                current_streak_days=0,
+                longest_streak_days=0,
+                streak_start=None,
+                streak_end=None,
+            )
+
+        return ListeningStreak(
+            current_streak_days=self._coerce_int(row.get("current_streak", 0)),
+            longest_streak_days=self._coerce_int(row.get("longest_streak", 0)),
+            streak_start=(
+                row["streak_start"] if row.get("streak_start") is not None else None
+            ),
+            streak_end=(
+                row["streak_end"] if row.get("streak_end") is not None else None
+            ),
+        )
+
+    async def search_tracks(self, query: str, limit: int = 20) -> list[SearchResult]:
+        """Search for tracks whose name matches *query* (case-insensitive)."""
+        if not query or not query.strip():
+            return []
+        stmt = search_tracks(query=query.strip(), limit=limit)
+        rows = await self._fetch_all(stmt)
+        return [
+            SearchResult(
+                id=self._coerce_int(r["id"]),
+                name=r["name"],
+                artist_name=r["artist_name"],
+                duration_ms=self._coerce_int(r["duration_ms"])
+                if r.get("duration_ms") is not None
+                else None,
+                display=r["display"],
+            )
+            for r in rows
+        ]
+
+    async def monthly_trend(self) -> list[MonthlyTrend]:
+        """Return monthly play counts and hours over all history.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("monthly_trend")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+        rows = await self._fetch_all(get_monthly_trend())
+        results = [
+            MonthlyTrend(
+                year_month=r["year_month"],
+                month_start=r["month_start"],
+                plays=self._coerce_int(r["plays"]),
+                hours=round(self._coerce_float(r["hours"]), 2),
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def day_of_week_breakdown(self) -> list[DayOfWeekBreakdown]:
+        """Return listening stats aggregated by day of week.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("day_of_week_breakdown")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        rows = await self._fetch_all(get_day_of_week_breakdown())
+        results = [
+            DayOfWeekBreakdown(
+                day_num=self._coerce_int(r["day_num"]),
+                day_name=r["day_name"].strip() if r.get("day_name") else "",
+                plays=self._coerce_int(r["plays"]),
+                hours=round(self._coerce_float(r["hours"]), 2),
+                skip_rate=round(self._coerce_float(r["skip_rate"]), 4)
+                if r.get("skip_rate") is not None
+                else None,
+            )
+            for r in rows
+        ]
+        global_query_cache.set(key, results)
+        return results
+
+    async def overall_skip_rate(self) -> float | None:
+        """Return the global skip rate."""
+        row = await self._fetch_one(get_overall_skip_rate())
+        if row is None:
+            return None
+        return round(self._coerce_float(row["skip_rate"]), 4) or None
+
+    async def insights_summary(self) -> InsightsSummary:
+        """Combine several endpoint results into a single insights payload.
+
+        Fetches lifetime totals, monthly trend, day-of-week breakdown,
+        platform breakdown, skip rate, and all-time top artists/tracks.
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("insights_summary")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        total_stats = await self.total_stats()
+        monthly = await self.monthly_trend()
+        dow = await self.day_of_week_breakdown()
+        platform = await self.platform_breakdown()
+        skip_rate = await self.overall_skip_rate()
+        top_artists = await self.top_artists(period_days=3650, limit=20)
+        top_tracks = await self.top_tracks(period_days=3650, limit=20)
+
+        result = InsightsSummary(
+            total_stats=total_stats,
+            monthly_trend=monthly,
+            day_of_week=dow,
+            platform_breakdown=platform,
+            overall_skip_rate=skip_rate,
+            top_artists_all_time=top_artists,
+            top_tracks_all_time=top_tracks,
+        )
+        global_query_cache.set(key, result)
+        return result
+
+    async def dashboard_summary(self) -> DashboardSummary:
+        """Combine several endpoint results into a single dashboard payload.
+
+        Fetches top 10 artists, top 10 tracks, lifetime totals, hourly patterns,
+        platform breakdown, and the 30-day trend. Queries run sequentially on
+        the shared session (SQLAlchemy async sessions don't support concurrent
+        greenlet operations).
+
+        Results are cached for 300 seconds (configurable via
+        ``global_query_cache``).
+        """
+        key = self._cache_key("dashboard_summary")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        top_artists = await self.top_artists(period_days=30, limit=10)
+        top_tracks = await self.top_tracks(period_days=30, limit=10)
+        total_stats = await self.total_stats()
+        hourly_patterns = await self.hourly_patterns()
+        platform = await self.platform_breakdown()
+        trend = await self.daily_trend(days=30)
+
+        result = DashboardSummary(
+            top_artists=top_artists,
+            top_tracks=top_tracks,
+            total_stats=total_stats,
+            hourly_patterns=hourly_patterns,
+            platform_breakdown=platform,
+            recent_trend=trend,
+        )
+        global_query_cache.set(key, result)
+        return result

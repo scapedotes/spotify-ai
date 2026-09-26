@@ -1,0 +1,375 @@
+{% extends "base.html" %}
+
+{% block title %}Insights — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Insights</h1>
+    <p class="page-subtitle">Deep analysis of your listening patterns across all time</p>
+  </div>
+</header>
+
+{% if db_offline %}
+<!-- Degraded-mode banner: database is unavailable -->
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The analytics database could not be reached. Insights data is temporarily unavailable. Please try again later.</p>
+  </div>
+</div>
+{% else %}
+
+<!-- =================================================================== -->
+<!-- Stats Bar (reuse existing partial)                                  -->
+<!-- =================================================================== -->
+<section class="dashboard-section">
+  {% with stats = data.total_stats %}
+    {% include "partials/_stats_bar.html" %}
+  {% endwith %}
+</section>
+
+<!-- =================================================================== -->
+<!-- Monthly Trend — SVG bar chart                                       -->
+<!-- =================================================================== -->
+<section class="dashboard-section">
+  <div class="card" id="monthly-trend-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Monthly Listening Trend
+      </h2>
+    </div>
+    <div class="card-body">
+      {% set trend = data.monthly_trend %}
+      {% if trend %}
+      {% set max_plays = (trend|map(attribute='plays')|max) or 1 %}
+      {% set count = trend|length %}
+      {% set chart_w = 800 %}
+      {% set chart_h = 220 %}
+      {% set pad_l = 55 %}
+      {% set pad_r = 20 %}
+      {% set pad_t = 15 %}
+      {% set pad_b = 35 %}
+      {% set inner_w = chart_w - pad_l - pad_r %}
+      {% set inner_h = chart_h - pad_t - pad_b %}
+      {% set slot_w = inner_w / count %}
+      {% set bar_w = slot_w * 0.7 %}
+      {% set gap = slot_w * 0.3 %}
+      {% set label_step = (count // 6) + 1 %}
+      <div class="trend-chart-container">
+        <svg viewBox="0 0 {{ chart_w }} {{ chart_h }}" class="trend-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Monthly plays bar chart">
+          <!-- Y-axis grid lines and labels -->
+          {% for i in range(5) %}
+          {% set y = pad_t + inner_h - (inner_h * i / 4) %}
+          <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ chart_w - pad_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
+          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_plays * i // 4)|int }}</text>
+          {% endfor %}
+
+          <!-- X-axis labels -->
+          {% for month in trend %}
+          {% if loop.index0 % label_step == 0 %}
+          {% set x = pad_l + loop.index0 * slot_w + slot_w / 2 %}
+          <text x="{{ '%.1f'|format(x) }}" y="{{ chart_h - 8 }}" text-anchor="middle" fill="var(--text-secondary)" font-size="8">{{ month.year_month }}</text>
+          {% endif %}
+          {% endfor %}
+
+          <!-- Bars -->
+          {% for month in trend %}
+          {% set bar_h = (month.plays / max_plays * inner_h) %}
+          {% set bar_x = pad_l + loop.index0 * slot_w + gap / 2 %}
+          {% set bar_y = pad_t + inner_h - bar_h %}
+          <rect x="{{ '%.1f'|format(bar_x) }}" y="{{ '%.1f'|format(bar_y) }}" width="{{ '%.1f'|format(bar_w) }}" height="{{ '%.1f'|format(bar_h) }}" fill="var(--accent)" opacity="0.85" rx="2">
+            <title>{{ month.year_month }}: {{ month.plays }} plays ({{ '%.1f'|format(month.hours) }}h)</title>
+          </rect>
+          {% endfor %}
+
+          <!-- Baseline -->
+          <line x1="{{ pad_l }}" y1="{{ pad_t + inner_h }}" x2="{{ chart_w - pad_r }}" y2="{{ pad_t + inner_h }}" stroke="var(--border-color)" stroke-width="1"/>
+        </svg>
+
+        <!-- Summary stats -->
+        {% set avg_monthly = (trend|map(attribute='plays')|sum / count)|round %}
+        {% set peak_month = trend|sort(attribute='plays', reverse=true)|first %}
+        {% set total_plays = trend|map(attribute='plays')|sum %}
+        <div class="trend-summary">
+          <span class="trend-stat"><strong>{{ count }}</strong> months of data</span>
+          <span class="trend-stat">Avg <strong>{{ '{:,}'.format(avg_monthly|int) }}</strong> plays/month</span>
+          <span class="trend-stat">Peak <strong>{{ '{:,}'.format(peak_month.plays) }}</strong> in {{ peak_month.year_month }}</span>
+        </div>
+      </div>
+      {% else %}
+      <p class="empty-state">No monthly trend data available.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<!-- Day of Week + Skip Rate (two-column)                                -->
+<!-- =================================================================== -->
+<section class="dashboard-section dashboard-grid-2">
+
+  <!-- Day of Week Breakdown -->
+  <div class="card" id="dow-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/></svg>
+        Listening by Day of Week
+      </h2>
+    </div>
+    <div class="card-body">
+      {% set dow = data.day_of_week %}
+      {% if dow %}
+      {% set max_dow_plays = (dow|map(attribute='plays')|max) or 1 %}
+      {% set ch_w = 500 %}
+      {% set ch_h = 210 %}
+      {% set pd_l = 68 %}
+      {% set pd_r = 55 %}
+      {% set pd_t = 8 %}
+      {% set pd_b = 12 %}
+      {% set in_w = ch_w - pd_l - pd_r %}
+      {% set in_h = ch_h - pd_t - pd_b %}
+      {% set slot_h = in_h / 7 %}
+      {% set bar_h_px = slot_h * 0.6 %}
+      {% set day_labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}
+      <div class="trend-chart-container">
+        <svg viewBox="0 0 {{ ch_w }} {{ ch_h }}" class="trend-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Day of week listening chart">
+          <!-- Y-axis grid lines -->
+          {% for i in range(4) %}
+          {% set y = pd_t + in_h - (in_h * i / 3) %}
+          <line x1="{{ pd_l }}" y1="{{ y }}" x2="{{ ch_w - pd_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
+          <text x="{{ pd_l - 6 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_dow_plays * i // 3)|int }}</text>
+          {% endfor %}
+
+          <!-- Horizontal bars per day -->
+          {% for day in dow %}
+          {% set bar_y = pd_t + loop.index0 * slot_h + (slot_h - bar_h_px) / 2 %}
+          {% set bar_w = (day.plays / max_dow_plays * in_w) %}
+          <text x="{{ pd_l - 10 }}" y="{{ '%.1f'|format(bar_y + bar_h_px / 2 + 3) }}" text-anchor="end" fill="var(--text-primary)" font-size="11">{{ day_labels[loop.index0] }}</text>
+          <rect x="{{ pd_l }}" y="{{ '%.1f'|format(bar_y) }}" width="{{ '%.1f'|format(bar_w) }}" height="{{ '%.1f'|format(bar_h_px) }}" fill="var(--accent)" opacity="0.85" rx="3">
+            <title>{{ day.day_name }}: {{ '{:,}'.format(day.plays) }} plays, {{ '%.1f'|format(day.hours) }}h{% if day.skip_rate is not none %}, skip {{ '%.1f'|format(day.skip_rate * 100) }}%{% endif %}</title>
+          </rect>
+          <text x="{{ '%.1f'|format(pd_l + bar_w + 8) }}" y="{{ '%.1f'|format(bar_y + bar_h_px / 2 + 3) }}" fill="var(--text-secondary)" font-size="9">{{ '{:,}'.format(day.plays) }}</text>
+          {% endfor %}
+
+          <!-- Baseline -->
+          <line x1="{{ pd_l }}" y1="{{ pd_t + in_h }}" x2="{{ ch_w - pd_r }}" y2="{{ pd_t + in_h }}" stroke="var(--border-color)" stroke-width="1"/>
+        </svg>
+      </div>
+      {% else %}
+      <p class="empty-state">No day-of-week data available.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Skip Rate & Consistency -->
+  <div class="card" id="skip-rate-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Skip Rate &amp; Consistency
+      </h2>
+    </div>
+    <div class="card-body">
+      {% set stats = data.total_stats %}
+      {% set skip_rate = data.overall_skip_rate %}
+      {% set avg_duration = (stats.total_hours / stats.total_plays * 3600) if stats.total_plays > 0 else 0 %}
+      <div class="insight-metrics-grid">
+        <div class="insight-metric">
+          <span class="insight-metric-value" style="color: {{ 'var(--accent)' if skip_rate is not none and skip_rate < 0.15 else 'var(--warning)' if skip_rate is not none and skip_rate < 0.3 else 'var(--danger)' }}">
+            {% if skip_rate is not none %}{{ '%.1f'|format(skip_rate * 100) }}%{% else %}—{% endif %}
+          </span>
+          <span class="insight-metric-label">Global Skip Rate</span>
+        </div>
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '%.1f'|format(stats.avg_daily_plays) }}</span>
+          <span class="insight-metric-label">Avg Plays / Day</span>
+        </div>
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '%.0f'|format(avg_duration) }}s</span>
+          <span class="insight-metric-label">Avg Listen Duration</span>
+        </div>
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '%.1f'|format(stats.timespan_years) }}</span>
+          <span class="insight-metric-label">Years of History</span>
+        </div>
+      </div>
+
+      <!-- Skip rate by day of week -->
+      {% set dow = data.day_of_week %}
+      {% if dow and dow|selectattr('skip_rate', 'ne', none)|list|length > 0 %}
+      {% set day_labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}
+      <h3 class="insight-subheading">Skip Rate by Day</h3>
+      <div class="dow-skip-list">
+        {% for day in dow %}
+        <div class="dow-skip-item">
+          <span class="dow-skip-label">{{ day_labels[loop.index0] }}</span>
+          <div class="dow-skip-bar-track">
+            {% if day.skip_rate is not none %}
+            {% set sr = day.skip_rate %}
+            {% set bar_color = 'skip-low' if sr < 0.1 else 'skip-mid' if sr < 0.2 else 'skip-high' %}
+            <div class="dow-skip-bar-fill {{ bar_color }}" style="width: {{ sr * 100 }}%"></div>
+            {% endif %}
+          </div>
+          <span class="dow-skip-pct">
+            {% if day.skip_rate is not none %}{{ '%.1f'|format(day.skip_rate * 100) }}%{% else %}—{% endif %}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<!-- Platform Breakdown + Listening Profile (two-column)                 -->
+<!-- =================================================================== -->
+<section class="dashboard-section dashboard-grid-2">
+
+  <!-- Platform Breakdown (reuse partial, which includes card-header/body) -->
+  <div class="card" id="platforms-insights-card">
+    {% with platforms = data.platform_breakdown %}
+      {% include "partials/_platforms.html" %}
+    {% endwith %}
+  </div>
+
+  <!-- Listening Profile -->
+  <div class="card" id="profile-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        Listening Profile
+      </h2>
+    </div>
+    <div class="card-body">
+      {% set st = data.total_stats %}
+      {% set all_plays = st.total_plays %}
+      {% set all_hours = st.total_hours %}
+      {% set unique_artists = st.unique_artists %}
+      {% set unique_tracks = st.unique_tracks %}
+      <div class="insight-metrics-grid">
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '{:,}'.format(all_plays) }}</span>
+          <span class="insight-metric-label">Total Plays All-Time</span>
+        </div>
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '{:,.1f}'.format(all_hours) }}</span>
+          <span class="insight-metric-label">Total Hours</span>
+        </div>
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '{:,}'.format(unique_artists) }}</span>
+          <span class="insight-metric-label">Unique Artists</span>
+        </div>
+        <div class="insight-metric">
+          <span class="insight-metric-value">{{ '{:,}'.format(unique_tracks) }}</span>
+          <span class="insight-metric-label">Unique Tracks</span>
+        </div>
+      </div>
+
+      {% if all_plays > 0 and unique_artists > 0 and unique_tracks > 0 %}
+      {% set avg_per_artist = (all_plays / unique_artists)|round(1) %}
+      {% set avg_per_track = (all_plays / unique_tracks)|round(1) %}
+      {% set plays_per_hour = (all_plays / all_hours)|round(1) if all_hours > 0 else 0 %}
+      <div class="insight-profile-stats">
+        <div class="profile-stat">
+          <span class="profile-stat-value">{{ avg_per_artist }}</span>
+          <span class="profile-stat-label">avg plays per artist</span>
+        </div>
+        <div class="profile-stat">
+          <span class="profile-stat-value">{{ avg_per_track }}</span>
+          <span class="profile-stat-label">avg plays per track</span>
+        </div>
+        <div class="profile-stat">
+          <span class="profile-stat-value">{{ plays_per_hour }}</span>
+          <span class="profile-stat-label">plays per hour of listening</span>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<!-- All-Time Rankings (two-column)                                       -->
+<!-- =================================================================== -->
+<section class="dashboard-section dashboard-grid-2">
+
+  <!-- Top Artists All-Time -->
+  <div class="card" id="top-artists-alltime-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        Top Artists All-Time
+      </h2>
+    </div>
+    <div class="card-body">
+      {% set artists = data.top_artists_all_time %}
+      {% if artists %}
+      {% set max_artist_plays = (artists|map(attribute='plays')|max) or 1 %}
+      <ol class="ranked-list">
+        {% for artist in artists[:15] %}
+        <li class="ranked-item">
+          <span class="rank-number">{{ loop.index }}</span>
+          <div class="ranked-info">
+            <span class="ranked-name">{{ artist.name }}</span>
+            <span class="ranked-sub">{% if artist.genre_hint %}{{ artist.genre_hint }}{% endif %}</span>
+          </div>
+          <div class="ranked-metrics">
+            <span class="ranked-plays">{{ '{:,}'.format(artist.plays) }}</span>
+            <span class="ranked-hours">{{ '%.1f'|format(artist.hours) }}h</span>
+          </div>
+          <div class="ranked-bar-wrapper">
+            <div class="ranked-bar" style="width: {{ (artist.plays / max_artist_plays * 100)|round }}%"></div>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="empty-state">No artist data available.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Top Tracks All-Time -->
+  <div class="card" id="top-tracks-alltime-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        Top Tracks All-Time
+      </h2>
+    </div>
+    <div class="card-body">
+      {% set tracks = data.top_tracks_all_time %}
+      {% if tracks %}
+      {% set max_track_plays = (tracks|map(attribute='plays')|max) or 1 %}
+      <ol class="ranked-list">
+        {% for track in tracks[:15] %}
+        <li class="ranked-item">
+          <span class="rank-number">{{ loop.index }}</span>
+          <div class="ranked-info">
+            <span class="ranked-name">{{ track.name }}</span>
+            <span class="ranked-sub">{{ track.artist_name }}</span>
+          </div>
+          <div class="ranked-metrics">
+            <span class="ranked-plays">{{ '{:,}'.format(track.plays) }}</span>
+            <span class="ranked-hours">{{ '%.1f'|format(track.hours) }}h</span>
+          </div>
+          <div class="ranked-bar-wrapper">
+            <div class="ranked-bar" style="width: {{ (track.plays / max_track_plays * 100)|round }}%"></div>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="empty-state">No track data available.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}{% endblock %}

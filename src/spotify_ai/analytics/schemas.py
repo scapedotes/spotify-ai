@@ -1,0 +1,268 @@
+"""Pydantic response schemas for the Spotify Analytics API.
+
+Every model uses ``model_config`` with ``from_attributes=True`` so that ORM
+rows or raw dicts can be fed in directly when convenient.
+"""
+
+import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# ---------------------------------------------------------------------------
+# Top artists
+# ---------------------------------------------------------------------------
+
+
+class TopArtistResponse(BaseModel):
+    """A single artist entry in the top-artists leaderboard."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str = Field(description="Artist or creator name")
+    plays: int = Field(ge=0, description="Total play count in the period")
+    hours: float = Field(ge=0, description="Total hours listened")
+    genre_hint: str | None = Field(
+        default=None, description="Comma-separated genre tags (first artist genre)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Top tracks
+# ---------------------------------------------------------------------------
+
+
+class TopTrackResponse(BaseModel):
+    """A single track entry in the top-tracks leaderboard."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    plays: int = Field(ge=0, description="Total play count in the period")
+    hours: float = Field(ge=0, description="Total hours listened")
+
+
+# ---------------------------------------------------------------------------
+# Listening stats
+# ---------------------------------------------------------------------------
+
+
+class PeriodRange(BaseModel):
+    """Inclusive date range for a listening-stats query."""
+
+    from_date: datetime.date = Field(description="Start date (inclusive)")
+    to_date: datetime.date = Field(description="End date (inclusive)")
+
+
+class ListeningStats(BaseModel):
+    """Aggregated listening statistics for a date range."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    total_plays: int = Field(ge=0, description="Total plays in the period")
+    total_hours: float = Field(ge=0, description="Total hours listened")
+    unique_artists: int = Field(ge=0, description="Distinct artists played")
+    unique_tracks: int = Field(ge=0, description="Distinct tracks played")
+    period: PeriodRange = Field(description="The queried date range")
+
+
+# ---------------------------------------------------------------------------
+# Genre distribution
+# ---------------------------------------------------------------------------
+
+
+class GenreDistribution(BaseModel):
+    """A single genre with its play count and share."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    genre: str = Field(description="Genre tag (lowercased, trimmed)")
+    plays: int = Field(ge=0, description="Play count attributed to this genre")
+    percentage: float = Field(
+        ge=0, le=100, description="Percentage of total plays in the period"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Hourly patterns
+# ---------------------------------------------------------------------------
+
+
+class HourlyPattern(BaseModel):
+    """Listening volume statistics for a single hour of the day."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    hour: int = Field(ge=0, le=23, description="Hour of day (0-23)")
+    plays: int = Field(ge=0, description="Total plays at this hour")
+    avg_duration_seconds: float | None = Field(
+        default=None, ge=0, description="Average play duration in seconds"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Daily trend
+# ---------------------------------------------------------------------------
+
+
+class DailyTrend(BaseModel):
+    """A single day in the daily listening trend."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    date: datetime.date = Field(description="Calendar date")
+    plays: int = Field(ge=0, description="Total plays on this date")
+    hours: float = Field(ge=0, description="Total hours listened")
+    skip_rate: float | None = Field(
+        default=None, ge=0, le=1, description="Fraction of plays that were skipped"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Platform usage
+# ---------------------------------------------------------------------------
+
+
+class PlatformUsageItem(BaseModel):
+    """Aggregated usage metrics for a single platform."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    platform: str = Field(description="Platform name (e.g. spotify, apple_music)")
+    plays: int = Field(ge=0, description="Total plays on this platform")
+    hours: float = Field(ge=0, description="Total hours listened")
+
+
+# ---------------------------------------------------------------------------
+# Total stats
+# ---------------------------------------------------------------------------
+
+
+class TotalStats(BaseModel):
+    """Lifetime aggregate statistics across all listening history."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    total_plays: int = Field(ge=0, description="Total plays all time")
+    total_hours: float = Field(ge=0, description="Total hours listened all time")
+    timespan_years: float = Field(
+        ge=0, description="Date-range span of listening history in years"
+    )
+    unique_artists: int = Field(ge=0, description="Distinct artists ever played")
+    unique_tracks: int = Field(ge=0, description="Distinct tracks ever played")
+    avg_daily_plays: float = Field(
+        ge=0, description="Average plays per day across history"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dashboard summary
+# ---------------------------------------------------------------------------
+
+
+class MonthlyTrend(BaseModel):
+    """A single month in the monthly listening trend."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    year_month: str = Field(description="YYYY-MM label for the month")
+    month_start: datetime.date = Field(description="First day of the month")
+    plays: int = Field(ge=0, description="Total plays in this month")
+    hours: float = Field(ge=0, description="Total hours listened in this month")
+
+
+class DayOfWeekBreakdown(BaseModel):
+    """Listening statistics aggregated by day of the week."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    day_num: int = Field(ge=0, le=6, description="Day of week number (0=Sun, 6=Sat)")
+    day_name: str = Field(description="Full day name (trimmed)")
+    plays: int = Field(ge=0, description="Total plays on this day")
+    hours: float = Field(ge=0, description="Total hours on this day")
+    skip_rate: float | None = Field(
+        default=None, ge=0, le=1, description="Skip rate on this day"
+    )
+
+
+class InsightsSummary(BaseModel):
+    """Combined payload for the insights page."""
+
+    total_stats: TotalStats = Field(description="Lifetime aggregate statistics")
+    monthly_trend: list[MonthlyTrend] = Field(
+        description="Monthly plays over all history"
+    )
+    day_of_week: list[DayOfWeekBreakdown] = Field(
+        description="Listening by day of week"
+    )
+    platform_breakdown: list[PlatformUsageItem] = Field(
+        description="Aggregate usage by platform"
+    )
+    overall_skip_rate: float | None = Field(
+        default=None, description="Global skip rate"
+    )
+    top_artists_all_time: list[TopArtistResponse] = Field(
+        description="Top 20 artists all time"
+    )
+    top_tracks_all_time: list[TopTrackResponse] = Field(
+        description="Top 20 tracks all time"
+    )
+
+
+class ListeningStreak(BaseModel):
+    """Current and all-time listening streak data."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    current_streak_days: int = Field(
+        ge=0, description="Current consecutive listening days"
+    )
+    longest_streak_days: int = Field(
+        ge=0, description="Longest consecutive listening days ever"
+    )
+    streak_start: datetime.date | None = Field(
+        default=None, description="Start date of current streak"
+    )
+    streak_end: datetime.date | None = Field(
+        default=None, description="End date of current streak"
+    )
+
+
+class DashboardSummary(BaseModel):
+    """Combined payload returned by the ``/api/summary`` endpoint."""
+
+    top_artists: list[TopArtistResponse] = Field(
+        description="Top 10 artists over the trailing 30 days"
+    )
+    top_tracks: list[TopTrackResponse] = Field(
+        description="Top 10 tracks over the trailing 30 days"
+    )
+    total_stats: TotalStats = Field(description="Lifetime aggregate statistics")
+    hourly_patterns: list[HourlyPattern] = Field(
+        description="Listening volume by hour of day"
+    )
+    platform_breakdown: list[PlatformUsageItem] = Field(
+        description="Aggregate usage by platform"
+    )
+    recent_trend: list[DailyTrend] = Field(
+        description="Daily listening trend over the trailing 30 days"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Search result
+# ---------------------------------------------------------------------------
+
+
+class SearchResult(BaseModel):
+    """A single track returned from a search query."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(description="Track database ID")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    duration_ms: int | None = Field(
+        default=None, ge=0, description="Track duration in milliseconds"
+    )
+    display: str = Field(description="Formatted display string: ``Artist -- Track``")

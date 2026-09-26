@@ -1,0 +1,25 @@
+# Cloud Build upload filter (gcloud falls back to .gitignore when this is absent;
+# being explicit keeps secrets and bulk out of the uploaded source).
+.env
+.env.*
+.git
+.github
+.venv
+.venv-bak
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.agents/
+.agentic-workflow/
+.cursor/
+.opencode/
+.taskmaster/
+docs/
+tests/
+smoke/
+deploy/oci/
+*.log
+*.pdf
+*.png

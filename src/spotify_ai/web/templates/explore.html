@@ -1,0 +1,309 @@
+{% extends "base.html" %}
+
+{% block title %}Explore — Spotify AI Analytics{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Explore</h1>
+    <p class="page-subtitle">
+      Interactive analytics exploration
+      {% if period %}&mdash; last <strong>{{ period }}</strong> days{% endif %}
+    </p>
+  </div>
+  <div class="page-header-right">
+    <a href="/api/export?format=csv&amp;period={{ period|default(365) }}&amp;limit=100"
+       class="btn btn-primary" id="export-csv-btn"
+       download>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </a>
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The analytics database could not be reached. Explore data is temporarily unavailable.</p>
+  </div>
+</div>
+{% else %}
+
+<div class="explore-layout">
+  <!-- Sidebar Filters -->
+  <aside class="explore-filters">
+    <div class="explore-filters-card">
+      <h3 class="explore-filters-title">Chart Type</h3>
+      <div class="chart-type-toggle" role="radiogroup" aria-label="Chart type">
+        <button class="chart-type-btn {% if chart_type == 'bar' %}active{% endif %}"
+                hx-get="/explore/chart?chart_type=bar&amp;period={{ period }}"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                data-chart-type="bar"
+                title="Bar chart of top tracks">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="12" width="4" height="8"/><rect x="14" y="4" width="4" height="16"/><rect x="10" y="8" width="4" height="12"/></svg>
+          <span>Bar</span>
+        </button>
+        <button class="chart-type-btn {% if chart_type == 'line' %}active{% endif %}"
+                hx-get="/explore/chart?chart_type=line&amp;period={{ period }}"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                data-chart-type="line"
+                title="Line chart of daily listening trend">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Line</span>
+        </button>
+        <button class="chart-type-btn {% if chart_type == 'heatmap' %}active{% endif %}"
+                hx-get="/explore/chart?chart_type=heatmap&amp;period={{ period }}"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                data-chart-type="heatmap"
+                title="Heatmap of hourly listening patterns">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+          <span>Heatmap</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="explore-filters-card">
+      <h3 class="explore-filters-title">Period</h3>
+      <div class="explore-period-picker">
+        <input type="text" id="explore-date-range" class="explore-date-input" placeholder="Select date range..." data-input>
+      </div>
+      <div class="period-selector explore-period-btns" role="tablist" aria-label="Time period">
+        <button class="period-btn {% if period == 7 %}active{% endif %}"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=7"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                role="tab">7d</button>
+        <button class="period-btn {% if period == 30 %}active{% endif %}"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=30"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                role="tab">30d</button>
+        <button class="period-btn {% if period == 90 %}active{% endif %}"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=90"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                role="tab">90d</button>
+        <button class="period-btn {% if period == 365 %}active{% endif %}"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=365"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                role="tab">1y</button>
+        <button class="period-btn {% if period == 3650 %}active{% endif %}"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=3650"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                role="tab">All</button>
+      </div>
+    </div>
+
+    <div class="explore-filters-card">
+      <h3 class="explore-filters-title">Filters</h3>
+      <div class="explore-filter-group">
+        <label class="explore-filter-label" for="filter-artist">Artist</label>
+        <select name="artist" id="filter-artist" class="explore-select"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period={{ period }}"
+                hx-target="#explore-chart-content"
+                hx-include="[name='genre'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                hx-trigger="change">
+          <option value="">All Artists</option>
+          {% for artist in artists %}
+          <option value="{{ artist.name }}">{{ artist.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="explore-filter-group">
+        <label class="explore-filter-label" for="filter-genre">Genre</label>
+        <select name="genre" id="filter-genre" class="explore-select"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period={{ period }}"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='platform']"
+                hx-indicator="#explore-chart-loading"
+                hx-trigger="change">
+          <option value="">All Genres</option>
+          {% for genre in genres %}
+          <option value="{{ genre.genre }}">{{ genre.genre }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="explore-filter-group">
+        <label class="explore-filter-label" for="filter-platform">Platform</label>
+        <select name="platform" id="filter-platform" class="explore-select"
+                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period={{ period }}"
+                hx-target="#explore-chart-content"
+                hx-include="[name='artist'],[name='genre']"
+                hx-indicator="#explore-chart-loading"
+                hx-trigger="change">
+          <option value="">All Platforms</option>
+          {% for platform in platforms %}
+          <option value="{{ platform.platform }}">{{ platform.platform }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="explore-filters-card explore-filters-actions">
+      <button class="btn btn-secondary" onclick="resetExploreFilters()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        Reset
+      </button>
+    </div>
+  </aside>
+
+  <!-- Main Chart Area -->
+  <section class="explore-chart-area" id="explore-chart-area">
+    <div class="card explore-chart-card">
+      <div class="card-header">
+        <h2 class="card-title">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          {% if chart_type == 'bar' %}Top Tracks{% elif chart_type == 'line' %}Daily Trend{% elif chart_type == 'heatmap' %}Hourly Patterns{% endif %}
+        </h2>
+        {% if chart_type == 'bar' and chart_data %}
+        <span class="card-subtitle">Showing {{ chart_data|length }} tracks over {{ period }} days</span>
+        {% endif %}
+      </div>
+      <div class="card-body" id="explore-chart-content" style="position:relative;min-height:200px;">
+        {% include "partials/_explore_chart.html" %}
+      </div>
+    </div>
+
+    {% if chart_data and chart_type == 'bar' %}
+    <!-- Track list below bar chart -->
+    <div class="card" style="margin-top:16px;">
+      <div class="card-header">
+        <h2 class="card-title">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          Track Details
+        </h2>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <ol class="ranked-list" style="padding:14px 18px;">
+          {% for track in chart_data %}
+          <li class="ranked-item">
+            <span class="rank-number">{{ loop.index }}</span>
+            <div class="ranked-info">
+              <span class="ranked-name">{{ track.name }}</span>
+              <span class="ranked-sub">{{ track.artist_name }}</span>
+            </div>
+            <div class="ranked-metrics">
+              <span class="ranked-plays">{{ track.plays }} plays</span>
+              <span class="ranked-hours">{{ track.hours }}h</span>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+<script>
+(function() {
+  // Flatpickr date range picker
+  var dateInput = document.getElementById('explore-date-range');
+  if (dateInput && typeof flatpickr !== 'undefined') {
+    var fp = flatpickr(dateInput, {
+      mode: 'range',
+      dateFormat: 'Y-m-d',
+      maxDate: 'today',
+      weekNumbers: true,
+      animate: true,
+      onChange: function(selectedDates) {
+        if (selectedDates.length === 2) {
+          var diffDays = Math.round((selectedDates[1] - selectedDates[0]) / (1000 * 60 * 60 * 24));
+          if (diffDays > 0) {
+            // Reload chart with the computed period
+            var chartType = document.querySelector('.chart-type-btn.active');
+            var ct = chartType ? chartType.dataset.chartType : 'bar';
+            var chartContent = document.getElementById('explore-chart-content');
+            if (chartContent) {
+              htmx.ajax('GET', '/explore/chart?chart_type=' + ct + '&period=' + diffDays, {
+                target: '#explore-chart-content',
+                indicator: '#explore-chart-loading',
+                swap: 'innerHTML'
+              });
+            }
+            // Refresh period selector to update active button
+            var periodBtns = document.querySelectorAll('.explore-period-btns .period-btn');
+            periodBtns.forEach(function(btn) {
+              btn.classList.remove('active');
+              var match = btn.textContent.trim();
+              if ((match === 'All' && diffDays >= 3650) ||
+                  (match === '1y' && diffDays >= 300 && diffDays < 3650) ||
+                  (match === '90d' && diffDays >= 60 && diffDays < 300) ||
+                  (match === '30d' && diffDays >= 20 && diffDays < 60) ||
+                  (match === '7d' && diffDays < 20)) {
+                btn.classList.add('active');
+              }
+            });
+          }
+        }
+      }
+    });
+  }
+
+  // Sync CSV export link with current period
+  document.addEventListener('htmx:afterSwap', function(evt) {
+    if (evt.detail && evt.detail.target && evt.detail.target.id === 'explore-chart-content') {
+      // Extract period from the URL of the active period button
+      var activePeriodBtn = document.querySelector('.explore-period-btns .period-btn.active');
+      if (activePeriodBtn) {
+        var url = new URL(activePeriodBtn.getAttribute('hx-get'), window.location.origin);
+        var period = url.searchParams.get('period') || '365';
+        var csvBtn = document.getElementById('export-csv-btn');
+        if (csvBtn) {
+          csvBtn.href = '/api/export?format=csv&period=' + period + '&limit=100';
+        }
+      }
+    }
+  });
+})();
+
+function resetExploreFilters() {
+  // Reset all selects to first option
+  document.querySelectorAll('.explore-select').forEach(function(sel) {
+    sel.selectedIndex = 0;
+  });
+  // Trigger chart reload with current chart type and default period
+  var chartType = document.querySelector('.chart-type-btn.active');
+  var ct = chartType ? chartType.dataset.chartType : 'bar';
+  var chartContent = document.getElementById('explore-chart-content');
+  if (chartContent) {
+    htmx.ajax('GET', '/explore/chart?chart_type=' + ct + '&period=30', {
+      target: '#explore-chart-content',
+      indicator: '#explore-chart-loading',
+      swap: 'innerHTML'
+    });
+  }
+  // Reset period buttons
+  document.querySelectorAll('.explore-period-btns .period-btn').forEach(function(btn) {
+    btn.classList.remove('active');
+    if (btn.textContent.trim() === '30d') {
+      btn.classList.add('active');
+    }
+  });
+}
+</script>
+{% endblock %}

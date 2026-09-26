@@ -1,0 +1,25 @@
+<div class="card-body">
+  <span id="top-tracks-loading" class="htmx-indicator loading-spinner"></span>
+  {% if tracks %}
+  <ol class="ranked-list">
+    {% for track in tracks %}
+    <li class="ranked-item">
+      <span class="rank-number">{{ loop.index }}</span>
+      <div class="ranked-info">
+        <span class="ranked-name">{{ track.name }}</span>
+        <span class="ranked-sub">{{ track.artist_name }}</span>
+      </div>
+      <div class="ranked-metrics">
+        <span class="ranked-plays">{{ track.plays }} plays</span>
+        <span class="ranked-hours">{{ track.hours }}h</span>
+      </div>
+      <div class="ranked-bar-wrapper">
+        <div class="ranked-bar" style="width: {{ (track.plays / tracks[0].plays * 100) if tracks else 0 }}%"></div>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty-state">No track data available for this period.</p>
+  {% endif %}
+</div>

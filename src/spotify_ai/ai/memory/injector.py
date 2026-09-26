@@ -1,0 +1,132 @@
+"""MemoryInjector — pre-turn memory recall into conversation context.
+
+Recalls relevant memories from MemoryStore and prepends them to the
+conversation context as a synthetic memory_context message, enabling
+the LLM to reference them during response generation.
+"""
+
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+class MemoryInjector:
+    """Recall relevant memories and blend them into conversation context.
+
+    Args:
+        memory_store: A ``MemoryStore`` instance for memory recall.
+    """
+
+    def __init__(self, memory_store: Any) -> None:
+        self._store = memory_store
+
+    async def inject(
+        self,
+        session_id: str,
+        question: str,
+        context: list[dict[str, Any]],
+        always_inject: bool = False,
+        mood_filter: list[str] | None = None,
+        sentimental_only: bool = False,
+        polarity_threshold: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Recall memories and prepend them to *context*.
+
+        If the question is meaningful (non-empty and not a greeting),
+        uses ``recall_memories`` with cosine similarity.  Falls back to
+        ``recall_all`` (freshness-based) when there is no query context.
+
+        Args:
+            session_id: The session identifier.
+            question: The user's current question (used for embedding).
+            context: The existing conversation context list.
+            always_inject: If True, always attempt injection even when
+                the question seems trivial (for cold-start scenarios).
+            mood_filter: Optional list of mood tags to filter by (e.g.
+                ``["happy", "excited"]``). When set, uses ``recall_by_mood``
+                instead of the default recall path.
+            sentimental_only: If True, uses ``recall_sentimental`` to
+                retrieve only emotionally strong memories.
+            polarity_threshold: Deviation from 0.5 neutral for
+                sentimental_only mode (default 0.3).
+
+        Returns:
+            A new context list with a ``memory_context`` message prepended
+            if memories were found; the original *context* otherwise.
+        """
+        try:
+            if mood_filter:
+                memories = await self._store.recall_by_mood(
+                    session_id=session_id,
+                    mood_tags=mood_filter,
+                    top_k=5,
+                )
+            elif sentimental_only:
+                memories = await self._store.recall_sentimental(
+                    session_id=session_id,
+                    top_k=5,
+                    polarity_threshold=polarity_threshold or 0.3,
+                )
+            elif (question.strip() and not self._is_trivial(question)) or always_inject:
+                memories = await self._store.recall_memories(
+                    session_id=session_id,
+                    query_text=question,
+                    top_k=5,
+                    threshold=0.7,
+                )
+                if not memories:
+                    logger.debug(
+                        "No vector-match memories for session %s, trying freshness",
+                        session_id,
+                    )
+                    memories = await self._store.recall_all(
+                        session_id=session_id,
+                        top_k=3,
+                    )
+            else:
+                memories = await self._store.recall_all(
+                    session_id=session_id,
+                    top_k=3,
+                )
+        except Exception:
+            logger.exception("Memory recall failed for session %s", session_id)
+            return context
+
+        if not memories:
+            return context
+
+        formatted = self._format_memories(memories)
+        return [{"role": "memory_context", "content": formatted}, *context]
+
+    def _is_trivial(self, question: str) -> bool:
+        """Return True for trivial queries that don't warrant memory recall."""
+        trivial = frozenset(
+            {
+                "hi",
+                "hello",
+                "hey",
+                "thanks",
+                "thank you",
+                "ok",
+                "okay",
+                "yes",
+                "no",
+                "bye",
+                "goodbye",
+            }
+        )
+        return question.strip().lower() in trivial
+
+    def _format_memories(self, memories: list[dict[str, Any]]) -> str:
+        """Format recalled memories into a readable context block."""
+        lines: list[str] = ["Relevant memories about this user:"]
+        for m in memories:
+            sim = m.get("similarity")
+            sim_str = f" (relevance: {sim:.2f})" if sim is not None else ""
+            mood_tag = m.get("mood_tag")
+            mood_str = f" ({mood_tag})" if mood_tag else ""
+            lines.append(
+                f"- [{m['memory_type']}{mood_str}] {m['memory_text']}{sim_str}"
+            )
+        return "\n".join(lines)

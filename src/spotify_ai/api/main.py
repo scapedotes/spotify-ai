@@ -1,0 +1,185 @@
+"""FastAPI application factory for the Spotify AI Analytics API.
+
+Usage::
+
+    # Run with uvicorn
+    uvicorn spotify_ai.api.main:create_app --factory --reload
+
+    # Or mount in an existing ASGI app
+    app.mount("/analytics", create_app())
+"""
+
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+
+from spotify_ai.api.security import AuthRateLimitMiddleware
+from spotify_ai.ai.routes import router as chat_router
+from spotify_ai.api.analytics_routes import router as analytics_router
+from spotify_ai.api.compatibility_routes import router as compatibility_router
+from spotify_ai.api.cultural_routes import router as cultural_router
+
+from spotify_ai.api.enrich_routes import router as enrich_router
+from spotify_ai.api.gdpr_routes import router as gdpr_router
+from spotify_ai.api.quiz_routes import router as quiz_router
+
+
+from spotify_ai.api.spotify_routes import root_router as spotify_root_router
+from spotify_ai.api.spotify_routes import router as spotify_router
+from spotify_ai.api.system_routes import router as system_router
+from spotify_ai.api.ui_routes import router as ui_router
+from spotify_ai.api.visualizer_routes import router as visualizer_router
+
+from spotify_ai.db.session import async_engine
+from spotify_ai.web.pages import router as pages_router
+from spotify_ai.web.routes import router as web_router
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Application lifespan — database engine lifecycle + AI services."""
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+    # Startup: verify database connectivity — non-fatal, app runs in degraded mode if DB is down.
+    app.state.db_available = False
+    try:
+        async with async_engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        app.state.db_available = True
+        logger.info("Database connection verified.")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Database unreachable at startup (%s) — running in degraded mode.", exc
+        )
+
+    # Create shared AI chat services (LLM client, router, memory, etc.).
+    try:
+        from spotify_ai.ai.routes import create_chat_services
+
+        app.state.chat_services = create_chat_services()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("AI services unavailable (%s) — chat features disabled.", exc)
+        app.state.chat_services = None
+
+    # Start background enrichment scheduler (disabled by default).
+    try:
+        from spotify_ai.services.background_scheduler import BackgroundScheduler
+
+        app.state.scheduler = BackgroundScheduler()
+        await app.state.scheduler.start()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Background scheduler failed to start (%s).", exc)
+        app.state.scheduler = None
+
+    yield
+
+    # Shutdown: stop scheduler, then dispose of the connection pool.
+    if app.state.scheduler is not None:
+        await app.state.scheduler.stop()
+    await async_engine.dispose()
+
+
+def create_app() -> FastAPI:
+    """Build and return a configured FastAPI application instance.
+
+    Features
+    --------
+    * Title / version set in OpenAPI metadata.
+    * CORS middleware (permissive for development; lock down in production).
+    * ``/api/*`` routes from :mod:`spotify_ai.api.analytics_routes`.
+    * ``GET /health`` — minimal liveness check.
+    """
+    app = FastAPI(
+        title="Spotify AI Analytics",
+        description="REST API for Spotify listening analytics — top artists, "
+        "tracks, genre distributions, hourly patterns, daily trends, "
+        "and platform breakdowns.",
+        version="0.1.0",
+        lifespan=_lifespan,
+        docs_url="/docs",
+        redoc_url="/redoc",
+    )
+
+    # ── CORS (development defaults) ──────────────────────────────────────
+    # NOTE: allow_credentials=False is required when allow_origins=["*"];
+    # browsers reject credentialed requests with wildcard origins per CORS spec.
+    # For production, set CORS_ORIGINS env var and set allow_credentials=True.
+    _cors_origins = (
+        os.getenv("CORS_ORIGINS", "*").split(",")
+        if os.getenv("CORS_ORIGINS")
+        else ["*"]
+    )
+    _allow_creds = os.getenv("CORS_ORIGINS") is not None
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=_allow_creds,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # ── API Security (auth + rate limiting) ─────────────────────────────
+    from spotify_ai.config.settings import Settings as _Settings
+
+    _settings = _Settings()
+    app.add_middleware(AuthRateLimitMiddleware, settings=_settings)
+
+    # ── Static files ──────────────────────────────────────────────────────
+    _static_dir = Path(__file__).resolve().parent.parent / "web" / "static"
+    if _static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+
+    # ── Routers ──────────────────────────────────────────────────────────
+    app.include_router(analytics_router)
+    app.include_router(chat_router)
+    app.include_router(compatibility_router)
+    app.include_router(cultural_router)
+
+    app.include_router(enrich_router)
+    app.include_router(gdpr_router)
+    app.include_router(quiz_router)
+
+    app.include_router(web_router)
+    # Server-rendered pages (Jinja2 + HTMX) — mounted before the root-level
+    # Spotify OAuth routes so the dashboard owns "/".
+    app.include_router(pages_router)
+    app.include_router(spotify_router)
+    app.include_router(spotify_root_router)
+    app.include_router(system_router)
+    app.include_router(ui_router)
+    app.include_router(visualizer_router)
+
+    # ── Health check ─────────────────────────────────────────────────────
+    @app.get("/health", include_in_schema=False)
+    async def health(request: Request) -> Response:
+        """Liveness probe — reports db_available and ai_available fields."""
+        import json
+
+        db_ok = getattr(request.app.state, "db_available", False)
+        ai_ok = (
+            request.app.state.chat_services is not None
+            if hasattr(request.app.state, "chat_services")
+            else False
+        )
+        status_code = 200 if db_ok and ai_ok else 503
+        return Response(
+            content=json.dumps(
+                {
+                    "status": "ok" if status_code == 200 else "degraded",
+                    "db_available": db_ok,
+                    "ai_available": ai_ok,
+                }
+            ),
+            media_type="application/json",
+            status_code=status_code,
+        )
+
+    return app

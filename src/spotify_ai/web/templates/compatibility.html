@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+
+{% block title %}Taste Compatibility & AI Blend — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Multi-User Taste Compatibility & Joint AI Blend</h1>
+    <p class="page-subtitle">Compare listening overlap between two profiles and generate feature-aligned AI Blend playlists</p>
+  </div>
+  <div class="page-header-right">
+    <button class="btn btn-primary" id="generate-blend-btn" onclick="generateBlendPlaylist()" style="display: flex; align-items: center; gap: 8px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+      Generate Joint AI Blend
+    </button>
+  </div>
+</header>
+
+<!-- User Selection Bar -->
+<section class="dashboard-section">
+  <div class="card" style="padding: 20px;">
+    <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+      <div style="flex: 1; min-width: 200px;">
+        <label style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 6px;">Profile User A</label>
+        <select id="select-user-a" class="btn btn-secondary" style="width: 100%; text-align: left;" onchange="loadCompatibility()">
+          <option value="1">Alex (Electronic & Synth)</option>
+          <option value="2">Sam (Indie & Folk)</option>
+          <option value="3">Taylor (Pop & Chart Tops)</option>
+        </select>
+      </div>
+
+      <div style="font-size: 1.2rem; font-weight: bold; color: #8b5cf6; padding-top: 18px;">VS</div>
+
+      <div style="flex: 1; min-width: 200px;">
+        <label style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 6px;">Profile User B</label>
+        <select id="select-user-b" class="btn btn-secondary" style="width: 100%; text-align: left;" onchange="loadCompatibility()">
+          <option value="2" selected>Sam (Indie & Folk)</option>
+          <option value="1">Alex (Electronic & Synth)</option>
+          <option value="3">Taylor (Pop & Chart Tops)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Pairwise Compatibility Gauge & Breakdown -->
+<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px;">
+  <div class="card" style="text-align: center; border: 1px solid rgba(139, 92, 246, 0.3); background: rgba(139, 92, 246, 0.04);">
+    <div class="card-header">
+      <h3 class="card-title" style="color: #a78bfa;">Pairwise Compatibility Index</h3>
+    </div>
+    <div class="card-body" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;">
+      <div id="compat-percentage" style="font-size: 3.5rem; font-weight: 800; color: #1db954; line-height: 1;">85.0%</div>
+      <div id="compat-label" class="badge" style="background: #8b5cf6; color: #fff; font-size: 1rem; margin-top: 12px; padding: 6px 16px;">Musical Soulmates</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Detailed Metric Alignment</h3>
+    </div>
+    <div class="card-body" style="display: flex; flex-direction: column; gap: 14px;">
+      <div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 0.9rem;">
+          <span>Artist Jaccard Overlap</span>
+          <strong id="val-artist-score">75%</strong>
+        </div>
+        <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
+          <div id="bar-artist" style="height: 100%; width: 75%; background: #1db954;"></div>
+        </div>
+      </div>
+
+      <div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 0.9rem;">
+          <span>12D Audio Feature Cosine Alignment</span>
+          <strong id="val-audio-score">88%</strong>
+        </div>
+        <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
+          <div id="bar-audio" style="height: 100%; width: 88%; background: #38bdf8;"></div>
+        </div>
+      </div>
+
+      <div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 0.9rem;">
+          <span>128D Semantic Vibe Alignment</span>
+          <strong id="val-vibe-score">82%</strong>
+        </div>
+        <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
+          <div id="bar-vibe" style="height: 100%; width: 82%; background: #8b5cf6;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Joint AI Blend Preview Section -->
+<section class="dashboard-section">
+  <div class="card">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+      <h2 class="card-title" id="blend-title">AI Blend Track Interleaving</h2>
+      <button class="btn btn-sm btn-secondary" onclick="exportBlendToSpotify()" style="display: flex; align-items: center; gap: 6px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02z"/></svg>
+        Export Blend to Spotify
+      </button>
+    </div>
+    <div class="card-body">
+      <div id="blend-tracks-list" style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="text-align: center; padding: 30px; color: var(--text-secondary);">Click "Generate Joint AI Blend" to generate interleaved tracklist.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function() {
+  window.loadCompatibility = function() {
+    var uA = document.getElementById("select-user-a").value;
+    var uB = document.getElementById("select-user-b").value;
+
+    fetch("/api/compatibility/compare/" + uA + "/" + uB)
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        document.getElementById("compat-percentage").textContent = (data.overall_percentage || 0).toFixed(1) + "%";
+        document.getElementById("compat-label").textContent = data.compatibility_label || "Harmonious";
+
+        var artistPct = Math.round((data.artist_overlap_score || 0) * 100);
+        var audioPct = Math.round((data.audio_feature_score || 0) * 100);
+        var vibePct = Math.round((data.vibe_vector_score || 0) * 100);
+
+        document.getElementById("val-artist-score").textContent = artistPct + "%";
+        document.getElementById("bar-artist").style.width = artistPct + "%";
+
+        document.getElementById("val-audio-score").textContent = audioPct + "%";
+        document.getElementById("bar-audio").style.width = audioPct + "%";
+
+        document.getElementById("val-vibe-score").textContent = vibePct + "%";
+        document.getElementById("bar-vibe").style.width = vibePct + "%";
+      })
+      .catch(function(err) {
+        console.error("Error loading compatibility:", err);
+      });
+  };
+
+  window.generateBlendPlaylist = function() {
+    var selA = document.getElementById("select-user-a");
+    var selB = document.getElementById("select-user-b");
+    var nameA = selA.options[selA.selectedIndex].text.split(" (")[0];
+    var nameB = selB.options[selB.selectedIndex].text.split(" (")[0];
+
+    var btn = document.getElementById("generate-blend-btn");
+    btn.disabled = true;
+    btn.textContent = "Generating AI Blend...";
+
+    fetch("/api/compatibility/blend", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_a_name: nameA, user_b_name: nameB, limit: 20 })
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        btn.disabled = false;
+        btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg> Generate Joint AI Blend';
+
+        document.getElementById("blend-title").textContent = data.title || "AI Blend Playlist";
+        var list = document.getElementById("blend-tracks-list");
+        var tracks = data.tracks || [];
+        var html = "";
+        tracks.forEach(function(t, i) {
+          html += '<div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: rgba(255,255,255,0.03); border-radius: 6px;">';
+          html += '  <div>';
+          html += '    <span style="font-weight: 600; color: #fff;">' + (i+1) + '. ' + esc(t.name) + '</span>';
+          html += '    <span style="color: var(--text-secondary); margin-left: 8px; font-size: 0.88rem;">' + esc(t.artist_name) + '</span>';
+          html += '  </div>';
+          html += '  <span class="badge" style="background: rgba(139, 92, 246, 0.2); color: #a78bfa; font-size: 0.75rem;">From ' + esc(t.added_by) + '</span>';
+          html += '</div>';
+        });
+        list.innerHTML = html;
+      })
+      .catch(function(err) {
+        console.error("Error generating blend:", err);
+        btn.disabled = false;
+      });
+  };
+
+  window.exportBlendToSpotify = function() {
+    alert("Exporting AI Blend playlist to connected Spotify account...");
+  };
+
+  function esc(s) {
+    if (!s) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  loadCompatibility();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block title %}System Observability & Health — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">System Observability & Query Cache Health</h1>
+    <p class="page-subtitle">Real-time telemetry tracking for Analytical Query Cache, LLM API costs, DB execution latency, and SSE streams</p>
+  </div>
+  <div class="page-header-right">
+    <button class="btn btn-secondary" id="flush-cache-btn" onclick="flushQueryCache()" style="display: flex; align-items: center; gap: 8px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      Flush Query Cache
+    </button>
+  </div>
+</header>
+
+<!-- Live Telemetry Stat Cards Grid -->
+<section class="dashboard-section">
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px;">
+    <div class="stat-card" style="padding: 20px; border-left: 4px solid #1db954;">
+      <span class="stat-label">Cache Hit Ratio</span>
+      <div class="stat-value" id="val-cache-ratio">0.0%</div>
+      <span class="stat-detail" id="val-cache-hits">0 hits / 0 misses</span>
+    </div>
+    <div class="stat-card" style="padding: 20px; border-left: 4px solid #8b5cf6;">
+      <span class="stat-label">Active Query Entries</span>
+      <div class="stat-value" id="val-cache-entries">0</div>
+      <span class="stat-detail">In-Memory TTL (300s)</span>
+    </div>
+    <div class="stat-card" style="padding: 20px; border-left: 4px solid #38bdf8;">
+      <span class="stat-label">LLM Total Token Cost</span>
+      <div class="stat-value" id="val-llm-cost">$0.000000</div>
+      <span class="stat-detail" id="val-llm-calls">0 calls (0 tokens)</span>
+    </div>
+    <div class="stat-card" style="padding: 20px; border-left: 4px solid #f43f5e;">
+      <span class="stat-label">Active SSE Streams</span>
+      <div class="stat-value" id="val-sse-connections">0</div>
+      <span class="stat-detail" id="val-sse-messages">0 messages delivered</span>
+    </div>
+  </div>
+</section>
+
+<!-- Detailed Breakdown Tables -->
+<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px;">
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">LLM & DB Latency Performance</h3>
+    </div>
+    <div class="card-body">
+      <div style="display: flex; flex-direction: column; gap: 12px;">
+        <div style="display: flex; justify-content: space-between; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px;">
+          <span>Avg LLM Invocation Latency</span>
+          <strong id="val-llm-latency" style="color: #38bdf8;">0.0 ms</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px;">
+          <span>Avg Database Query Latency</span>
+          <strong id="val-db-latency" style="color: #1db954;">0.0 ms</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px;">
+          <span>Slow DB Queries (>200ms)</span>
+          <strong id="val-db-slow" style="color: #f43f5e;">0</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Recent System Events Log</h3>
+    </div>
+    <div class="card-body">
+      <div id="events-log" style="font-family: monospace; font-size: 0.85rem; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;">
+        <span style="color: var(--text-secondary);">No system events recorded yet.</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function() {
+  function fetchSystemStatus() {
+    fetch("/api/system/status")
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (!data || data.status !== "ok") return;
+
+        var c = data.cache || {};
+        var t = data.telemetry || {};
+        var llm = t.llm || {};
+        var db = t.database || {};
+        var sse = t.sse || {};
+
+        document.getElementById("val-cache-ratio").textContent = (c.hit_ratio_percent || 0).toFixed(1) + "%";
+        document.getElementById("val-cache-hits").textContent = (c.hits || 0) + " hits / " + (c.misses || 0) + " misses";
+        document.getElementById("val-cache-entries").textContent = c.active_entries || 0;
+
+        document.getElementById("val-llm-cost").textContent = "$" + (llm.estimated_cost_usd || 0).toFixed(6);
+        document.getElementById("val-llm-calls").textContent = (llm.total_calls || 0) + " calls (" + (llm.total_tokens || 0) + " tokens)";
+        document.getElementById("val-llm-latency").textContent = (llm.avg_latency_ms || 0).toFixed(1) + " ms";
+
+        document.getElementById("val-sse-connections").textContent = sse.active_connections || 0;
+        document.getElementById("val-sse-messages").textContent = (sse.total_messages_sent || 0) + " messages delivered";
+
+        document.getElementById("val-db-latency").textContent = (db.avg_duration_ms || 0).toFixed(2) + " ms";
+        document.getElementById("val-db-slow").textContent = db.slow_queries || 0;
+
+        var eventsContainer = document.getElementById("events-log");
+        var events = t.recent_events || [];
+        if (events.length === 0) {
+          eventsContainer.innerHTML = '<span style="color: var(--text-secondary);">System operating normally.</span>';
+        } else {
+          var html = "";
+          events.slice().reverse().forEach(function(ev) {
+            html += '<div><span style="color: #8b5cf6;">[' + esc(ev.timestamp) + ']</span> ' + esc(ev.event) + '</div>';
+          });
+          eventsContainer.innerHTML = html;
+        }
+      })
+      .catch(function(err) {
+        console.error("Error fetching system status:", err);
+      });
+  }
+
+  window.flushQueryCache = function() {
+    var btn = document.getElementById("flush-cache-btn");
+    btn.disabled = true;
+
+    fetch("/api/system/cache/flush", { method: "POST" })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        btn.disabled = false;
+        fetchSystemStatus();
+      })
+      .catch(function(err) {
+        console.error("Error flushing cache:", err);
+        btn.disabled = false;
+      });
+  };
+
+  function esc(s) {
+    if (!s) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  fetchSystemStatus();
+  setInterval(fetchSystemStatus, 5000);
+})();
+</script>
+{% endblock %}

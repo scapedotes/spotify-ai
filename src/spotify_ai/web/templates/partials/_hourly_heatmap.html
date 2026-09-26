@@ -1,0 +1,20 @@
+<div class="card-body">
+  {% if patterns %}
+  {% set max_plays = patterns|map(attribute='plays')|max %}
+  <div class="heatmap-grid">
+    {% for h in range(24) %}
+      {% set cell = patterns|selectattr('hour', 'equalto', h)|first %}
+      {% set plays = cell.plays if cell else 0 %}
+      {% set pct = (plays / max_plays * 100) if max_plays > 0 else 0 %}
+      <div class="heatmap-cell"
+           style="--heat: {{ pct / 100 }};"
+           title="{{ '%02d:00'|format(h) }} — {{ plays }} plays{% if cell and cell.avg_duration_seconds %} (avg {{ cell.avg_duration_seconds }}s){% endif %}">
+        <span class="heatmap-hour">{{ '%02d'|format(h) }}</span>
+        <span class="heatmap-value">{{ plays }}</span>
+      </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty-state">No hourly data available.</p>
+  {% endif %}
+</div>

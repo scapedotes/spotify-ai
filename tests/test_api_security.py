@@ -1,0 +1,194 @@
+"""Tests for API key authentication and rate limiting middleware."""
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from spotify_ai.api.main import create_app
+from spotify_ai.api.security import AuthRateLimitMiddleware, TokenBucket
+from spotify_ai.config.settings import Settings
+
+
+@pytest.fixture
+def client(monkeypatch):
+    # ``create_app`` builds its own ``Settings()`` from the environment, so a
+    # developer ``.env`` carrying API_KEY would 401 these requests.  Pin it.
+    monkeypatch.setenv("API_KEY", "")
+    app = create_app()
+    return TestClient(app)
+
+
+@pytest.fixture
+def auth_client(monkeypatch):
+    monkeypatch.setenv("API_KEY", "test-key-123")
+    settings = Settings(
+        api_key="test-key-123",
+        rate_limit_analytics=1000,
+        rate_limit_enrichment=1000,
+        rate_limit_chat=1000,
+    )
+    app = create_app()
+    app.add_middleware(AuthRateLimitMiddleware, settings=settings)
+    return TestClient(app)
+
+
+@pytest.fixture
+def restricted_client(monkeypatch):
+    monkeypatch.setenv("API_KEY", "")
+    settings = Settings(
+        api_key="",
+        rate_limit_analytics=5,
+        rate_limit_enrichment=5,
+        rate_limit_chat=5,
+    )
+    app = create_app()
+    app.add_middleware(AuthRateLimitMiddleware, settings=settings)
+    return TestClient(app)
+
+
+# =========================================================================
+# TokenBucket unit tests
+# =========================================================================
+
+
+class TestTokenBucket:
+    def test_consume_returns_true_when_tokens_available(self):
+        bucket = TokenBucket(capacity=10, refill_rate=10.0)
+        assert bucket.consume() is True
+        assert bucket.remaining == 9
+
+    def test_consume_returns_false_when_empty(self):
+        bucket = TokenBucket(capacity=1, refill_rate=0.0)
+        assert bucket.consume() is True
+        assert bucket.consume() is False
+
+    def test_refills_over_time(self):
+        bucket = TokenBucket(capacity=5, refill_rate=10.0)
+        for _ in range(5):
+            bucket.consume()
+        assert bucket.consume() is False
+        time.sleep(0.15)
+        assert bucket.consume() is True
+
+    def test_remaining_property(self):
+        bucket = TokenBucket(capacity=10, refill_rate=1.0)
+        assert bucket.remaining == 10
+        bucket.consume()
+        assert bucket.remaining == 9
+
+
+# =========================================================================
+# Excluded paths are always accessible
+# =========================================================================
+
+
+class TestExcludedPaths:
+    def test_health_is_accessible_without_auth(self, auth_client):
+        resp = auth_client.get("/health")
+        assert resp.status_code in (200, 503)
+
+    def test_static_is_accessible_without_auth(self, auth_client):
+        resp = auth_client.get("/static/does-not-exist")
+        assert resp.status_code == 404
+
+    def test_docs_is_accessible_without_auth(self, auth_client):
+        resp = auth_client.get("/docs")
+        assert resp.status_code in (200, 301, 307)
+
+    def test_web_page_accessible_without_auth(self, auth_client):
+        resp = auth_client.get("/")
+        assert resp.status_code in (200, 500)
+
+
+# =========================================================================
+# API key authentication
+# =========================================================================
+
+
+class TestApiKeyAuth:
+    _SAFE_PATH = "/api/system/status"
+
+    def test_missing_key_returns_401(self, auth_client):
+        resp = auth_client.get(self._SAFE_PATH)
+        assert resp.status_code == 401
+
+    def test_wrong_key_returns_401(self, auth_client):
+        resp = auth_client.get(self._SAFE_PATH, headers={"X-API-Key": "wrong-key"})
+        assert resp.status_code == 401
+
+    def test_correct_x_api_key_header(self, auth_client):
+        resp = auth_client.get(self._SAFE_PATH, headers={"X-API-Key": "test-key-123"})
+        assert resp.status_code == 200
+
+    def test_correct_bearer_token(self, auth_client):
+        resp = auth_client.get(
+            self._SAFE_PATH,
+            headers={"Authorization": "Bearer test-key-123"},
+        )
+        assert resp.status_code == 200
+
+    def test_no_auth_when_api_key_not_set(self, client):
+        resp = client.get(self._SAFE_PATH)
+        assert resp.status_code == 200
+
+
+# =========================================================================
+# Rate limiting
+# =========================================================================
+
+
+class TestRateLimiting:
+    _SAFE_PATH = "/api/system/status"
+
+    def test_rate_limit_headers_present(self, restricted_client):
+        resp = restricted_client.get(self._SAFE_PATH)
+        assert resp.status_code in (200, 429)
+        if resp.status_code == 200:
+            assert "X-RateLimit-Limit" in resp.headers
+            assert "X-RateLimit-Remaining" in resp.headers
+
+    def test_rate_limit_exceeded(self, restricted_client):
+        for _ in range(6):
+            resp = restricted_client.get(self._SAFE_PATH)
+        assert resp.status_code == 429
+        assert resp.json() == {"detail": "Rate limit exceeded"}
+
+    def test_rate_limit_same_ip_shared(self, restricted_client):
+        resp1 = restricted_client.get("/api/system/status")
+        resp2 = restricted_client.get("/api/system/status")
+        remaining1 = int(resp1.headers.get("X-RateLimit-Remaining", 0))
+        remaining2 = int(resp2.headers.get("X-RateLimit-Remaining", 0))
+        assert remaining2 < remaining1
+
+
+class TestRateLimitCategories:
+    def test_enrichment_limit_lower_than_analytics(self):
+        settings = Settings(
+            api_key="",
+            rate_limit_analytics=100,
+            rate_limit_enrichment=3,
+            rate_limit_chat=100,
+        )
+        from spotify_ai.api.security import _resolve_limit
+
+        assert _resolve_limit("/api/enrich/status", settings) == 3
+        assert _resolve_limit("/api/cultural/news", settings) == 3
+        assert _resolve_limit("/api/system/status", settings) == 100
+
+    def test_chat_uses_separate_limit(self):
+        settings = Settings(
+            api_key="",
+            rate_limit_analytics=100,
+            rate_limit_enrichment=100,
+            rate_limit_chat=3,
+        )
+        from spotify_ai.api.security import _resolve_limit
+
+        assert _resolve_limit("/api/chat/query", settings) == 3
+        assert _resolve_limit("/api/system/status", settings) == 100
+
+    def test_health_not_rate_limited(self, restricted_client):
+        for _ in range(20):
+            resp = restricted_client.get("/health")
+            assert resp.status_code in (200, 503)

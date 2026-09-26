@@ -1,0 +1,533 @@
+"""CLI entry point for the Spotify AI platform.
+
+Subcommands:
+
+  analytics top-artists  Show top artists for a period
+  analytics top-tracks   Show top tracks for a period
+  analytics stats        Aggregate listening statistics
+  analytics genres       Top genres for a period
+  cloud export           Export listening history and analytics to S3
+  cloud list             List S3 exports
+  query                  Natural-language question about listening history
+  recommend              Hybrid (pgvector + LLM) track recommendations
+  data import            Import streaming history JSON file
+  data info              Show data range and row count from listening_history
+"""
+
+import argparse
+import asyncio
+import sys
+import time
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Lazy service imports - the CLI can show help even if analytics/ai modules
+# are not yet installed.  The import is deferred until the user actually
+# invokes the corresponding subcommand.
+# ---------------------------------------------------------------------------
+
+
+async def _run_analytics(coro: Any) -> Any:
+    """Create a session, run the coroutine, and return the result."""
+    from spotify_ai.analytics import AnalyticsService
+    from spotify_ai.config import Settings
+    from spotify_ai.db.session import async_session_factory
+
+    _settings = Settings()
+    async with async_session_factory() as session:
+        svc = AnalyticsService(session, data_anchor_date=_settings.data_anchor_date)
+        return await coro(svc)
+
+
+def _nl_engine() -> Any:
+    """Return a NaturalLanguageQueryEngine instance (lazy import)."""
+    from spotify_ai.ai import NaturalLanguageQueryEngine
+
+    return NaturalLanguageQueryEngine()
+
+
+def _recommender() -> Any:
+    """Return a HybridRecommender instance (lazy import)."""
+    from spotify_ai.ai import HybridRecommender
+
+    return HybridRecommender()
+
+
+def _enrich_parser() -> Any:
+    """Return an enrich subcommand parser instance (lazy import)."""
+    from spotify_ai.enrichment.cli import build_enrich_parser
+
+    return build_enrich_parser()
+
+
+def _enrich_handler() -> Any:
+    """Return the enrich handler function (lazy import)."""
+    from spotify_ai.enrichment.cli import handle_enrich
+
+    return handle_enrich
+
+
+def _cloud_client() -> Any:
+    """Return a CloudStorageFacade instance configured from env vars (lazy import)."""
+    from spotify_ai.cloud import CloudStorageFacade
+
+    return CloudStorageFacade()
+
+
+# ---------------------------------------------------------------------------
+# Argument parser
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct the argument parser with all subcommands."""
+    parser = argparse.ArgumentParser(
+        prog="spotify-ai",
+        description="AI-powered Spotify analytics platform",
+    )
+    sub = parser.add_subparsers(dest="command", required=False)
+
+    # -- analytics --
+    a = sub.add_parser("analytics", help="Listening analytics")
+    a_sub = a.add_subparsers(dest="subcommand", required=True)
+
+    p = a_sub.add_parser("top-artists", help="Show most-listened artists")
+    p.add_argument("--period", type=int, choices=(7, 30, 90), default=30)
+    p.add_argument("--limit", type=int, default=20)
+
+    p = a_sub.add_parser("top-tracks", help="Show most-listened tracks")
+    p.add_argument("--period", type=int, choices=(7, 30, 90), default=30)
+    p.add_argument("--limit", type=int, default=20)
+
+    p = a_sub.add_parser("stats", help="Aggregate listening statistics")
+    p.add_argument("--from", dest="from_date", help="Start date (YYYY-MM-DD)")
+    p.add_argument("--to", dest="to_date", help="End date (YYYY-MM-DD)")
+
+    p = a_sub.add_parser("genres", help="Top genres by listening time")
+    p.add_argument("--period", type=int, choices=(7, 30, 90), default=30)
+
+    # -- query --
+    q = sub.add_parser("query", help="Ask a natural-language question")
+    q.add_argument("question", help="Natural-language question")
+    q.add_argument("--show-sql", action="store_true", help="Print generated SQL")
+
+    # -- recommend --
+    r = sub.add_parser("recommend", help="Hybrid track recommendations")
+    r.add_argument("--track-uri", required=True, help="Spotify track URI")
+    r.add_argument("--limit", type=int, default=10, help="Number of recommendations")
+
+    # -- cloud --
+    c = sub.add_parser("cloud", help="S3 export and backup")
+    c_sub = c.add_subparsers(dest="subcommand", required=True)
+
+    c_sub.add_parser("export", help="Export listening history and analytics to S3")
+    c_sub.add_parser("list", help="List S3 exports")
+
+    # -- data --
+    d = sub.add_parser("data", help="Import and inspect streaming data")
+    d_sub = d.add_subparsers(dest="subcommand", required=True)
+
+    p = d_sub.add_parser("import", help="Import a streaming history JSON file")
+    p.add_argument(
+        "file_path", help="Path to StreamingHistory_*.json or endsong_*.json"
+    )
+    p.add_argument(
+        "--dry-run", action="store_true", help="Validate without writing to DB"
+    )
+
+    p = d_sub.add_parser(
+        "info", help="Show data range and row count from listening_history"
+    )
+
+    p = d_sub.add_parser("sync", help="Trigger live Spotify play history sync")
+    p.add_argument("--limit", type=int, default=50, help="Max recent plays to fetch")
+
+    # -- sync-playlists --
+    sp = sub.add_parser(
+        "sync-playlists", help="Auto-sync AI dynamic playlists to Spotify"
+    )
+    sp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simulate playlist creation without modifying Spotify account",
+    )
+    sp.add_argument(
+        "--vibe",
+        type=str,
+        default="Daily AI Vibe - Curated Discoveries",
+        help="Target vibe or memory theme for playlist curation",
+    )
+
+    # -- enrich --
+    sub.add_parser(
+        "enrich",
+        parents=[_enrich_parser()],
+        add_help=False,
+        help="API enrichment pipeline",
+    )
+
+    return parser
+
+
+# ---------------------------------------------------------------------------
+# Display helpers
+# ---------------------------------------------------------------------------
+
+
+def _print_table(rows: list[dict[str, Any]], headers: list[str]) -> None:
+    """Print a list of dicts as a left-aligned text table."""
+    if not rows:
+        print("(no results)")
+        return
+
+    col_widths: list[int] = [len(h) for h in headers]
+    for row in rows:
+        for i, key in enumerate(headers):
+            col_widths[i] = max(col_widths[i], len(str(row.get(key, ""))))
+
+    def _sep() -> str:
+        return "  ".join("-" * w for w in col_widths)
+
+    header_line = "  ".join(
+        h.ljust(w) for h, w in zip(headers, col_widths, strict=False)
+    )
+    print(header_line)
+    print(_sep())
+    for row in rows:
+        print(
+            "  ".join(
+                str(row.get(h, "")).ljust(w)
+                for h, w in zip(headers, col_widths, strict=False)
+            )
+        )
+
+
+# ---------------------------------------------------------------------------
+# Command handlers
+# ---------------------------------------------------------------------------
+
+
+def _handle_top_artists(args: argparse.Namespace) -> None:
+    async def _run(svc: Any) -> list[dict[str, Any]]:
+        return await svc.top_artists(period_days=args.period, limit=args.limit)
+
+    rows = asyncio.run(_run_analytics(_run))
+    _print_table(rows, ["#", "Artist", "Plays", "Minutes"])
+
+
+def _handle_top_tracks(args: argparse.Namespace) -> None:
+    async def _run(svc: Any) -> list[dict[str, Any]]:
+        return await svc.top_tracks(period_days=args.period, limit=args.limit)
+
+    rows = asyncio.run(_run_analytics(_run))
+    _print_table(rows, ["#", "Track", "Artist", "Plays", "Minutes"])
+
+
+def _handle_stats(args: argparse.Namespace) -> None:
+    async def _run(svc: Any) -> list[dict[str, Any]]:
+        result = await svc.total_stats()
+        return [
+            {"Metric": "Total Plays", "Value": f"{result.total_plays:,d}"},
+            {"Metric": "Total Hours", "Value": f"{result.total_hours:.1f}"},
+            {"Metric": "Unique Artists", "Value": f"{result.unique_artists:,d}"},
+            {"Metric": "Unique Tracks", "Value": f"{result.unique_tracks:,d}"},
+        ]
+
+    rows = asyncio.run(_run_analytics(_run))
+    _print_table(rows, ["Metric", "Value"])
+
+
+def _handle_genres(args: argparse.Namespace) -> None:
+    async def _run(svc: Any) -> list[dict[str, Any]]:
+        genres = await svc.genre_distribution(period_days=args.period)
+        return [
+            {
+                "#": i,
+                "Genre": g.genre,
+                "Play Count": g.plays,
+                "Percentage": f"{g.percentage}%",
+            }
+            for i, g in enumerate(genres, 1)
+        ]
+
+    rows = asyncio.run(_run_analytics(_run))
+    _print_table(rows, ["#", "Genre", "Play Count", "Percentage"])
+
+
+def _handle_query(args: argparse.Namespace) -> None:
+    engine = _nl_engine()
+    answer = engine.ask(question=args.question, show_sql=args.show_sql)
+    print(answer)
+
+
+def _handle_recommend(args: argparse.Namespace) -> None:
+    results = _recommender().recommend(track_uri=args.track_uri, limit=args.limit)
+    for i, rec in enumerate(results, 1):
+        reason = rec.get("reason", "")
+        line = f"  {i}. {rec['track_name']} — {rec['artist_name']}"
+        print(line)
+        if reason:
+            print(f"     {reason}")
+        print()
+
+
+def _handle_cloud_export(args: argparse.Namespace) -> None:
+    """Export listening history and analytics summary to S3."""
+    from spotify_ai.db.session import get_connection_async
+
+    client = _cloud_client()
+
+    async def _do_export() -> dict[str, str]:
+        async with get_connection_async() as session:
+            return await client.export_analytics_csv(session)
+
+    result = asyncio.run(_do_export())
+    print("Exported to S3:")
+    for label, key in result.items():
+        print(f"  {label}: s3://{client._bucket}/{key}")
+
+
+def _handle_cloud_list(args: argparse.Namespace) -> None:
+    """List existing S3 exports."""
+    client = _cloud_client()
+    objects = client.list_exports()
+
+    if not objects:
+        print("No exports found.")
+        return
+
+    headers = ["Key", "Size (bytes)", "Last Modified"]
+    rows = [
+        {
+            "Key": o["key"],
+            "Size (bytes)": o["size"],
+            "Last Modified": o["last_modified"],
+        }
+        for o in objects
+    ]
+    _print_table(rows, headers)
+
+
+# ---------------------------------------------------------------------------
+# Data handlers
+# ---------------------------------------------------------------------------
+
+
+def _handle_data_import(args: argparse.Namespace) -> None:
+    """Import streaming history JSON into the database."""
+    from spotify_ai.db.importer import import_streaming_history
+    from spotify_ai.db.session import sync_session_factory
+
+    if args.dry_run:
+        _run_dry_import(args.file_path)
+        return
+
+    session = sync_session_factory()
+    try:
+        result = import_streaming_history(args.file_path, session)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+    print(f"Imported: {result.tracks_imported}")
+    print(f"Skipped:  {result.tracks_skipped}")
+    if result.errors:
+        print(f"Errors:   {len(result.errors)}")
+        for err in result.errors[:10]:
+            print(f"  - {err}")
+        if len(result.errors) > 10:
+            print(f"  ... and {len(result.errors) - 10} more")
+
+
+def _handle_data_info(args: argparse.Namespace) -> None:
+    """Show data range and row count from listening_history."""
+    from sqlalchemy import func, select
+
+    from spotify_ai.db.models import ListeningHistory
+    from spotify_ai.db.session import sync_session_factory
+
+    session = sync_session_factory()
+    try:
+        row = session.execute(
+            select(
+                func.count(ListeningHistory.id),
+                func.min(ListeningHistory.ts),
+                func.max(ListeningHistory.ts),
+            )
+        ).one()
+    finally:
+        session.close()
+
+    total_rows, min_ts, max_ts = row
+
+    print(f"Total rows:  {total_rows:,d}")
+    print(
+        f"Date range:  {min_ts}  to  {max_ts}"
+        if min_ts and max_ts
+        else "Date range:  (no data)"
+    )
+
+
+def _run_dry_import(file_path: str) -> None:
+    """Load and validate a streaming history file without writing to DB."""
+    import json
+    from pathlib import Path
+
+    from spotify_ai.db.importer import _detect_format
+
+    path = Path(file_path)
+    if not path.is_file():
+        print(f"File not found: {file_path}")
+        return
+
+    with open(file_path, encoding="utf-8") as f:
+        records = json.load(f)
+
+    if not isinstance(records, list):
+        print(f"Expected a JSON array, got {type(records).__name__}")
+        return
+
+    fmt = _detect_format(records)
+    if fmt == "unknown":
+        print(
+            f"Unrecognised format (first record keys: {list(records[0].keys())})"
+            if records
+            else "File contains an empty array"
+        )
+        return
+
+    print(f"Format:      {fmt}")
+    print(f"Records:     {len(records):,d}")
+
+    # Count unique artist/track names (shallow preview)
+    artists: set[str] = set()
+    tracks: set[tuple[str, str]] = set()
+    skipped = 0
+
+    for r in records:
+        if fmt == "streaming_history":
+            aname = r.get("artistName")
+            tname = r.get("trackName")
+        else:
+            aname = r.get("master_metadata_album_artist_name")
+            tname = r.get("master_metadata_track_name")
+
+        if not aname or not tname:
+            skipped += 1
+            continue
+        artists.add(aname)
+        tracks.add((aname, tname))
+
+    print(f"Unique artists: {len(artists):,d}")
+    print(f"Unique tracks:  {len(tracks):,d}")
+    print(f"Rows skipped:   {skipped:,d} (missing metadata)")
+    print("DRY RUN -- no data written.")
+
+
+def _handle_sync_playlists(args: argparse.Namespace) -> None:
+    """Execute playlist sync CLI command."""
+    from spotify_ai.db.session import sync_session_factory
+    from spotify_ai.services.spotify_service import SpotifyService
+
+    print(
+        f"Executing Spotify AI Playlist Sync (Dry Run: {args.dry_run}, Vibe: '{args.vibe}')..."
+    )
+    with sync_session_factory() as session:
+        res = SpotifyService.run_scheduled_auto_sync(
+            db=session,
+            dry_run=args.dry_run,
+            vibe_query=args.vibe,
+        )
+
+    status = "success" if res.get("success") or res.get("dry_run") else "failed"
+    print(f"Status: {status}")
+    print(f"Message: {res.get('message')}")
+    if res.get("spotify_url"):
+        print(f"Spotify URL: {res['spotify_url']}")
+
+
+def _handle_data_sync(args: argparse.Namespace) -> None:
+    """Execute live Spotify data sync CLI command."""
+    from spotify_ai.db.session import sync_session_factory
+    from spotify_ai.services.spotify_sync import SpotifySyncService
+
+    print(f"Triggering live Spotify recently-played sync (limit: {args.limit})...")
+    with sync_session_factory() as session:
+        res = SpotifySyncService.sync_recently_played(db=session, limit=args.limit)
+
+    print(f"Status:    {getattr(res, 'status', 'success')}")
+    print(f"Fetched:   {getattr(res, 'fetched_count', 0)}")
+    print(f"Inserted:  {getattr(res, 'inserted_count', 0)}")
+    print(f"Duplicate: {getattr(res, 'duplicate_count', 0)}")
+
+
+# ---------------------------------------------------------------------------
+# Dispatcher
+# ---------------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Entry point (``spotify-ai``)."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command is None:
+        parser.print_help()
+        sys.exit(1)
+
+    t0 = time.time()
+
+    if args.command == "analytics":
+        handler: dict[str, Any] = {
+            "top-artists": _handle_top_artists,
+            "top-tracks": _handle_top_tracks,
+            "stats": _handle_stats,
+            "genres": _handle_genres,
+        }
+        fn = handler.get(args.subcommand)
+        if fn is None:
+            parser.parse_args(["analytics", "--help"])
+            sys.exit(1)
+        fn(args)
+    elif args.command == "query":
+        _handle_query(args)
+    elif args.command == "recommend":
+        _handle_recommend(args)
+    elif args.command == "sync-playlists":
+        _handle_sync_playlists(args)
+    elif args.command == "cloud":
+        cloud_handler: dict[str, Any] = {
+            "export": _handle_cloud_export,
+            "list": _handle_cloud_list,
+        }
+        fn = cloud_handler.get(args.subcommand)
+        if fn is None:
+            parser.parse_args(["cloud", "--help"])
+            sys.exit(1)
+        fn(args)
+    elif args.command == "data":
+        data_handler: dict[str, Any] = {
+            "import": _handle_data_import,
+            "info": _handle_data_info,
+            "sync": _handle_data_sync,
+        }
+        fn = data_handler.get(args.subcommand)
+        if fn is None:
+            parser.parse_args(["data", "--help"])
+            sys.exit(1)
+        fn(args)
+    elif args.command == "enrich":
+        _enrich_handler()(args)
+    else:
+        parser.print_help()
+        sys.exit(1)
+
+    elapsed = time.time() - t0
+    print(f"\nCompleted in {elapsed:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

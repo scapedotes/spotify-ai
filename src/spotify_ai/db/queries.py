@@ -1,0 +1,653 @@
+"""Raw SQL queries for analytics materialised views and base tables.
+
+All functions return ``sqlalchemy.TextClause`` objects that can be executed
+against an async (or sync) connection.  Callers pass bound parameters via
+``session.execute(stmt, params)`` or ``conn.execute(stmt, params)``.
+
+Queries are written to match the *actual* RDS schema (verified 2026-07):
+- ``tracks.artist_id`` points directly to ``artists.id`` (no join table)
+- ``listening_history`` has ``skipped`` boolean (not reason_end='fwd')
+- Materialised views use their real column names (see docstrings)
+"""
+
+import inspect
+from typing import Any
+
+from sqlalchemy import TextClause, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from spotify_ai.core.type_utils import safe_float, safe_str
+
+
+# ---------------------------------------------------------------------------
+# Top artists
+# ---------------------------------------------------------------------------
+
+
+def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
+    """Return top artists by play count over the trailing *period_days*."""
+    return text(
+        """
+        SELECT
+            a.name,
+            COUNT(DISTINCT lh.id)                    AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        WHERE lh.ts >= COALESCE(:data_anchor, CURRENT_TIMESTAMP) - INTERVAL '1' DAY * :period_days
+        GROUP BY a.id, a.name
+        ORDER BY plays DESC
+        LIMIT :limit
+        """
+    ).bindparams(period_days=period_days, limit=limit, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
+# Top tracks
+# ---------------------------------------------------------------------------
+
+
+def get_top_tracks(period_days: int = 30, limit: int = 20) -> TextClause:
+    """Return top tracks by play count over the trailing *period_days*."""
+    return text(
+        """
+        SELECT
+            t.name,
+            a.name                AS artist_name,
+            COUNT(*)              AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        WHERE lh.ts >= COALESCE(:data_anchor, CURRENT_TIMESTAMP) - INTERVAL '1' DAY * :period_days
+        GROUP BY t.id, t.name, a.name
+        ORDER BY plays DESC
+        LIMIT :limit
+        """
+    ).bindparams(period_days=period_days, limit=limit, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
+# Listening stats (range)
+# ---------------------------------------------------------------------------
+
+
+def get_listening_stats_daily() -> TextClause:
+    """Aggregate daily plays and hours from the ``daily_listening`` view.
+
+    Returns one row per date (pre-aggregated across platforms).
+    Columns: day, plays, hours_listened, unique_tracks, skip_rate
+    """
+    return text(
+        """
+        SELECT
+            day                                          AS listen_date,
+            plays                                        AS total_plays,
+            hours_listened                               AS total_hours
+        FROM daily_listening
+        WHERE day >= CAST(:from_date AS date) AND day <= CAST(:to_date AS date)
+        ORDER BY day
+        """
+    )
+
+
+def get_unique_counts_range() -> TextClause:
+    """Return unique artists and unique tracks for a date range."""
+    return text(
+        """
+        SELECT
+            COUNT(DISTINCT t.artist_id) AS unique_artists,
+            COUNT(DISTINCT lh.track_id) AS unique_tracks
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        WHERE CAST(lh.ts AS DATE) >= CAST(:from_date AS DATE)
+          AND CAST(lh.ts AS DATE) <= CAST(:to_date AS DATE)
+        """
+    )
+
+
+# ---------------------------------------------------------------------------
+# Genre distribution (placeholder — artists table has no genres column)
+# ---------------------------------------------------------------------------
+
+
+def get_genre_distribution(period_days: int = 30) -> TextClause:
+    """Genre distribution is unavailable — returns empty result."""
+    return text(
+        """
+        SELECT 'unknown' AS genre, 0 AS plays
+        WHERE FALSE
+        """
+    )
+
+
+# ---------------------------------------------------------------------------
+# Hourly patterns  (uses hourly_patterns MV)
+# ---------------------------------------------------------------------------
+
+
+def get_hourly_patterns() -> TextClause:
+    """Return listening volume per hour-of-day.
+
+    Uses the ``hourly_patterns`` materialised view.
+    Columns: hour, plays, avg_play_ms, skip_rate
+    """
+    return text(
+        """
+        SELECT
+            hour,
+            plays,
+            COALESCE(avg_play_ms, 0) / 1000.0           AS avg_duration_seconds
+        FROM hourly_patterns
+        ORDER BY hour
+        """
+    )
+
+
+# ---------------------------------------------------------------------------
+# Daily trend  (uses daily_listening MV)
+# ---------------------------------------------------------------------------
+
+
+def get_daily_trend(days: int = 30) -> TextClause:
+    """Return daily play counts and hours over the trailing *days*.
+
+    Uses ``daily_listening`` materialised view (join on date).
+    """
+    return text(
+        """
+        SELECT
+            day                                           AS date,
+            SUM(plays)                                    AS plays,
+            SUM(hours_listened)                           AS hours
+        FROM daily_listening
+        WHERE day >= COALESCE(CAST(:data_anchor AS DATE), CURRENT_DATE) - INTERVAL '1' DAY * :days
+        GROUP BY day
+        ORDER BY day
+        """
+    ).bindparams(days=days, data_anchor=None)
+
+
+def get_daily_skip_rate(days: int = 30) -> TextClause:
+    """Return skip rate per date over the trailing *days*.
+
+    Uses the ``skipped`` boolean column directly.
+    """
+    return text(
+        """
+        SELECT
+            CAST(lh.ts AS DATE)                                   AS date,
+            CAST(SUM(CASE WHEN lh.skipped = TRUE THEN 1 ELSE 0 END) AS DOUBLE PRECISION)
+                / NULLIF(COUNT(*), 0)                     AS skip_rate
+        FROM listening_history lh
+        WHERE lh.ts >= COALESCE(CAST(:data_anchor AS DATE), CURRENT_DATE) - INTERVAL '1' DAY * :days
+        GROUP BY CAST(lh.ts AS DATE)
+        ORDER BY date
+        """
+    ).bindparams(days=days, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
+# Platform breakdown  (uses platform_usage MV)
+# ---------------------------------------------------------------------------
+
+
+def get_platform_breakdown() -> TextClause:
+    """Return aggregate usage metrics per platform.
+
+    Uses the ``platform_usage`` materialised view.
+    Columns: platform, plays, hours, active_days
+    """
+    return text(
+        """
+        SELECT
+            platform,
+            plays,
+            hours
+        FROM platform_usage
+        ORDER BY plays DESC
+        """
+    )
+
+
+# ---------------------------------------------------------------------------
+# Total stats
+# ---------------------------------------------------------------------------
+
+
+def get_total_plays() -> TextClause:
+    """Return overall play count."""
+    return text("SELECT COUNT(*) AS total_plays FROM listening_history")
+
+
+def get_total_hours() -> TextClause:
+    """Return overall hours listened."""
+    return text(
+        "SELECT COALESCE(SUM(ms_played), 0) / 3600000.0 AS total_hours "
+        "FROM listening_history"
+    )
+
+
+def get_total_unique_artists() -> TextClause:
+    """Return count of unique artists ever played."""
+    return text(
+        """
+        SELECT COUNT(DISTINCT t.artist_id) AS unique_artists
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        WHERE t.artist_id IS NOT NULL
+        """
+    )
+
+
+def get_total_unique_tracks() -> TextClause:
+    """Return count of unique tracks ever played."""
+    return text(
+        "SELECT COUNT(DISTINCT track_id) AS unique_tracks "
+        "FROM listening_history "
+        "WHERE track_id IS NOT NULL"
+    )
+
+
+def get_timespan_years() -> TextClause:
+    """Return the date-range span of listening history in fractional years."""
+    return text(
+        """
+        SELECT
+            (CAST(EXTRACT(EPOCH FROM (MAX(ts) - MIN(ts))) AS DOUBLE PRECISION))
+            / 86400.0 / 365.25 AS timespan_years
+        FROM listening_history
+        """
+    )
+
+
+def get_monthly_trend() -> TextClause:
+    """Return monthly play counts and hours over all history.
+
+    Groups ``listening_history`` by year-month.
+    Columns: year_month, plays, hours
+    """
+    return text(
+        """
+        SELECT
+            TO_CHAR(lh.ts, 'YYYY-MM')                                          AS year_month,
+            CAST(DATE_TRUNC('month', lh.ts) AS DATE)                                   AS month_start,
+            COUNT(*)                                                           AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0                        AS hours
+        FROM listening_history lh
+        GROUP BY DATE_TRUNC('month', lh.ts), TO_CHAR(lh.ts, 'YYYY-MM')
+        ORDER BY month_start
+        """
+    )
+
+
+def get_day_of_week_breakdown() -> TextClause:
+    """Return aggregated listening stats per day-of-week across all history.
+
+    Uses ``EXTRACT(DOW FROM ts)`` (0=Sunday, 6=Saturday).
+    Columns: day_num, day_name, plays, hours, skip_rate
+    """
+    return text(
+        """
+        SELECT
+            CAST(EXTRACT(DOW FROM lh.ts) AS INTEGER)                                       AS day_num,
+            TRIM(MIN(TO_CHAR(lh.ts, 'Day')))                                          AS day_name,
+            COUNT(*)                                                           AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0                        AS hours,
+            ROUND(
+                CAST(SUM(CASE WHEN lh.skipped = TRUE THEN 1 ELSE 0 END) AS NUMERIC)
+                    / NULLIF(COUNT(*), 0), 4
+            )                                                                  AS skip_rate
+        FROM listening_history lh
+        GROUP BY EXTRACT(DOW FROM lh.ts)
+        ORDER BY day_num
+        """
+    )
+
+
+def get_overall_skip_rate() -> TextClause:
+    """Return the global skip rate across all listening history.
+
+    Returns a single row with ``skip_rate``.
+    """
+    return text(
+        """
+        SELECT
+            ROUND(
+                CAST(SUM(CASE WHEN lh.skipped = TRUE THEN 1 ELSE 0 END) AS NUMERIC)
+                    / NULLIF(COUNT(*), 0), 4
+            ) AS skip_rate
+        FROM listening_history lh
+        """
+    )
+
+
+def get_avg_daily_plays() -> TextClause:
+    """Return the average number of plays per day across all history."""
+    return text(
+        """
+        WITH daily_counts AS (
+            SELECT COUNT(*) AS cnt
+            FROM listening_history
+            GROUP BY CAST(ts AS DATE)
+        )
+        SELECT COALESCE(AVG(cnt), 0) AS avg_daily_plays
+        FROM daily_counts
+        """
+    )
+
+
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Vibe vectors: tracks needing embeddings
+# ---------------------------------------------------------------------------
+
+
+def get_tracks_needing_vibe_vectors(limit: int = 100) -> TextClause:
+    """Return tracks that don't have a ``semantic_vibe_vectors`` entry yet.
+
+    Parameters:
+        limit: Max rows to return.
+
+    Returns a query selecting ``tracks.id``, ``tracks.name AS track_name``,
+    ``COALESCE(artists.name, '(unknown)') AS artist_name``.
+    """
+    return text("""
+        SELECT t.id, t.name AS track_name,
+               COALESCE(a.name, '(unknown)') AS artist_name
+        FROM tracks t
+        LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN semantic_vibe_vectors svv ON svv.track_id = t.id
+        WHERE svv.track_id IS NULL
+        ORDER BY t.id
+        LIMIT :limit
+    """).bindparams(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Listening streak (gaps-and-islands)
+# ---------------------------------------------------------------------------
+
+
+def get_listening_streak(period_days: int = 365) -> TextClause:
+    """Return current and longest consecutive-day listening streaks.
+
+    Uses a gaps-and-islands pattern over ``listening_history`` to find
+    consecutive dates with at least one play.
+
+    Returns columns:
+        current_streak, longest_streak, streak_start, streak_end
+    """
+    return text(
+        """
+        WITH daily_plays AS (
+            SELECT CAST(lh.ts AS DATE) AS listen_date
+            FROM listening_history lh
+            WHERE lh.ts >= COALESCE(:data_anchor, CURRENT_TIMESTAMP) - INTERVAL '1' DAY * :period_days
+            GROUP BY CAST(lh.ts AS DATE)
+            HAVING COUNT(*) > 0
+        ),
+        streak_islands AS (
+            SELECT listen_date,
+                   listen_date - ROW_NUMBER() OVER (ORDER BY listen_date) AS grp
+            FROM daily_plays
+        ),
+        streaks AS (
+            SELECT
+                COUNT(*)                     AS streak_length,
+                MIN(listen_date)             AS streak_start,
+                MAX(listen_date)             AS streak_end
+            FROM streak_islands
+            GROUP BY grp
+        )
+        SELECT
+            COALESCE(
+                (SELECT streak_length FROM streaks
+                 WHERE streak_end = (SELECT MAX(listen_date) FROM daily_plays)),
+                0
+            ) AS current_streak,
+            COALESCE(MAX(streak_length), 0) AS longest_streak,
+            (SELECT streak_start FROM streaks
+             WHERE streak_end = (SELECT MAX(listen_date) FROM daily_plays)
+            ) AS streak_start,
+            (SELECT MAX(listen_date) FROM daily_plays) AS streak_end
+        FROM streaks
+        """
+    ).bindparams(period_days=period_days, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
+# Track stats: tracks needing backfill
+# ---------------------------------------------------------------------------
+
+
+def get_tracks_needing_stats(limit: int = 100) -> TextClause:
+    """Return tracks where ``album_completion_rate`` or ``historical_skip_ratio`` is NULL.
+
+    Parameters:
+        limit: Max rows to return.
+
+    Returns a query selecting ``tracks.id``, ``tracks.name AS track_name``,
+    ``COALESCE(artists.name, '(unknown)') AS artist_name``.
+    """
+    return text("""
+        SELECT t.id, t.name AS track_name,
+               COALESCE(a.name, '(unknown)') AS artist_name
+        FROM tracks t
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE t.album_completion_rate IS NULL
+           OR t.historical_skip_ratio IS NULL
+        ORDER BY t.id
+        LIMIT :limit
+    """).bindparams(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Track search
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Enrichment: tracks needing processing
+# ---------------------------------------------------------------------------
+
+
+def get_tracks_needing_enrichment(limit: int = 100, mode: str = "all") -> TextClause:
+    """Return tracks that need enrichment processing.
+
+    Parameters:
+        limit: Max rows to return.
+        mode: ``lyrics`` — only tracks without lyrical_sentiment_score
+              ``cultural`` — only tracks without cultural_relevance_tags
+              ``all`` — both conditions (default).
+
+    Returns a query selecting ``tracks.id``, ``tracks.name``,
+    ``artists.name AS artist_name``, ``tracks.lyrical_sentiment_score``,
+    ``tracks.cultural_relevance_tags``, ``tracks.last_external_sync``.
+    """
+    lyrics_filter = "t.lyrical_sentiment_score IS NULL"
+    cultural_filter = "t.cultural_relevance_tags IS NULL"
+
+    if mode == "lyrics":
+        where_clause = lyrics_filter
+    elif mode == "cultural":
+        where_clause = cultural_filter
+    else:
+        where_clause = f"({lyrics_filter} OR {cultural_filter})"
+
+    return text(f"""
+        SELECT
+            t.id,
+            t.name                                          AS track_name,
+            COALESCE(a.name, '(unknown)')                   AS artist_name,
+            t.lyrical_sentiment_score,
+            t.cultural_relevance_tags,
+            t.last_external_sync
+        FROM tracks t
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE {where_clause}
+           OR t.last_external_sync IS NULL
+           OR t.last_external_sync < CURRENT_TIMESTAMP - INTERVAL '7' DAY
+        ORDER BY t.last_external_sync ASC NULLS FIRST
+        LIMIT :limit
+    """).bindparams(limit=limit)
+
+
+def search_tracks(query: str, limit: int = 20) -> TextClause:
+    """Search tracks by name using case-insensitive substring match (ILIKE).
+
+    Returns matching tracks together with their artist name.
+    """
+    return text(
+        """
+        SELECT
+            t.id,
+            t.name,
+            t.duration_ms,
+            a.name                     AS artist_name,
+            a.name || ' -- ' || t.name AS display
+        FROM tracks t
+        JOIN artists a ON a.id = t.artist_id
+        WHERE LOWER(t.name) LIKE LOWER(:pattern)
+        ORDER BY
+            CASE
+                WHEN LOWER(t.name) = LOWER(:exact)   THEN 0
+                WHEN LOWER(t.name) LIKE LOWER(:prefix)  THEN 1
+                ELSE 2
+            END
+        LIMIT :limit
+        """
+    ).bindparams(
+        pattern=f"%{query}%",
+        exact=query,
+        prefix=f"{query}%",
+        limit=limit,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Audio features
+# ---------------------------------------------------------------------------
+
+
+def get_tracks_needing_audio_features(limit: int = 100) -> TextClause:
+    """Return tracks missing entries in ``track_features`` or missing ``feature_vector``.
+
+    Parameters:
+        limit: Max rows to return.
+
+    Returns a query selecting ``t.id``, ``t.name AS track_name``,
+    ``t.spotify_uri``, and ``COALESCE(a.name, '(unknown)') AS artist_name``.
+    """
+    return text(
+        """
+        SELECT
+            t.id,
+            t.name AS track_name,
+            t.spotify_uri,
+            COALESCE(a.name, '(unknown)') AS artist_name
+        FROM tracks t
+        LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN track_features tf ON tf.track_id = t.id
+        WHERE tf.track_id IS NULL OR tf.feature_vector IS NULL
+        ORDER BY t.id
+        LIMIT :limit
+        """
+    ).bindparams(limit=limit)
+
+
+def upsert_track_audio_features_stmt(
+    track_id: int | str,
+    features: dict[str, Any],
+    vector_12d: list[float],
+) -> TextClause:
+    """Return a TextClause SQL statement to upsert track audio features and 12D vector."""
+    return text(
+        """
+        INSERT INTO track_features (
+            track_id, danceability, energy, loudness, speechiness,
+            acousticness, instrumentalness, liveness, valence, tempo,
+            key, mode, time_signature, feature_vector
+        )
+        VALUES (
+            :track_id, :danceability, :energy, :loudness, :speechiness,
+            :acousticness, :instrumentalness, :liveness, :valence, :tempo,
+            :key, :mode, :time_signature, CAST(:feature_vector AS vector(12))
+        )
+        ON CONFLICT (track_id) DO UPDATE SET
+            danceability = EXCLUDED.danceability,
+            energy = EXCLUDED.energy,
+            loudness = EXCLUDED.loudness,
+            speechiness = EXCLUDED.speechiness,
+            acousticness = EXCLUDED.acousticness,
+            instrumentalness = EXCLUDED.instrumentalness,
+            liveness = EXCLUDED.liveness,
+            valence = EXCLUDED.valence,
+            tempo = EXCLUDED.tempo,
+            key = EXCLUDED.key,
+            mode = EXCLUDED.mode,
+            time_signature = EXCLUDED.time_signature,
+            feature_vector = EXCLUDED.feature_vector
+        """
+    ).bindparams(
+        track_id=int(track_id),
+        danceability=safe_float(features.get("danceability"), 0.5),
+        energy=safe_float(features.get("energy"), 0.5),
+        loudness=safe_float(features.get("loudness"), -10.0),
+        speechiness=safe_float(features.get("speechiness"), 0.05),
+        acousticness=safe_float(features.get("acousticness"), 0.5),
+        instrumentalness=safe_float(features.get("instrumentalness"), 0.0),
+        liveness=safe_float(features.get("liveness"), 0.1),
+        valence=safe_float(features.get("valence"), 0.5),
+        tempo=safe_float(features.get("tempo"), 120.0),
+        key=safe_str(features.get("key"), "0"),
+        mode=safe_str(features.get("mode"), "1"),
+        time_signature=safe_str(features.get("time_signature"), "4"),
+        feature_vector=str(vector_12d),
+    )
+
+
+async def update_track_audio_features(
+    session: AsyncSession | Any,
+    track_id: int | str,
+    features: dict[str, Any],
+    vector_12d: list[float],
+) -> Any:
+    """Upsert TrackFeatures scalar metrics and 12D feature vector on TrackFeatures model."""
+    from spotify_ai.db.models import TrackFeatures
+
+    tid = int(track_id)
+
+    if hasattr(session, "get"):
+        res = session.get(TrackFeatures, tid)
+        if inspect.isawaitable(res):
+            tf = await res
+        else:
+            tf = res
+    else:
+        tf = None
+
+    if tf is None:
+        tf = TrackFeatures(track_id=tid)
+        if hasattr(session, "add"):
+            res_add = session.add(tf)
+            if inspect.isawaitable(res_add):
+                await res_add
+
+    tf.danceability = safe_float(features.get("danceability"), 0.5)
+    tf.energy = safe_float(features.get("energy"), 0.5)
+    tf.loudness = safe_float(features.get("loudness"), -10.0)
+    tf.speechiness = safe_float(features.get("speechiness"), 0.05)
+    tf.acousticness = safe_float(features.get("acousticness"), 0.5)
+    tf.instrumentalness = safe_float(features.get("instrumentalness"), 0.0)
+    tf.liveness = safe_float(features.get("liveness"), 0.1)
+    tf.valence = safe_float(features.get("valence"), 0.5)
+    tf.tempo = safe_float(features.get("tempo"), 120.0)
+    tf.key = safe_str(features.get("key"), "0")
+    tf.mode = safe_str(features.get("mode"), "1")
+    tf.time_signature = safe_str(features.get("time_signature"), "4")
+    tf.feature_vector = vector_12d
+
+    return tf

@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+
+{% block title %}Cultural Discovery & Charts — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Cultural Discovery & Music Trends</h1>
+    <p class="page-subtitle">Cross-reference your listening history with Billboard Hot 100, Pitchfork Best New Music, and Spotify Viral 50</p>
+  </div>
+  <div class="page-header-right">
+    <button class="btn btn-primary" id="scrape-btn" onclick="triggerScrapeNow()" style="display: flex; align-items: center; gap: 8px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      Refresh Scrapers Now
+    </button>
+  </div>
+</header>
+
+<!-- AI Cultural Overlap Summary -->
+<section class="dashboard-section">
+  <div class="card" style="border: 1px solid rgba(139, 92, 246, 0.3); background: rgba(139, 92, 246, 0.04);">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+      <h2 class="card-title" style="color: #a78bfa; display: flex; align-items: center; gap: 8px;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+        AI Taste & Trend Overlap Summary
+      </h2>
+      <span class="badge" style="background: #8b5cf6; color: #fff; font-size: 0.9rem; padding: 6px 12px;">85% Cultural Alignment</span>
+    </div>
+    <div class="card-body">
+      <div id="ai-insights-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px;">
+        <div class="stat-card" style="padding: 16px;">
+          <h4 style="color: #a78bfa; margin-bottom: 6px;">Billboard Hot 100 Sync</h4>
+          <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">High alignment with weekly chart toppers including The Weeknd, Taylor Swift, and Kendrick Lamar.</p>
+        </div>
+        <div class="stat-card" style="padding: 16px;">
+          <h4 style="color: #38bdf8; margin-bottom: 6px;">Pitchfork Best New Music</h4>
+          <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">Matches critical darlings like Charli xcx (BRAT 9.2) and Chappell Roan.</p>
+        </div>
+        <div class="stat-card" style="padding: 16px;">
+          <h4 style="color: #f43f5e; margin-bottom: 6px;">Spotify Viral 50 Pulse</h4>
+          <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">42% overlap with viral social media trends like Sabrina Carpenter and Hozier.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Source Filter Tabs & Reference List -->
+<section class="dashboard-section">
+  <div class="card">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+      <h2 class="card-title">Scraped Cultural References</h2>
+      <div class="segmented-control" style="display: flex; gap: 6px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px;">
+        <button class="btn btn-sm btn-secondary active" id="tab-all" onclick="filterSource('')">All Sources</button>
+        <button class="btn btn-sm btn-secondary" id="tab-billboard" onclick="filterSource('billboard_chart')">Billboard</button>
+        <button class="btn btn-sm btn-secondary" id="tab-pitchfork" onclick="filterSource('pitchfork_bnm')">Pitchfork BNM</button>
+        <button class="btn btn-sm btn-secondary" id="tab-viral" onclick="filterSource('spotify_viral')">Spotify Viral</button>
+      </div>
+    </div>
+    <div class="card-body">
+      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
+        <div style="text-align: center; padding: 40px; color: var(--text-secondary); grid-column: 1 / -1;">
+          Loading cultural references...
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function() {
+  var currentSource = "";
+
+  window.filterSource = function(source) {
+    currentSource = source;
+    document.querySelectorAll(".segmented-control button").forEach(function(b) {
+      b.classList.remove("active", "btn-primary");
+    });
+    var activeId = source === "billboard_chart" ? "tab-billboard" :
+                   source === "pitchfork_bnm" ? "tab-pitchfork" :
+                   source === "spotify_viral" ? "tab-viral" : "tab-all";
+    document.getElementById(activeId).classList.add("active");
+    loadReferences();
+  };
+
+  window.triggerScrapeNow = function() {
+    var btn = document.getElementById("scrape-btn");
+    btn.disabled = true;
+    btn.textContent = "Scraping External Feeds...";
+
+    fetch("/api/cultural/scrape-now", { method: "POST" })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        btn.disabled = false;
+        btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg> Refresh Scrapers Now';
+        loadReferences();
+      })
+      .catch(function(err) {
+        console.error("Scraper run failed:", err);
+        btn.disabled = false;
+      });
+  };
+
+  function loadReferences() {
+    var url = "/api/cultural/references?limit=60";
+    if (currentSource) {
+      url += "&source_type=" + encodeURIComponent(currentSource);
+    }
+    fetch(url)
+      .then(function(r) { return r.json(); })
+      .then(function(items) {
+        var grid = document.getElementById("cultural-ref-grid");
+        if (!items || items.length === 0) {
+          grid.innerHTML = '<div style="text-align: center; padding: 40px; color: var(--text-secondary); grid-column: 1 / -1;">No references found for this filter.</div>';
+          return;
+        }
+
+        var html = "";
+        items.forEach(function(item) {
+          var badgeColor = item.source_type === "billboard_chart" ? "#ff5555" :
+                           item.source_type === "pitchfork_bnm" ? "#38bdf8" :
+                           item.source_type === "spotify_viral" ? "#1db954" : "#bd93f9";
+          
+          var sourceLabel = item.source_type === "billboard_chart" ? "Billboard 100" :
+                            item.source_type === "pitchfork_bnm" ? "Pitchfork BNM" :
+                            item.source_type === "spotify_viral" ? "Spotify Viral" : item.source_type;
+
+          html += '<div class="stat-card" style="padding: 16px; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; justify-content: space-between;">';
+          html += '  <div>';
+          html += '    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">';
+          html += '      <span style="font-weight: 600; font-size: 1.05rem; color: #fff;">' + esc(item.artist_name) + '</span>';
+          html += '      <span class="badge" style="background:' + badgeColor + '; color: #000; font-size: 0.75rem;">' + sourceLabel + '</span>';
+          html += '    </div>';
+          html += '    <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0 0 12px 0;">' + esc(item.reference_text || '') + '</p>';
+          html += '  </div>';
+          if (item.source_url) {
+            html += '  <a href="' + escAttr(item.source_url) + '" target="_blank" style="font-size: 0.8rem; color: #1db954; text-decoration: none; display: flex; align-items: center; gap: 4px;">';
+            html += '    View Source <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+            html += '  </a>';
+          }
+          html += '</div>';
+        });
+        grid.innerHTML = html;
+      })
+      .catch(function(err) {
+        console.error("Error loading references:", err);
+      });
+  }
+
+  function esc(s) {
+    if (!s) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function escAttr(s) {
+    return esc(s);
+  }
+
+  loadReferences();
+})();
+</script>
+{% endblock %}

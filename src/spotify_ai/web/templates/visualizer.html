@@ -1,0 +1,385 @@
+{% extends "base.html" %}
+
+{% block title %}Audio Visualizer — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Audio Visualizer & Playground</h1>
+    <p class="page-subtitle">Real-time WebAudio spectrum analyser, interactive canvas visualizer modes, and audio feature synthesizer</p>
+  </div>
+</header>
+
+<!-- Main Visualizer Canvas Section -->
+<section class="dashboard-section">
+  <div class="card" style="padding: 0; overflow: hidden; position: relative; background: #0a0a12; border: 1px solid rgba(255,255,255,0.08);">
+    
+    <!-- Canvas Container -->
+    <div style="position: relative; width: 100%; height: 420px; background: radial-gradient(circle at center, #141428 0%, #05050a 100%);">
+      <canvas id="visualizer-canvas" width="1000" height="420" style="width: 100%; height: 100%; display: block;"></canvas>
+      
+      <!-- Overlay Track Badge -->
+      <div style="position: absolute; top: 16px; left: 20px; background: rgba(0,0,0,0.6); backdrop-filter: blur(8px); padding: 8px 16px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.1); color: #fff; font-size: 0.9rem;">
+        <span id="current-track-title" style="font-weight: 600; color: #1db954;">Midnight City</span>
+        <span style="opacity: 0.5;"> • </span>
+        <span id="current-artist-name" style="opacity: 0.8;">M83</span>
+      </div>
+
+      <!-- Mode Badge -->
+      <div style="position: absolute; top: 16px; right: 20px; background: rgba(0,0,0,0.6); backdrop-filter: blur(8px); padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(29, 185, 84, 0.4); color: #1db954; font-size: 0.85rem; font-weight: 500;">
+        <span id="mode-badge">Spectrum Bars</span>
+      </div>
+    </div>
+
+    <!-- Playback & Controls Toolbar -->
+    <div style="padding: 16px 24px; background: rgba(18, 18, 26, 0.95); border-top: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
+      
+      <!-- Transport Buttons -->
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <button class="btn btn-primary" id="play-btn" onclick="togglePlayback()" style="display: flex; align-items: center; gap: 8px; padding: 10px 20px;">
+          <svg id="play-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span id="play-btn-text">Play Audio</span>
+        </button>
+
+        <div style="display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 0.85rem;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="0.7" oninput="setVolume(this.value)" style="width: 80px; accent-color: #1db954;">
+        </div>
+      </div>
+
+      <!-- Mode Selector Tabs -->
+      <div class="segmented-control" style="display: flex; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px; gap: 4px;">
+        <button class="btn btn-sm btn-secondary active-mode" id="mode-bars" onclick="setMode('bars')" style="border: none; padding: 6px 14px;">Spectrum Bars</button>
+        <button class="btn btn-sm btn-secondary" id="mode-ring" onclick="setMode('ring')" style="border: none; padding: 6px 14px;">Circular Ring</button>
+        <button class="btn btn-sm btn-secondary" id="mode-particles" onclick="setMode('particles')" style="border: none; padding: 6px 14px;">Particle Field</button>
+      </div>
+
+      <!-- Audio Source Selector -->
+      <div>
+        <select id="track-selector" onchange="loadSelectedTrack(this.value)" style="background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.15); padding: 8px 12px; border-radius: 6px; font-size: 0.88rem; cursor: pointer;">
+          <option value="">Select Track...</option>
+        </select>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Audio Feature Playground Sliders -->
+<section class="dashboard-section">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title" style="display: flex; align-items: center; gap: 8px;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Audio Feature Playground (Live Synthesizer Tweak)
+      </h2>
+      <p class="page-subtitle">Drag sliders to modify the track's feature vector and hear/see real-time WebAudio synthesis updates.</p>
+    </div>
+    <div class="card-body">
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px;">
+        
+        <!-- Energy -->
+        <div class="stat-card" style="padding: 16px;">
+          <div style="display: justify-content; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-weight: 500; color: #ff5555;">Energy</span>
+            <span id="energy-val" style="font-weight: 600;">0.75</span>
+          </div>
+          <input type="range" id="slider-energy" min="0.0" max="1.0" step="0.01" value="0.75" oninput="updateFeature('energy', this.value)" style="width: 100%; accent-color: #ff5555;">
+        </div>
+
+        <!-- Valence -->
+        <div class="stat-card" style="padding: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-weight: 500; color: #1db954;">Valence (Mood)</span>
+            <span id="valence-val" style="font-weight: 600;">0.60</span>
+          </div>
+          <input type="range" id="slider-valence" min="0.0" max="1.0" step="0.01" value="0.60" oninput="updateFeature('valence', this.value)" style="width: 100%; accent-color: #1db954;">
+        </div>
+
+        <!-- Tempo -->
+        <div class="stat-card" style="padding: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-weight: 500; color: #ffb86c;">Tempo (BPM)</span>
+            <span id="tempo-val" style="font-weight: 600;">120</span>
+          </div>
+          <input type="range" id="slider-tempo" min="60" max="180" step="1" value="120" oninput="updateFeature('tempo', this.value)" style="width: 100%; accent-color: #ffb86c;">
+        </div>
+
+        <!-- Danceability -->
+        <div class="stat-card" style="padding: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-weight: 500; color: #bd93f9;">Danceability</span>
+            <span id="danceability-val" style="font-weight: 600;">0.65</span>
+          </div>
+          <input type="range" id="slider-danceability" min="0.0" max="1.0" step="0.01" value="0.65" oninput="updateFeature('danceability', this.value)" style="width: 100%; accent-color: #bd93f9;">
+        </div>
+
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- WebAudio Visualizer Engine Script -->
+<script>
+(function() {
+  var canvas = document.getElementById("visualizer-canvas");
+  var ctx = canvas.getContext("2d");
+  
+  var audioCtx = null;
+  var analyser = null;
+  var synthGain = null;
+  var synthOsc = null;
+  var synthFilter = null;
+  var isPlaying = false;
+  var visualizerMode = "bars"; // "bars", "ring", "particles"
+
+  // Feature vector state
+  var currentFeatures = {
+    energy: 0.75,
+    valence: 0.60,
+    tempo: 120,
+    danceability: 0.65
+  };
+
+  // Particle state for particle mode
+  var particles = [];
+  for (var i = 0; i < 80; i++) {
+    particles.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      radius: Math.random() * 3 + 1,
+      vx: (Math.random() - 0.5) * 2,
+      vy: (Math.random() - 0.5) * 2,
+      color: "hsl(" + Math.floor(Math.random() * 360) + ", 80%, 60%)"
+    });
+  }
+
+  // Load sample tracks from backend REST endpoint
+  fetch("/api/visualizer/sample-tracks")
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      var select = document.getElementById("track-selector");
+      select.innerHTML = "<option value=''>Select Sample Track...</option>";
+      data.forEach(function(t) {
+        var opt = document.createElement("option");
+        opt.value = t.track_id;
+        opt.textContent = t.track_name + " — " + t.artist_name;
+        opt.dataset.json = JSON.stringify(t);
+        select.appendChild(opt);
+      });
+      if (data.length > 0) {
+        select.value = data[0].track_id;
+        applyTrackData(data[0]);
+      }
+    })
+    .catch(function(err) { console.error("Error loading sample tracks:", err); });
+
+  function initAudioContext() {
+    if (audioCtx) return;
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioCtx();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 128;
+
+    // Build Synthesizer Nodes
+    synthOsc = audioCtx.createOscillator();
+    synthFilter = audioCtx.createBiquadFilter();
+    synthGain = audioCtx.createGain();
+
+    synthOsc.type = "sawtooth";
+    synthOsc.frequency.setValueAtTime(220, audioCtx.currentTime);
+
+    synthFilter.type = "lowpass";
+    synthFilter.frequency.setValueAtTime( currentFeatures.energy * 3000 + 200, audioCtx.currentTime );
+
+    synthGain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+
+    synthOsc.connect(synthFilter);
+    synthFilter.connect(analyser);
+    analyser.connect(audioCtx.destination);
+
+    synthOsc.start();
+  }
+
+  window.togglePlayback = function() {
+    if (!audioCtx) {
+      initAudioContext();
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+
+    isPlaying = !isPlaying;
+    var btnText = document.getElementById("play-btn-text");
+    var playIcon = document.getElementById("play-icon");
+
+    if (isPlaying) {
+      synthGain.gain.setTargetAtTime(0.3, audioCtx.currentTime, 0.05);
+      btnText.textContent = "Pause Audio";
+      playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+    } else {
+      synthGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+      btnText.textContent = "Play Audio";
+      playIcon.innerHTML = '<polygon points="5 3 19 12 5 21 5 3"/>';
+    }
+  };
+
+  window.setVolume = function(val) {
+    if (synthGain && audioCtx) {
+      synthGain.gain.setTargetAtTime(parseFloat(val) * 0.4, audioCtx.currentTime, 0.05);
+    }
+  };
+
+  window.setMode = function(mode) {
+    visualizerMode = mode;
+    document.getElementById("mode-badge").textContent = 
+      mode === "bars" ? "Spectrum Bars" : mode === "ring" ? "Circular Ring" : "Particle Field";
+    
+    document.querySelectorAll(".segmented-control button").forEach(function(b) {
+      b.classList.remove("active-mode", "btn-primary");
+    });
+    document.getElementById("mode-" + mode).classList.add("active-mode");
+  };
+
+  window.loadSelectedTrack = function(trackId) {
+    var select = document.getElementById("track-selector");
+    var opt = select.options[select.selectedIndex];
+    if (opt && opt.dataset.json) {
+      var track = JSON.parse(opt.dataset.json);
+      applyTrackData(track);
+    }
+  };
+
+  function applyTrackData(track) {
+    document.getElementById("current-track-title").textContent = track.track_name;
+    document.getElementById("current-artist-name").textContent = track.artist_name;
+    
+    if (track.audio_features) {
+      var f = track.audio_features;
+      currentFeatures.energy = f.energy || 0.75;
+      currentFeatures.valence = f.valence || 0.60;
+      currentFeatures.tempo = f.tempo || 120;
+      currentFeatures.danceability = f.danceability || 0.65;
+
+      document.getElementById("slider-energy").value = currentFeatures.energy;
+      document.getElementById("energy-val").textContent = currentFeatures.energy.toFixed(2);
+      
+      document.getElementById("slider-valence").value = currentFeatures.valence;
+      document.getElementById("valence-val").textContent = currentFeatures.valence.toFixed(2);
+      
+      document.getElementById("slider-tempo").value = Math.round(currentFeatures.tempo);
+      document.getElementById("tempo-val").textContent = Math.round(currentFeatures.tempo);
+
+      document.getElementById("slider-danceability").value = currentFeatures.danceability;
+      document.getElementById("danceability-val").textContent = currentFeatures.danceability.toFixed(2);
+
+      updateSynthParams();
+    }
+  }
+
+  window.updateFeature = function(key, val) {
+    var num = parseFloat(val);
+    currentFeatures[key] = num;
+    document.getElementById(key + "-val").textContent = key === "tempo" ? Math.round(num) : num.toFixed(2);
+    updateSynthParams();
+  };
+
+  function updateSynthParams() {
+    if (!audioCtx || !synthOsc) return;
+    // Map valence to pitch frequency (150Hz - 450Hz)
+    var baseFreq = 150 + currentFeatures.valence * 300;
+    synthOsc.frequency.setTargetAtTime(baseFreq, audioCtx.currentTime, 0.1);
+
+    // Map energy to filter cutoff (400Hz - 4500Hz)
+    var cutoff = 400 + currentFeatures.energy * 4100;
+    synthFilter.frequency.setTargetAtTime(cutoff, audioCtx.currentTime, 0.1);
+  }
+
+  // ── Render Loop ──────────────────────────────────────────────────────────
+  function draw() {
+    requestAnimationFrame(draw);
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    var bufferLength = analyser ? analyser.frequencyBinCount : 32;
+    var dataArray = new Uint8Array(bufferLength);
+    if (analyser && isPlaying) {
+      analyser.getByteFrequencyData(dataArray);
+    } else {
+      // Simulate soft ambient frequency values when paused
+      for (var i = 0; i < bufferLength; i++) {
+        dataArray[i] = Math.sin(Date.now() * 0.003 + i * 0.2) * 20 + 25;
+      }
+    }
+
+    if (visualizerMode === "bars") {
+      renderBars(dataArray, bufferLength);
+    } else if (visualizerMode === "ring") {
+      renderRing(dataArray, bufferLength);
+    } else if (visualizerMode === "particles") {
+      renderParticles(dataArray);
+    }
+  }
+
+  function renderBars(dataArray, bufferLength) {
+    var barWidth = (canvas.width / bufferLength) * 1.5;
+    var barHeight;
+    var x = 0;
+
+    for (var i = 0; i < bufferLength; i++) {
+      barHeight = (dataArray[i] / 255) * canvas.height * 0.85;
+      var hue = (i / bufferLength) * 280 + (currentFeatures.valence * 60);
+      ctx.fillStyle = "hsl(" + hue + ", 85%, 55%)";
+      ctx.fillRect(x, canvas.height - barHeight, barWidth - 2, barHeight);
+      x += barWidth;
+    }
+  }
+
+  function renderRing(dataArray, bufferLength) {
+    var centerX = canvas.width / 2;
+    var centerY = canvas.height / 2;
+    var radius = 90;
+
+    ctx.beginPath();
+    ctx.strokeStyle = "hsl(" + (currentFeatures.valence * 360) + ", 90%, 60%)";
+    ctx.lineWidth = 4;
+
+    for (var i = 0; i < bufferLength; i++) {
+      var angle = (i / bufferLength) * Math.PI * 2;
+      var amp = (dataArray[i] / 255) * 60;
+      var r = radius + amp;
+      var x = centerX + Math.cos(angle) * r;
+      var y = centerY + Math.sin(angle) * r;
+
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function renderParticles(dataArray) {
+    var speedMultiplier = currentFeatures.tempo / 120;
+    particles.forEach(function(p, idx) {
+      var amp = dataArray[idx % dataArray.length] / 255;
+      p.x += p.vx * speedMultiplier * (1 + amp);
+      p.y += p.vy * speedMultiplier * (1 + amp);
+
+      if (p.x < 0) p.x = canvas.width;
+      if (p.x > canvas.width) p.x = 0;
+      if (p.y < 0) p.y = canvas.height;
+      if (p.y > canvas.height) p.y = 0;
+
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius + amp * 4, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = p.color;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    });
+  }
+
+  draw();
+})();
+</script>
+{% endblock %}

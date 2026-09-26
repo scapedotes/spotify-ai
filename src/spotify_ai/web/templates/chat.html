@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block title %}Chat — Spotify AI Analytics{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+{% endblock %}
+
+{% block content %}
+<div class="chat-layout">
+  <!-- Chat messages -->
+  <div class="chat-messages" id="chat-messages" role="log" aria-label="Chat messages">
+    <div class="chat-welcome">
+      <svg width="48" height="48" viewBox="0 0 168 168" fill="none" aria-hidden="true">
+        <circle cx="84" cy="84" r="84" fill="#1DB954"/>
+        <circle cx="84" cy="84" r="42" fill="#121212"/>
+        <path d="M84 54c-16.6 0-30 13.4-30 30s13.4 30 30 30 30-13.4 30-30-13.4-30-30-30Zm12.8 43.3c-.5.8-1.5 1.1-2.4.6-6.7-4.1-15.1-5-25.1-2.7-.9.2-1.9-.3-2.1-1.3-.2-.9.3-1.9 1.3-2.1 10.4-2.4 19.4-1.4 26.6 3 .9.5 1.1 1.6.7 2.5Zm3.4-8.2c-.6 1-1.9 1.4-2.9.8-7.7-4.7-19.5-6.1-28.6-3.3-1.1.3-2.2-.3-2.5-1.4-.3-1.1.3-2.2 1.4-2.5 10.6-3.2 23.6-1.6 32.6 3.9 1 .6 1.4 1.9.8 2.9l-.8.5Zm.3-8.5c-9.2-5.5-24.4-6-32.4-3.3-1.3.4-2.7-.3-3.1-1.6-.4-1.3.3-2.7 1.6-3.1 9.3-3 26.3-2.5 37 3.7 1.2.7 1.6 2.2.9 3.4-.7 1.2-2.2 1.6-3.4.9h-.6Z" fill="#1DB954"/>
+      </svg>
+      <h2>Ask about your music</h2>
+      <p>Ask questions about your listening history in natural language. For example:</p>
+      <div class="chat-suggestions">
+        <button class="suggestion-chip" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
+        <button class="suggestion-chip" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
+        <button class="suggestion-chip" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
+        <button class="suggestion-chip" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
+        <button class="suggestion-chip" data-query="How has my music taste changed over the years?">How has my music taste changed over the years?</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Error toast -->
+  <div class="chat-error" id="chat-error" role="alert" hidden>
+    <span id="chat-error-text"></span>
+    <button class="chat-error-retry" id="chat-error-retry" hidden>Retry</button>
+    <button class="chat-error-dismiss" id="chat-error-dismiss">&times;</button>
+  </div>
+
+  <!-- Input bar -->
+  <div class="chat-input-bar">
+    <form class="chat-input-form" id="chat-form" autocomplete="off">
+      <textarea
+        class="chat-input"
+        id="chat-input"
+        rows="1"
+        placeholder="Ask about your listening history..."
+        aria-label="Message"
+        enterkeyhint="send"
+      ></textarea>
+      <button class="chat-send-btn" id="chat-send-btn" type="submit" aria-label="Send message" disabled>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/sql.min.js"></script>
+<script src="/static/chat.js"></script>
+{% endblock %}

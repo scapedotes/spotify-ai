@@ -1,0 +1,394 @@
+"""Application settings loaded from environment variables.
+
+All env vars are documented in ``.env.example``.  Variables use the same
+env-file naming convention as the original ``RDS_*`` fields; new cloud-provider
+fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
+"""
+
+from datetime import date
+from typing import Any, Optional
+
+from pydantic import computed_field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Pydantic BaseSettings for the Spotify AI platform.
+
+    Env vars are loaded from a ``.env`` file at the project root and from the
+    process environment.  All fields are populated by their uppercase name or
+    by the prefixes listed below.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # ── Cloud Provider Selection ────────────────────────────────────────────
+    # One of: aws, oracle, alibaba, azure, google
+    cloud_provider: str = "aws"
+
+    # ── PostgreSQL / RDS (legacy, used when cloud_provider = "aws") ─────────
+    rds_host: str = "localhost"
+    rds_port: int = 5432
+    rds_db: str = "spotify"
+    rds_user: str = ""
+    rds_password: str = ""
+    rds_region: str = "us-east-1"
+
+    @computed_field
+    def rds_dsn(self) -> str:
+        """PostgreSQL DSN built from the RDS_* fields."""
+        return (
+            f"postgresql://{self.rds_user}:{self.rds_password}"
+            f"@{self.rds_host}:{self.rds_port}/{self.rds_db}"
+        )
+
+    @computed_field
+    def rds_async_dsn(self) -> str:
+        """Async PostgreSQL DSN (uses asyncpg-style scheme)."""
+        return self.rds_dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    # ── Oracle Cloud Database (cloud_provider = "oracle") ──────────────────
+    oracle_host: str = ""
+    oracle_port: int = 1521
+    oracle_db: str = "spotify"
+    oracle_user: str = ""
+    oracle_password: str = ""
+    oracle_service_name: str = ""
+    oracle_region: str = "us-ashburn-1"
+
+    # ── Alibaba Cloud PolarDB (cloud_provider = "alibaba") ──────────────────
+    alibaba_host: str = ""
+    alibaba_port: int = 5432
+    alibaba_db: str = "spotify"
+    alibaba_user: str = ""
+    alibaba_password: str = ""
+    alibaba_region: str = "cn-hangzhou"
+
+    # ── Azure Database for PostgreSQL (cloud_provider = "azure") ───────────
+    azure_host: str = ""
+    azure_port: int = 5432
+    azure_db: str = "spotify"
+    azure_user: str = ""
+    azure_password: str = ""
+    azure_region: str = "eastus"
+
+    # ── Google Cloud SQL for PostgreSQL (cloud_provider = "google") ─────────
+    gcp_host: str = ""
+    gcp_port: int = 5432
+    gcp_db: str = "spotify"
+    gcp_user: str = ""
+    gcp_password: str = ""
+    gcp_project_id: str = ""
+    gcp_region: str = "us-central1"
+
+    # ── Connection pool sizing ──────────────────────────────────────────────
+    # Cloud SQL instances cap concurrent connections based on instance memory
+    # (shared-core tiers are small), and Cloud Run multiplies the pool by its
+    # instance count, so keep the default pool small and raise it per
+    # deployment instead of opening 50+ connections per engine.
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+
+    # ── LLM Provider Selection ──────────────────────────────────────────────
+    # One of: proxy, bedrock, oracle_genai, alibaba_tongyi, azure_openai, google_vertexai
+    llm_provider: str = "proxy"
+
+    # ── LLM Provider: Proxy (LiteLLM) ────────────────────────────────────────
+    proxy_endpoint: str = "http://localhost:4000/v1/chat/completions"
+    proxy_token: str = ""
+    proxy_model: str = "gemini-2.5-flash"
+
+    # ── OpenAI compatibility (LiteLLM / proxy auth) ─────────────────────────
+    openai_api_key: str = ""
+    openai_base_url: str = ""
+
+    # ── Embedding model (real embedder, not LLM-prompted arrays) ─────────────
+    # Model must be supported by fastembed. Default: BAAI/bge-base-en-v1.5 (768d).
+    embedding_model: str = "BAAI/bge-base-en-v1.5"
+    embedding_dim: int = 768
+
+    # ── LLM Provider: AWS Bedrock ────────────────────────────────────────────
+    bedrock_claude_model_id: str = "anthropic.claude-sonnet-5-v2:0"
+    bedrock_fallback_model_id: str = "amazon.nova-lite-v1:0"
+    bedrock_model_id: str = ""  # Backward compat alias for bedrock_claude_model_id
+    bedrock_region: str = "us-east-1"
+
+    @model_validator(mode="after")
+    def _resolve_bedrock_claude_model(self) -> "Settings":
+        if not self.bedrock_claude_model_id:
+            self.bedrock_claude_model_id = (
+                self.bedrock_model_id or "anthropic.claude-sonnet-5-v2:0"
+            )
+        return self
+
+    # ── LLM Provider: Oracle Cloud Generative AI ─────────────────────────────
+    oci_genai_endpoint: str = ""
+    oci_genai_compartment_id: str = ""
+    oci_genai_model_id: str = "cohere.command-r-plus"
+
+    # ── LLM Provider: Alibaba Cloud Tongyi Lab ───────────────────────────────
+    alibaba_genai_api_key: str = ""
+    alibaba_genai_endpoint: str = ""
+    alibaba_genai_model_id: str = "qwen-plus"
+
+    # ── LLM Provider: Azure OpenAI Service ───────────────────────────────────
+    azure_openai_endpoint: str = ""
+    azure_openai_api_key: str = ""
+    azure_openai_deployment_name: str = ""
+    azure_openai_api_version: str = "2024-02-15-preview"
+
+    # ── LLM Provider: Google Vertex AI ───────────────────────────────────────
+    gcp_vertexai_project_id: str = ""
+    gcp_vertexai_location: str = "us-central1"
+    gcp_vertexai_model_id: str = "gemini-1.5-pro"
+
+    # ── Cloud Storage Provider ───────────────────────────────────────────────
+    # Defaults to the same value as cloud_provider
+    cloud_storage_provider: str = ""
+
+    # ── Cloud Storage: AWS S3 ────────────────────────────────────────────────
+    s3_bucket: str = ""
+    s3_region: str = "us-east-1"
+    s3_prefix: str = "spotify-ai/"
+
+    # ── Cloud Storage: Oracle Object Storage ─────────────────────────────────
+    oracle_namespace: str = ""
+    oracle_bucket: str = ""
+    oracle_storage_region: str = "us-ashburn-1"
+    oracle_storage_prefix: str = "spotify-ai/"
+
+    # ── Cloud Storage: Alibaba Cloud OSS ─────────────────────────────────────
+    alibaba_oss_bucket: str = ""
+    alibaba_oss_region: str = "oss-cn-hangzhou"
+    alibaba_oss_endpoint: str = ""
+    alibaba_oss_prefix: str = "spotify-ai/"
+    alibaba_access_key_id: str = ""
+    alibaba_access_key_secret: str = ""
+
+    # ── Cloud Storage: Azure Blob ────────────────────────────────────────────
+    azure_storage_account: str = ""
+    azure_container_name: str = ""
+    azure_storage_key: str = ""
+    azure_storage_prefix: str = "spotify-ai/"
+
+    # ── Cloud Storage: Google Cloud Storage ──────────────────────────────────
+    gcp_storage_bucket: str = ""
+    gcp_storage_project_id: str = ""
+    gcp_storage_prefix: str = "spotify-ai/"
+
+    # ── Spotify OAuth ────────────────────────────────────────────────────────
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
+    spotify_redirect_uri: str = "http://localhost:8765/api/spotify/callback"
+
+    # ── Spotify OAuth broker (Appwrite Function at auth.lunaclone.me) ─────────
+    # When these are set the app reads its Spotify access token from the
+    # Appwrite-hosted broker instead of running its own PKCE flow, and the
+    # Spotify dashboard keeps a single redirect URI: <broker>/callback.
+    spotify_broker_url: str = ""
+    appwrite_endpoint: str = ""
+    appwrite_project_id: str = ""
+    appwrite_api_key: str = ""
+    appwrite_database_id: str = "lunaclone"
+    appwrite_tokens_collection_id: str = "spotify_tokens"
+
+    @computed_field
+    def spotify_broker_enabled(self) -> bool:
+        """Return True when the Appwrite Spotify broker is fully configured."""
+        return bool(
+            self.spotify_broker_url
+            and self.appwrite_endpoint
+            and self.appwrite_project_id
+            and self.appwrite_api_key
+        )
+
+    # ── Data Options ─────────────────────────────────────────────────────────
+    data_anchor_date: Optional[date] = None
+
+    # ── API Security ─────────────────────────────────────────────────────────
+    api_key: str = ""
+    rate_limit_analytics: int = 60
+    rate_limit_enrichment: int = 10
+    rate_limit_chat: int = 30
+
+    # ── Enrichment: External API Keys ──────────────────────────────────────────
+    genius_api_key: str = ""
+    newsapi_api_key: str = ""
+
+    # ── Enrichment: Pipeline Settings ──────────────────────────────────────────
+    enrichment_batch_size: int = 10
+    enrichment_batch_delay: float = 1.0
+
+    # ── Background Scheduler (auto-run enrichment for new tracks) ──────────────
+    enrichment_scheduler_enabled: bool = False
+    enrichment_scheduler_interval_minutes: int = 360  # 6 hours
+    enrichment_scheduler_mode: str = "vibe"
+    enrichment_scheduler_limit: int = 50
+
+    # ── Scraper / RSS Configuration ───────────────────────────────────────────────
+    scraper_pitchfork_feed_url: str = "https://pitchfork.com/rss/reviews/albums/"
+    scraper_podcast_feed_urls: str = ""  # comma-separated RSS feed URLs
+    scraper_trap_radio_url: str = ""
+    scraper_batch_size: int = 10
+    scraper_days_lookback: int = 90
+
+    # ── Computed: Resolved cloud storage provider ────────────────────────────
+
+    @computed_field
+    def resolved_storage_provider(self) -> str:
+        """Return the effective cloud storage provider.
+
+        Falls back to ``cloud_provider`` when ``cloud_storage_provider`` is
+        empty, allowing most deployments to set a single env var.
+        """
+        return self.cloud_storage_provider or self.cloud_provider
+
+    # ── Database connection string helpers ──────────────────────────────────
+
+    def get_db_config(self) -> dict[str, Any]:
+        """Return the active database connection config for the current provider.
+
+        Returns a dict with ``host``, ``port``, ``database``, ``username``,
+        ``password``, and provider-specific extras.
+
+        Raises:
+            ValueError: When *cloud_provider* is unrecognised.
+        """
+        provider = self.cloud_provider
+        if provider == "aws":
+            return {
+                "host": self.rds_host,
+                "port": self.rds_port,
+                "database": self.rds_db,
+                "username": self.rds_user,
+                "password": self.rds_password,
+                "region": self.rds_region,
+            }
+        if provider == "oracle":
+            return {
+                "host": self.oracle_host,
+                "port": self.oracle_port,
+                "database": self.oracle_db,
+                "username": self.oracle_user,
+                "password": self.oracle_password,
+                "service_name": self.oracle_service_name,
+                "region": self.oracle_region,
+            }
+        if provider == "alibaba":
+            return {
+                "host": self.alibaba_host,
+                "port": self.alibaba_port,
+                "database": self.alibaba_db,
+                "username": self.alibaba_user,
+                "password": self.alibaba_password,
+                "region": self.alibaba_region,
+            }
+        if provider == "azure":
+            return {
+                "host": self.azure_host,
+                "port": self.azure_port,
+                "database": self.azure_db,
+                "username": self.azure_user,
+                "password": self.azure_password,
+                "region": self.azure_region,
+            }
+        if provider == "google":
+            return {
+                "host": self.gcp_host,
+                "port": self.gcp_port,
+                "database": self.gcp_db,
+                "username": self.gcp_user,
+                "password": self.gcp_password,
+                "project_id": self.gcp_project_id,
+                "region": self.gcp_region,
+            }
+        raise ValueError(f"Unsupported cloud_provider: {provider!r}")
+
+    def get_llm_config(self) -> dict[str, Any]:
+        """Return the active LLM config for the current ``llm_provider``.
+
+        Returns a dict with provider name and provider-specific fields.
+        """
+        provider = self.llm_provider
+        if provider == "proxy":
+            return {
+                "endpoint": self.proxy_endpoint,
+                "token": self.proxy_token,
+                "model": self.proxy_model,
+            }
+        if provider == "bedrock":
+            return {
+                "model_id": self.bedrock_claude_model_id,
+                "fallback_model_id": self.bedrock_fallback_model_id,
+                "region": self.bedrock_region,
+            }
+        if provider == "oracle_genai":
+            return {
+                "endpoint": self.oci_genai_endpoint,
+                "compartment_id": self.oci_genai_compartment_id,
+                "model_id": self.oci_genai_model_id,
+            }
+        if provider == "alibaba_tongyi":
+            return {
+                "api_key": self.alibaba_genai_api_key,
+                "endpoint": self.alibaba_genai_endpoint,
+                "model_id": self.alibaba_genai_model_id,
+            }
+        if provider == "azure_openai":
+            return {
+                "endpoint": self.azure_openai_endpoint,
+                "api_key": self.azure_openai_api_key,
+                "deployment_name": self.azure_openai_deployment_name,
+                "api_version": self.azure_openai_api_version,
+            }
+        if provider == "google_vertexai":
+            return {
+                "project_id": self.gcp_vertexai_project_id,
+                "location": self.gcp_vertexai_location,
+                "model_id": self.gcp_vertexai_model_id,
+            }
+        raise ValueError(f"Unsupported llm_provider: {provider!r}")
+
+    def get_storage_config(self) -> dict[str, Any]:
+        """Return the active cloud storage config for the resolved provider."""
+        provider = self.resolved_storage_provider
+        if provider == "aws":
+            return {
+                "bucket_name": self.s3_bucket,
+                "region": self.s3_region,
+                "prefix": self.s3_prefix,
+            }
+        if provider == "oracle":
+            return {
+                "namespace": self.oracle_namespace,
+                "bucket_name": self.oracle_bucket,
+                "region": self.oracle_storage_region,
+                "prefix": self.oracle_storage_prefix,
+            }
+        if provider == "alibaba":
+            return {
+                "bucket_name": self.alibaba_oss_bucket,
+                "region": self.alibaba_oss_region,
+                "endpoint": self.alibaba_oss_endpoint,
+                "prefix": self.alibaba_oss_prefix,
+                "access_key_id": self.alibaba_access_key_id,
+                "access_key_secret": self.alibaba_access_key_secret,
+            }
+        if provider == "azure":
+            return {
+                "account_name": self.azure_storage_account,
+                "container_name": self.azure_container_name,
+                "account_key": self.azure_storage_key,
+                "prefix": self.azure_storage_prefix,
+            }
+        if provider == "google":
+            return {
+                "bucket_name": self.gcp_storage_bucket,
+                "project_id": self.gcp_storage_project_id,
+                "prefix": self.gcp_storage_prefix,
+            }
+        raise ValueError(f"Unsupported cloud storage provider: {provider!r}")

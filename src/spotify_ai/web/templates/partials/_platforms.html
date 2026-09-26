@@ -1,0 +1,20 @@
+<div class="card-body">
+  {% if platforms %}
+  <div class="platform-list">
+    {% set max_plays = platforms[0].plays if platforms else 1 %}
+    {% for item in platforms %}
+    <div class="platform-item">
+      <div class="platform-header">
+        <span class="platform-name">{{ item.platform }}</span>
+        <span class="platform-stats">{{ "{:,}".format(item.plays) }} plays &middot; {{ item.hours }}h</span>
+      </div>
+      <div class="platform-bar-track">
+        <div class="platform-bar-fill" style="width: {{ (item.plays / max_plays * 100) }}%"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty-state">No platform data available.</p>
+  {% endif %}
+</div>

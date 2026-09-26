@@ -1,0 +1,85 @@
+<div class="card-body">
+  <span id="daily-trend-loading" class="htmx-indicator loading-spinner"></span>
+  {% if trend %}
+  {% set max_plays = trend|map(attribute='plays')|max %}
+  {% set count = trend|length %}
+  {% set chart_w = 800 %}
+  {% set chart_h = 200 %}
+  {% set pad_l = 55 %}
+  {% set pad_r = 20 %}
+  {% set pad_t = 15 %}
+  {% set pad_b = 30 %}
+  {% set inner_w = chart_w - pad_l - pad_r %}
+  {% set inner_h = chart_h - pad_t - pad_b %}
+  <div class="trend-chart-container">
+    <svg viewBox="0 0 {{ chart_w }} {{ chart_h }}" class="trend-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Daily listening trend over {{ days }} days">
+      <!-- Y-axis grid lines and labels -->
+      {% for i in range(4) %}
+      {% set y = pad_t + inner_h - (inner_h * i / 3) %}
+      <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ chart_w - pad_r }}" y2="{{ y }}"
+            stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
+      <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end"
+            fill="var(--text-secondary)" font-size="9">{{ (max_plays * i // 3)|int }}</text>
+      {% endfor %}
+
+      <!-- X-axis labels (every Nth day depending on count) -->
+      {% set label_step = [1, 2, 5, 7, 10, 14]|select('le', count // 3)|list|last or 1 %}
+      {% for day in trend %}
+      {% if loop.index0 % label_step == 0 or loop.last %}
+      {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+      {% set y = pad_t + inner_h + 15 %}
+      <text x="{{ x }}" y="{{ y }}" text-anchor="middle"
+            fill="var(--text-secondary)" font-size="9">{{ day.date.strftime('%b %-d') if '%-d' else day.date.strftime('%b %d') }}</text>
+      {% endif %}
+      {% endfor %}
+
+      <!-- Line path -->
+      {% set d_parts = [] %}
+      {% for day in trend %}
+      {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+      {% set y = pad_t + inner_h - (day.plays / max_plays * inner_h) %}
+      {% do d_parts.append('L' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) if not loop.first %}
+      {% do d_parts.append('M' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) if loop.first %}
+      {% endfor %}
+
+      {% set path_d = d_parts|join(' ') %}
+      {% set last_x = pad_l + ((count - 1) * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+      {% set baseline_y = pad_t + inner_h %}
+      {% set area_d = path_d ~ ' L' ~ '%.1f'|format(last_x) ~ ',' ~ '%.1f'|format(baseline_y) ~ ' L' ~ '%.1f'|format(pad_l) ~ ',' ~ '%.1f'|format(baseline_y) ~ ' Z' %}
+
+      <path d="{{ area_d }}" fill="url(#trend-gradient)" opacity="0.3"/>
+      <path d="{{ path_d }}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <!-- Data dots -->
+      {% for day in trend %}
+      {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+      {% set y = pad_t + inner_h - (day.plays / max_plays * inner_h) %}
+      <circle cx="{{ '%.1f'|format(x) }}" cy="{{ '%.1f'|format(y) }}" r="3"
+              fill="var(--accent)" stroke="var(--bg-primary)" stroke-width="1.5">
+        <title>{{ day.date.strftime('%b %d') }}: {{ day.plays }} plays</title>
+      </circle>
+      {% endfor %}
+
+      <!-- Gradient definition -->
+      <defs>
+        <linearGradient id="trend-gradient" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.5"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+    </svg>
+
+    <!-- Summary stats below chart -->
+    <div class="trend-summary">
+      {% set avg_plays = (trend|map(attribute='plays')|sum / count)|round(1) %}
+      {% set total_plays = trend|map(attribute='plays')|sum %}
+      {% set max_day = trend|sort(attribute='plays', reverse=true)|first %}
+      <span class="trend-stat">Avg <strong>{{ avg_plays }}</strong> plays/day</span>
+      <span class="trend-stat">Total <strong>{{ total_plays }}</strong> plays</span>
+      <span class="trend-stat">Peak <strong>{{ max_day.plays }}</strong> on {{ max_day.date.strftime('%b %-d') if '%-d' else max_day.date.strftime('%b %d') }}</span>
+    </div>
+  </div>
+  {% else %}
+  <p class="empty-state">No trend data available.</p>
+  {% endif %}
+</div>

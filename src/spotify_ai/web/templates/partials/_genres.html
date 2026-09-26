@@ -1,0 +1,20 @@
+<div class="card-body">
+  <span id="genres-loading" class="htmx-indicator loading-spinner"></span>
+  {% if genres %}
+  <div class="genre-list">
+    {% for genre in genres[:10] %}
+    <div class="genre-item" title="{{ genre.genre }}: {{ genre.plays }} plays ({{ genre.percentage }}%)">
+      <div class="genre-label">
+        <span class="genre-name">{{ genre.genre }}</span>
+        <span class="genre-pct">{{ genre.percentage }}%</span>
+      </div>
+      <div class="genre-bar-track">
+        <div class="genre-bar-fill" style="width: {{ genre.percentage }}%"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty-state">No genre data available.</p>
+  {% endif %}
+</div>

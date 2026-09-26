@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+
+{% block title %}Memory Browser — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Memory Browser</h1>
+    <p class="page-subtitle">Your stored AI memories — preferences, moods, and behavioral patterns</p>
+  </div>
+  <div class="page-header-right">
+    <button class="btn btn-secondary" onclick="clearSearch()" style="font-size:0.85rem;">
+      Clear filter
+    </button>
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div><strong>Database unavailable</strong><p>Memory browser requires a database connection.</p></div>
+</div>
+{% else %}
+
+<!-- Search bar -->
+<section class="dashboard-section" style="margin-bottom:0;">
+  <div class="card" style="padding:1rem 1.25rem;">
+    <div style="display:flex; gap:0.75rem; align-items:center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="memory-search" type="text" placeholder="Search memories…"
+             style="flex:1; background:transparent; border:none; outline:none;
+                    color:var(--color-text); font-size:0.95rem;"
+             oninput="onSearchInput(this.value)">
+      <span id="memory-count" style="font-size:0.8rem; color:var(--color-text-muted);"></span>
+    </div>
+  </div>
+</section>
+
+<!-- Category filter tabs -->
+<section class="dashboard-section" style="margin-bottom:0; padding-top:0.5rem;">
+  <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+    <button class="period-btn active" id="tab-all" onclick="filterCategory('all', this)">All</button>
+    <button class="period-btn" id="tab-preference" onclick="filterCategory('preference', this)">Preference</button>
+    <button class="period-btn" id="tab-behavioral_pattern" onclick="filterCategory('behavioral_pattern', this)">Behavioral</button>
+    <button class="period-btn" id="tab-observation" onclick="filterCategory('observation', this)">Observation</button>
+  </div>
+</section>
+
+<!-- Memory list -->
+<section class="dashboard-section">
+  <div id="memory-list" style="display:flex; flex-direction:column; gap:0.75rem;">
+    <div class="loading-placeholder" id="memory-loading">
+      Loading memories…
+    </div>
+  </div>
+
+  <!-- Pagination -->
+  <div style="display:flex; justify-content:center; gap:1rem; margin-top:1.5rem;">
+    <button class="btn btn-secondary" id="btn-prev" onclick="changePage(-1)" disabled>← Prev</button>
+    <span id="page-label" style="align-self:center; font-size:0.85rem; color:var(--color-text-muted);">Page 1</span>
+    <button class="btn btn-secondary" id="btn-next" onclick="changePage(1)">Next →</button>
+  </div>
+</section>
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const PAGE_SIZE = 25;
+  let _page = 0;
+  let _search = '';
+  let _category = 'all';
+  let _total = 0;
+
+  function buildUrl() {
+    const offset = _page * PAGE_SIZE;
+    let url = '/api/memory?limit=' + PAGE_SIZE + '&offset=' + offset;
+    if (_search) url += '&search=' + encodeURIComponent(_search);
+    return url;
+  }
+
+  async function loadMemories() {
+    const list = document.getElementById('memory-list');
+    const loading = document.getElementById('memory-loading');
+    if (loading) loading.style.display = 'block';
+
+    try {
+      const resp = await fetch(buildUrl());
+      if (!resp.ok) { list.innerHTML = '<p style="color:var(--color-error);">Failed to load memories.</p>'; return; }
+      const data = await resp.json();
+      const memories = data.memories || [];
+      _total = data.total || 0;
+
+      // client-side category filter (on current page)
+      const filtered = _category === 'all' ? memories : memories.filter(m => m.category === _category);
+
+      document.getElementById('memory-count').textContent =
+        _total + ' memor' + (_total === 1 ? 'y' : 'ies');
+
+      if (_total === 0 && !_search) {
+        // Enhanced empty state — no memories at all
+        list.innerHTML = [
+          '<div class="empty-state-full">',
+          '<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:var(--color-text-muted); opacity:0.5;">',
+          '<path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/>',
+          '</svg>',
+          '<h2>No memories yet</h2>',
+          '<p>Start chatting to build your memory profile. Memories are extracted from your conversations and stored here for future context.</p>',
+          '<div class="chat-suggestions">',
+          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">What\'s my top genre?</span>',
+          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">How has my taste changed?</span>',
+          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">Recommend something new</span>',
+          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">Compare my listening habits</span>',
+          '</div></div>',
+        ].join('');
+      } else if (filtered.length === 0 && _search) {
+        // Empty search state
+        list.innerHTML = '<p style="color:var(--color-text-muted); padding:2rem 1rem; text-align:center;">No memories match &ldquo;' + escHtml(_search) + '&rdquo; &mdash; try different keywords</p>';
+      } else if (filtered.length === 0) {
+        list.innerHTML = '<p style="color:var(--color-text-muted); padding:2rem 0; text-align:center;">No memories in this category.</p>';
+      } else {
+        list.innerHTML = filtered.map(m => renderMemory(m)).join('');
+      }
+
+      document.getElementById('btn-prev').disabled = _page === 0;
+      document.getElementById('btn-next').disabled = (_page + 1) * PAGE_SIZE >= _total;
+      document.getElementById('page-label').textContent = 'Page ' + (_page + 1) + ' of ' + Math.max(1, Math.ceil(_total / PAGE_SIZE));
+    } catch (e) {
+      list.innerHTML = '<p style="color:var(--color-error);">Error: ' + e.message + '</p>';
+    } finally {
+      if (loading) loading.style.display = 'none';
+    }
+  }
+
+  function moodBadgeHtml(mood) {
+    if (!mood) return '';
+    const cls = 'mood-badge mood-' + mood.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    return '<span class="' + cls + '">' + escHtml(mood) + '</span>';
+  }
+
+  function renderMemory(m) {
+    const catColors = {
+      preference: '#1DB954',
+      behavioral_pattern: '#6366f1',
+      observation: '#f59e0b',
+    };
+    const color = catColors[m.category] || '#888';
+    const date = m.created_at ? m.created_at.substring(0, 19).replace('T', ' ') : '';
+    const moodHtml = moodBadgeHtml(m.mood_tag);
+    const sentimentHtml = m.sentiment_score != null
+      ? '<span style="font-size:0.72rem; color:var(--color-text-muted);">sentiment: ' + m.sentiment_score.toFixed(2) + '</span>'
+      : '';
+
+    return [
+      '<div class="card" style="padding:1rem 1.25rem; display:flex; gap:1rem; align-items:flex-start;" id="mem-' + m.id + '">',
+      '<div style="flex:1; min-width:0;">',
+      '<div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap;">',
+      '<span style="font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:999px; background:' + color + '22; color:' + color + '; border:1px solid ' + color + '44;">' + escHtml(m.category || 'unknown') + '</span>',
+      moodHtml,
+      sentimentHtml,
+      '<span style="font-size:0.72rem; color:var(--color-text-muted); margin-left:auto;">' + date + '</span>',
+      '</div>',
+      '<p style="margin:0; font-size:0.9rem; line-height:1.5; color:var(--color-text);">' + escHtml(m.content) + '</p>',
+      '</div>',
+      '<button class="btn-icon" title="Delete memory" style="flex-shrink:0; color:var(--color-error);" onclick="deleteMemory(' + m.id + ')">',
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+      '</button></div>',
+    ].join('');
+  }
+
+  function escHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  async function deleteMemory(id) {
+    if (!confirm('Delete this memory?')) return;
+    try {
+      const resp = await fetch('/api/memory/' + id, { method: 'DELETE' });
+      if (resp.ok) {
+        const el = document.getElementById('mem-' + id);
+        if (el) el.remove();
+      } else {
+        alert('Failed to delete memory.');
+      }
+    } catch (e) {
+      alert('Error: ' + e.message);
+    }
+  }
+
+  let _searchTimer = null;
+  function onSearchInput(val) {
+    clearTimeout(_searchTimer);
+    _searchTimer = setTimeout(() => { _search = val; _page = 0; loadMemories(); }, 400);
+  }
+
+  function clearSearch() {
+    document.getElementById('memory-search').value = '';
+    _search = '';
+    _page = 0;
+    loadMemories();
+  }
+
+  function filterCategory(cat, btn) {
+    _category = cat;
+    _page = 0;
+    document.querySelectorAll('[id^="tab-"]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadMemories();
+  }
+
+  function changePage(delta) {
+    _page = Math.max(0, _page + delta);
+    loadMemories();
+  }
+
+  // Initial load
+  document.addEventListener('DOMContentLoaded', loadMemories);
+</script>
+{% endblock %}
