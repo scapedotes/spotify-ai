@@ -181,8 +181,26 @@ Checks:
 
 ```bash
 uv run ruff format && uv run ruff check --fix
-uv run pytest -v --tb=short
+uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1136 passed in ~2.5 min
 ```
+
+The suite is deterministic and offline: `tests/conftest.py` pins the API key
+off, the Spotify broker URL empty and the learning scheduler disabled, so a
+developer's `.env` cannot change what the tests exercise. `CLOUD_PROVIDER` is
+deliberately left alone — the database DSN derives from it.
+
+Two markers opt into things that need more than a checkout: `live` (real
+external services) and `e2e` (a running server and an installed Chromium).
+`tests/test_oauth_playwright.py` resolves the browser Playwright would use and
+skips itself when the browser or the server on `:8765` is missing, so
+
+```bash
+uv run playwright install chromium      # once, to actually run the e2e flow
+uv run pytest -q tests/test_oauth_playwright.py
+```
+
+is the way to exercise the real OAuth redirect. A per-test timeout of 180 s is
+configured so a deadlock fails the run instead of hanging it.
 
 ## Data pipeline
 
