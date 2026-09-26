@@ -52,7 +52,10 @@ class TestKeyManagement(unittest.TestCase):
         self.assertEqual(key, "keyA1")
 
     def test_key_pool_multiple_providers_rotation(self):
-        provider1 = DummyKeyProvider("Provider1", ["key1A", "key1B"], rate_limit_window=1, rate_limit_threshold=1)
+        # One key each: the point of this test is pool rotation and the
+        # exhausted-pool error, and a spare key on provider1 would legitimately
+        # be returned instead of raising.
+        provider1 = DummyKeyProvider("Provider1", ["key1A"], rate_limit_window=1, rate_limit_threshold=1)
         provider2 = DummyKeyProvider("Provider2", ["key2A"], rate_limit_window=1, rate_limit_threshold=1)
         key_pool = KeyPool([provider1, provider2])
 
@@ -105,3 +108,32 @@ class TestKeyManagement(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestNoSelfDeadlock(unittest.TestCase):
+    """Regression tests for the reentrant-lock deadlock.
+
+    ``get_key`` calls ``is_key_rate_limited`` and ``record_usage`` calls
+    ``penalize_key`` while holding the provider lock.  With a plain
+    ``threading.Lock`` both paths blocked forever, which hung the whole test
+    suite on the first call.
+    """
+
+    def test_get_key_returns_while_a_key_is_rate_limited(self):
+        provider = DummyKeyProvider("Provider", ["key1", "key2"])
+        provider.penalize_key("key1", duration=30)
+        # Must not block: key1 is skipped and key2 comes back instead.
+        self.assertEqual(provider.get_key(), "key2")
+
+    def test_record_usage_can_cross_the_threshold(self):
+        provider = DummyKeyProvider("Provider", ["key1"], rate_limit_threshold=2)
+        provider.record_usage("key1")
+        provider.record_usage("key1")  # penalises internally, under the lock
+        self.assertTrue(provider.is_key_rate_limited("key1"))
+
+    def test_get_key_raises_when_every_key_is_penalised(self):
+        provider = DummyKeyProvider("Provider", ["key1", "key2"])
+        provider.penalize_key("key1", duration=30)
+        provider.penalize_key("key2", duration=30)
+        with self.assertRaises(NoAvailableKeysError):
+            provider.get_key()

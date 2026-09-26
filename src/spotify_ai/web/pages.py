@@ -105,6 +105,7 @@ def _render(
 
 
 async def _safe(
+    request: Request,
     call: Callable[[], Awaitable[Any]],
     fallback: Any,
     *,
@@ -114,7 +115,13 @@ async def _safe(
 
     A page must never 500 because one aggregate query timed out or the
     database dropped: it renders with empty data and the degraded banner.
+
+    When the startup probe already failed (``db_available`` is False) the query
+    is skipped entirely rather than attempted and caught: there is no point
+    holding a request open on a database we know is unreachable.
     """
+    if _db_offline(request):
+        return fallback
     try:
         return await call()
     except Exception as exc:  # noqa: BLE001
@@ -156,7 +163,7 @@ async def page_dashboard(
 ) -> HTMLResponse:
     """Analytics dashboard — lifetime totals, rankings and recent trend."""
     data = await _safe(
-        service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
+        request, service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
     )
     return _render(request, "dashboard.html", {"data": data, "period": 30})
 
@@ -181,7 +188,7 @@ async def page_insights(
 ) -> HTMLResponse:
     """Lifetime insights: monthly trend, day-of-week, platforms, skip rate."""
     data = await _safe(
-        service.insights_summary, _empty_insights(), what="insights_summary"
+        request, service.insights_summary, _empty_insights(), what="insights_summary"
     )
     return _render(request, "insights.html", {"data": data})
 
@@ -206,19 +213,22 @@ async def page_explore(
     period: int = Query(365, ge=1, le=3650),
 ) -> HTMLResponse:
     """Interactive explorer: pick a chart type and a trailing period."""
-    chart_data = await _chart_data(service, chart_type, period)
+    chart_data = await _chart_data(request, service, chart_type, period)
     context: dict[str, Any] = {
         "chart_type": chart_type,
         "period": period,
         "chart_data": chart_data,
         "artists": await _safe(
+            request,
             lambda: service.top_artists(period_days=3650, limit=50),
             [],
             what="explore_artists",
         ),
-        "genres": await _safe(service.genre_distribution, [], what="explore_genres"),
+        "genres": await _safe(
+            request, service.genre_distribution, [], what="explore_genres"
+        ),
         "platforms": await _safe(
-            service.platform_breakdown, [], what="explore_platforms"
+            request, service.platform_breakdown, [], what="explore_platforms"
         ),
     }
     return _render(request, "explore.html", context)
@@ -266,7 +276,9 @@ async def fragment_stats_bar(
     request: Request, service: AnalyticsService = ServiceDep
 ) -> HTMLResponse:
     """Lifetime totals — swapped in every 30 s by the dashboard."""
-    stats = await _safe(service.total_stats, _EMPTY_TOTAL_STATS, what="stats_bar")
+    stats = await _safe(
+        request, service.total_stats, _EMPTY_TOTAL_STATS, what="stats_bar"
+    )
     return _render(request, "partials/_stats_bar.html", {"stats": stats})
 
 
@@ -275,7 +287,7 @@ async def fragment_streak(
     request: Request, service: AnalyticsService = ServiceDep
 ) -> HTMLResponse:
     """Current and longest listening streak."""
-    streak = await _safe(service.streak, None, what="streak")
+    streak = await _safe(request, service.streak, None, what="streak")
     return _render(request, "partials/_streak.html", {"streak": streak})
 
 
@@ -290,6 +302,7 @@ async def fragment_top_artists(
 ) -> HTMLResponse:
     """Ranked artists over a trailing period."""
     artists = await _safe(
+        request,
         lambda: service.top_artists(period_days=period, limit=limit),
         [],
         what="top_artists",
@@ -310,6 +323,7 @@ async def fragment_top_tracks(
 ) -> HTMLResponse:
     """Ranked tracks over a trailing period."""
     tracks = await _safe(
+        request,
         lambda: service.top_tracks(period_days=period, limit=limit),
         [],
         what="top_tracks",
@@ -326,7 +340,7 @@ async def fragment_genres(
     period: int = Query(30, ge=1, le=3650),
 ) -> HTMLResponse:
     """Genre distribution (lifetime — the service has no period parameter)."""
-    genres = await _safe(service.genre_distribution, [], what="genres")
+    genres = await _safe(request, service.genre_distribution, [], what="genres")
     return _render(
         request, "partials/_genres.html", {"genres": genres, "period": period}
     )
@@ -341,7 +355,9 @@ async def fragment_daily_trend(
     days: int = Query(30, ge=1, le=365),
 ) -> HTMLResponse:
     """Daily play counts for the last *days* days."""
-    trend = await _safe(lambda: service.daily_trend(days=days), [], what="daily_trend")
+    trend = await _safe(
+        request, lambda: service.daily_trend(days=days), [], what="daily_trend"
+    )
     return _render(
         request, "partials/_daily_trend.html", {"trend": trend, "days": days}
     )
@@ -353,7 +369,7 @@ async def fragment_daily_trend(
 
 
 async def _chart_data(
-    service: AnalyticsService, chart_type: str, period: int
+    request: Request, service: AnalyticsService, chart_type: str, period: int
 ) -> list[Any]:
     """Resolve the series backing an explore chart type.
 
@@ -362,15 +378,16 @@ async def _chart_data(
     """
     if chart_type == "bar":
         return await _safe(
+            request,
             lambda: service.top_tracks(period_days=period, limit=20),
             [],
             what="explore_bar",
         )
     if chart_type == "line":
         return await _safe(
-            lambda: service.daily_trend(days=period), [], what="explore_line"
+            request, lambda: service.daily_trend(days=period), [], what="explore_line"
         )
-    return await _safe(service.hourly_patterns, [], what="explore_heatmap")
+    return await _safe(request, service.hourly_patterns, [], what="explore_heatmap")
 
 
 @router.get("/explore/chart", response_class=HTMLResponse, include_in_schema=False)
@@ -390,7 +407,7 @@ async def fragment_explore_chart(
     so the values are accepted (the UI sends them with ``hx-include``) and
     ignored rather than silently changing the series.
     """
-    chart_data = await _chart_data(service, chart_type, period)
+    chart_data = await _chart_data(request, service, chart_type, period)
     return _render(
         request,
         "partials/_explore_chart.html",

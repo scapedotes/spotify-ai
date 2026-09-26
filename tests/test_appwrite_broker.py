@@ -251,6 +251,11 @@ class TestServicePrecedence:
             def get_valid_access_token(self, force_refresh: bool = False) -> str:
                 return "broker-token"
 
+            def fetch_token_document(self) -> dict | None:
+                # The service mirrors this document into spotify_tokens; the
+                # fake has no document to mirror.
+                return None
+
             def close(self) -> None:
                 pass
 

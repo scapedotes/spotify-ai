@@ -36,7 +36,10 @@ class DummyKeyProvider(KeyProvider):
         self.rate_limited_keys = {}  # key: unblock_timestamp
         self.rate_limit_window = rate_limit_window
         self.rate_limit_threshold = rate_limit_threshold
-        self._lock = threading.Lock()
+        # Reentrant on purpose: get_key() consults is_key_rate_limited() and
+        # record_usage() penalises through penalize_key(), both of which take
+        # this same lock.  A plain Lock deadlocks the caller on the first call.
+        self._lock = threading.RLock()
 
     def get_key(self) -> str:
         with self._lock:
@@ -66,6 +69,8 @@ class DummyKeyProvider(KeyProvider):
                 print(f"Provider {self.name}: Key {key} hit rate limit, penalizing for {self.rate_limit_window}s.")
 
     def is_key_rate_limited(self, key: str) -> bool:
+        # Safe to call while already holding the lock: it is reentrant, and
+        # get_key() does exactly that.
         with self._lock:
             if key in self.rate_limited_keys:
                 unblock_time = self.rate_limited_keys[key]

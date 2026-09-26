@@ -12,14 +12,52 @@ Run::
 """
 
 import re
+import socket
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext, sync_playwright
 
 # ── Config ───────────────────────────────────────────────────────────────
-CHROMIUM_PATH = "/home/ubuntu/.cache/ms-playwright/chromium-1228/chrome-linux/chrome"
 BASE_URL = "http://localhost:8765"
+
+# These are end-to-end tests: they need a real browser and a server already
+# listening.  Both used to be assumed — the Chromium path was hardcoded to a
+# build from someone else's machine — so the module errored out instead of
+# skipping whenever either was missing.
+pytestmark = pytest.mark.e2e
+
+
+def _chromium_path() -> str | None:
+    """Return the Chromium binary Playwright would launch, if installed."""
+    try:
+        with sync_playwright() as pw:
+            path = pw.chromium.executable_path
+    except Exception:  # noqa: BLE001 — no browser download, broken install, …
+        return None
+    return path if path and Path(path).exists() else None
+
+
+def _server_is_up() -> bool:
+    """True when something is listening on the app's port."""
+    with socket.socket() as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(("127.0.0.1", 8765)) == 0
+
+
+CHROMIUM_PATH = _chromium_path()
+
+if CHROMIUM_PATH is None:
+    pytest.skip(
+        "Chromium is not installed for Playwright (run: playwright install chromium)",
+        allow_module_level=True,
+    )
+if not _server_is_up():
+    pytest.skip(
+        f"no server listening on {BASE_URL} (start it with uvicorn first)",
+        allow_module_level=True,
+    )
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────

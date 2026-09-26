@@ -275,7 +275,15 @@ class TestUniversalCloudStorageService:
 class TestCloudStorageFacadeIntegration:
     """Verify the concrete CloudStorageFacade in s3.py works with settings."""
 
-    def test_cloud_storage_facade_defaults_from_settings(self):
+    def test_cloud_storage_facade_defaults_from_settings(self, monkeypatch):
+        """The facade reads its provider and config from Settings.
+
+        ``CLOUD_STORAGE_PROVIDER`` (not ``CLOUD_PROVIDER``) is pinned: the
+        database DSN derives from the latter, and overriding it would send the
+        engines at an unconfigured provider.
+        """
+        monkeypatch.setenv("CLOUD_STORAGE_PROVIDER", "aws")
+
         from spotify_ai.cloud.s3 import CloudStorageFacade
 
         client = CloudStorageFacade()

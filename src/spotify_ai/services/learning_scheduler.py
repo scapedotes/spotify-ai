@@ -42,6 +42,9 @@ class LearningScheduler:
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_tick: datetime | None = None
+        #: Counted by the loop, but initialised here: ``stop()`` logs it, and a
+        #: disabled scheduler is stopped without the loop ever having run.
+        self._tick_count = 0
         self._jobs: dict[str, dict[str, Any]] = {
             "ingest": {
                 "interval": timedelta(
@@ -125,7 +128,7 @@ class LearningScheduler:
             "enabled": self._enabled,
             "running": self._running,
             "tick_seconds": self._tick,
-            "ticks": getattr(self, "_tick_count", 0),
+            "ticks": self._tick_count,
             "last_tick": self._last_tick.isoformat() if self._last_tick else None,
             "jobs": {
                 name: {

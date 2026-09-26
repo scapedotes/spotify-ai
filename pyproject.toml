@@ -85,6 +85,11 @@ target-version = "py314"
 where = ["src"]
 
 [tool.pytest.ini_options]
+# A per-test ceiling so a deadlock fails the run instead of hanging it.  The
+# suite once blocked forever on a non-reentrant lock in the key provider; CI
+# must report that as a failure, not as a run that never ends.
+timeout = 180
+timeout_method = "thread"
 markers = [
     "live: marks a live integration test that hits real external services (RDS, Genius, NewsAPI, etc.)",
     "e2e: marks end-to-end Playwright tests that require a running server and Chromium browser.",
@@ -99,4 +104,5 @@ dev = [
     "httpx2>=0.28.1",
     "playwright>=1.49.0",
     "pytest-xdist>=3.6.1",
+    "pytest-timeout>=2.4.0",
 ]

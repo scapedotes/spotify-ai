@@ -33,8 +33,8 @@ from spotify_ai.analytics.schemas import (
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.analytics.telemetry import global_telemetry
 
-# Re-exported from conftest for convenience within this module.
-from tests.conftest import make_mock_session, reset_analytics_state  # noqa: E402, F401
+# NOTE: the session builder is a plain helper, not a conftest fixture: these
+# tests call it directly with arguments, which pytest 9 rejects for fixtures.
 
 
 # =============================================================================
@@ -43,8 +43,20 @@ from tests.conftest import make_mock_session, reset_analytics_state  # noqa: E40
 
 
 def _reset() -> None:
-    """Reset global cache and telemetry.  Call in ``setup_method``."""
-    reset_analytics_state()
+    """Reset the service singleton and the query cache.  Call in ``setup_method``.
+
+    Clearing the cache matters as much as dropping the singleton: the cache is
+    process-wide, so without this a test that ran earlier serves its rows to a
+    later test and the later test's ``execute.call_count`` assertion sees zero
+    round trips.  (This used to call the ``reset_analytics_state`` fixture
+    directly, which pytest 9 rejects.)
+    """
+    AnalyticsService._instance = None
+    global_query_cache.clear()
+    # ``clear()`` drops the entries but keeps the hit/miss counters, and the
+    # cache-hit tests assert on exact counts, so zero them here too.
+    global_query_cache.hits = 0
+    global_query_cache.misses = 0
 
 
 def _make_fetchall_result(
@@ -65,6 +77,20 @@ def _make_fetchone_result(
     r.keys.return_value = columns
     r.one_or_none.return_value = row
     return r
+
+
+def make_mock_session(columns: list[str], fetchall_rows: list[tuple[Any, ...]] | None = None):
+    """Build a MagicMock AsyncSession whose ``execute`` yields *fetchall_rows*.
+
+    Every query in these tests goes through ``AnalyticsService._fetch_all``, so
+    the result mock only needs ``keys()`` and ``fetchall()``; ``execute`` stays
+    an ``AsyncMock`` so ``session.execute.call_count`` records the round trips.
+    """
+    session = MagicMock(spec=AsyncSession)
+    session.execute = AsyncMock(
+        return_value=_make_fetchall_result(columns, fetchall_rows or [])
+    )
+    return session
 
 
 def _asyncio_run(coro):
