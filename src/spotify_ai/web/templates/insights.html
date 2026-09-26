@@ -369,7 +369,176 @@
     </div>
   </div>
 </section>
+<!-- =================================================================== -->
+<!-- Mood journey, sessions, drift and vibe search                       -->
+<!-- =================================================================== -->
+<style>
+  .ij-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .ij-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; font-size: .78rem; }
+  .ij-month { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .ij-stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--bg-input); }
+  .ij-stack > span { display: block; height: 100%; }
+  .ij-mood-happy { background: #f6c445; }
+  .ij-mood-calm { background: #4aa3df; }
+  .ij-mood-intense { background: #e0562f; }
+  .ij-mood-melancholy { background: #6c5ce7; }
+  .ij-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: .72rem; color: var(--text-secondary); margin: 10px 0 14px; }
+  .ij-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .ij-legend .happy::before { background: #f6c445; }
+  .ij-legend .calm::before { background: #4aa3df; }
+  .ij-legend .intense::before { background: #e0562f; }
+  .ij-legend .melancholy::before { background: #6c5ce7; }
+  .ij-stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; }
+  .ij-stat:last-child { border-bottom: none; }
+  .ij-stat b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .ij-vibe-results { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
+  .ij-vibe-results li { display: flex; justify-content: space-between; gap: 10px; font-size: .84rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; }
+  .ij-sim { color: var(--accent); font-variant-numeric: tabular-nums; }
+</style>
+<section class="dashboard-section">
+  <div class="ij-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Mood journey</h2>
+        <span class="badge" id="ij-mood-months">—</span>
+      </div>
+      <div class="card-body">
+        <div class="ij-legend">
+          <span class="happy">happy</span><span class="calm">calm</span><span class="intense">intense</span><span class="melancholy">melancholy</span>
+        </div>
+        <div id="ij-mood-journey"></div>
+        <p class="empty-state" id="ij-mood-empty" hidden>No feature-covered plays in this window.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">Listening sessions</h2></div>
+      <div class="card-body">
+        <div id="ij-sessions"></div>
+        <p class="empty-state" id="ij-sessions-empty" hidden>No sessions in this window.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Vibe search</h2>
+      </div>
+      <div class="card-body">
+        <p class="page-subtitle" style="margin-bottom:10px">Describe a feeling, not a title — "rainy night drive", "sunrise optimism".</p>
+        <div style="display:flex; gap:8px">
+          <input type="text" class="search-input" id="ij-vibe-q" placeholder="rainy night drive" aria-label="Vibe search query" style="flex:1">
+          <button class="btn btn-primary" onclick="runVibeSearch()">Search</button>
+        </div>
+        <span class="loading-spinner" id="ij-vibe-loading" hidden></span>
+        <ul class="ij-vibe-results" id="ij-vibe-results"></ul>
+        <p class="empty-state" id="ij-vibe-empty" hidden>No matches yet.</p>
+      </div>
+    </div>
+  </div>
+</section>
 {% endif %}
 {% endblock %}
 
-{% block scripts %}{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function pct(value) { return Math.round((value || 0) * 100); }
+
+  function renderMoodJourney(payload) {
+    var host = document.getElementById("ij-mood-journey");
+    var empty = document.getElementById("ij-mood-empty");
+    var badge = document.getElementById("ij-mood-months");
+    var journey = (payload && payload.journey) || [];
+    badge.textContent = journey.length ? journey.length + " months" : "—";
+    if (!journey.length) { empty.hidden = false; host.innerHTML = ""; return; }
+    empty.hidden = true;
+    host.innerHTML = journey.map(function (m) {
+      var bars = ["happy", "calm", "intense", "melancholy"].map(function (mood) {
+        return "<span class='ij-mood-" + mood + "' style='width:" + pct(m[mood]) +
+          "%' title='" + mood + " " + pct(m[mood]) + "%'></span>";
+      }).join("");
+      return "<div class='ij-row' title='" + m.plays + " plays in " + m.month + "'>" +
+        "<span class='ij-month'>" + (m.month || "").slice(0, 7) + "</span>" +
+        "<span class='ij-stack'>" + bars + "</span></div>";
+    }).join("");
+  }
+
+  function renderSessions(payload) {
+    var host = document.getElementById("ij-sessions");
+    var empty = document.getElementById("ij-sessions-empty");
+    if (!payload || !payload.sessions) { empty.hidden = false; host.innerHTML = ""; return; }
+    empty.hidden = true;
+    var rows = [
+      ["Sessions", payload.sessions],
+      ["Average length", payload.avg_minutes + " min"],
+      ["Average tracks", payload.avg_tracks],
+      ["Total time", payload.total_hours + " h"],
+      ["Busiest start hour", payload.busiest_hour == null ? "—" : payload.busiest_hour + ":00"],
+      ["Longest", payload.longest ? payload.longest.minutes + " min (" + payload.longest.tracks + " tracks)" : "—"],
+    ];
+    host.innerHTML = rows.map(function (r) {
+      return "<div class='ij-stat'><span>" + r[0] + "</span><b>" + esc(r[1]) + "</b></div>";
+    }).join("") + (payload.openers && payload.openers.length
+      ? "<div class='ij-stat' style='border-top:1px solid var(--border-color);margin-top:6px'><span>Usual opener</span><b>" +
+        esc(payload.openers[0].track) + " (" + payload.openers[0].openings + "×)</b></div>"
+      : "");
+  }
+
+  window.runVibeSearch = function () {
+    var q = (document.getElementById("ij-vibe-q").value || "").trim();
+    var list = document.getElementById("ij-vibe-results");
+    var loading = document.getElementById("ij-vibe-loading");
+    var empty = document.getElementById("ij-vibe-empty");
+    if (q.length < 2) { empty.hidden = false; empty.textContent = "Type at least two characters."; return; }
+    loading.hidden = false;
+    empty.hidden = true;
+    fetch("/api/insights/vibe-search?q=" + encodeURIComponent(q) + "&limit=8")
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var items = data.items || [];
+        if (!items.length) {
+          list.innerHTML = "";
+          empty.hidden = false;
+          empty.textContent = data.detail || "No tracks match that vibe yet.";
+          return;
+        }
+        list.innerHTML = items.map(function (item) {
+          return "<li><span>" + esc(item.track) + " — <span style='color:var(--text-secondary)'>" +
+            esc(item.artist) + "</span></span><span class='ij-sim'>" + Math.round(item.similarity * 100) + "%</span></li>";
+        }).join("");
+      })
+      .catch(function (err) {
+        console.error("Vibe search failed:", err);
+        empty.hidden = false;
+        empty.textContent = "Vibe search failed.";
+      })
+      .finally(function () { loading.hidden = true; });
+  };
+
+  document.getElementById("ij-vibe-q").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") runVibeSearch();
+  });
+
+  function load() {
+    fetch("/api/insights/mood-journey?months=18")
+      .then(function (r) { return r.json(); })
+      .then(renderMoodJourney)
+      .catch(function (err) { console.error("Mood journey failed:", err); });
+    fetch("/api/insights/sessions?days=90")
+      .then(function (r) { return r.json(); })
+      .then(renderSessions)
+      .catch(function (err) { console.error("Sessions failed:", err); });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", load);
+  } else {
+    load();
+  }
+})();
+</script>
+{% endblock %}

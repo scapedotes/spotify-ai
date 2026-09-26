@@ -39,6 +39,7 @@ UI_API_PREFIXES = (
     "/api/recommend/",
     "/api/taste/",
     "/api/feedback/",
+    "/api/insights/",
     "/api/memory",
 )
 
