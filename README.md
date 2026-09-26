@@ -17,24 +17,32 @@ Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11)
 
 | Table | Rows | Notes |
 |---|---|---|
-| `listening_history` | 220,204 | 2010-05-03 → 2024-05-05 |
-| `tracks` | 42,707 | |
-| `albums` | 21,683 | |
-| `artists` | 9,919 | |
-| `track_features` | **0** | table exists with all 12 audio-feature columns — **empty** |
-| `semantic_vibe_vectors` | 0 | |
+| `listening_history` | 239,486 | 2010-05-03 → 2025-03-13 (14.9 years, 7,377 h) |
+| `tracks` | 46,276 | |
+| `albums` | 23,645 | |
+| `artists` | 10,741 | |
+| `track_features` | 36,559 | 79.0% of tracks; all 9 float features + 12-dim `feature_vector` |
+| `semantic_vibe_vectors` | 0 | LLM-generated, not yet run |
 | `conversation_memory` | 0 | |
 | `cultural_references` | 0 | |
 | `user_playlists` / `saved_tracks` / `followed_artists` | 0 | not yet imported |
 
-**The database is not complete yet.** Two gaps are known and being worked:
+**Two gaps remain.**
 
-1. **History stops at 2024-05-05.** The 2024-05 → 2026 span is still in the
-   source exports on disk, not in the database.
-2. **No audio features.** `valence`, `energy`, `danceability`, `tempo`,
-   `acousticness`, `instrumentalness`, `liveness`, `speechiness`, `loudness`,
-   `key`, `mode`, `time_signature` are all empty, so vibe/quiz/similarity
-   features have nothing to read.
+1. **History ends 2025-03-13.** The newest export on disk is dated 2025-03-15, so
+   nothing after that exists locally: a fresh Spotify export is needed for the
+   2025-03 → 2026-09 span (~18 months).
+2. **9,717 tracks (21%) have no audio features,** carrying 35,464 plays. They are
+   spread across every year (4,191 of them played in 2024). Spotify's audio-features
+   data is not in the streaming-history export; it was joined from separate
+   Skiley-style exports, which predate the most recent listening.
+
+Reproduce with:
+
+```bash
+uv run python scripts/import_extended_csv.py --csv <Streaming_History_Audio_*.csv>
+uv run python scripts/backfill_audio_features_from_csv.py --source <features.csv>
+```
 
 Source exports (Spotify extended streaming history + audio-feature joins) are
 enumerated with their coverage in `docs/data-import-status.md`.

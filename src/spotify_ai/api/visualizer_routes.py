@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select, text, and_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from spotify_ai.db.models import Track, TrackFeatures, Artist
 from spotify_ai.db.session import get_db
@@ -45,6 +46,10 @@ async def get_sample_tracks(
             select(Track, TrackFeatures)
             .outerjoin(TrackFeatures, Track.id == TrackFeatures.track_id)
             .join(Track.artist)
+            # artist.name is read below; an un-loaded relationship raises
+            # MissingGreenlet in async context, which the except block below
+            # used to misreport as "database unavailable".
+            .options(joinedload(Track.artist))
         )
 
         if artist:
@@ -71,7 +76,9 @@ async def get_sample_tracks(
                     "track_name": track.name,
                     "artist_name": artist_name,
                     "spotify_uri": track.spotify_uri,
-                    "preview_url": track.preview_url,
+                    # tracks has no preview_url column; previews would need a
+                    # Spotify API call, so the field is reported as unknown.
+                    "preview_url": None,
                     "duration_ms": track.duration_ms,
                     "audio_features": {
                         "danceability": features.danceability if features else 0.65,
@@ -146,6 +153,10 @@ async def get_track_visualizer_features(
             select(Track, TrackFeatures)
             .outerjoin(TrackFeatures, Track.id == TrackFeatures.track_id)
             .where(Track.id == track_id)
+            # The artist is read below; without eager loading, the relationship
+            # triggers a lazy load inside async context and raises
+            # MissingGreenlet (every real-data request used to 500 here).
+            .options(joinedload(Track.artist))
         )
         res = await db.execute(stmt)
         row = res.first()
@@ -179,7 +190,8 @@ async def get_track_visualizer_features(
         "track_name": track.name,
         "artist_name": artist_name,
         "spotify_uri": track.spotify_uri,
-        "preview_url": track.preview_url,
+        # No preview_url column exists on tracks; see sample-tracks above.
+        "preview_url": None,
         "audio_features": {
             "danceability": features.danceability if features else 0.65,
             "energy": features.energy if features else 0.75,

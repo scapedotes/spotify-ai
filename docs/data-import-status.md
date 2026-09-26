@@ -11,11 +11,11 @@ plus `uv run python scripts/verify_import.py`.
 
 | Table | Rows | State |
 |---|---:|---|
-| `listening_history` | 220,204 | 2010-05-03 09:14:32Z → 2024-05-05 14:17:43Z |
-| `tracks` | 42,707 | |
-| `albums` | 21,683 | |
-| `artists` | 9,919 | |
-| `track_features` | **0** | table has all 12 feature columns — no rows |
+| `listening_history` | 239,486 | 2010-05-03 09:14:32Z → 2025-03-13 18:53:20Z (14.9 years, 7,377.2 h) |
+| `tracks` | 46,276 | |
+| `albums` | 23,645 | |
+| `artists` | 10,741 | |
+| `track_features` | 36,559 | 79.0% of tracks; 12 feature columns + 12-d `feature_vector` populated |
 | `semantic_vibe_vectors` | 0 | |
 | `conversation_memory` | 0 | |
 | `cultural_references` | 0 | |
@@ -27,13 +27,14 @@ plus `uv run python scripts/verify_import.py`.
 | `followed_artists` | 0 | |
 | `followed_users` | 0 | |
 
-Materialized views: `daily_listening` (2,902 days), `hourly_patterns`
-(6,891 hours), `platform_usage` (293 platforms), `artist_affinity`
-(9,919 artists).
+Materialized views: `daily_listening` (3,158 days), `hourly_patterns` (24 buckets),
+`platform_usage` (293 platforms), `artist_affinity` (10,741 artists).
 
-Audio-feature columns present but empty: `danceability`, `energy`, `loudness`,
-`speechiness`, `acousticness`, `instrumentalness`, `liveness`, `valence`,
-`tempo`, `key`, `mode`, `time_signature` (+ `feature_vector`, 12-d).
+Audio-feature columns populated for 36,559 tracks: `danceability`, `energy`,
+`loudness`, `speechiness`, `acousticness`, `instrumentalness`, `liveness`,
+`valence`, `tempo`, `key`, `mode`, `time_signature` (+ `feature_vector`, 12-d).
+Measured ranges are sane: valence 0.000–0.992 (avg 0.439), energy 0.000–1.000
+(avg 0.611), tempo avg 119.1; no NULLs in the nine float columns.
 
 ## Plays per year (measured)
 
@@ -45,33 +46,40 @@ Audio-feature columns present but empty: `danceability`, `energy`, `loudness`,
 | 2013 | 4,161 | | 2021 | 18,241 |
 | 2014 | 2,764 | | 2022 | 20,702 |
 | 2015 | 199 | | 2023 | 27,802 |
-| 2016 | 12,353 | | 2024 | 9,529 (Jan–May only) |
-| 2017 | 32,127 | | | |
+| 2016 | 12,353 | | 2024 | 25,113 |
+| 2017 | 32,127 | | 2025 | 3,698 (Jan–13 Mar only) |
 
 ## Gaps to close
 
-1. **History ends 2024-05-05.** Nothing from 2024-05-06 onward is loaded, so
-   "recent" queries return empty by construction rather than by bug.
-2. **`track_features` is empty.** No audio features, so `valence`/`energy`-style
-   analysis, the 12-d `feature_vector`, the vibe quiz and feature-based
-   similarity all have nothing to read.
+1. **History ends 2025-03-13.** The newest export on disk is dated 2025-03-15, so
+   the 2025-03 → 2026-09 span (~18 months) exists nowhere on this host — a fresh
+   Spotify data export is required. Note the earlier claim of data "to 2026" was a
+   query range, not stored rows (see commit `2c7a69b`).
+2. **9,717 tracks (21%) still have no audio features,** carrying 35,464 of 239,486
+   plays. They span every year, most heavily 2024 (4,191 tracks) and 2025 (1,347).
+   The extended-streaming-history export never contained audio features; they come
+   from separate Skiley-style exports that predate the newest listening. Filling
+   them needs either a newer feature export or the Spotify Web API
+   (`/v1/audio-features`, which requires a stored OAuth token — `spotify_tokens`
+   is empty — and is unavailable to apps created after Nov 2024).
 
 ## Source exports available on disk
 
-Located 2026-09-26 by filesystem search. The first entry is the export that
-produced the 220,204 loaded rows; the per-year files after it carry the missing
-span.
+Located 2026-09-26 by filesystem search. Marked **imported** where the rows are now
+in the database; every file below was opened and its header/row-span verified, not
+assumed from a filename.
 
 | Source | Coverage | Size | Path |
 |---|---|---:|---|
-| `extended_spotify_history.csv` | 2010-05-03 → 2024-05-05 | 60 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/extended_spotify_history.csv` |
-| `Streaming_History_Audio_2024-2025_15.csv` | 2024-05-30 → 2025-02-01 | 3.2 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/files (1)/` |
-| `Streaming_History_Audio_2025_16.csv` | 2025-02-01 → 2025-03-13 | 0.6 MB | same directory as above |
-| Per-era `Streaming_History_Audio_*.json` | 2010 → 2025 | ~12.7 MB each | `<OneDrive>/Videos/Spotify-echo/Spotify-echo/data/` |
-| `Your_extended_history_file_with_audio_features.csv` | history + audio features | 102 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/` (6 copies found) |
-| `merged_data_audio_features.csv` | audio features | 43 MB | `<OneDrive>/Videos/Spotify-echo/Spotify-echo/data/` |
-| `cleaned_spotify_history_with_all_data.csv` | history + features | 12.8 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/` |
-| `df_missing_audio_features.csv` | rows to backfill | 14 MB | same directory as above |
+| `extended_spotify_history.csv` | 2010-05-03 → 2024-05-05 — **imported** | 60 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/extended_spotify_history.csv` |
+| `Streaming_History_Audio_2023-2024_14.csv` | 2023-11-09 → 2024-05-30 — **imported** (+671 new) | 3.1 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/files (1)/` |
+| `Streaming_History_Audio_2024-2025_15.csv` | 2024-05-30 → 2025-02-01 — **imported** (+15,782) | 3.2 MB | same directory as above |
+| `Streaming_History_Audio_2025_16.csv` | 2025-02-01 → 2025-03-13 — **imported** (+2,829) | 0.6 MB | same directory as above |
+| Per-era `Streaming_History_Audio_*.json` | 2010 → 2025 (same 2025-03-15 export) | ~12.7 MB each | `<OneDrive>/Videos/Spotify-echo/Spotify-echo/data/` and `…/Spotify Extended Streaming History/` |
+| `merged_data_audio_features.csv` | audio features, 37,358 usable URIs — **imported** (primary) | 43 MB | `<OneDrive>/Videos/Spotify-echo/Spotify-echo/data/` |
+| `Your_extended_history_file_with_audio_features.csv` | history + features, 5,991 usable URIs — **imported** | 102 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/` (6 copies found) |
+| `cleaned_spotify_history_with_all_data.csv` | history + features, 5,991 usable URIs — **imported** | 12.8 MB | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/` |
+| `df_missing_audio_features.csv` | *no* usable feature rows (all blank) — **rejected after inspection** | 14 MB | same directory as above |
 | `Spotify-project-backup.zip` | previous project snapshot | — | `<OneDrive - lunaclone.me>/Documents/Backups & Archives/Archives/` |
 | `my_spotify_data*.zip` | account export (+ `YourLibrary.json`) | — | `<OneDrive>/willexmen8@gmail.com - Google Drive/1 backup realme x2 pro 2025/` |
 
