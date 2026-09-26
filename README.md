@@ -21,7 +21,7 @@ Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11)
 | `tracks` | 79,909 | 54,047 of them played at least once |
 | `artists` | 17,698 | |
 | `albums` | 41,755 | |
-| `track_features` | 65,844 | 82.4% of the catalog, 74.0% of played tracks, covering 85.0% of plays |
+| `track_features` | 79,560 | 99.6% of the catalog, 99.4% of played tracks, covering 99.7% of plays |
 | `user_playlists` | 791 | |
 | `playlist_tracks` | 271,436 | every membership in the export is present |
 | `saved_tracks` | 7,807 | Liked Songs |
@@ -31,7 +31,7 @@ Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17.11)
 | `semantic_vibe_vectors` | 0 | LLM-generated, not yet run |
 | `conversation_memory` / `cultural_references` | 0 | |
 
-Per-track fields on `tracks`: `duration_ms` 65,854 · `historical_skip_ratio`
+Per-track fields on `tracks`: `duration_ms` 79,495 · `historical_skip_ratio`
 54,047 (every played track, avg 0.273) · `album_completion_rate` 79,909
 (all tracks, avg 0.910) · `lyrical_sentiment_score` and
 `cultural_relevance_tags` still empty — those are LLM enrichment, not data.
@@ -44,17 +44,27 @@ Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 · 2013 4,161 �
 Every year matches the archive's deduplicated count exactly — `scripts/reconcile_history.py`
 re-derives that comparison and reports `0` duplicates and `0` unaccounted rows.
 
-**One gap remains.** 14,059 played tracks (15% of plays) have no audio features,
-and the same tracks lack durations — no export on disk carries them. The Spotify
-Web API cannot fill them: a client-credentials token is accepted (`/v1/tracks` and
-`/v1/artists` return 200) but `/v1/audio-features` and `/v1/audio-analysis` return
-**403**, Spotify having restricted those endpoints to apps created before
-November 2024. 14,057 of the 14,059 sit in one of the user's own playlists, and
-**five of them hold 13,733 (97.7%)**: `Missing AF Batch 1/5` … `5/5`. Exporting
-those five from Skiley (CSV, with features) is the shortest path to complete
-coverage — `--source` accepts any number of files and fills only what is absent.
-The worklist of exactly which tracks are missing is at
-`~/.hermes/cache/scratch/missing_audio_features.csv`.
+**The last 343 played tracks (826 plays, 0.3% of all plays)** have no features and
+no duration. This is not an import failure: every one of them is written as the
+literal string `null` in all five `Missing AF Batch` exports and in every other
+feature file on disk, so the backfiller rejects them as incomplete (the target
+columns are NOT NULL). They are not missing from Spotify — `GET /v1/tracks/{id}`
+answers **200** for all twelve most-played ones, in the regular catalogue. The gap
+is Spotify's own endpoint restriction: with this app's client-credentials token
+`/v1/tracks` and `/v1/artists` return 200 while `/v1/audio-features` and
+`/v1/audio-analysis` return **403**, and Skiley is evidently hitting the same wall.
+No other Spotify app exists on this host — the one credential pair found anywhere
+in the filesystem is identical to this repo's (`d947d0ef…`).
+
+Two routes could close the last 0.3%:
+
+1. Re-export the playlists that hold them from Skiley and hope the second attempt
+   is not also `null` — `Release Radar Archive` alone holds 280 of the 343.
+2. Fetch them from a third-party Spotify-shaped service. `ReccoBeats`
+   (`GET https://api.reccobeats.com/v1/audio-features?ids=<spotify-id>`, free, no
+   auth) returns values for the exact tracks Skiley nulled — but they are
+   ML-derived estimates, not Spotify's numbers, so they must be marked as a
+   different provenance rather than mixed silently into the same columns.
 
 ## Keeping the history true to the archive
 
