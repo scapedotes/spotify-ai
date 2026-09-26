@@ -33,6 +33,7 @@ from spotify_ai.db.models import (
     Artist,
     FollowedArtist,
     LearningRun,
+    ListeningHistory,
     PlaylistTrack,
     SavedTrack,
     SyncState,
@@ -642,6 +643,40 @@ class SpotifyIngestService:
             "tracks": len(track_items),
         }
 
+    @staticmethod
+    def _play_counts_subquery(min_plays: int) -> Any:
+        """Per-artist play counts, restricted to artists at or above *min_plays*.
+
+        Counted from ``listening_history``: an artist heard ninety times off one
+        imported album is a real listening target, while five unplayed rows in
+        ``tracks`` are not.
+        """
+        return (
+            select(
+                Track.artist_id.label("artist_id"),
+                func.count(ListeningHistory.id).label("plays"),
+            )
+            .join(ListeningHistory, ListeningHistory.track_id == Track.id)
+            .where(Track.artist_id.is_not(None))
+            .group_by(Track.artist_id)
+            .having(func.count(ListeningHistory.id) >= min_plays)
+            .subquery()
+        )
+
+    @classmethod
+    def _genre_pending_statement(cls, min_plays: int, max_artists: int = 0) -> Any:
+        """Artists still missing genres, most-played first."""
+        play_counts = cls._play_counts_subquery(min_plays)
+        stmt = (
+            select(Artist)
+            .join(play_counts, play_counts.c.artist_id == Artist.id)
+            .where(Artist.genre_synced_at.is_(None))
+            .order_by(play_counts.c.plays.desc())
+        )
+        if max_artists:
+            stmt = stmt.limit(max_artists)
+        return stmt
+
     @classmethod
     def sync_artist_genres(
         cls,
@@ -654,7 +689,10 @@ class SpotifyIngestService:
 
         Only artists with at least *min_plays* plays are considered — the long
         tail of one-play artists would cost thousands of searches for a genre
-        distribution it barely changes.  Artists are processed in play-volume
+        distribution it barely changes.  Plays are counted from
+        ``listening_history``, not from the size of the local library: an artist
+        heard ninety times off a single imported album matters more than one
+        with five unplayed rows in ``tracks``.  Artists are processed in play-volume
         order so the most-listened names get genres first.  Imported rows carry
         synthetic ``local:artist:<hash>`` URIs, so a real ID is resolved by name
         once and cached; artists that cannot be resolved are marked synced so no
@@ -664,21 +702,8 @@ class SpotifyIngestService:
         if not token:
             return {"status": "no_token"}
 
-        play_counts = (
-            select(Track.artist_id.label("artist_id"), func.count().label("plays"))
-            .where(Track.artist_id.is_not(None))
-            .group_by(Track.artist_id)
-            .having(func.count() >= min_plays)
-            .subquery()
-        )
-        stmt = (
-            select(Artist)
-            .join(play_counts, play_counts.c.artist_id == Artist.id)
-            .where(Artist.genre_synced_at.is_(None))
-            .order_by(play_counts.c.plays.desc())
-        )
-        if max_artists:
-            stmt = stmt.limit(max_artists)
+        play_counts = cls._play_counts_subquery(min_plays)
+        stmt = cls._genre_pending_statement(min_plays, max_artists)
         pending = db.execute(stmt).scalars().all()
         if not pending:
             state = cls._state(db, "artist_genres")
