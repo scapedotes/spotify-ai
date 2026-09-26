@@ -1,284 +1,484 @@
-# Roadmap v2 — Spotify AI Analytics
+# Roadmap v3.1 — a phone-first personal listening companion
 
-Status: **2026-09-26**. This replaces the phase list of v1 (preserved verbatim in
-`docs/roadmap-history.md`). Every "current state" claim below is measured — the evidence lives in
-`docs/known-issues.md` (defects, with repro commands), `docs/deployment-status.md` (live Google
-Cloud state) and `docs/memory-strategy.md` (the memory decision).
+Status: **2026-09-26**. Revision **v3.1** incorporates the independent adversarial review of v3
+(score **6.2/10** — five high-severity defects found; all fixed here) plus both owner decisions of
+2026-09-26. Supersedes v2, preserved verbatim in `docs/roadmap-history.md`.
+Every "today" claim below carries an **as-of stamp** and a **drift tolerance**, because v3 was caught
+carrying four stale counters (KI-012, KI-019). The evidence lives in `docs/known-issues.md` (defects, with
+repro commands), `docs/deployment-status.md` (live Google Cloud state), `docs/memory-strategy.md`
+(the memory decision) and `docs/image-inspiration-inventory.md` (what the 18 reference screenshots
+contain, image by image — this document cites it as `IMG-n`).
 
-## 0. How to read this, and what it optimises for
+## 0. What changed from v2, and why
 
-Five principles decide what gets built and in what order:
+v2 was organised as *"fix the cloud, then add features"*. That ordering was right and is kept. Three
+things changed:
 
-1. **Deployed-or-it-didn't-happen.** A feature is done when it works on the deployed URL, not on
-   localhost. Today the deployment is ~10 hours stale and its chat cannot answer anything (KI-001,
-   KI-002) — that is the highest-value work in the repository.
-2. **No silent failure.** The bugs that hurt most here were all quiet: a swallowed `catch` in the
-   chat renderer, a 401 that looked like a broken page, a job that errored into a table nobody read.
-   Every phase below therefore carries an acceptance criterion that *fails loudly*.
-3. **One store, one truth.** Postgres holds the data, the memory and the taste model. New stores are
-   added only when a measured need beats the cost of keeping them consistent (`docs/memory-strategy.md`).
-4. **Small, verifiable increments.** Each item below is sized to land as one commit with a test that
-   would have failed before it. Effort units are planning estimates, not commitments: **1 h**/**2 h**
-   is one sitting, **1 session** is 2–3 h of focused work including its tests, **1–2 sessions**
-   marks work whose shape is genuinely uncertain.
-5. **Cost stays boring.** Target ≤ **$45/month** until the app has users other than its owner.
+1. **The product is a phone app.** The owner's own statement is that the app will be used **mostly
+   from a phone**, and the reference screenshots are all portrait phone UIs with a bottom tab bar.
+   v2's Phase 4 ("UI/UX") treated mobile as a later polish pass. In v3 the mobile shell is
+   **Phase B, immediately after the app is proven to run** — because every phase after it is judged
+   on a phone screen, and because a PWA is the cheapest possible client (no store, no native code).
+2. **The reference images give a concrete feature target.** v3 replaces v2's loosely-specified
+   feature wish-list with a **specified** insight suite (Phase C), playlist studio (Phase D) and
+   discovery engine (Phase E), each item traceable to a screenshot in
+   `docs/image-inspiration-inventory.md`. Two things the images show are explicitly rejected
+   (social presence, AI-generated cover art) — see the anti-scope section.
+3. **Cost moved from a ceiling to a ladder.** v2 said "≤ $45/month". The owner's answer is that
+   ~$50/month is too much, and specifically that Cloud SQL is the problem. v3 keeps the app on
+   Cloud SQL by default but makes **proving a cheaper equivalent a first-class phase (H)** with a
+   measured query budget as the acceptance test, so the escape hatch is *known to work* before it
+   is needed rather than discovered in a panic.
 
-### The north star
+Everything v2 measured is still true and still the baseline. Nothing in v2's register is dropped:
+KI-001…KI-021 each still name a fixing item, and the mapping is re-checked at the bottom.
 
-> The owner opens a private URL in a browser, signs in, and gets a fast personal listening
-> intelligence app whose chat answers questions with real SQL over real data, whose memory grows
-> with use, and whose numbers are never wrong — and it keeps working when nobody is looking.
+### The north star (revised)
+
+> The owner taps an icon on their phone, signs in once, and gets a fast, installable personal
+> listening companion: their whole 17-year history rendered as readable insight, playlist tools that
+> work on playlists they already own, discovery that explains itself, and a chat that lives inside
+> every screen and *remembers* — with the whole thing deployed, observable, and cheap enough to
+> leave running.
+
+### Principles
+
+1. **Deployed-or-it-didn't-happen.** A feature is done on the deployed URL, on a phone viewport,
+   not on localhost. The smoke test from `A-10` is the evidence.
+2. **Phone-first, not phone-also.** 380 px is the design width. If a feature is not usable there,
+   it is not done.
+3. **No silent failure.** Every phase carries at least one criterion that fails loudly.
+4. **One store, one truth.** Postgres remains the source of truth. The semantic-memory service
+   (Phase F) is an *index over* that truth and must be reconstructible from it (`F-7`).
+5. **Small, verifiable increments.** One commit per item, with a test that would have failed before.
+   Effort vocabulary: **1 h** / **2 h** is one sitting; **1 session** is 2–3 h including tests;
+   **1–2 sessions** marks genuinely uncertain shape.
+6. **Cost stays boring.** Target **≤ $20/month** (down from v2's $45), reached through the ladder in
+   Phase H rather than through degradation. Any item that adds a paid dependency must name its
+   monthly line.
 
 ### Baseline, measured 2026-09-26
 
 | Dimension | Today |
 |---|---|
-| Data | 271,613 plays, 2009-02-17 → 2026-09-25, 54,064 distinct tracks, 79,996 tracks, 17,819 artists, 260 MB |
-| Tests | **1246 passed, 13 skipped** (coverage 71 %) with the optional SDKs installed, **plus 46 browser e2e tests that now actually run** — re-measured 2026-09-26. Earlier figures were environment artefacts: 1,225 did not reproduce, and 1,219 was a venv where the extras had been installed by hand (a bare `uv sync` cannot even import 115 of the tests — KI-013) |
-| CI | Configured for every branch as of P0-9 (coverage published, `tests/e2e` in its own job) — but **no Actions job has ever executed in this repository**: all 7 runs are refused before their first step over the account's Actions billing (KI-013). `scripts/ci.sh` mirrors the gates locally |
-| Local dev | Working: 13/13 pages load with no console error and no failed subresource; suite green |
-| Deployed | Cloud Run service Ready, analytics + pages work with an identity token; **chat broken**; stale image; no human access path; schedulers dormant (KI-001…KI-006) |
-| Memory | ~18 memory rows (mutable — see the README's as-of note), 229/79,996 vibe vectors, 1 cultural reference, taste model v12 (conf. 0.9965) |
-| Cost | ≈ $35–45/month, dominated by Cloud SQL (breakdown in `docs/deployment-status.md`) |
+| Data | 271,613 plays, 2009-02-17 → 2026-09-25, 54,064 distinct tracks, 79,996 tracks, 17,819 artists, 79,560 `track_features`, 796 playlists / 273,940 `playlist_tracks`, 260 MB |
+| Tests | **1246 passed, 13 skipped** (coverage 71 %) + **46 browser e2e** that now run — re-measured 2026-09-26. CI has still never executed: 7/7 runs refused over the account's Actions billing (KI-013) |
+| Local dev | Working — `uvicorn` on `:8765`, `/health` → **200**, `cloud-sql-proxy` on `:5432`, 13/13 pages clean in Chromium |
+| Deployed | Cloud Run `spotify-ai` (europe-north2) **Ready**, `/health` → **200 with an identity token**. Anonymous → **403** (IAM policy is empty). No human access path (KI-003). Four Cloud Run Jobs + four Cloud Scheduler triggers live, one schedule verified firing (P0-4) |
+| Memory | ~18 memory rows; 229/79,996 vibe vectors; 1 cultural reference; taste model v12 (confidence 0.9965) |
+| Client | Desktop-first, 13 pages, top nav, `style.css` + `chat.js`. **No manifest, no service worker, no offline shell, no install** |
+| Cost | ≈ $35–45/month, **dominated by Cloud SQL `db-g1-small` ZONAL 20 GB** (instance ≈ $25–30, storage ≈ $3, backups ≈ $2–4) |
 
 ---
 
-## Phase 0 — Make the deployed app actually work (the only P0)
+## Phase A — It runs, everywhere, and that is proven (do this first)
 
-Exit criteria for the whole phase: **a person with no terminal can open the app, sign in, ask the
-chat a question, get an answer with real numbers, and trigger a background job that demonstrably
-ran.** Nothing else in this roadmap starts before this phase is done.
+**Why first:** the owner's first instruction is that the app must run locally *and* remotely. It
+already does, in the narrow sense — but a human still cannot open it (403), nothing alerts when it
+breaks, and there is no repeatable proof that either environment is healthy. Phase A closes that.
+Exit criteria for the phase: **the owner opens a URL on their phone, signs in, sees real numbers,
+asks the chat a question and gets a real answer, and a deliberately broken job produces a
+notification — with all of it reproduced by one command.**
 
 | # | Item | Why | Acceptance criteria | Effort | Risk |
 |---|---|---|---|---|---|
-| **P0-1** | Give the cloud a working LLM rail: **prove the existing `google_vertexai` adapter at runtime** — it already implements `invoke_with_tools` (line 107) and `stream` (line 192), and its `NotImplementedError` fires only when the `vertexai` SDK is absent — then fix what the proof exposes (below) and set `LLM_PROVIDER=google_vertexai` on the deployed revision, keeping `google_genai`/proxy as failover | KI-001: chat answers "boto3 is not installed" because `proxy` is unreachable from Cloud Run. **Re-scoped 2026-09-26:** the adapter is not missing, so an engineer must not rewrite it — the two real defects are that `system_prompt` is appended to `contents` as a bare string instead of being passed as a system instruction, and tool-call ids are synthesised from the function name (`id=getattr(fc, "name", "")`), which collides when two calls share a name | On the deployed URL, a chat question returns an answer containing a real number from the DB, plus SQL when `show_sql=true`; no `boto3`/`NotImplementedError` text in any stream; tests assert the adapter maps roles, passes the system prompt as an instruction, gives distinct tool-call ids, and completes a two-turn tool loop | 1 session | Medium — unproven at runtime, not unimplemented. **Prerequisites found 2026-09-26:** the deployed identity must hold `roles/aiplatform.user`; the project default compute SA does not (KI-015), so the provider change and P0-8 have to land together — and the revision needs a route to Google APIs at all (KI-021) |
-| **P0-2** | Redeploy from the branch, with the image tagged by commit SHA and verified after deploy | KI-002: deployed tag `11dc1f9` is not a commit here; deployed `chat.js` predates the renderer fix. **Also KI-021:** the service ran with `--vpc-egress=all-traffic` onto a subnet with no Private Google Access and no NAT, so no Google API call could leave the container — the deploy has to carry `private-ranges-only` | `gcloud run services describe … image` ends with `HEAD`'s short SHA; `/favicon.ico` → 307; deployed `chat.js` contains the fix marker; the check runs automatically post-deploy | 1 h | Low |
-| **P0-3** | An access path for a human: IAP in front of the service (or a login page + session), plus decide the audience (owner only). **Decision rule:** use IAP while the audience is owner-only; build a session login only if open decision 1 (audience) / R-5 chooses multi-user | KI-003: anonymous → 403, identity token → 200; there is no browser path at all | The owner opens the URL, is challenged by Google IAP, and lands on a dashboard with data; anonymous access still fails closed; `/health` is reachable by the uptime check **created in P0-11** — until that exists, verify `/health` by hand and record it as pending rather than claiming the criterion | 1 session | Medium — IAP needs a load balancer or the Cloud Run IAP integration |
-| **P0-4** | Move ingest/enrichment/taste scheduling out of the process: Cloud Run Jobs + Cloud Scheduler | KI-004: with `minScale=0` the in-process scheduler only ticks while an instance happens to be alive | Each job has a schedule, a run history visible in the console, and an idempotency test; no scheduler runs inside the web process in production | 1 session | Medium. **Done 2026-09-26 (verified):** four jobs running `spotify-ai job <name>` + four Cloud Scheduler triggers (`Europe/Stockholm`); a forced schedule produced a real execution that succeeded; idempotency measured (three runs, no duplicate snapshot rows, one `learning_runs` row each); both in-process schedulers explicitly `false` on the service. Reproducible via `deploy/gcp/jobs.sh` |
-| **P0-5** | Durable exports: `CLOUD_STORAGE_PROVIDER=google` + bucket + signed download URLs | KI-005: exports land in container `/tmp` — **correction 2026-09-26:** they did not; `CLOUD_STORAGE_PROVIDER=local` raised `ValueError: Unsupported cloud storage provider: 'local'` and the UI export streams in memory | An export created on one instance downloads successfully from another; the file is gone from the bucket after its TTL | 2 h | Low. **Done 2026-09-26 (verified):** bucket with uniform access + public-access prevention + a 30-day lifecycle on the export prefix, `storage.objectAdmin` for the runtime SA on that bucket only, service on `google` storage (revision `spotify-ai-00007-ldr`), new signed-download-URL support. A real 35,362,026-byte export was written and then fetched by an unauthenticated `curl` (HTTP 200, byte-identical). The lifecycle rule is configured; its effect is unobserved (30 days out) |
-| **P0-6** | Set `DATA_ANCHOR_DATE` (or derive "recent" from `max(listening_history.ts)`) | KI-006: unset in the cloud, so "this month" defaults can return empty | A test pins the behaviour; the deployed app's "recent" views are non-empty | 1 h | Low |
-| **P0-7** | Fix the rate limiter: key by `(category, client)`, resolve the client through the platform's forwarded headers, bound the bucket map | KI-007/KI-008: one bucket per IP for three different limits; behind a proxy that is one global bucket | Two categories from one client get independent budgets; two clients get independent budgets; the map is bounded; tests cover both | 2 h | Low |
-| **P0-8** | Least-privilege identity: a dedicated service account (Cloud SQL client, scoped storage, `aiplatform.user`) replacing the default compute SA; all secrets from Secret Manager | KI-015 | `describe` shows the dedicated SA; the default compute SA is not attached; the app still works end to end | 1 h | Low |
-| **P0-9** | Make CI run for every branch and every PR, and add coverage reporting | KI-013: the workflow only fires on `master`/`main`, so today's 1,219-test suite has never been checked by CI | A push to a feature branch shows a green run; coverage is published; the branch is protected by the check | 1 h | Low. **Partially done 2026-09-26:** the trigger, coverage reporting and a real `tests/e2e` job landed, and `scripts/ci.sh` mirrors them locally. A push *does* now produce a run on the branch (fired in 4 s) — but every job is refused before its first step, because the account's Actions billing has a failed payment / spending limit; that, and branch protection on a private repo, are account-owner actions. Until billing is cleared, "green run" is unprovable |
-| **P0-10** | One-command deploy + post-deploy smoke test | The stale revision and dead chat both survived because nothing checked | `scripts/deploy.sh` builds, deploys, waits for readiness and runs `smoke/test_deployed.py` (health, a page with real numbers, a chat round-trip, the image tag assertion); the smoke test fails loudly on a stale tag or a broken rail | 1 session | Low |
-| **P0-11** | Alerting that a human will notice: log-based alert on `learning_runs.status='error'` and on HTTP 5xx, plus an uptime check on `/health` | KI-014: four job errors sit in a table nobody reads | Killing a job on purpose produces a notification within minutes; the uptime check flips red when the service is stopped | 2 h | Low |
+| **A-1** | **Human access path — a long-lived session login. DECIDED 2026-09-26 by the owner: session login, not IAP.** A single-owner login page that sets a signed, `HttpOnly` session cookie with a **long session — 90 days, extended on every visit** — because the owner's requirement is verbatim "a session that's long, without logging out". `SESSION_SECRET` from Secret Manager; rate-limited and logged; `/health` and static assets exempt so `A-9`'s uptime check still works without a login | KI-003: anonymous → 403, identity token → 200, no browser path at all. Blocks every other phase's verification and blocks the phone entirely | From a phone: the URL shows a login form, the right credential lands on a dashboard with real numbers, and **the session survives a browser restart, a phone reboot and a Cloud Run deploy**; a wrong credential is rate-limited and logged; unauthenticated requests to any data page redirect to `/login`; unauthenticated `/api/*` returns 401 and never data | 1 session | Low — entirely in our control; IAP's OAuth-client and `run.services` surface is off the path, and the IAP API is not even enabled in the project |
+| **A-2** | **Session durability, and what must not end it.** The cookie's TTL, its rolling extension, and the things that must **not** invalidate it — a deploy, an instance restart, scale-to-zero, a DB failover — are all asserted; "sign out everywhere" is the one explicit way to end a session | "Long without logging out" is a *property*, not a default value. The realistic failure is a session that dies silently on the next deploy, which is precisely the complaint being answered | A test drives: login → simulated deploy (fresh instance) → still authenticated; login → day 89 → still authenticated **and** extended; login → explicit sign-out → redirected to `/login` and the old cookie rejected by a token version; the `SESSION_SECRET` rotation path (the only mass-invalidation lever) is documented with its consequence | 2 h | Low |
+| **A-3** | **Local/remote parity check** as one command: `scripts/env_check.py --local` / `--cloud` prints, side by side, **12 named facts**: the four matview refresh times, `LLM_PROVIDER`, `DATA_ANCHOR_DATE`, the taste-profile version, the base-table count, the matview count, the schema hash, and the counts of `listening_history`, `tracks`, `track_features` and `playlist_tracks` | "Runs locally and remotely" is a claim a human currently makes by hand; this turns it into a comparison | Both invocations print the 12 named facts; **schema facts (table count, matview count, schema hash, taste-profile version) must match exactly, while row counters are compared against a declared tolerance** (Δ ≤ one day of plays) printed beside the number; a mismatch outside tolerance exits non-zero and names the fact | 2 h | Low |
+| **A-4** | **Local dev that a stranger can start**: `scripts/dev_up.sh` brings up Postgres 17 + pgvector in Docker, applies `migrations/`, and serves the app; documented in the README. **`docker-compose.yml` today holds only `redis` and `app` — this item creates the Postgres service**, plus a small committed fixture so a clean checkout has data | Today "local" means *this* machine, this `.env`, and a `cloud-sql-proxy` process the README does not create. Its fixture is also what `H-3` benchmarks against | From a clean checkout: `scripts/dev_up.sh` → app on `:8765` answering `/health` **200** and a data endpoint serving the fixture; the fixture is small, committed and documented; the script is exercised by `A-3 --local` | 1 session | Medium — schema bootstrap is 25 base tables + 4 matviews and has bitten before |
+| **A-5** | **Redeploy from the branch, image tagged by commit SHA, verified after deploy**, with `--vpc-egress=private-ranges-only` | KI-002 and KI-021: the deployed image tag has not been a commit here, and an `all-traffic` egress onto a subnet with no Private Google Access silently killed every Google API call | `gcloud run services describe … image` ends with `HEAD`'s short SHA; `/favicon.ico` → 307; the deployed `chat.js` contains its fix marker; the assertion runs automatically as part of `scripts/deploy.sh` | 1 h | Low |
+| **A-6** | **The chat answers, in the cloud**, on the deployed revision, with `show_sql=true` | KI-001 was the single most-visible defect. **Status: verified fixed on the deployed URL 2026-09-26** (`docs/deployment-status.md`) and reproduced by the smoke test on every deploy — so this item owns the *regression*, not the repair | On the deployed URL a question returns an answer containing a real number plus the SQL that produced it; no `boto3`/`NotImplementedError` text appears in any stream; the adapter tests assert role normalisation, system-prompt-as-instruction and distinct tool-call ids; `A-10` fails loudly if it regresses | 1 session | Low — the KI-015 IAM prerequisite is fixed per the register |
+| **A-7** | **`DATA_ANCHOR_DATE` set (or derived from `max(ts)`)** on every environment | KI-006: unset in the cloud, so relative windows can return empty — the first thing anyone does on a new app is tap "this month" | A test pins the derivation; the deployed "recent" views are non-empty; `A-3` reports the value for both environments | 1 h | Low |
+| **A-8** | **Config validation at startup**: refuse to boot in production with a missing rail, an unreachable endpoint, an unset anchor, or an unsupported storage provider | Would have caught KI-001, KI-005 and KI-021 at deploy time instead of in the UI | A deliberately broken environment fails fast with a readable message naming the variable; production refuses to start; a test drives each broken case | 2 h | Low |
+| **A-9** | **Alerting a human will notice**: log-based alerts on `learning_runs.status='error'` and on HTTP 5xx, an uptime check on `/health` that does **not** require a session, and a notification channel the owner reads | KI-014: errored jobs sat in a table nobody read — the measured count is now **5**, not 4. Note the interaction with `H-5`: if the instance is stopped on a schedule, the policy must not fire on the expected failures | Killing a job on purpose produces a notification within minutes; stopping the service flips the uptime check red; both are recorded in `docs/deployment-status.md` as configured-and-observed; the policy's behaviour during a `H-5` stopped window is documented | 2 h | Low |
+| **A-10** | **One-command smoke test, extended**: `scripts/deploy.sh` builds, deploys, waits for readiness, then runs `smoke/test_deployed.py` asserting health, a page with real numbers, a chat round-trip **with its number**, the image tag, and — new — a response rendered at 380 px with no horizontal scroll | v2's `P0-10`, plus the mobile criterion Phase B needs an automated gate for | `bash scripts/deploy.sh` on a stale revision fails loudly with the reason (the evidence is the run, pasted into `docs/PROGRESS.md`); it is the promotion evidence for every later item's `done (verified on the deployed URL)` | 1 session | Low |
+| **A-11** | **The Spotify account actually works from the cloud, carrying the scopes later phases need.** DECIDED 2026-09-26: the account is Premium, so transport control and write-back are in scope. The broker token is read, refreshed and used for a live `/v1/me` call, and its granted scopes are compared against the required set: `user-read-private` + `user-read-email`, `user-read-playback-state` + `user-read-currently-playing` (**F-3**), **`user-modify-playback-state`** (**F-3** transport), `user-library-modify` + `user-follow-modify` (**D-7**), **`playlist-modify-public` + `playlist-modify-private`** (**D-9**), `playlist-read-private` + `playlist-read-collaborative` (**D-1**) | The "instead of opening Spotify" premise depends on a working token in the *deployed* environment, and the broker's contract has never been verified from Cloud Run. Unknown scopes silently block Phases D and E, and `G-2` | `/api/spotify/me` returns the owner's display name; a test asserts a token-refresh path; **a granted/missing table for all eleven scopes is recorded in `docs/deployment-status.md`, refreshed by a machine check (`/api/spotify/broker-status` plus a scope probe), not by hand**; missing scopes **hide** the affected affordance with a stated reason; **the one re-consent is executed, and if refused or skipped the plan degrades explicitly — `D-9` hides its write affordances and `G-2` is marked blocked** | 2 h | Medium — the broker is a separate Appwrite function; the re-consent is a manual owner action |
+| **A-12** | **The full journey, recorded**: a Playwright run on a **390×844 device profile** against the deployed URL that signs in, visits all pages, asks the chat a question, and fails on any console error, failed subresource or horizontal overflow | The phase's exit criterion, automated. It is also the harness every later phase reuses | The run passes against the deployed service; the artifact names each page it visited; a deliberately broken page makes it fail | 1 session | Medium — depends on `A-1` choosing a path a headless browser can complete |
+| **A-13** | **Cold start measured, and a decision recorded** (KI-020). Time a real cold start from a scale-to-zero state, then decide min-instances vs. cost, and set a now-playing poll interval that does not wake an instance on every phone unlock | The owner's primary device is a phone and the PWA will be opened dozens of times a day; with `minScale=0` each open can be a cold start — the difference between "an app" and "a website that thinks". Nothing in v3 named it | A real cold-start number is recorded in `docs/deployment-status.md` with the method used; the min-instances decision and its monthly cost line go into `docs/cost-ladder.md`; the now-playing surface has a stated poll interval that does not trigger a cold start per unlock | 2 h | Medium — the honest answer may be "pay for one warm instance", which changes `H-6`'s numbers |
 
-**Phase 0 definition of done:** all eleven items verified on the deployed URL, with the smoke test
-as the evidence. Estimated: **18–22 h — 6–9 focused sessions** (the item column sums to four
-session-sized items plus 10 h; see the effort vocabulary in §0).
-
-**Status, 2026-09-26 (first Phase 0 pass).** `done (verified on the deployed URL)`: **P0-1**,
-**P0-2**, **P0-6**, **P0-8**, **P0-10** — the evidence is `smoke/test_deployed.py` passing 6/6 against
-revision `spotify-ai-00004-shc` (image tag `9f2a04e`, this branch) and the deployed chat answering
-*"you have a grand total of 271,613 plays"*. `done 2026-09-26 (second pass, verified locally)`: **P0-7**
-(bucket per `(category, client)`, forwarded client address behind a declared proxy, bounded map — 27
-tests, 4 of which fail against the old dispatch), **P0-5** (exports durable in GCS with signed,
-credential-free downloads; verified by writing and anonymously re-downloading a 35 MB export) and
-**P0-9**'s configuration half. `done 2026-09-26 (third pass, verified in the cloud)`:
-**P0-4** — background work is now four Cloud Run Jobs on Cloud Scheduler, proven by a schedule that
-fired and produced a successful execution. **P0-9's "green
-run" criterion is blocked on the account's GitHub Actions billing** (KI-013): the run is created,
-every job is refused before it starts. `open`: P0-3, P0-4, P0-5, P0-11 — **M1 is not met**, because
-P0-3 is what lets a person with a browser (rather than an identity token) in.
+**Phase A definition of done:** items `A-1`…`A-13` verified on the deployed URL, with `A-10`'s smoke
+run and `A-12`'s device-profile journey as the evidence. **Estimated 24–29 h — about 11 focused sessions at 2.5 h median** (13 item rows; computed from the Effort column, not typed; unpriced rows: none).
 
 ---
 
-## Phase 1 — Memory that earns the name
+## Phase B — The phone shell (PWA), because that is where this will be used
 
-Backed by `docs/memory-strategy.md` (decisions M-1…M-5). The schema exists; the content, retrieval
-and lifecycle do not.
+**Why here:** every screenshot in `IMG-1`…`IMG-18` is a portrait phone UI with a bottom tab bar;
+the current app is a desktop-first site with a top nav. Phase B is the client the owner will
+actually hold. Nothing after this phase can be judged honestly until it exists.
 
-| # | Item | Acceptance criteria | Effort |
-|---|---|---|---|
-| **P1-1** | Hybrid retrieval: Postgres `tsvector` + pgvector + reciprocal-rank fusion, then rerank | A fixture set of (question → memory that must be recalled) scores ≥ 90 % hit@3; the score is printed by the test | 1 session |
-| **P1-2** | Memory write-back from real activity: chat turns, ingest results, enrichment outcomes — each with an explicit "worth remembering" rule (**KI-016**: 18 rows today, 12 of them one kind) | After a week of daily use a query shows ≥ 100 rows, every one carrying `source`, `observed_at`, `confidence`; a row without provenance fails the test | 1 session |
-| **P1-3** | Lifecycle: importance, decay, consolidation of near-duplicates, supersede rules | A duplicate-injection test merges instead of duplicating; a decay test retires stale low-value rows | 1 session |
-| **P1-4** | Vibe coverage: batch-embed the played catalog (54,064 distinct played tracks) in a background job (**KI-009**) | `semantic_vibe_vectors` covers ≥ 95 % of played tracks; the same five fixture vibe queries then return only tracks that have vectors, and the job's cost is logged | 1 session |
-| **P1-5** | LLM fact extraction as a Cloud Run Job (Vertex), writing `conversation_memory` — the Hindsight *idea* without the second store | A chat turn produces 0–3 extracted facts with provenance; extraction failures never break the chat | 1 session |
-| **P1-6** | Memory browser v2: filter by type/date/confidence, show provenance, edit and retire from the UI | Every field is editable; a retired memory stops being recalled (verified by the retrieval fixture) | 1 session |
-| **P1-7** | Cultural memory that actually fills: fix or retire the scraper, record jobs in a real table | `cultural_references` > 100 rows with provenance, or the page and table are removed (KI-010) | 1 session |
-| **P1-8** | Second genre source (MusicBrainz/Last.fm/Discogs) behind a cache, with a provenance column | The 1,620 played-but-genreless artists (KI-011) drop below 300; every genre row says where it came from | 1 session |
+**Exit criteria:** the app installs to a phone home screen, launches without browser chrome,
+survives a dropped connection with a readable state, and every screen is reachable from a five-tab
+bottom bar at 380 px with no horizontal scroll.
 
----
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **B-1** | **Design tokens + one component set.** A single CSS custom-property file (colour, type scale, spacing, radius, elevation, motion) and a components layer; per-page ad-hoc CSS is deleted as pages migrate | v2's `U-1`. Without it, "make it mobile" means restyling 13 pages twice. It is also what makes the app *look* like one product instead of thirteen | A check fails when a page template or stylesheet declares a colour or spacing literal outside the token file; a component gallery page renders each component in both themes; all pages consume the same tokens | 1 session | Low |
+| **B-2** | **Bottom tab navigation with five destinations**, replacing the top nav: **Home · Library · Discover · Chat · You** — with the current location marked, and a URL for each so deep links and back both work | `IMG-1`/`IMG-3`/`IMG-8` all use a five-tab bar. v2's `U-8` said "group 13 pages into 4–5 destinations"; the images settle the names and count | Every one of the existing 13 pages is reachable in ≤ 2 taps from its tab; the tab bar is thumb-reachable at 380 px and does not obscure content; a browser test walks all 13 | 1 session | Medium — information architecture touches every template |
+| **B-3** | **Installable PWA**: `manifest.webmanifest` (name, icons, `display: standalone`, theme colours, `start_url`), a service worker with an explicit cache policy for the app shell and static assets, and an install prompt | An installable app is the difference between "a website I forget" and "an app I tap". It is also the cheapest possible client — no store review, no native build | Chrome on Android offers *Install*; the installed app opens standalone at the dashboard; Lighthouse's installability audit passes; the service worker's cache list is asserted by a test | 2 h | Low — but the cache policy must be conservative or stale HTML causes phantom bugs |
+| **B-4** | **Offline and degraded states** as first-class UI: cache-first app shell, a visible connection state, and per-surface empty/error/loading states so no page can render an unexplained blank | v2's `U-4`. A phone app loses connectivity constantly; the current app shows either nothing or a raw error | With the network disabled the shell still renders and names what is unavailable; every data surface has all four states; a test asserts each partial renders its empty state | 1 session | Low |
+| **B-5** | **Mobile layout pass per page**: single column, sticky headers, ≥ 44 px tap targets, no horizontal scroll, charts that reflow rather than clip, and a safe-area inset for the home indicator | v2's `U-2`, now a hard criterion because the whole app is judged on a phone | `A-12`'s device-profile journey passes on all 13 pages; a test asserts `scrollWidth <= clientWidth` at 380 px on each; tap targets are asserted ≥ 44 px | 1 session | Medium |
+| **B-6** | **The dual-action row**, used everywhere a track appears: *primary* = add to queue / play, *secondary* = open in Spotify, third = *open context* (our own history/feature view) | `IMG-11` (`ADD TO QUEUE` + `OPEN ON SPOTIFY`) and `IMG-13` (`OPEN CONTEXT`). This one pattern is what makes the app feel native rather than adjacent to Spotify | One shared macro renders the row; it appears on every list surface; each action is keyboard-reachable and has a test; **the primary action is scope-gated on `A-11` — until the `user-modify-playback-state` re-consent lands it renders as `OPEN ON SPOTIFY`, and the gating is asserted by a test** | 2 h | Low |
+| **B-7** | **Dark-first theme made intentional**, with a light option, persisted server-side on the owner's profile | v2's `U-9`. The app is already dark by accident; the images are uniformly dark by design | A toggle persists across devices (stored on the profile, not only in `localStorage`); both themes pass contrast checks; `prefers-color-scheme` is honoured on first run | 2 h | Low |
+| **B-8** | **Accessibility pass**: focus states, landmarks, keyboard-only flows, `prefers-reduced-motion` honoured, axe-core clean | v2's `U-3`, kept verbatim because the bar is right | axe-core reports zero critical/serious violations on all pages, run in CI-harness form; chat and library are operable keyboard-only, demonstrated by a recorded walkthrough | 1 session | Low |
+| **B-9** | **Onboarding / first-run**: a single dismissible screen saying what the app knows about the owner (history span, play count, top genres, memory size) and linking to the memory browser | v2's `U-10`. Also the natural place to *show* the number that makes the app interesting: 271,613 plays since 2009 | First run shows real counts; it is dismissible and never returns; the counts come from live queries, not constants | 2 h | Low |
+| **B-10** | **Vibe-vector backfill as a scheduled job** — moved here from Phase F, because `D-3` and `E-2` are *blocked* by it while they are scheduled **earlier** than Phase F. Batch-embed the played catalogue (54,068 distinct played tracks) as a Cloud Run Job on a schedule, with cost logged | KI-009: coverage is **338 of 80,000 (0.42 %)** — measured today. Two later phases depend on this number, so it must be running before they start rather than repaired after they fail | `semantic_vibe_vectors` covers **≥ 95 % of played tracks**; the five fixture vibe queries return only tracks that have vectors; the job's token count and cost are logged in `learning_runs` and shown on `G-6`'s page; a re-run adds nothing for already-embedded tracks (idempotent, asserted) | 1 session | Medium — embedding cost at ~54 k tracks is estimated at **≈ $1–3 once** (~1.5 M tokens) and must be confirmed by the job's own log, not by this sentence |
 
-## Phase 2 — Data completeness and enrichment
-
-| # | Item | Acceptance criteria | Effort |
-|---|---|---|---|
-| **P2-1** | Close the audio-feature gap for played tracks (358 today — **KI-018**) | Zero played tracks without features; the filler reports how many it fixed | 1 h |
-| **P2-2** | Import integrity: a checksum/reconciliation report per import (source rows vs. DB rows vs. duplicates) | Every import writes a report; the total plays figure is reproducible from the archive | 1 session |
-| **P2-3** | Catalog hygiene: deduplicate tracks/artists/albums (same recording via different IDs), and record merges | A merge report shows counts before/after; no page shows the same artist twice | 1 session |
-| **P2-4** | Playlists: 796 playlists / 273,940 playlist_tracks are imported but barely used — surface them (see F-6) | At least one product feature reads playlist structure | 2 h |
-| **P2-5** | Backfill liked songs and followed artists to full coverage | `saved_tracks`, `followed_artists` match the account export | 1 h |
-| **P2-6** | Enrichment observability: every pass records rows in/out, cost, and duration | A dashboard fragment shows the last 10 passes with deltas | 2 h |
-| **P2-7** | Retire or repurpose the empty `enrichment_jobs` table (KI-010) | Either it is the job ledger or it is dropped in a migration | 1 h |
-| **P2-8** | Endpoint disposition sweep (KI-017): every key-only endpoint gets a written decision — *documented admin API*, *wired into the UI*, or *deleted* | No endpoint is left undecided: all 15 key-only paths (17 method-paths — 15 GET, one POST, one DELETE) each carry a verdict recorded next to KI-017; the page-call guard test still passes after any deletions | 2 h |
+**Phase B definition of done:** an installed PWA on a real phone, five tabs, all pages clean at
+380 px, `B-10` measured above 95 %, `A-12` green. **Estimated 20–26 h — about 9 focused sessions at 2.5 h median** (10 item rows; computed from the Effort column, not typed; unpriced rows: none).
 
 ---
 
-## Phase 3 — Features worth using
+## Phase C — Insight suite: make 17 years of history readable
 
-Ordered by value per hour. Each is one vertical slice: data → API → UI → test.
+Every chart below is a **presentation** job over data this repository already holds — the mapping
+from each image to its columns is argued in `docs/image-inspiration-inventory.md` §1. The repo
+already computes most of these numbers; what is missing is a period selector, a mobile presentation
+and chart honesty.
 
-| # | Feature | Why it is worth building | Acceptance criteria | Effort |
+**Exit criteria:** for every period in {last hours, 4 weeks, 6 months, 12 months, all time}, each
+chart below renders from a live query, its series is asserted equal to that query in a test, and an
+empty period explains itself instead of drawing an empty axis.
+
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **C-1** | **One period selector, five values**, that every insight surface honours, with the choice reflected in the URL | `IMG-1` leads with exactly this control and it is the interaction that makes stats feel alive. Today periods are per-endpoint defaults | Changing the period changes every chart on the screen and survives a reload and a back-navigation; a test asserts each surface reads the period from one place | 2 h | Medium — the trailing-window queries and their fallback (v2's `P0-6`) must agree |
+| **C-2** | **Stats home**: collapsible *Top artists · Top songs · Top genres* with proportional bars and play counts (`IMG-1`, `IMG-15`) | The single most-used screen in the reference app, and the cheapest to build. **Caveat, verified:** `artist_affinity` is a *global rolling* matview with no period dimension, so "cheapest to build" holds for the default period only — other periods need new SQL, which `C-1` must supply | Real numbers with a bar whose width is `plays / max(plays)`; collapsed state persists; a test asserts the rendered bar count equals the query row count; each period's numbers come from a query that names its window | 1 session | Medium — the matview's missing period dimension is the real work |
+| **C-3** | **Mood map**: every track in the period plotted `energy` × `valence`, with quadrant counts named *Angry / Happy / Sad / Chill* (`IMG-14`, `IMG-17`) | Turns 79,560 feature rows into one glance. The quadrant labels are what make it legible | Quadrant counts are computed in SQL, not JS; **the denominator is explicit — quadrants sum to the count of *feature-bearing* tracks in the period, and the feature-less count (currently 362, owned by `C-15`) is displayed as an excluded figure rather than silently dropped**; tapping a quadrant filters the list below it | 1 session | Low |
+| **C-4** | **Genre bars** with the period applied | v2 noted genre views *ignored* the requested period (fixed for one page only); `IMG-14`'s *Top genres* is the target | On the deployed app, changing the period changes the genre ranking; a test asserts two periods return different orders when the data says they should | 2 h | Low |
+| **C-5** | **Playback history**: newest-first, relative times (*"a day ago"*), genre tag per row, the dual-action row from `B-6`, and **Open context** (`IMG-13`) | `IMG-13` is the closest thing in the set to a *browsable* history, and *Open context* is where our app beats theirs: it opens our own features/history view for that track | Paging is stable under new plays (cursor, not offset); relative times are rendered server-side from `observed_at`; *Open context* opens a track page showing features, play history and related memories | 1 session | Low |
+| **C-6** | **Top artists with play counts and bars**, honouring the period (`IMG-15`) | Already computed (`top_artists(30d)` returns rows); this is the surfacing | Rendered from the live query; the count on the bar equals the count in the label (asserted); an artist row links to its own page | 2 h | Low |
+| **C-7** | **Listening clock**: hour-of-day histogram with the peak bar highlighted, plus the *"you press play most at HH:00"* sentence (`IMG-15`, `IMG-16`) | `hourly_patterns` matview exists and is populated; nothing renders it | The peak is computed, not hardcoded; the sentence's hour equals the tallest bar (asserted); timezone is explicit and configurable | 2 h | Low |
+| **C-8** | **Tempo breakdown**: BPM buckets (*Slow < 90*, 90–120, 120–150, Fast > 150) with counts (`IMG-16`) | `tempo` is a column; the bucketing is one query | Bucket edges are constants in one place; bucket counts sum to the period's **feature-bearing** tracks, using the same explicit denominator rule as `C-3` | 1 h | Low |
+| **C-9** | **Recent-sound radar**: mean `danceability, energy, speechiness, instrumentalness, valence, acousticness` over the period, with the previous period ghosted behind it (`IMG-17`) | The radar alone is a snapshot; the *ghost* of the previous period is the improvement that makes it say something | Both series come from one query; the previous-period series is absent (not zeroed) when there is no prior data, and the chart says so | 2 h | Low |
+| **C-10** | **Session analytics, surfaced**: what a listening session is (gap-based), longest sessions, what gets repeated inside one | v2 shipped session analytics but left it unexposed; it is the "how I listen" half of the story the images tell about "what I listen to" | Sessions are defined by a documented gap threshold; the threshold is configurable and tested at its boundary; a session detail page lists its tracks in order | 1 session | Medium — the definition is a judgement call; pin it with a test |
+| **C-11** | **Time machine / anniversary surfaces**: *"this week in 2013"*, play anniversaries, a rediscovery queue of tracks not played in ≥ N years | The reason this dataset is unusual; cheap to build because the data is already there | A dated view shows what was played on/around that date with a rediscovery list; a test drives a fixture date and asserts the window | 1 session | Low |
+| **C-12** | **Year in review for any year 2009–2026**, on demand, exportable as an image or PDF | Highest delight per hour in the whole roadmap; reuses `C-2`…`C-9` | Any year renders with real top items and no placeholder; the export is a real file whose bytes are asserted non-empty; years with no data show an honest empty state | 1 session | Low |
+| **C-13** | **Chart honesty pass**: every chart states its source query, its period, its row count and its coverage (e.g. *"99.45 % of plays have features"*), and no chart ever interpolates or fabricates a series | The register's worst class of bug is a confident wrong number; `IMG-15`'s bars are proportional to a number that must be the real one | Each chart exposes its query and coverage; a test asserts the series equals the query for a fixture period; charts with partial coverage render the gap rather than smoothing it | 1 session | Low |
+| **C-14** | **Streak calendar**: current and longest daily-listening streaks as a year heatmap | v2's F-2 was the one Phase 3 feature v2 never shipped and v3 initially dropped silently. It is ~2 queries over `daily_listening`, a matview already verified populated and refreshed — the cheapest delight in this document | A year heatmap renders from `daily_listening`; streak maths has unit tests including the year boundary and a local-timezone day edge; the current streak is stated in words on the stats home | 1 session | Low |
+| **C-15** | **Close the audio-feature gap** (KI-018): **362** played tracks have no features — measured today, up from the register's 358 | It is the denominator behind `C-3`, `C-8`, `C-9` and `C-13`: every coverage claim depends on this number being small and known. v2's P2-1 owned it and v3 initially dropped it | The count is driven to zero for played tracks, or each remainder is explained (delisted, unavailable, refused); the filler reports how many it fixed; `C-13`'s displayed coverage matches the measured count; the register's figure is corrected with an as-of stamp | 2 h | Low — the register's own count had drifted, which is exactly why the item must exist |
+
+**Phase C definition of done:** every item renders on the deployed app, on a 380 px viewport, from
+live queries with tests. **Estimated 29–37 h — about 13 focused sessions at 2.5 h median** (15 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase D — Playlist Studio: make the app *do* things to real playlists
+
+796 playlists and 273,940 `playlist_tracks` rows are already imported and barely used (v2's `P2-4`).
+Images 7, 9 and 10 are a specification of what a user expects to be able to do with them.
+
+**Safety rule for the whole phase:** every mutation is **preview-first** — the app computes the new
+track list, shows the diff (*added / removed / reordered* counts plus a sample), and writes only
+after an explicit confirm. Nothing in Phase D may mutate a Spotify playlist without a preview
+screen having been rendered for that exact operation.
+
+**Exit criteria:** a playlist can be created, filtered, merged, split, ordered, deduplicated,
+copied, exported and liked/unliked in bulk — each with a preview, an audit row, and an undo path
+where Spotify's API allows one.
+
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **D-1** | **Library**: 3-column cover grid with search and the sort/filter sheet from `IMG-2`/`IMG-8` (sort by custom order / name / recency; filter by owned vs followed) | The images' front door to playlists; `IMG-8`'s grid is also the most phone-appropriate layout in the set | Grid renders all 796 with images; sort and filter are server-side and URL-encoded so state is shareable and back-navigable; a test asserts each filter's count | 1 session | Low |
+| **D-2** | **Playlist detail** with an ordered track list, the dual-action row, and playlist metadata (owner, track count, total duration, first/last added) | The base surface every other item in the phase operates on | Renders from `playlist_tracks` with real durations; paging is stable; the header states whether the playlist is owned (writable) or followed | 2 h | Low |
+| **D-3** | **Create similar**: from a playlist (or one track), generate a new playlist from the taste model + vibe vectors, with an explanation per track | `IMG-9`'s first creation tool. **Blocked by `B-10`** — which is why `B-10` was moved into Phase B | The generated list is reproducible from its inputs (same inputs → same list, asserted); each track carries a one-line reason naming the evidence; a preview precedes creation | 1–2 sessions | Medium — depends on vibe coverage (`F-8`) for quality |
+| **D-4** | **Filters**: by BPM range, genre, mood, popularity, release decade, release year — composable, applied to a playlist or to the library | `IMG-9`. Every one of these is a column we already hold (`tempo`, genre rows, energy/valence for mood, popularity, `release_date`) | Each filter is a URL parameter and composable with the others; the result count updates as filters change; a test asserts two filters intersect rather than union | 1 session | Low |
+| **D-5** | **Merge / split / order / shuffle / deduplicate** | `IMG-9` and `IMG-10`'s editing block. Dedupe matters here specifically because the import reconciled 88,383 near-duplicate rows (`docs/data-import-status.md`) | Merge concatenates with a preview of removed duplicates; split by N, by mood, or by decade; order by a stated rule; shuffle is seeded and reproducible; dedupe reports exactly what it removed and on what key | 1 session | Medium |
+| **D-6** | **Playlist insights** (`IMG-7`'s *View insights*, BETA there, real here): average features, tempo/mood distribution, artist concentration, first/last play per track, neglected items | This is where our version beats theirs: they show playlist-internal stats, we can cross them with 17 years of play history and say *which tracks you never actually played* | **Computed from `playlist_tracks` ⋈ `listening_history` on `track_id`** (verified: `listening_history` carries no playlist column, so the join is by track); every number traceable to a query; a test asserts the "never played" list excludes played tracks | 1 session | Low |
+| **D-7** | **Bulk like / follow sync** (`IMG-7`): like or unlike all songs in a playlist, remove liked-but-unliked, follow or unfollow all artists — each with a preview and an explicit count | A real power-user feature, and the one with the highest blast radius, which is exactly why it gets the preview rule | The preview states the exact number of items affected before anything happens; the operation is chunked to Spotify's rate limits with backoff; every batch writes an audit row; a dry-run mode performs no writes and is what tests use | 1 session | **High** — destructive at scale; the preview + dry-run + audit triad is mandatory |
+| **D-8** | **Duplicate / transfer / export**: make a copy (in-app or to Spotify), export to CSV/M3U/JSON | `IMG-7`'s *Make a copy* and *Export to file*; complements the durable exports already built | A copy in-app is a new row set with a provenance link to its source; export produces a real file validated by parsing it back; exports land in the bucket from v2's `P0-5`, not `/tmp` | 1 session | Low |
+| **D-9** | **Write-back to Spotify** behind the scope check from `A-11`: create/rename/reorder/delete a playlist and add/remove tracks, all preview-first | The whole phase is hollow if the studio cannot change the real thing | With the scope present, a created playlist is visible in the owner's Spotify account (verified by re-reading it through the API); with it absent, every write affordance is hidden with a stated reason and the export path is offered instead; nothing claims success without a read-back | 1–2 sessions | **High** — external mutation; read-back verification is mandatory, and only ever against a dedicated scratch playlist first |
+| **D-10** | **Playlist cover handling**: pick from existing album art, or upload; *AI-generated covers (`IMG-9`) are explicitly deferred* | Cosmetics last, and the AI variant adds a paid image model for the least functional gain — see anti-scope | A cover can be chosen from candidate artwork already in the DB; the deferral is recorded in the anti-scope section with its reason | 2 h | Low |
+
+**Phase D definition of done:** all of the above verified on the deployed app, with `D-9`'s read-back
+proof recorded. **Estimated 20–34 h — about 11 focused sessions at 2.5 h median** (10 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase E — Discovery: finding what to play next
+
+Images 3, 4, 11 and 12. The mood pre-filter in `IMG-12` (`ANY`, `INSTRUMENTALITY`, `ENERGETIC`,
+`POSITIVENESS`, `DANCEABLE`) maps **onto columns this database already has**, which is what makes
+this phase cheap here and expensive elsewhere.
+
+**Exit criteria:** from a seed (a track, an artist, a mood, or nothing at all), the owner gets an
+explainable, non-repeating set of suggestions they can queue, open in Spotify, or turn into a
+playlist — and every suggestion states why it is there.
+
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **E-1** | **Discovery hub** (`IMG-3`/`IMG-4`): one screen with *Similar songs · Artist discography · Explore genres · Discover unknown · Releases*, each a card with a one-line explanation of what it does | The images' IA, and it settles v2's vague "features worth using" into named surfaces | All five entry points are reachable in one tap; each states what it does in one sentence; the hub renders without any prior selection | 2 h | Low |
+| **E-2** | **Similar songs** (`IMG-11`, `IMG-12`): seeded by a track, with the mood pre-filter, per-row dual actions and *Create playlist* | The reference app's flagship; here it is a pgvector query over `semantic_vibe_vectors` **plus** a feature-distance term, which is strictly more informative than their audio-property-only version. **Blocked by `B-10`** | Results are ranked and stable for a fixed seed; changing the mood changes the set (asserted); each row says *why*; the *Create playlist* button hands off to `D-3`'s preview | 1 session | Medium — quality depends on `F-8`'s vector coverage |
+| **E-3** | **Artist discography**: build a playlist of an artist's full discography, ordered by release date, with already-owned tracks marked | `IMG-3`/`IMG-4`; and the "already in your library" marking is our improvement — Spotify's own API does not tell you that cheaply | The list comes from our own `tracks`/`albums` tables, not from N API calls; owned/played/liked state is marked per row; ordering is by `release_date` with a documented tie-break; coverage gaps (missing catalog) are stated, not hidden | 1 session | Medium — catalogue completeness (79,996 tracks) must be stated honestly |
+| **E-4** | **Explore genres**: pick a genre, get a playlist, seeded by the owner's own affinity (`IMG-3`) | Reuses `artist_affinity` + genres, and is the surface that makes v2's genre work (`P1-8`, 1,620 genreless played artists) visible value | Each genre shows the owner's play count in it; a generated playlist weights toward the owner's top artists in that genre; artists with no genre are excluded *and the exclusion count is shown* | 1 session | Medium — depends on the second genre source |
+| **E-5** | **Discover unknown**: for a given artist, surface tracks that are *in their catalogue but never played here*, ranked by feature similarity to what the owner already likes | `IMG-3`/`IMG-4`; our version is better because we can rank "unknown" by *your* taste rather than by popularity | For a fixture artist, the list contains no already-played track (asserted) and is non-empty when the catalogue has unplayed material; the empty case names why | 1 session | Low |
+| **E-6** | **Releases**: new albums and singles from followed artists, matched against the taste profile (`IMG-4`) | The only discovery surface that requires *fresh* data, so it exercises the ingest rail; also the natural source for a weekly digest item | New releases for followed artists appear with a match score against the taste profile; the list is deduplicated against `tracks`; a stale-ingest banner shows when the last successful ingest is older than its interval | 1 session | Medium — Spotify's new-releases/artist-albums endpoints and rate limits |
+| **E-7** | **Mood DJ / vibe radio**: pick a mood, get a seeded, explainable stream with skip feedback | v2's `F-9`, kept because it is where recommendations, vectors and taste meet; `IMG-12`'s mood vocabulary is the picker | Each pick shows why; a skip feeds back into the loop and a later pick in the same session reflects it (asserted with a fixture); the session length is configurable | 1 session | Medium |
+| **E-8** | **Recommendations v2**: diversity and novelty controls, "don't show me again", explanation quality | v2's `F-10`; novelty preference already exists in the profile and is unused | A test asserts the set changes when the novelty/diversity control moves; "don't show me again" removes the track from that session **and** later ones; explanations name the evidence, not a vibe | 1 session | Low |
+| **E-9** | **Search**: one field across tracks, artists, albums and playlists, ranked, keyboard-navigable, with the dead `/api/search` either wired or deleted | v2's `F-4` — "a music app without search feels broken", and `IMG-8` puts search in the library header | Results in < 200 ms on the deployed app for a common artist name; a test asserts ranking puts exact title matches above partials; the endpoint stops being dead code | 1 session | Low |
+| **E-10** | **Deep-link round trip**: every external action uses Spotify's URI scheme with a documented fallback to the web URL | `IMG-11`'s `OPEN ON SPOTIFY` and `IMG-13`'s pair; on a phone the URI scheme opens the app, which is the entire point of a companion | The track page offers both the URI and the web link; a test asserts both are well-formed and that the fallback is used when the URI handler is absent | 2 h | Low |
+| **E-11** | **Endpoint disposition sweep** (KI-017): **15 API paths are reachable only with the API key and used by no page.** Each gets a written verdict — *documented admin API*, *wired into the UI*, or *deleted* | v2's P2-8 owned this and v3 initially dropped it. A dead `/api/search` is already cited by `E-9`, so the sweep is what stops the next dead endpoint appearing | No endpoint is left undecided: all 15 paths (17 method-paths — 15 GET, one POST, one DELETE) carry a verdict recorded next to KI-017; the page-call guard test still passes after any deletions; the verdicts are asserted by `scripts/check_doc_refs.py` | 2 h | Low |
+
+**Phase E definition of done:** the hub and all five entry points on the deployed app, with `E-2`'s
+explanation for every row, `E-6`'s freshness banner and `E-11`'s verdicts. **Estimated 22–30 h — about 10 focused sessions at 2.5 h median** (11 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase F — Chat everywhere, and a memory that actually learns
+
+v2's Phase 1 covered memory *storage*. This phase covers memory *in use*: the chat is not a page, it
+is a layer available on every screen and aware of what is on that screen; and the memory is a
+service the app both writes to and reads from, over the app's own data.
+
+The owner's ask is explicit: *semantic memory (Hindsight-like) on a small server*, and *chat
+integrated fluidly into the other elements*.
+
+**Exit criteria:** from any screen, one tap opens a chat that already knows what the owner is
+looking at; a question about yesterday's listening is answered from the database; a fact stated in
+conversation is recalled a week later; and the memory store is rebuildable from the database alone.
+
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **F-1** | **Chat as a layer, not a page**: a persistent bottom sheet / command palette reachable from every screen, streamed, plus v2's U-6 polish (streaming cursor, retry, stop, copy, per-message SQL toggle, session list). **Two additions from the review:** (a) a **"notes in the margins" swipe affordance** on any track row that opens the chat pre-seeded with *"tell me about this track"* — the cheapest realisation of "chat integrated into other elements", needing no new backend intent; (b) **a thread survives a deploy and a re-login**, keyed to the owner rather than to the process | Today the chat is one tab of thirteen; the ask is "more fluid into other elements". `chat_sessions`/`chat_messages` exist but nothing guarantees a thread outlives a revision change | From every page one gesture opens it; it streams; closing it restores the previous scroll position; a browser test opens it from three different pages; swiping a track row opens it pre-seeded with that track's context; **a thread started before a deploy is still present, with its messages, after the deploy** (asserted) | 1 session | Medium |
+| **F-2** | **Context awareness**: the sheet knows the current surface (this playlist / this artist / this track / this period) and says so, with a visible chip the owner can clear | The difference between a chatbot and a companion. Also what makes *"make this playlist tighter"* work at all | The context chip names the entity; clearing it changes the answer for a fixture question (asserted); context is never inferred from a page the owner has left | 1 session | Medium |
+| **F-3** | **Now-playing panel with real playback control.** DECIDED 2026-09-26: the account is Premium and playback control is in scope. A mini-player strip showing what is playing plus *Similar songs* and *My playback history* cards, and transport controls — play/pause, next/previous, seek, volume, transfer-to-device — over the **Connect API** | `IMG-18`: the screen that makes a companion app worth having while music plays — the owner's stated use case. Premium is confirmed, so the control row is no longer conditional | The strip reflects the current track (polled on `A-13`'s stated interval); every transport control issues a real `user-modify-playback-state` call **and then reads the device state back**, so the UI reconciles with reality instead of trusting an optimistic update; **`user-modify-playback-state` targets a *Connect device*, which a browser tab cannot itself become — so when no device is active, *transfer playback* is the only control offered, and that path is exercised in the test**; the two cards deep-link into `E-2` and `C-5`. **Web Playback SDK is explicitly out of scope** — it plays only inside an open page and dies when a phone backgrounds the app | 1 session | Medium — device state is eventually consistent and Connect targeting is not guaranteed; the read-back rule and the transfer-only fallback keep the UI honest |
+ plus *Similar songs* and *My playback history* cards, and instant playback control if the account allows | `IMG-18`: the screen that makes a companion app worth having while music plays — the owner's stated use case ("seamless experience while listening to music") | The strip reflects the current track (polled through the ingest rail, not a new API surface); its two cards deep-link into `E-2` and `C-5`; playback control is present only when the token carries the scope, otherwise the row is absent with a stated reason | 1 session | Medium — depends on `A-11`'s scope report and on Premium for control |
+| **F-4** | **Lyrics pane** with synced/plain modes and translate, sourced from a free, key-less provider (**LRCLIB**), cached in our own table. **This replaces the existing Genius-based scraper** (`src/spotify_ai/enrichment/lyrics_service.py` + `enrichment/scrapers/`) rather than adding beside it — a code-level fact, not a register entry | `IMG-18`'s most-used feature. LRCLIB was checked: it genuinely needs **no API key**, but its terms require a **`User-Agent` header identifying the client** and honouring **`Retry-After` on 429** — without the header a single-owner app can be throttled into uselessness | Lyrics render for a fixture track in the cache; a missing lyric shows a stated empty state, not an error; sync mode degrades to plain when no timed lyrics exist; the cache records `provider` and `fetched_at`; **requests carry the required `User-Agent`, and a 429 with `Retry-After` is honoured — both asserted by a test**; the Genius path is removed or explicitly retired in the same commit | 1 session | Medium — provider availability is external; the cache and the UA header make it a non-blocker |
+| **F-5** | **Hybrid retrieval**: Postgres `tsvector` + pgvector with reciprocal-rank fusion, then rerank | v2's `P1-1`, unchanged and still the right design | A fixture set of (question → memory that must be recalled) scores ≥ 90 % hit@3, and the test prints the score; a regression below the bar fails the suite | 1 session | Medium |
+| **F-6** | **Semantic-memory service** — the owner's "small server" — run as **a Cloud Run service sharing the existing Cloud SQL instance** (its own database), calling Vertex for extraction, with `F-5`'s Postgres-native path as the always-available fallback. **Decision rule:** start on Cloud Run (scale-to-zero, ≈ $0–3/month at single-user volume); move to a small VM (≈ $13–16/month, `e2-small`) **only** if a measured cold-start or extraction-throughput failure says so | The owner asked for Hindsight-like semantic memory on a small server. Cloud Run gives the same service without a VM bill and keeps one bill and one network path. **It also interacts with `A-13`:** a scale-to-zero memory service adds its own cold start to every recall, so its latency budget is set by the same measurement | The service answers a memory read and a memory write from the deployed app; its database is created by a migration; app→service failure degrades to `F-5` (asserted by killing it); cold-start and per-call latency are measured and recorded; the monthly line is written down | 1–2 sessions | **High** — a new deployable and a new failure mode; the fallback path is what makes it safe |
+| **F-7** | **Memory is reconstructible**: a job that rebuilds the semantic index from `listening_history` + `chat_messages` + `feedback` alone | Principle 4. A memory store you cannot rebuild is a memory store you cannot trust or migrate — and it is also what makes the Phase H move survivable | Deleting the index database and re-running the job restores ≥ 95 % of a recorded retrieval fixture's hits; the job is idempotent; it reports rows in/out | 1 session | Medium |
+| **F-9** | **Write-back from real activity**: chat turns, ingest results, enrichment outcomes, feedback — each with an explicit "worth remembering" rule and provenance (`source`, `observed_at`, `confidence`) | v2's `P1-2`; KI-016 (18 rows, 12 of one kind) is the current state | After a week of daily use a query shows ≥ 100 rows, every one carrying provenance; a row without provenance fails the test; extraction failures never break a chat turn (asserted) | 1 session | Low |
+| **F-10** | **Lifecycle**: importance, decay, consolidation of near-duplicates, supersede rules | v2's `P1-3`; v2's `P1-6` browser work is folded in here rather than duplicated | A duplicate-injection test merges instead of duplicating; a decay test retires stale low-value rows; the browser lets the owner filter by type/date/confidence, edit and retire, and a retired memory stops being recalled (asserted via the `F-5` fixture) | 1 session | Low |
+| **F-11** | **Memory browser *and* learning journal — one page, two filters.** v2's P1-6 browser *merged with* the separately-planned learning journal: a per-day filter narrates what changed (plays, new artists, taste-profile version, memories added, one narrated paragraph), a per-type filter browses memories with their provenance, and both are editable and retirable on a phone | Two surfaces narrating the same memories would have been one nav destination too many; merging them is the review's suggestion and it serves the owner's "learning + knowledge while using the app" ask in one place | Every memory field is editable on a phone; a retired memory stops being recalled; the journal shows a dated entry per night with real numbers whose paragraph cites its evidence; the page states the total and the last write time; `G-6`'s job history is linked, not duplicated | 1 session | Low |
+| **F-12** | **Cultural memory that fills or goes**: fix or retire the scraper, and record passes in a real table | v2's `P1-7`; KI-010: `cultural_references` has 1 row and `enrichment_jobs` is empty | Either `cultural_references` > 100 rows with provenance, **or** the page and table are removed in a migration — the item is closed either way, and the choice is written down | 1 session | Low |
+| **F-13** | **Second genre source** (MusicBrainz/Last.fm/Discogs) behind a cache, with a provenance column | v2's `P1-8`; KI-011: 1,620 played artists with no genres. Blocks `E-4` quality and `C-4`'s usefulness | Played-but-genreless artists drop below 300; every genre row says where it came from; the cache is rate-limit aware and resumable | 1 session | Medium — external API terms and rate limits |
+
+**Phase F definition of done:** chat openable from every screen with visible context and surviving a
+deploy; a memory written in one session recalled in the next; the semantic service answering on the
+deployed app with its fallback proven. **Estimated 24–39 h — about 13 focused sessions at 2.5 h median** (12 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase G — Automation: the parts that work while the phone is in a pocket
+
+Images 5 and 6 are entirely automation, and this repository already runs four Cloud Run Jobs on
+four Cloud Scheduler triggers — verified firing in `P0-4`. This phase reuses that machinery instead
+of inventing a second scheduler. *(The separately-planned "learning journal" is folded into
+`F-11`, so the app does not ship two surfaces narrating the same memories.)*
+
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **G-1** | **Discover Daily**: a scheduled job produces a daily playlist from recent listening, explainably | `IMG-6`'s headline feature, and the natural companion to `E-7` | A job run produces today's list; the list is reproducible from its inputs; every track states why; a failed run notifies (`A-9`) rather than silently producing yesterday's copy | 1 session | Medium |
+| **G-2** | **Archive automations**: *Save Discover Weekly*, *Save Release Radar*, *Daylist* — catch each weekly/rolling playlist before Spotify rotates it and append it to an owned archive | `IMG-5`/`IMG-6`; the value is that the archive survives the rotation, which is exactly what a scheduled job is for | A weekly job detects a new rotation, appends the new items to the archive playlist, and is idempotent (re-running adds nothing); the archive reports how many rotations it has captured | 1 session | Medium — depends on reading the owner's own playlists, which the token must permit |
+| **G-3** | **Setlist Creator**: from a recent concert's setlist, build a playlist (if a setlist source is unavailable, accept a pasted track list and say so) | `IMG-5`; a genuinely delightful one-off | A pasted setlist produces a playlist whose row count equals the parsed track count (asserted); unmatched entries are listed rather than dropped; if a setlist API is added, its source is recorded per row | 1 session | Medium — external setlist sources are unstable; the paste path is the fallback that keeps the item closable |
+| **G-4** | **Weekly digest**: top artists, hours, one discovery, one memory callback, one cost line — delivered in-app **and** through a channel the owner reads (decision 3) | v2's `F-1` plus the cost line from v2's `S-3`; the proactive layer the app lacks | A scheduled job produces a digest with real numbers; the owner can read it in the app; delivery through the chosen channel is verified, not configured | 1 session | Low |
+| **G-5** | **Insight notifications**: "your listening changed this week", with thresholds and a mute | v2's `F-12` | Notifications fire on real drift past a threshold and can be muted; the threshold is a constant in one place and tested | 1 session | Low |
+| **G-6** | **Enrichment/all-jobs observability**: every pass records rows in/out, cost and duration, and a page shows the last ten runs with deltas | v2's `P2-6` + `P2-7` (the empty `enrichment_jobs` table either becomes the ledger or is dropped) | The page shows the last ten runs from a real table; an errored run is visible without reading logs; `enrichment_jobs` has a verdict recorded in the register | 1 session | Low |
+| **G-7** | **Ingest health**: last successful sync per category, staleness banners on the surfaces that depend on fresh data, and a manual "sync now" that is safe to press twice | The ingest rail exists (`SpotifyIngestService`, cursors, `sync_state`) but nothing tells the owner when it stalled — the classic quiet failure | Each category shows its last success and its interval; a stale category is visibly marked wherever it is used; double-pressing *sync now* starts one run (asserted) | 1 session | Low |
+
+**Phase G definition of done:** every job has a schedule, a run history and an alert path; the digest
+is readable on the phone. **Estimated 14–21 h — about 7 focused sessions at 2.5 h median** (7 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase H — The cost ladder: make the cheaper option *proven*, not hoped for
+
+The owner's position: *~$50/month is a lot, and Cloud SQL is the line item; if the time comes, it
+must be possible to migrate to something cheaper without a substantial loss of performance.*
+
+This phase does not mandate switching. It mandates **knowing the answer**: a named performance
+budget, the same benchmark run against at least two cheaper targets, and a one-command rollback.
+
+**Exit criteria:** the app runs against at least two non-Cloud-SQL Postgres targets with measured
+p95 latency inside the declared budget; the migration is a documented, rehearsed procedure with a
+measured duration; and the current cost is a stated number per month.
+
+| # | Item | Why | Acceptance criteria | Effort | Risk |
+|---|---|---|---|---|---|
+| **H-1** | **Name the budget**: the top 10 queries/pages with a p95 latency target and a concurrency assumption (single user, ≤ 3 tabs) | "No substantial decrease in performance" is unfalsifiable until it is a number; the whole ladder depends on it | Each of the 10 has a target and a reproducible measurement; the benchmark prints actual vs target and exits non-zero on a breach | 2 h | Low |
+| **H-2** | **The benchmark itself**: `scripts/bench_db.py` runs the top 10 against a given `DATABASE_URL`, seeded from `A-4`'s committed fixture, and reports p50/p95. **The script does not exist today — this item creates it** | The single artefact the phase rests on; also a regression gate | Same fixture, same queries, one command per target; output is a table that can be pasted into `docs/deployment-status.md` | 1 session | Low |
+| **H-3** | **Target A — the containerised Postgres 17 + pgvector from `A-4`**, benchmarked | Proves the app has no Cloud-SQL-specific dependency at all **and** is the honest floor: it is what "cheaper" ultimately means. It depends on `A-4`'s compose service, **which does not exist yet** | The suite's DB-touching tests pass against it; `H-2` reports for it; any query that only works on Cloud SQL is named | 1 session | Low |
+| **H-4** | **Target B — a serverless managed Postgres with pgvector** (Neon free/Launch tier as the candidate). Restore the dump, benchmark, record cold-start and the storage/egress terms | The realistic cheap replacement: scales to zero, official pgvector support, a defined price. The dump already exists in `gs://…-db-backups` | The dump restores without manual edits; `H-2` runs; cold-start is measured and recorded (this is the number that decides acceptability for a phone user); the monthly price at our size is written down, not estimated from a marketing page | 1 session | Medium — a third-party account and terms; treat as an evaluated option, and keep the dump off-provider |
+| **H-5** | **Target C — Cloud SQL made cheaper in place**: `db-f1-micro` (≈ $9–10/month vs `db-g1-small`'s ≈ $25–30) **and** an activation-policy schedule that stops the instance overnight. Benchmark both, and measure whether 0.6 GB of RAM survives the pgvector indexes | The cheapest change with zero migration risk and no data movement — try it *before* leaving the platform. **Reconciled with the rest of the plan:** four Cloud Scheduler triggers already run at 30-minute cadence and `A-9` alerts on `learning_runs.status='error'`, so an overnight stop would otherwise wake the owner with failures every night | `H-2` runs against `db-f1-micro` with the same fixture and the numbers are compared against `H-1`'s budget; **the two 30-minute ingest schedules are gated on the instance's activation policy, proven by a scheduled stop that produces neither an errored run nor an alert**; the wake path (a "start before the digest" job) is tested; the monthly saving is computed from actual tier prices | 1 session | Medium — 0.6 GB may be too small for the HNSW index; that is what the measurement is for |
+| **H-6** | **Cost ladder decision record** (`docs/cost-ladder.md`): each rung — in-place tier + auto-stop → serverless managed → self-hosted small VM — with measured numbers, variance, ops burden and exit path. **It also carries `A-13`'s min-instances decision and its monthly line**, so the client-side cold-start answer and the database-side answer live in one place | A decision without numbers is a mood; this is the document that answers the owner's question the day it is asked | Each rung has measured p95 (same fixture), monthly price at our size with the date it was read, ops burden, lock-in surface, and the one command that moves to the next rung; the default is stated with its trigger ("switch when the bill exceeds $X" or "when p95 breaches Y"); the total monthly figure is a single number | 2 h | Low |
+| **H-7** | **Backup and restore drill** into the cheaper target, timed, with the evidence in `docs/deployment-status.md` | v2's `S-2`. A migration path you have never executed is not a path. Also the thing that makes the ladder real rather than theoretical | A restore into a scratch target is performed and **timed**; the row counts match the source exactly; the procedure is one script; the result is pasted into the progress log | 1 session | Low — PITR and backups are already on |
+| **H-8** | **Cost guardrails**: budget alerts at 50/80/100 %, a monthly cost line in the digest, and a "what left the free tier" log | v2's `S-3`; a $300 trial credit expiring unnoticed is exactly how a $50 surprise happens | Alerts exist and one is fired on purpose; the digest carries the month's cost; the deployment doc states which resources are free-tier and when that ends | 2 h | Low |
+| **H-9** | **Data-lifecycle discipline**: retention for memory, logs and exports; a working erasure path | v2's `S-6`; also cheap insurance for whichever target the ladder lands on | An erasure request removes the data and the audit row proves it; retention windows are constants in one place | 1 session | Low |
+
+**Phase H definition of done:** `docs/cost-ladder.md` exists with measured numbers for at least two
+targets, and `H-2` is a command anyone can re-run. **Estimated 18–24 h — about 8 focused sessions at 2.5 h median** (9 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase I — Trust, release and the engineering contract
+
+The review found six vetted items from v2's later phases that v3 had dropped with no replacement.
+They are restored here rather than lost, because each guards something a later phase depends on.
+
+
+| # | Item | Why | Acceptance criteria | Effort |
 |---|---|---|---|---|
-| **F-1** | **Weekly digest** (email or in-app): top artists, hours listened, one new discovery, one memory callback | The proactive layer the app is missing; makes the data feel alive | A scheduled job produces a digest with real numbers; the owner can read it in the app and by email | 1 session |
-| **F-2** | **Streak calendar** (the one Phase 9 item never shipped): daily listening streaks with a year heatmap | Cheap, delightful, uses data already there | A year heatmap renders from `daily_listening`; streak maths has unit tests | 1 session |
-| **F-3** | **Taste story**: a narrative of how taste changed, refreshed on a schedule | Turns the drift analysis into something readable and shareable | A generated narrative cites real periods and artists; it refreshes on a schedule; the text is stored with its evidence | 1 session |
-| **F-4** | **Search** across tracks/artists/albums/playlists (there is a dead `/api/search` already, KI-017) | A music app without search feels broken | Typing returns ranked results in < 200 ms; keyboard navigable; the endpoint stops being dead code | 1 session |
-| **F-5** | **Playlist generator**: build a track list from a taste profile or a vibe query; export as an actual Spotify playlist only if the owner's Spotify token has the `playlist-modify-public/private` scope — otherwise export as CSV/M3U and record which path shipped | The natural end of the vibe/taste work; makes the app *do* something | A generated playlist is reproducible from its inputs (same inputs → same track list, asserted by test); it lands in the owner's Spotify account *or* downloads as a file, and the shipped path is stated in the UI | 1–2 sessions |
-| **F-6** | **Playlist analytics**: what is in them, what is neglected, what to retire | Uses 273,940 already-imported rows | A page shows per-playlist health (last played, overlap, neglect) | 1 session |
-| **F-7** | **Time machine**: "this week in 2013", anniversaries, rediscovery queue | Uses the 17-year history that makes this dataset unusual | A dated view shows what was played on/around that date, with a rediscovery list | 1 session |
-| **F-8** | **Year in review** (a "wrapped") for any year, generated on demand | High delight, reuses existing analytics | Any year 2009–2026 renders with real top items; exportable as an image/PDF | 1 session |
-| **F-9** | **Mood DJ / vibe radio**: pick a mood, get a seeded, explainable stream | Where recommendations, vibe vectors and taste meet | Each pick shows why; skipping feeds back into the loop | 1 session |
-| **F-10** | **Recommendations v2**: diversity/novelty controls, "don't show me again", explanation quality | The current loop is closed but single-track; novelty preference exists in the profile and is unused | A test asserts the recommended set changes when the novelty/diversity control moves; "don't show me again" removes the track from that session and later ones; explanations name the evidence | 1 session |
-| **F-11** | **Blend / compatibility v2**: make `/compatibility` worth visiting (it currently asks two users to compare with almost no data behind it). **Decision rule:** if R-5 keeps the app single-user, ship owner-vs-past-self and retire the two-user form | It is the only social surface; today it is hollow | With the data behind it (whichever variant R-5 selects), two listeners or two snapshots produce a blend page whose every number is traceable to a named query; the empty-data state explains itself | 1 session |
-| **F-12** | **Insight notifications**: "your listening changed this week" | Closes the loop between analysis and the owner's attention | Notifications fire on real drift with a threshold, and can be muted | 1 session |
+| **I-1** | **CI that runs**: resolve the account's Actions billing, or move the same gates to another runner; publish coverage | KI-013: all 7 runs ever created were refused before their first step. Every later item's "green" is currently inferred locally | A push to a branch shows a green run with four named jobs, or the gates run somewhere with a shareable URL; the fallback is documented either way | 2 h (+ owner action) |
+| **I-2** | **Merge to `master`** once a green run exists, and make `master` the deployed truth | v2's `R-1` | `master` is deployed and the branch deleted; the image tag maps to a `master` commit | 2 h |
+| **I-3** | **Test depth**: coverage target, property tests for query builders, a browser test per interactive page; keep the offline suite under 5 minutes | v2's E-9. **"Interactive page" is defined by `B-2`'s five tabs**, which v3 supplies — v2's definition left with U-6 | Coverage published; each page has a browser test; the offline suite stays under 5 minutes in the harness | 1–2 sessions |
+| **I-4** | **Doc freshness as a test**: every documented count checked against the DB using `A-3`'s tolerance rule, every roadmap cross-reference resolved, every KI cited by at least one item, and the brief-coverage table's row integrity asserted. `scripts/check_doc_refs.py` (currently in a scratch directory) becomes a repo artefact run by this test | v2's R-3; KI-012 + KI-019. The *reason* it exists is that v3 was caught with four wrong counters and nine uncited defects — a review found ten stale pointers in v2 for the same cause | The test fails on a drifted count, a dangling item reference, an uncited KI, or a brief-map row that does not parse into cells; **`scripts/check_doc_refs.py` reports PASS from a clean checkout**; historical ids inside `docs/roadmap-history.md` are excluded with a stated reason (an archive's references are not live) | 1 session |
+| **I-5** | **Fail-fast config + error taxonomy** in one place: typed errors, correlation ids, and never surface a raw SDK error as an answer | v2's `E-7`/`E-8` (mirrored by `A-8`); the chat must never again say *"boto3 is not installed"* as an answer | The chat cannot display a raw SDK error; every error carries a correlation id that appears in the logs | 1 session |
+| **I-6** | **Security and image hygiene**: pinned base images, a vulnerability scan in the harness, connection-pool sizing derived from `maxScale`, secret rotation for anything exposed in git history | v2's `E-5`/`S-5` plus the standing "rotate three credentials exposed in git history" task | The scan runs; the pool settings are derived from `maxScale` and DB limits and stated; the three credentials are rotated and the rotation recorded | 1 session |
+| **I-7** | **README and architecture docs** a stranger can follow, including the new phases and the two-environment story | v2's `R-4` | Someone can run the app locally in 10 minutes and deploy it in 30 from the docs alone | 2 h |
+| **I-8** | **The evidence trail**: a short "how this was built" write-up linking audits, incidents and fixes | v2's `R-6` | The write-up links each claim to a commit or a measured artefact | 2 h |
+| **I-9** | **Typed API contracts**: generate a client (or types) from OpenAPI and use it in the frontend | v2's E-1, restored; its original justification ("blocks E-3 and E-9") is now `H-2` and `I-3` | No frontend call path builds a URL by string concatenation where a generated type exists; a test asserts the generated client is current with the app | 1 session |
+| **I-10** | **Caching strategy and live refresh**: name every cache, its TTL and its invalidation path; invalidate on write; and make the dashboard's refresh honest (server-sent updates, or a shorter poll with real invalidation) | v2's E-2 + U-7, restored. It interacts with `A-13`: an aggressive poll is a cold-start generator | Every cache has a stated TTL and invalidation path in one document; a write invalidates what it must (asserted); the dashboard shows its own last-refresh time | 1 session |
+| **I-11** | **Database discipline**: a migration runner that is idempotent and ordered, a schema-drift test, and `A-3`'s schema hash as the guard | v2's E-4, restored. `A-4` and `H-4` both move a schema between databases, so this is now on the cost ladder's critical path | Migrations are ordered and re-runnable; a drift test compares the live schema against the expected hash; `A-3` fails loudly on drift | 1 session |
+| **I-12** | **Streaming lifecycle**: heartbeats, client-abort handling, connection accounting, and the 3600 s Cloud Run timeout | v2's E-6, restored. It matters more now — `F-1` puts a streamed chat on every screen and `F-3` adds long-lived polling | A client abort frees the server side (asserted); a stalled stream heartbeats or closes; connection accounting is visible on `G-6`'s page | 1 session |
+| **I-13** | **Observability**: structured logs with correlation ids, a `/metrics` endpoint, and the chat path traced end to end | v2's E-10, restored. `A-9` covers alerting; this covers being able to diagnose what an alert reports | A single request is traceable by correlation id across web → query → LLM; `/metrics` exposes request counts and latencies | 1 session |
+| **I-14** | **Failure drills**: stop the DB, break the rail, kill a job, revoke a scope — confirm the app degrades honestly instead of lying | v2's S-4, restored, and the honest counterpart to `A-9`: an alert you have never drilled is an alert you do not know works | Each of the four drills is executed and its observed behaviour recorded; any surface that lies (shows stale data as fresh, or a generic error for a specific cause) becomes a defect in the register | 1 session |
+| **I-15** | **Changelog and versioning that matches the image tags** | v2's R-2, restored — it is what makes `A-5`'s image-tag assertion meaningful to a human reader | `CHANGELOG.md` lists what shipped per tag; a test asserts the newest entry matches the deployed tag | 2 h |
+
+**Phase I definition of done:** a green CI run with `master` deployed behind it, the six restored
+engineering-contract items landed, and the doc-freshness test passing from a clean checkout.
+**Estimated 30–43 h — about 15 focused sessions at 2.5 h median** (15 item rows; computed from the Effort column, not typed; unpriced rows: none).
 
 ---
 
-## Phase 4 — UI/UX
+## Register coverage — every defect has an owner
 
-| # | Item | Acceptance criteria | Effort |
-|---|---|---|---|
-| **U-1** | Design tokens + one visual system (colour, type, spacing, components) replacing ad-hoc per-page CSS | A check fails when page CSS defines a colour or spacing value outside the token file; a side-by-side pass shows the same components across all 13 pages | 1 session |
-| **U-2** | Mobile-first layout pass | Every page is usable at 380 px width; no horizontal scroll; tap targets ≥ 44 px | 1 session |
-| **U-3** | Accessibility pass: focus states, contrast, landmarks, keyboard-only flows, `prefers-reduced-motion` | axe-core reports zero critical or serious violations on all 13 pages (run in CI); chat and memory browser are fully keyboard operable, demonstrated by a recorded keyboard-only walkthrough of each | 1 session |
-| **U-4** | Loading / empty / error states everywhere (the app currently has partial coverage) | No page can render an unexplained blank; each state has a test | 1 session |
-| **U-5** | Charts: real genre/mood/drift charts from the data, with tooltips and no fabricated series | Charts are generated from live queries; a test asserts the series matches the query | 1 session |
-| **U-6** | Chat polish: streaming cursor, retry, stop, copy, per-message SQL toggle, session list | All controls work with keyboard and mouse; a browser test drives each | 1 session |
-| **U-7** | Dashboard live refresh done properly (server-sent updates or a shorter poll with cache invalidation instead of the 300 s analytics cache) | A number that changes in the DB updates on the dashboard within one refresh cycle, with a test that proves it | 1 session |
-| **U-8** | Navigation/IA: group 13 pages into 4–5 destinations; make the current location obvious | A first-time user — the acceptance test is a 5-minute observed task list, not a feeling — finds chat, data, memory and settings without a map; the 4–5 destination names are written down before any template changes | 2 h |
-| **U-9** | Dark mode (the app is dark; make it intentional and consistent, with a light option) | A toggle persists; both themes pass contrast checks | 2 h |
-| **U-10** | Onboarding: first-run explanation of what the app knows about you and how to change it | A first-run state exists and is dismissible; it links to the memory browser | 2 h |
+`scripts/check_doc_refs.py` asserts that all 21 register entries are cited by this roadmap. This table
+is the mapping, and it is checked rather than merely written.
 
----
-
-## Phase 5 — Engineering quality (backend and frontend)
-
-| # | Item | Acceptance criteria | Effort |
-|---|---|---|---|
-| **E-1** | Typed API contracts: generate a client (or types) from OpenAPI and use it in the frontend | No hand-written `fetch` shape drifts from the schema; a contract test fails on mismatch | 1 session |
-| **E-2** | Caching strategy: name every cache, its TTL and its invalidation path; invalidate on write | A stale number after an import is impossible by construction; the analytics cache is invalidation-aware | 1 session |
-| **E-3** | Performance budget: p95 latency per endpoint, N+1 audit on the heavy pages, indexes for the top 10 queries | Budgets are asserted in a test or a benchmark run; the heaviest page's query count is recorded | 1 session |
-| **E-4** | Database discipline: migration runner that is idempotent and ordered, a schema-drift test, and documented rollback per migration | `migrations/` applies cleanly to an empty DB and to the live one; drift is caught in CI | 1 session |
-| **E-5** | Connection pooling vs. Cloud Run concurrency: document and test the pool size against `maxScale` and DB limits | A load test shows no pool exhaustion at `maxScale=3`; settings are derived, not guessed | 2 h |
-| **E-6** | SSE lifecycle: heartbeats, client-abort handling, connection accounting, and the 3600 s timeout | An aborted client frees resources; telemetry counts are accurate | 2 h |
-| **E-7** | Config validation at startup: refuse to boot in production with a missing rail, an unreachable endpoint, or an unset anchor | A deliberately broken env fails fast with a readable error (this would have caught KI-001) | 2 h |
-| **E-8** | Error taxonomy: one place that turns exceptions into user-facing messages; never surface a raw SDK error as an answer | The chat cannot display "boto3 is not installed" as an answer; errors are typed and logged with a correlation id | 2 h |
-| **E-9** | Test depth: coverage target, property tests for the query builders, browser tests for every interactive page. **Scope note:** the Playwright suites stay opt-in (`e2e` marker, per the README) — the CI gate is the offline suite plus contract tests | Coverage published; each of the 13 pages has at least one browser test; the offline suite stays under 5 minutes in CI | 1–2 sessions |
-| **E-10** | Observability: structured logs with correlation ids, a `/metrics` endpoint, trace the chat path end to end | A single question can be followed through the logs from request to SQL to answer | 1 session |
+| Defect | State | Owning item(s) |
+|---|---|---|
+| KI-001 · deployed chat cannot answer | fixed, regression-owned | **A-6**, **A-10** |
+| KI-002 · deployed revision predates the fixes | fixed, regression-owned | **A-5**, **A-10** |
+| KI-003 · no human access path | **open** | **A-1**, **A-2**, **A-12** |
+| KI-004 · background work stops at scale-to-zero | fixed (Cloud Run Jobs) | **A-9**, **G-6** |
+| KI-005 · exports had nowhere to go | fixed (GCS bucket) | **D-8**, **H-9** |
+| KI-006 · `DATA_ANCHOR_DATE` unset | fixed (derived) | **A-7** |
+| KI-007 · rate limiter keyed by IP alone | fixed | **A-9**, **I-6** |
+| KI-008 · limiter cannot see the real client | fixed | **A-9**, **I-6** |
+| KI-009 · vibe vectors cover 0.42 % | **open** | **B-10**, **D-3**, **E-2**, **E-5** |
+| KI-010 · cultural layer holds one row; `enrichment_jobs` empty | **open** | **F-12**, **G-6** |
+| KI-011 · 1,620 played artists with no genres | **open** | **F-13**, **E-4**, **C-4** |
+| KI-012 · docs drifted from the database | **open** | **I-4**, **A-3** |
+| KI-013 · CI has never run | **open** | **I-1**, **I-2** |
+| KI-014 · a failing job notifies nobody | **open** | **A-9**, **I-14** |
+| KI-015 · Cloud Run ran as the default compute SA | fixed | **A-6**, **I-6** |
+| KI-016 · product memory is nearly empty (19 rows) | **open** | **F-9**, **F-10**, **F-11** |
+| KI-017 · 15 key-only API paths used by no page | **open** | **E-11** |
+| KI-018 · 362 played tracks have no audio features | **open** | **C-15**, **C-13** |
+| KI-019 · docs claim a stale dataset end date | **open** | **I-4** |
+| KI-020 · cold starts are unbounded at zero | **open** | **A-13**, **H-6**, **F-6** |
+| KI-021 · the container had no route to a Google API | fixed | **A-5**, **A-8** |
 
 ---
 
-## Phase 6 — Scale, cost and reliability
-
-| # | Item | Acceptance criteria | Effort |
-|---|---|---|---|
-| **S-1** | Cold-start measurement and a decision on min-instances (**KI-020**) | A real cold-start number is recorded; the decision is written down with its monthly cost | 2 h |
-| **S-2** | Backups and a restore drill: Cloud SQL PITR exercised, plus the off-instance dump in the bucket | A restore into a scratch database is performed and timed, not assumed | 1 session |
-| **S-3** | Cost guardrails: budget alerts, and a monthly cost line in the digest | An alert fires at 80 % of the budget | 1 h |
-| **S-4** | Failure drills: stop the DB, break the rail, kill a job — confirm the app degrades honestly | Each drill produces a readable message, not a stack trace, and an alert | 1 session |
-| **S-5** | Image hygiene: pin base images, scan for vulnerabilities, keep the image under its size budget | A scan runs in CI; the size is asserted | 2 h |
-| **S-6** | Data retention/GDPR: documented retention for memory, logs and exports; a delete path that works end to end | An erasure request removes the data and the audit row proves it | 1 session |
-
----
-
-## Phase 7 — Release discipline
-
-| # | Item | Acceptance criteria | Effort |
-|---|---|---|---|
-| **R-1** | Merge the feature branch to `master` (14 commits) behind a green CI run | `master` is the deployed truth; the branch is deleted | 2 h |
-| **R-2** | Changelog + versioning that matches the image tags | `CHANGELOG.md` lists what shipped per tag; the deployed tag maps to a changelog entry | 2 h |
-| **R-3** | Documentation freshness: every number in the docs is checked by a test (KI-012/KI-019), **every "Roadmap Pxx" cross-reference in `docs/` resolves to an item id that exists, and every KI-nn in the register is referenced by at least one roadmap item** | A doc-check test fails when a documented count drifts from the DB, when a cross-reference names an item that does not exist (a first review found ten stale pointers, one naming a nonexistent P1-9), or when a defect in `docs/known-issues.md` has no fixing item; counters that grow with use are asserted against a tolerance or stamped with an as-of time instead of failing | 1 session |
-| **R-4** | README that a stranger can follow (this repository is private today; decide if it stays that way) | A reader can run the app locally in 10 minutes from the README alone | 2 h |
-| **R-5** | Decide multi-user: personal single-user tool, or accounts for others? | A written decision with its data-model and cost consequences | 1 h |
-| **R-6** | A short "how this was built" write-up with the evidence trail | The write-up links the audits, the incidents and the fixes | 2 h |
-
----
-
-## Sequencing
+## Sequencing and milestones
 
 | Milestone | Contains | Exit criteria |
 |---|---|---|
-| **M1 — It works in the cloud** | Phase 0 (P0-1…P0-11) | A human opens the deployed app, chats, and gets real numbers; the smoke test proves it on every deploy |
-| **M2 — It remembers and it is complete** | Phase 1 + Phase 2 | Memory ≥ 90 % hit@3 on the fixture set; vibe coverage ≥ 95 % of played tracks; feature and genre gaps closed or explained |
-| **M3 — It is worth using weekly** | Phase 3 (F-1…F-6) + Phase 4 (U-1…U-7) | Digest, streak calendar, taste story, search and playlist export all work on the deployed app, on mobile, with no console errors |
-| **M4 — It is trustworthy** | Phase 5 + Phase 6 + Phase 7 | Budgets asserted, restore drill done, drills pass, `master` deployed, docs verified by tests |
+| **M1 — It runs everywhere** | **Phase A** | The owner opens the URL **on a phone**, signs in, sees real numbers, asks the chat and gets a real answer; a broken job notifies; `A-10` + `A-12` green |
+| **M2 — It feels like an app** | **Phase B** + `C-1`…`C-5` | Installed PWA, five tabs, insight screens with a working period selector, all clean at 380 px |
+| **M3 — It does things** | **Phase C** (rest) + **Phase D** + **Phase E** | Insight suite complete; a playlist created, filtered and written back with a read-back proof; discovery explainable end to end |
+| **M4 — It remembers and anticipates** | **Phase F** + **Phase G** | Chat from every screen with context; a fact recalled a week later; digest, daily mix and archive jobs running on schedule |
+| **M5 — It is cheap and trustworthy** | **Phase H** + **Phase I** | Measured cost ladder with two proven targets; green CI; docs verified by a test; ≤ $20/month default |
 
 ### What blocks what
 
-Blocked-by is transitive through the blockers; the list names the edges that actually change
-scheduling decisions.
-
 | Item | Blocked by | Notes |
 |---|---|---|
-| **P0-3** | **P0-11** (for one criterion only) | The `/health`-by-uptime-check criterion needs the check P0-11 creates; everything else in P0-3 can land first |
-| **P0-11** | **P0-4** (ordering, not code) | Alerting job errors is only meaningful once jobs run outside a web instance |
-| **R-1** | **P0-9** | The merge needs a CI run that exists and is green |
-| **P0-10** | — | Runs `scripts/deploy.sh` from P0-2's deploy; smoke test content reused by R-2's tag check |
-| **P0-1** | — | Blocks every AI feature: chat, F-1's digest narrative, F-3, F-5, F-9, F-10, F-12, P1-5 |
-| **P1-4** | — | Blocks F-9 (vibe radio is only as good as its vector coverage) |
-| **U-1** | — | Blocks U-2…U-10 — do not restyle five pages twice |
-| **E-1** | — | Blocks E-3 and E-9 (contracts first, then budgets and browser tests) |
-| **P1-1** | **P1-2** (for a meaningful fixture) | Hybrid retrieval can be built in parallel, but its ≥ 90 % hit@3 score needs write-back to have memories worth recalling |
-| **F-11** | **R-5** | The single-user/multi-user decision decides which variant ships |
+| Everything | **A-1** | No phone access path means nothing can be verified on the deployed URL |
+| **A-12** | **A-1** | A headless journey needs an auth path it can complete |
+| **B-1** | — | Tokens before templates; do not restyle 13 pages twice |
+| **B-2** | **B-1** | Navigation is a component decision |
+| **B-6**'s primary action | **A-11** | Until `user-modify-playback-state` is granted it renders as *OPEN ON SPOTIFY*, asserted by a test |
+| **B-10** | — | Deliberately early: it unblocks `D-3` and `E-2`, which are scheduled *before* Phase F |
+| **D-3**, **E-2** | **B-10** | Moved to Phase B precisely to remove this inversion |
+| **D-6** | — | The join is by `track_id`, verified against `information_schema` |
+| **D-9** | **A-11** | Write-back needs the granted scopes and the re-consent |
+| **F-3** | **A-11**, **A-13** | Transport needs the scope; the poll interval comes from `A-13` |
+| **F-6** | **F-5** | The service is a second implementation of one interface; the fallback must exist first |
+| **G-2** | **D-9**, **A-11** | Archive automations write to Spotify; blocked if the re-consent is refused |
+| **G-1**, **G-4** | **A-9** | A scheduled job that cannot alert is a silent failure |
+| **H-2** | **A-4** | The benchmark seeds from `A-4`'s committed fixture |
+| **H-3** | **A-4** | The compose Postgres service is created by `A-4` |
+| **H-4** | **H-2**, **H-7** | Benchmark before migration; a restore drill before a cutover |
+| **H-5** | **A-9** | An auto-stop schedule must not fire the error alert — that gate is in `H-5`'s criteria |
+| **I-2** | **I-1** | Merge behind a green run |
+| **I-11** | **A-3**, **A-4** | The schema guard exists for `A-4` and `H-4` |
+| **C-3**, **C-8**, **C-9**, **C-13** | **C-15** | Their denominators are only honest once the feature gap is closed or explained |
+| **C-4**, **E-4** | **F-13** | Genre analysis is only as good as the second genre source |
 
-Two cycles to be aware of, and how to cut them: P0-3↔P0-11 (P0-3 lands with `/health` verified by
-hand, criterion marked pending, per its own text) and P1-1↔P1-2 (P1-1 is built against a small
-hand-written fixture first; the ≥ 90 % score is re-run after P1-2 fills the store). Nothing else in
-the table is circular. Edges already stated inline in items are not repeated here.
+Cycle-cutting: **A-1 ↔ A-12** (verify by hand, then automate), **F-5 ↔ F-6** (interface and fallback
+first, service behind it), **B-10 → D-3/E-2** (backfill before the features that read it). All three
+inversions v3 had are resolved by moving the dependency, not by reordering phases.
 
-## Progress reporting
+---
 
-The owner asked for progress reports as part of the working agreement, not as a favour. The rule
-already practised in `docs/PROGRESS.md` becomes a commitment:
+## Progress reporting (the working agreement)
 
-- **Every session** that changes the tree appends an entry to `docs/PROGRESS.md`, newest first,
-  with three mandatory lists: what changed, what was **measured** afterwards, and what is still
-  **unverified**. The unverified list is the honesty mechanism — an entry without it is incomplete.
-- **Every roadmap item** moves through one status vocabulary: `open` → `in progress` →
-  `landed (undeployed)` → `done (verified on the deployed URL)`. Only verification on the deployed
-  URL promotes an item past `landed`; the smoke test from P0-10 is the evidence.
-- **Every milestone** (M1–M4) gets a dated review entry in `docs/PROGRESS.md` when its exit criteria
-  are claimed, listing which item's criteria were checked and how.
+- **Every session** that changes the tree appends an entry to `docs/PROGRESS.md`, newest first, with
+  three mandatory lists: what changed, what was **measured** afterwards, and what is still
+  **unverified**. An entry without the third list is incomplete.
+- **Every item** moves through one vocabulary: `open` → `in progress` → `landed (undeployed)` →
+  `done (verified on the deployed URL)`. Only verification on the deployed URL promotes an item past
+  `landed`; `A-10`'s smoke run plus `A-12`'s device journey are the evidence.
+- **Every phase** gets a dated review entry when its exit criteria are claimed, naming which items
+  were checked and how, and this roadmap is amended in the same commit when a phase completes.
+- **One phase is coded at a time.** The owner reviews each phase's report before the next begins.
+
+---
 
 ## Does this roadmap cover the brief?
 
-The owner's asks, each mapped to the items that deliver it — re-run this check whenever the roadmap
-changes:
-
 | Brief | Items |
 |---|---|
-| Deeper analysis of what is broken | `docs/known-issues.md` (20 measured issues); Phase 0 covers KI-001…KI-008 and KI-013…KI-015, Phase 1 covers KI-016, and KI-009/KI-010/KI-011/KI-012/KI-017/KI-018/KI-019/KI-020 fall to P1-4, P1-7, P1-8, R-3, P2-8, P2-1, R-3 and S-1 — every issue names a fixing item |
-| New features | Phase 3 (F-1…F-12), plus P2-4 (playlists surfaced) |
-| Better memory | Phase 1 (P1-1…P1-8), per `docs/memory-strategy.md` |
-| UI improvements | Phase 4 (U-1…U-10) |
-| Backend improvements | Phase 5 (E-1…E-10), plus P0-7/P0-8 and Phase 6 |
-| Frontend improvements | U-1…U-10, E-1 (typed contracts), E-9 (browser tests) |
-| Deployed on Google Cloud — and working | Phase 0 end to end, P0-10's smoke test, Phase 6 (S-1…S-6), the ≤ $45/month ceiling in §0, with `docs/deployment-status.md` as the measured baseline |
-| Progress reports | The section directly above |
-| An updated README | R-4; the current rewrite shipped 2026-09-26 |
+| Run locally **and** remotely on Google Cloud, first | **Phase A** — `A-1` (the missing human path), `A-3` (parity as one command), `A-4` (local a stranger can start), `A-5`/`A-6` (deploy + chat regression), `A-10`/`A-12` (proof), `A-13` (cold start) |
+| Phone-first UI and a PWA, since the phone is the main device | **Phase B** (`B-1`…`B-9`) — and it is second, not last |
+| Take inspiration from the 18 images, improved on | `docs/image-inspiration-inventory.md` maps every image to items; **Phases C, D, E** are the transcription; the improvements are stated per item |
+| Semantic memory, Hindsight-like, on a small server | **Phase F** — `F-5`, `F-6`, `F-7`, `F-9`, `F-10`, **`F-11`**, plus **`B-10`** (the coverage it depends on) |
+| Chat integrated fluidly into other elements | **`F-1`** (a layer, margins, surviving deploys), **`F-2`**, **`F-3`**, **`C-5`**'s *Open context*, **`E-2`**'s explanations |
+| Improved insight and analytical viewing | **Phase C**, with `C-13`'s honesty rule and `C-15`'s denominators |
+| Seamless while listening to music | **`F-3`**, **`F-4`**, **`B-3`**, **`B-4`**, **`E-10`**, **`G-1`**, **`G-2`**, **`A-13`** |
+| Usable as a replacement for opening Spotify | **`B-6`**, **`D-9`**, **`E-6`**, **`E-9`**, **`F-3`**, **`G-2`**, **`A-11`** |
+| Learning + knowledge while using or listening | **`F-9`**, **`F-10`**, **`F-11`** (browser + journal in one page), **`G-1`**, **`G-4`**, **`F-12`**, **`F-13`** |
+| ~$50/month is too much; cheaper without losing performance | **Phase H**, gated on `H-1`'s budget and `H-2`'s benchmark, plus `A-13`'s min-instances line |
+| Progress reports; roadmap updated as work completes | The working agreement above |
+| A critic pass before coding | Recorded in `docs/PROGRESS.md`: **6.2/10**, five high-severity defects, all fixed in v3.1 |
 
-## Explicitly not doing (anti-scope)
+---
 
-- **BigQuery** — recorded decision: Postgres + pgvector + matviews are sufficient at 260 MB
-  (revisit at hundreds of millions of rows, or when cross-source joins outgrow Postgres).
+## Anti-scope (deliberate non-goals)
+
+- **BigQuery** — recorded decision: Postgres + pgvector + matviews are sufficient at 260 MB.
 - **Kubernetes, microservices, a message queue** — one service, one database, Cloud Run Jobs.
-- **A VM** — no candidate use survives `docs/memory-strategy.md` §"The small VM question".
-- **Hindsight in the request path** — decision M-3.
-- **A native mobile app** — the responsive web app is the product; revisit only after M3.
-- **Rewriting the UI framework** — htmx + server-rendered fragments is working; improve it in place.
+- **A native mobile app** — the PWA *is* the client (`B-3`); revisit only if a real capability is
+  missing on the web (background audio is the usual candidate, and it is not needed to control
+  playback on another device).
+- **The Web Playback SDK** — its device dies when a phone backgrounds the page (`F-3`); the Connect
+  API steers whatever is already playing instead.
+- **Social features**: presence strips, friend comparison, shared blends (`IMG-1`'s online-user
+  grid; v2's `F-11` two-user blend is dropped, keeping only owner-vs-past-self).
+- **AI-generated playlist covers** (`IMG-9`) — a paid image model for a cosmetic result. `D-10`
+  covers playlist cover *selection* from artwork we already have.
+- **Comments and video tabs** (`IMG-18`) — YouTube-Music-shaped, no data source here.
+- **Rewriting the UI framework** — htmx + server-rendered fragments stays; Phase B improves it in
+  place. A JS framework would be a rewrite with no user-visible gain.
+- **Hindsight in the request path** — v2's `M-3` is now narrowed rather than kept: the memory
+  *service* (`F-6`) is read on the request path for recall, but it is a bounded, cached call behind
+  an interface with a working fallback, and extraction is always asynchronous.
 
 ## Open decisions for the owner
 
-1. **Audience:** private single-user tool (simplest, IAP + owner only) or multi-user with accounts
-   (data model, auth, cost, and a real privacy story)? Everything in Phase 0 is the same either way;
-   Phase 3+ differs.
-2. **Budget ceiling:** is ≤ $45/month acceptable, or should Cloud SQL drop to a smaller tier /
-   schedule (stop the instance overnight) to reach ~$25?
-3. **The proxy rail:** keep the LiteLLM/9Router rail as a *fallback* for the cloud (requires a
-   reachable endpoint), or go Vertex-only in production?
-4. **Notifications channel:** email, Telegram, or in-app only?
-5. **Public sharing:** any part of this (a wrapped, a playlist, a taste page) meant to be shareable
-   outside the app? That changes U-3/U-9 and R-5.
+1. ~~**Access path**~~ — **ANSWERED 2026-09-26:** *session login with a long session, no repeated
+   logouts*. `A-1`/`A-2` are written that way; IAP is off the path (and its API is not enabled in the project).
+2. **Budget** — is **≤ $20/month** the right target, and should the ladder be *walked* now (`H-5`'s
+   in-place tier drop is a ~15-minute change) or only *proven* for later?
+3. **Notifications channel** — Email, Telegram, or in-app only? `G-4`/`G-5` name no channel until
+   this is answered. (Telegram is the cheapest to wire here; the bot infrastructure already exists.)
+4. ~~**Playback control**~~ — **ANSWERED 2026-09-26:** the account is **Premium**, and playback
+   control is in scope. `F-3` implements transport controls over the Connect API (not the Web
+   Playback SDK, whose page-bound device cannot serve a backgrounded phone), and `A-11` adds
+   `user-modify-playback-state` to the required scopes — which needs one re-consent.
+5. **Public sharing** — any part of this shareable outside the app (a wrapped, a taste page)? That
+   changes `B-7`, `B-8` and the access model.
+6. **Min-instances** — `A-13` will produce a cold-start number and a price for keeping one instance
+   warm. Pay for a responsive phone app, or keep scale-to-zero and accept the wait?

@@ -16,7 +16,7 @@ roadmap Phase 0.
 | Resource | State |
 |---|---|
 | Cloud Run service `spotify-ai` | Ready. Canonical URL `https://spotify-ai-rhstl3e6ra-ma.a.run.app`. |
-| Revisions | `spotify-ai-00004-shc` (**current**, image tag `app:9f2a04e` — this branch's tip when deployed), `spotify-ai-00003-…`, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the stale one). |
+| Revisions | `spotify-ai-00010-2ff` (**current**, image tag `app:24e3d6e` = `feat/personalization-learning-loop`'s tip), `spotify-ai-00009-8xc`, `spotify-ai-00004-shc` (image tag `app:9f2a04e`), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the stale one). **Corrected 2026-09-26 22:15 CEST** — three documents in this set named three different "current" revisions (`00004`, `00009`, `00010`) with no reconciliation; this line is now the single measured value, re-read with `gcloud run revisions list --service spotify-ai --region europe-north2`. |
 | Request timeout | **3600 s** — set for SSE chat streams. |
 | Scaling | `minScale` unset (→ 0), `maxScale` 3. |
 | Ingress | `all`. |

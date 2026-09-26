@@ -6,7 +6,76 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
-## 2026-09-26 · Phase 0, fourth pass — background work leaves the web process (`P0-4`)
+## 2026-09-26 · Roadmap v3 → v3.1: an independent review scored it 6.2/10, and every defect was fixed
+
+**What changed.** `ROADMAP.md` was rewritten as **v3** from the 18 reference screenshots
+(`docs/image-inspiration-inventory.md` transcribes each one and maps it to a roadmap item), and v2
+was preserved verbatim in `docs/roadmap-history.md`. v3 restructured the plan as phases **A–I**: the
+mobile/PWA shell moved from "later polish" to **Phase B**, immediately after the app is proven to
+run; the image-derived feature set became three specified phases (insight suite, playlist studio,
+discovery engine); cost became a **ladder** (Phase H) rather than a ceiling; and the two owner
+decisions of the day were taken into the plan — a **long-lived session login** instead of IAP
+(`A-1`/`A-2`) and **Premium playback control** over the Spotify Connect API (`F-3`, `A-11`).
+
+**Measured afterwards.**
+
+- An independent adversarial reviewer (separate context, read-only, 52 tool calls, ~25 min) scored
+  v3 at **6.2/10** — actionability 7.0, completeness 6.5, correctness 5.5, sequencing 6.0,
+  clarity 6.5, honesty 6.5. Its finding that matters most: *"correctness/honesty defects here would
+  send an engineer in both directions — redo landed work, or build against a phantom fixture."*
+- **The review caught a real bug I introduced.** My own edit pass had replaced only the *prefix* of
+  three table rows, leaving the old tails dangling as orphan fragments at lines 83, 85 and 95 of
+  `ROADMAP.md`. A validator would have caught it; nothing did. Fixed, and the fix is now guarded.
+- Five **high**-severity defects, all fixed in v3.1: (1) the orphan fragments; (2) `F-4` cited a
+  register entry that did not exist — the Genius lyrics dependency is a *code* fact in
+  `enrichment/lyrics_service.py`, not a KI, and it now says so; (3) the baseline block carried four
+  stale counters; (4) nine register entries had no owning roadmap item; (5) every phase total
+  contradicted its own item column by ~2.1×.
+- Counters re-measured live against Cloud SQL and corrected: vibe vectors 229 → **338**, taste model
+  v12 → **v13**, CI "7/7 runs" → **12 runs, all failure**, plays 271,613 → **271,618**, tracks
+  79,996 → **80,000**, artists 17,819 → **17,822**, `playlist_tracks` 273,940 → **275,240**,
+  featureless played tracks 358 → **362**, memory rows 18 → **19**, errored jobs 4 → **5**.
+- Two claims the reviewer asserted were re-checked by me and one was wrong: its SQL for the genre
+  gap used a table (`artist_genres`) that does not exist. Re-measured properly against
+  `artists.genres` (jsonb): **1,620** artists with ≥5 plays and no genres, of 4,535 — so the
+  register's figure stands, but it now stands on a query that runs.
+- `docker-compose.yml` holds only `redis` and `app`; there is **no** Postgres+pgvector service, so
+  `A-4`/`H-3` build it from zero — v3 implied it existed.
+- Six vetted items from v2's later phases had been silently dropped in v3. Restored as `I-9`…`I-15`
+  (typed contracts, cache invalidation, migration discipline, streaming lifecycle, observability,
+  failure drills, changelog).
+- The review's substantive suggestions were implemented: `B-10` (vibe backfill) **moved into
+  Phase B** because `D-3`/`E-2` are blocked by it while sitting *earlier* in the document — the
+  sequencing inversion is gone, not documented; the learning journal **merged into `F-11`** so the
+  app does not ship two surfaces narrating the same memories; `C-14` (streak calendar) and `E-11`
+  (endpoint sweep) restored from v2; `A-13` (cold start, KI-020) added; `F-1` grew the track-row
+  "notes in the margins" affordance and thread persistence across deploys.
+- **Every phase total is now computed, not typed.** A script sums the item column with the
+  document's own effort vocabulary: A 24–29 h, B 20–26, C 29–37, D 20–34, E 22–30, F 24–39, G 14–21,
+  H 18–24, I 30–43.
+- `scripts/check_doc_refs.py` moved out of a scratch directory into the repo and now **PASSes**:
+  102 declared item rows, 223 live cross-references all resolve, 21/21 register entries cited, the
+  brief-coverage table parses into 12 well-formed rows. `docs/roadmap-history.md` is excluded from
+  reference resolution with a stated reason — an archive's ids are not live references.
+
+**Unverified.**
+
+- The four Cloud Scheduler triggers firing unattended overnight — only a *forced* schedule has been
+  observed, and `A-13`/`H-5` will interact with them.
+- Spotify's granted-vs-required scope list: `A-11` names the eleven scopes the plan needs, but the
+  account's actual grants have not been read, and `user-modify-playback-state` + the playlist-modify
+  pair will require one re-consent.
+- Neon/Cloud SQL tier prices in `H-4`/`H-5` are list-price estimates with no page-read date yet;
+  `H-1`/`H-2` have no benchmark and no p95 numbers, so "no substantial decrease in performance" is
+  still unfalsifiable until they land.
+- Whether `db-f1-micro`'s 0.6 GB survives the pgvector HNSW indexes — the single number that decides
+  the cheapest rung of the cost ladder.
+- The image-derived item ids (`C-*`, `D-*`, `E-*`) have never been built, so their effort figures are
+  planning estimates from a specification, not measurements.
+
+---
+
+## 2026-09-26 · Phase 0, fourth pass — background work leaves the web process (`P0-4`):
 
 **What changed.** `P0-4`, plus the headless entrypoint the roadmaps' two other items needed anyway.
 

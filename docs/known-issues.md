@@ -1,4 +1,11 @@
-# Known issues — measured register
+# Known issues — the defect register
+
+> **Fix pointers remapped, 2026-09-26.** The `Fix.` line of each entry below names the roadmap item
+> that owns it. Those ids were re-pointed from roadmap v2's scheme (`P0-*`, `P1-*`, `U-*`, `E-*`,
+> `S-*`, `R-*`) to **v3.1's** scheme (`A-*`…`I-*`) so that `scripts/check_doc_refs.py` can assert
+> every entry has an owner. v2 itself is preserved verbatim in `docs/roadmap-history.md`, whose
+> historical ids are deliberately **excluded** from that check — an archive's references are not live
+> references.
 
 Every entry below was reproduced against the running system on **2026-09-26** and
 carries the command that shows it. Nothing here is inferred from reading code alone
@@ -27,7 +34,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   (`src/spotify_ai/ai/abstract/aws_bedrock.py:57-64`) because the Cloud Run image is built with
   `--extra gcp`, not `--extra aws` (`deploy/gcp/Dockerfile`).
 - **Impact.** Pages and analytics work in the cloud; the product's core feature does not.
-- **Fix.** Roadmap **P0-1**: make Vertex the cloud rail. **Correction, verified in source
+- **Fix.** Roadmap **A-6**: make Vertex the cloud rail. **Correction, verified in source
   2026-09-26:** `google_vertexai` *does* implement `invoke_with_tools` (line 107) and `stream`
   (line 192); its `NotImplementedError` fires only when the `vertexai` SDK is absent, and
   `deploy/gcp/Dockerfile` builds with `--extra gcp`, which pins `google-cloud-aiplatform>=1.73.0`.
@@ -44,7 +51,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   the fix marker `failed to handle SSE event`; `GET /favicon.ico` → **404**.
 - **Impact.** The browser-side chat renderer that was repaired today is not what users get; the
   genre, export, allowlist and favicon fixes are all absent.
-- **Fix.** Roadmap **P0-2**: rebuild and redeploy from the branch, tag the image with the commit
+- **Fix.** Roadmap **A-5**: rebuild and redeploy from the branch, tag the image with the commit
   SHA, and assert the tag matches `HEAD` after deploy.
 
 ### KI-003 · There is no way for a human to use the deployed app
@@ -56,7 +63,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   their own.
 - **Impact.** The deployment is either unreachable (public) or usable only from a machine with
   `gcloud` credentials. The owner cannot open it in a browser.
-- **Fix.** Roadmap **P0-3**: IAP (or an equivalent identity layer) in front of the service, then
+- **Fix.** Roadmap **A-1**: IAP (or an equivalent identity layer) in front of the service, then
   decide whether the pages need their own session.
 - **Note.** Locking the service at the edge is *correct* while the pages are unauthenticated — the
   personal listening history must not be public.
@@ -69,7 +76,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   (`LearningScheduler`, `ENRICHMENT_SCHEDULER_ENABLED`).
 - **Impact.** Ingest, enrichment and taste recomputation only run while a request happens to keep an
   instance alive. In the cloud the "continuous learning loop" is effectively dormant.
-- **Fix.** Roadmap **P0-4**, done: four Cloud Run Jobs (`spotify-ai-ingest`, `-enrich`, `-taste`,
+- **Fix.** Roadmap **A-9**, done: four Cloud Run Jobs (`spotify-ai-ingest`, `-enrich`, `-taste`,
   `-snapshots`) run `spotify-ai job <name>` — a new headless CLI entrypoint — from the same image as
   the service, and four Cloud Scheduler triggers (`Europe/Stockholm`, 30 min / 1 h / nightly) call
   the regional Cloud Run Admin API with OAuth as `spotify-ai-scheduler`. Both in-process schedulers
@@ -107,7 +114,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** The durable export path — `export_analytics_csv`, which the CLI drives — could not run
   in the deployment at all, and the register's account of why was wrong, which is how it stayed
   open: "it writes to `/tmp`" invites a shrug, "the provider name is invalid" does not.
-- **Fix.** Roadmap **P0-5**, done: bucket `project-a6cd5f66-cb83-4cbd-a21-exports`
+- **Fix.** Roadmap **D-8**, done: bucket `project-a6cd5f66-cb83-4cbd-a21-exports`
   (`europe-north2`, uniform access, public access prevention enforced, lifecycle delete after 30 days
   for `spotify-ai/exports/`), the dedicated runtime SA granted `roles/storage.objectAdmin` **on that
   bucket only**, and the service switched to
@@ -131,7 +138,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact, now measured.** Endpoints that default to "the current month" return empty. Measured
   2026-09-26 against Cloud SQL: with no anchor bound, the trailing-30-day window held **0 plays**,
   because the SQL fell back to `CURRENT_DATE` and the dataset ends 2026-09-25.
-- **Fix.** Roadmap **P0-6**, done the second way — derived, not configured. Fixed 2026-09-26 in
+- **Fix.** Roadmap **A-7**, done the second way — derived, not configured. Fixed 2026-09-26 in
   `src/spotify_ai/db/queries.py`: the five trailing-window queries fall back to
   `(SELECT MAX(anchor_play.ts) FROM listening_history anchor_play)` instead of the wall clock, so no
   environment variable can rot. Re-measured after the change, same call, no anchor configured:
@@ -152,7 +159,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** One bucket serves all three categories: whichever category was used last decides the
   capacity for the next request, so a chat burst silently lowers the analytics budget (and vice
   versa). `self._buckets` also grows without bound.
-- **Fix.** Roadmap **P0-7**: key by `(category, client)`, bounded LRU, and tests per category.
+- **Fix.** Roadmap **I-6**: key by `(category, client)`, bounded LRU, and tests per category.
 
 ### KI-008 · The limiter cannot see the real client behind a proxy
 - **Evidence.** `client_ip = request.client.host if request.client else "unknown"` (line 220) with no
@@ -160,7 +167,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** In the cloud the "per-IP" budget becomes one **global** budget: one user's dashboard
   polling can 429 everyone else. (Locally the 429s observed during the audit were the limiter
   working correctly against a deliberate 49-request burst.)
-- **Fix.** Roadmap **P0-7**: trust the platform's forwarded headers (uvicorn `--proxy-headers`
+- **Fix.** Roadmap **I-6**: trust the platform's forwarded headers (uvicorn `--proxy-headers`
   / `FORWARDED_ALLOW_IPS`), then key on the resolved client.
 
 ### KI-009 · Semantic vibe vectors cover 0.29 % of the catalog
@@ -169,7 +176,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** Vibe search, vibe-based pick scoring and any 128-d similarity feature are computed over
   229 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
   library.
-- **Fix.** Roadmap **P1-4**: batch-embed the played catalog (54,064 distinct played tracks) as a
+- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,064 distinct played tracks) as a
   background job with a cost estimate before it runs.
 
 ### KI-010 · The cultural layer holds a single row
@@ -178,7 +185,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   docs: neither a `status` nor a `source` column exists.
 - **Impact.** The "Cultural Discovery" page has essentially nothing to show; the enrichment pipeline
   that is supposed to fill it is not producing rows.
-- **Fix.** Roadmap **P1-7**: either make the scrapers write (with a real job record) or retire the
+- **Fix.** Roadmap **F-12**: either make the scrapers write (with a real job record) or retire the
   page and the table honestly.
 
 ### KI-011 · Played artists with no genres, and the Spotify ceiling behind it
@@ -187,7 +194,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   they were attempted and Spotify returned an empty genre list.
 - **Impact.** Genre-driven pages (genres dashboard, taste genre affinity, mood/vibe framing) are
   correct but thin for exactly the niche artists that make the listening history interesting.
-- **Fix.** Roadmap **P1-8**: a second source (MusicBrainz / Last.fm / Discogs) behind a cache, plus a
+- **Fix.** Roadmap **F-13**: a second source (MusicBrainz / Last.fm / Discogs) behind a cache, plus a
   provenance column so a genre's origin is auditable.
 
 ### KI-012 · Documentation has drifted from the database
@@ -197,7 +204,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   the repository has **88** test files and the suite reports **1,225 passed**. It also documents a
   `user_playlists.owner` column that does not exist.
 - **Impact.** Every new reader (including a future agent) starts from wrong numbers.
-- **Fix.** Roadmap **R-3**: a doc-freshness check that compares the documented counts with a live
+- **Fix.** Roadmap **I-4**: a doc-freshness check that compares the documented counts with a live
   query, run in CI.
 
 ### KI-013 · CI has never run — twice over
@@ -225,7 +232,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** A merge gate claimed by the repository does not exist. Locally-green is the only
   signal there has ever been, and the branch's own format/lint/test state went unchecked — which is
   exactly how four stale e2e assertions (below) survived in a suite described as passing.
-- **Fix.** Roadmap **P0-9**. Landed: the workflow now fires on every branch and PR (with
+- **Fix.** Roadmap **I-1**. Landed: the workflow now fires on every branch and PR (with
   `merge_group`, `workflow_dispatch`, a concurrency group), measures coverage and publishes it to
   the run summary plus an artifact, and runs `tests/e2e` in its own job with Chromium installed;
   `scripts/ci.sh` mirrors the same gates for local use — measured against it 2026-09-26:
@@ -274,8 +281,8 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   and to every page check, which is how it survived a deployment.
 - **Fix.** `--vpc-egress=private-ranges-only` (the DB is on a private IP; Google APIs egress the
   normal way), set 2026-09-26 in `deploy/gcp/cloudbuild.yaml` and on the live service, which
-  redeployed as revision `spotify-ai-00004-shc` on the same image tag. Covers roadmap **P0-1**'s
-  prerequisite (the flag is part of **P0-2**'s deploy); enabling Private Google Access on the subnet
+  redeployed as revision `spotify-ai-00004-shc` on the same image tag. Covers roadmap **A-6**'s
+  prerequisite (the flag is part of **A-5**'s deploy); enabling Private Google Access on the subnet
   or adding Cloud NAT are the alternatives.
 
 ### KI-014 · A failing background job notifies nobody
@@ -284,7 +291,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   `success`. Nothing surfaces those rows: no alert, no badge, no email.
 - **Impact.** Silent failure is the default for the learning loop — the same class of bug that let a
   broken chat ship for a day.
-- **Fix.** Roadmap **P0-11**: log-based alert on `status='error'` + a visible "last run" panel.
+- **Fix.** Roadmap **A-9**: log-based alert on `status='error'` + a visible "last run" panel.
 
 ### KI-015 · Cloud Run runs as the default compute service account
 - **Evidence.** `spec.template.spec.serviceAccountName` = `965165278348-compute@developer.gserviceaccount.com`.
@@ -294,7 +301,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   needs Cloud SQL access, one bucket, and Vertex) **and it lacks `roles/aiplatform.user`** — so a
   Vertex call from the deployed service fails with 403. Setting `LLM_PROVIDER` alone would not have
   fixed the deployed chat; the identity had to change too, which is why P0-8 and P0-1 land together.
-- **Fix.** Roadmap **P0-8**: a dedicated SA with narrowly-scoped roles. Created 2026-09-26:
+- **Fix.** Roadmap **I-6**: a dedicated SA with narrowly-scoped roles. Created 2026-09-26:
   `spotify-ai-run@project-a6cd5f66-cb83-4cbd-a21.iam.gserviceaccount.com` with `cloudsql.client`,
   `aiplatform.user`, `secretmanager.secretAccessor`, `logging.logWriter`; the revision is pinned to
   it in `deploy/gcp/cloudbuild.yaml`.
@@ -305,7 +312,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   plays) is healthy; `semantic_vibe_vectors` 229 (see KI-009).
 - **Impact.** Memory-dependent behaviour (recall in chat, personalisation) has almost nothing to
   recall. The taste model is good; the memory store is not.
-- **Fix.** Roadmap **P1-1**…**P1-6** (the whole memory phase) and `docs/memory-strategy.md`.
+- **Fix.** Roadmap **F-5**…**F-11** (the whole memory phase) and `docs/memory-strategy.md`.
 
 ---
 
@@ -321,24 +328,24 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   them. `/api/genres` has no caller anywhere in the repo.
 - **Impact.** A surface that looks like a product API but is invisible to the product. Either it is
   documentation-worthy admin API or it is dead weight.
-- **Fix.** Roadmap **P2-8**: classify each as *admin API* (document it) or *wire it into the UI*
+- **Fix.** Roadmap **E-11**: classify each as *admin API* (document it) or *wire it into the UI*
   (search, top tracks/artists are obviously useful) or *delete*.
 
 ### KI-018 · 358 played tracks have no audio features
 - **Evidence.** `track_features` covers 79,560 of 79,996 tracks (99.45 %); the gap that matters is
   the **358 distinct played** tracks with no features, since every feature-driven analysis skips
   them.
-- **Fix.** Roadmap **P2-1**: extend the existing `scripts/fill_missing_audio_features.py` pass.
+- **Fix.** Roadmap **C-15**: extend the existing `scripts/fill_missing_audio_features.py` pass.
 
 ### KI-019 · Docs claim a dataset end date that is no longer true
 - **Evidence.** `deploy/gcp/README.md` says the data "ends 2024-05-05"; the database ends
   **2026-09-25** (`SELECT max(ts) FROM listening_history`).
-- **Fix.** Roadmap **R-3** (doc freshness) covers it.
+- **Fix.** Roadmap **I-4** (doc freshness) covers it.
 
 ### KI-020 · Cold starts are unbounded at zero
 - **Evidence.** `minScale` unset. The image bakes the fastembed ONNX model (deliberate, good), but a
   scale-to-zero instance still pays container start + DB pool warm-up.
-- **Fix.** Roadmap **S-1**: measure a real cold start, then decide min-instances vs. cost.
+- **Fix.** Roadmap **A-13**: measure a real cold start, then decide min-instances vs. cost.
 
 ---
 
