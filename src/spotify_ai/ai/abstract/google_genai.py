@@ -75,6 +75,50 @@ class GoogleGenAIClient(LLMClient):
 
     # ── Internal helpers ────────────────────────────────────────────────────
 
+    #: Roles the Gen AI ``contents`` array accepts.  Anything else — a retrieved
+    #: context entry, a tool transcript — must be folded into the system
+    #: instruction: Gemini rejects the whole request with
+    #: "Please use a valid role: user, model." otherwise, which surfaces to the
+    #: user as a chat that answers every question with an error message.
+    _CHAT_ROLES = frozenset({"user", "model"})
+
+    @classmethod
+    def _split_context(
+        cls, messages: List[Dict[str, Any]]
+    ) -> tuple[List[str], List[Dict[str, Any]]]:
+        """Separate system entries from chat turns and normalise the roles.
+
+        Returns ``(system_texts, chat_messages)``: retrieved context becomes
+        system-instruction text, and every remaining message carries a role the
+        API accepts (``assistant`` → ``model``).
+        """
+        system_texts: List[str] = []
+        chat: List[Dict[str, Any]] = []
+        for msg in messages:
+            role = str(msg.get("role", "user")).lower()
+            if role == "system":
+                text = msg.get("content", "")
+                if text:
+                    system_texts.append(text if isinstance(text, str) else str(text))
+                continue
+            if role == "assistant":
+                role = "model"
+            elif role not in cls._CHAT_ROLES:
+                logger.warning(
+                    "Folding unsupported message role %r into a user turn", role
+                )
+                role = "user"
+            chat.append({**msg, "role": role})
+        return system_texts, chat
+
+    @classmethod
+    def _system_instruction(
+        cls, system_prompt: str, system_texts: List[str]
+    ) -> str:
+        """Join the caller's prompt with any context that arrived as messages."""
+        parts = [system_prompt, *system_texts]
+        return "\n\n".join(part for part in parts if part)
+
     @staticmethod
     def _to_contents(messages: List[Dict[str, Any]]) -> List[Any]:
         """Convert chat messages to Gen AI ``contents`` entries."""
@@ -147,13 +191,15 @@ class GoogleGenAIClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Send a prompt to Vertex AI and return the concatenated text response."""
-        contents = self._to_contents(messages)
+        system_texts, chat = self._split_context(messages)
+        contents = self._to_contents(chat)
+        instruction = self._system_instruction(system_prompt, system_texts)
         budget = max(max_tokens, _THINKING_TOKEN_FLOOR)
         for attempt in range(2):
             response = await self._client.aio.models.generate_content(
                 model=self._model_id,
                 contents=contents,
-                config=self._build_config(system_prompt, budget, None, **kwargs),
+                config=self._build_config(instruction, budget, None, **kwargs),
             )
             text = self._extract_text(response)
             if text:
@@ -177,11 +223,13 @@ class GoogleGenAIClient(LLMClient):
         **kwargs: Any,
     ) -> LLMResponse:
         """Send a prompt with tool definitions and return a parsed response."""
-        contents = self._to_contents(messages)
+        system_texts, chat = self._split_context(messages)
+        contents = self._to_contents(chat)
+        instruction = self._system_instruction(system_prompt, system_texts)
         response = await self._client.aio.models.generate_content(
             model=self._model_id,
             contents=contents,
-            config=self._build_config(system_prompt, max_tokens, tools, **kwargs),
+            config=self._build_config(instruction, max_tokens, tools, **kwargs),
         )
 
         tool_calls: List[ToolCall] = []
@@ -228,11 +276,13 @@ class GoogleGenAIClient(LLMClient):
         **kwargs: Any,
     ) -> AsyncGenerator[str, None]:
         """Stream a Vertex AI response, yielding text chunks incrementally."""
-        contents = self._to_contents(messages)
+        system_texts, chat = self._split_context(messages)
+        contents = self._to_contents(chat)
+        instruction = self._system_instruction(system_prompt, system_texts)
         stream = await self._client.aio.models.generate_content_stream(
             model=self._model_id,
             contents=contents,
-            config=self._build_config(system_prompt, max_tokens, None, **kwargs),
+            config=self._build_config(instruction, max_tokens, None, **kwargs),
         )
         async for chunk in stream:
             text = self._extract_text(chunk)

@@ -274,6 +274,16 @@
 
     isStreaming = true;
 
+    // Stream state lives in the function scope, not inside the ``try`` block:
+    // ``handleSSEEvent`` and the render helpers below close over these names,
+    // and a block-scoped ``let`` made every sql/text/done event throw
+    // "ReferenceError: sqlContent is not defined" — the reply bubble stayed
+    // empty while the stream itself was perfectly healthy.
+    let assistantContent = "";
+    let sqlContent = "";
+    let lastSqlEvent = false;
+    let inSqlBlock = false;
+
     try {
       const response = await fetch("/api/chat/query", {
         method: "POST",
@@ -309,10 +319,6 @@
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      let assistantContent = "";
-      let sqlContent = "";
-      let lastSqlEvent = false;
-      let inSqlBlock = false;
       let done = false;
 
       while (!done) {
@@ -332,8 +338,11 @@
               try {
                 const event = JSON.parse(dataStr);
                 handleSSEEvent(event);
-              } catch (_) {
-                /* skip malformed JSON */
+              } catch (err) {
+                // Never silent: a throw inside a handler leaves the reply
+                // bubble empty with no trace at all, which reads as "the chat
+                // is broken" and is invisible to anyone debugging from the UI.
+                console.error("chat: failed to handle SSE event", dataStr, err);
               }
             }
           }

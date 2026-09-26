@@ -26,7 +26,7 @@ class TestMemoryInjector:
             context = [{"role": "user", "content": "What do I like?"}]
             result = await injector.inject("s1", "What do I like?", context)
             assert len(result) == 2  # memory block + original
-            assert "memory" in result[0]["role"]
+            assert result[0]["role"] == "system"
             assert "User likes jazz" in result[0]["content"]
 
         import asyncio
@@ -64,7 +64,9 @@ class TestMemoryInjector:
         async def run():
             context = [{"role": "user", "content": "Test"}]
             result = await injector.inject("s1", "Test", context)
-            assert result[0]["role"] == "memory_context"
+            # A role the LLM APIs accept: a bespoke one ("memory_context")
+            # made Gemini reject every request with a valid-role 400.
+            assert result[0]["role"] == "system"
             assert result[1] == context[0]
 
         import asyncio

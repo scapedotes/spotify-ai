@@ -1,7 +1,7 @@
 """MemoryInjector — pre-turn memory recall into conversation context.
 
 Recalls relevant memories from MemoryStore and prepends them to the
-conversation context as a synthetic memory_context message, enabling
+conversation context as a synthetic system message, enabling
 the LLM to reference them during response generation.
 """
 
@@ -52,7 +52,7 @@ class MemoryInjector:
                 sentimental_only mode (default 0.3).
 
         Returns:
-            A new context list with a ``memory_context`` message prepended
+            A new context list with a ``system`` message prepended
             if memories were found; the original *context* otherwise.
         """
         try:
@@ -97,7 +97,12 @@ class MemoryInjector:
             return context
 
         formatted = self._format_memories(memories)
-        return [{"role": "memory_context", "content": formatted}, *context]
+        # ``system``, not a bespoke role: this entry travels into the LLM's
+        # ``messages`` array, and providers only accept roles they know.  A
+        # custom role made Gemini reject the whole request with
+        # "Please use a valid role: user, model." — every question on a session
+        # with memories came back as an error message.
+        return [{"role": "system", "content": formatted}, *context]
 
     def _is_trivial(self, question: str) -> bool:
         """Return True for trivial queries that don't warrant memory recall."""

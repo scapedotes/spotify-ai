@@ -115,6 +115,45 @@ class TestGoogleGenAIClient:
         )
         assert [c["role"] for c in contents] == ["user", "model"]
 
+    def test_retrieved_context_becomes_system_instruction(self) -> None:
+        """A system entry is instruction text, not a turn in ``contents``."""
+        system_texts, chat = GoogleGenAIClient._split_context(
+            [
+                {"role": "system", "content": "MEMORIES: user likes IDM"},
+                {"role": "user", "content": "what should I play?"},
+            ]
+        )
+        assert system_texts == ["MEMORIES: user likes IDM"]
+        assert [m["role"] for m in chat] == ["user"]
+        instruction = GoogleGenAIClient._system_instruction("be brief", system_texts)
+        assert instruction == "be brief\n\nMEMORIES: user likes IDM"
+
+    def test_no_message_keeps_an_unsupported_role(self) -> None:
+        """Every role leaving the adapter must be one the API accepts.
+
+        The memory injector used to prepend a ``memory_context`` entry; Gemini
+        answered the whole conversation with "Please use a valid role: user,
+        model." instead of an answer.
+        """
+        _, chat = GoogleGenAIClient._split_context(
+            [
+                {"role": "memory_context", "content": "MEMORIES: …"},
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"},
+                {"role": "tool", "content": "{}"},
+            ]
+        )
+        assert [m["role"] for m in chat] == ["user", "user", "model", "user"]
+        assert all(m["role"] in GoogleGenAIClient._CHAT_ROLES for m in chat)
+
+    def test_injected_memory_context_survives_as_instruction_text(self) -> None:
+        """The memory text must still reach the model — folded, not dropped."""
+        system_texts, chat = GoogleGenAIClient._split_context(
+            [{"role": "system", "content": "MEMORIES: loves cold wave"}]
+        )
+        assert chat == []
+        assert "loves cold wave" in GoogleGenAIClient._system_instruction("", system_texts)
+
     def test_thinking_floor_is_enforced(self) -> None:
         """Small token budgets are raised so thinking tokens cannot eat the answer."""
         client = self._client()
