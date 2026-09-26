@@ -62,12 +62,32 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   personal listening history must not be public.
 
 ### KI-004 · Background work stops when the instance scales to zero
+**Status: fixed 2026-09-26 (verified by running a schedule, not just a job).**
+
 - **Evidence.** `spec.template.metadata.annotations['autoscaling.knative.dev/minScale']` is empty
   (default 0) with `maxScale=3`; the enrichment/learning tick is an in-process scheduler
   (`LearningScheduler`, `ENRICHMENT_SCHEDULER_ENABLED`).
 - **Impact.** Ingest, enrichment and taste recomputation only run while a request happens to keep an
   instance alive. In the cloud the "continuous learning loop" is effectively dormant.
-- **Fix.** Roadmap **P0-4**: Cloud Run Jobs + Cloud Scheduler, with run records.
+- **Fix.** Roadmap **P0-4**, done: four Cloud Run Jobs (`spotify-ai-ingest`, `-enrich`, `-taste`,
+  `-snapshots`) run `spotify-ai job <name>` — a new headless CLI entrypoint — from the same image as
+  the service, and four Cloud Scheduler triggers (`Europe/Stockholm`, 30 min / 1 h / nightly) call
+  the regional Cloud Run Admin API with OAuth as `spotify-ai-scheduler`. Both in-process schedulers
+  are now explicitly `false` on the service. Setup is reproducible: `deploy/gcp/jobs.sh`.
+- **Two gaps found by executing, not by reading:**
+  1. the jobs first carried the image from *before* `spotify-ai job` existed and exited 2 on an
+     argparse error — a job definition is only as good as the image it points at, and nothing
+     updates it automatically, so `jobs.sh` now re-points them at the current tag on every run;
+  2. **a Cloud Run Job does not inherit the service's VPC egress.** Without an explicit
+     `--network/--subnet/--vpc-egress=private-ranges-only` the job cannot reach Cloud SQL's private
+     address — the same class of gap as KI-021, in the opposite direction (that one blocked Google
+     APIs, this one would have blocked the database).
+- **Verified.** `gcloud run jobs execute spotify-ai-snapshots` → succeeded 1 / failed 0 in 11.47 s,
+  container exit 0, logs `{"status": "success", "items_processed": 18}`; then
+  `gcloud scheduler jobs run spotify-ai-snapshots` → a **new** execution
+  (`spotify-ai-snapshots-jm2kq`) also succeeded, which is the part that proves the *schedule* works.
+  Idempotent by measurement: three local runs of `job snapshots` left `taste_snapshots` at 19 rows
+  and added exactly one `learning_runs` row each.
 
 ### KI-005 · Exports had nowhere to go (and the reason was not the one recorded)
 **Status: fixed 2026-09-26 (verified end to end).**

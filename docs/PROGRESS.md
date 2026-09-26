@@ -6,6 +6,46 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-26 · Phase 0, fourth pass — background work leaves the web process (`P0-4`)
+
+**What changed.** `P0-4`, plus the headless entrypoint the roadmaps' two other items needed anyway.
+
+Four Cloud Run Jobs — `spotify-ai-ingest`, `-enrich`, `-taste`, `-snapshots` — run a new
+`spotify-ai job <name>` command from the same image as the service, with the service's environment
+(20 plain values, 4 secrets, extracted by `deploy/gcp/extract_service_env.py` rather than retyped) and
+four Cloud Scheduler triggers in `Europe/Stockholm` (30 min / hourly / nightly) that call the regional
+Cloud Run Admin API with OAuth as a dedicated `spotify-ai-scheduler` identity. Both in-process
+schedulers are now explicitly `false` on the service, so "no scheduler runs inside the web process in
+production" is a configuration fact rather than a default. Setup is reproducible:
+`deploy/gcp/jobs.sh` (idempotent — second run took the update path for all eight resources).
+
+**Measured afterwards.**
+- `gcloud run jobs execute spotify-ai-snapshots`: **succeeded 1, failed 0, 11.47 s**, container
+  `exit(0)`, log `{"status": "success", "items_processed": 18}`.
+- `gcloud scheduler jobs run spotify-ai-snapshots`: a **new execution**
+  (`spotify-ai-snapshots-jm2kq`) also succeeded — the part that proves the *schedule*, not just the
+  job.
+- Idempotency, measured against Cloud SQL: three runs of `job snapshots` left `taste_snapshots` at
+  **19** rows (the first run created the current period, the next two updated it), `taste_profiles`
+  unchanged at 12, and `learning_runs` +1 per run (126 → 129).
+- 10 tests (`tests/test_cli_jobs.py`): the four choices, an unknown job rejected before anything
+  runs, exit 0 on success and **1 on failure** — because a failed job that exits 0 makes the run
+  history and any future alert on it worthless.
+- The service redeployed as image `4358be2` (revision `spotify-ai-00009-8xc` after the flag update),
+  smoke test 6/6.
+
+**Unverified.**
+- The schedules' *automatic* firing is not observed: `Europe/Stockholm` 04:00 is hours away, and the
+  evidence above is a forced run. What is proven is the trigger path, the OAuth identity and the
+  execution.
+- `enrich` and `ingest` have not been executed in the cloud (only `snapshots` was); they reach
+  external APIs (Genius, NewsAPI, Spotify) whose credentials come from secrets this session did not
+  exercise. Their first real run is the next hourly/mid-hourly fire.
+- Two defects were found by *running* a job and neither was visible in the configuration: the jobs
+  first pointed at the pre-`job` image (container exit 2 on an argparse error), and a Cloud Run Job
+  does not inherit the service's VPC egress, so without an explicit network it cannot reach Cloud
+  SQL's private address.
+
 ## 2026-09-26 · Phase 0, third pass — durable exports, proven by downloading one (`P0-5`)
 
 **What changed.** `P0-5`, and two defects that only a real export could reveal.

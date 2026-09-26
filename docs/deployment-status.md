@@ -36,6 +36,7 @@ CLOUD_PROVIDER=google      GCP_HOST=10.21.0.3        GCP_PORT=5432
 GCP_DB=spotify             GCP_USER=spotify_ai       GCP_PROJECT_ID=project-a6cd5f66-cb83-4cbd-a21
 GCP_REGION=europe-north2   LLM_PROVIDER=google_genai CLOUD_STORAGE_PROVIDER=google
 GCP_STORAGE_BUCKET=project-a6cd5f66-cb83-4cbd-a21-exports   RATE_LIMIT_TRUST_FORWARDED_HEADERS=true
+LEARNING_SCHEDULER_ENABLED=false   ENRICHMENT_SCHEDULER_ENABLED=false   # scheduling is Cloud Run Jobs + Cloud Scheduler (P0-4)
 GCP_VERTEXAI_LOCATION=global   GCP_VERTEXAI_MODEL_ID=gemini-3.7-flash
 SPOTIFY_BROKER_URL=https://auth.lunaclone.me         SPOTIFY_REDIRECT_URI=https://auth.lunaclone.me/callback
 APPWRITE_ENDPOINT=https://fra.cloud.appwrite.io/v1   APPWRITE_PROJECT_ID=69e55525003b3a548682
@@ -82,7 +83,12 @@ APPWRITE_DATABASE_ID=lunaclone
    signed downloads. Verified: a 35,362,026-byte export was written, then fetched by an
    **unauthenticated `curl`** — HTTP 200, byte-identical to the stored object. → **KI-005**,
    **P0-5: done**.
-6. **The rate limiter.** One bucket per client address, retuned to whichever limit arrived last, and
+6. **Background work.** It ran on in-process asyncio timers, so with scale-to-zero it only ticked
+   while an instance happened to be alive. Now four Cloud Run Jobs (`spotify-ai-{ingest,enrich,taste,
+   snapshots}`) on four Cloud Scheduler triggers, running the new headless `spotify-ai job <name>`;
+   setup in `deploy/gcp/jobs.sh`, both in-process schedulers explicitly `false`. Verified by forcing
+   the snapshots schedule: a new execution ran and succeeded in 11.47 s. → **KI-004**, **P0-4: done**.
+7. **The rate limiter.** One bucket per client address, retuned to whichever limit arrived last, and
    blind to forwarded headers — in the cloud that is one global bucket for the internet. Now a
    bucket per `(category, client)`, the forwarded client address behind a declared proxy, a bounded
    LRU map and a real `Retry-After`; `RATE_LIMIT_TRUST_FORWARDED_HEADERS=true` is set on revision
@@ -93,8 +99,7 @@ APPWRITE_DATABASE_ID=lunaclone
 
 1. **No human access path.** Anonymous → 403; identity token → 200. No IAP, no page login: a person
    with a browser and no terminal still cannot use the app. → **KI-003**, roadmap **P0-3**.
-2. **Background work is dormant at scale-to-zero** (in-process schedulers). → **KI-004**, **P0-4**.
-3. **Nothing alerts.** Four `status='error'` rows sit in `learning_runs`; no uptime check, no log-based
+2. **Nothing alerts.** Four `status='error'` rows sit in `learning_runs`; no uptime check, no log-based
    alert. → **KI-014**, roadmap **P0-11**.
 4. **Nothing has ever run in CI** — not on this branch (the trigger was missing) and not on
    `master` either: every Actions job in this repository is refused before its first step over the
