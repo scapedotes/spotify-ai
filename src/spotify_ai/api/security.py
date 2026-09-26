@@ -15,8 +15,9 @@ matching ``Origin``/``Referer`` host.  Every other ``/api/*`` caller — curl,
 scripts, other origins — still needs the key.
 """
 
+import math
 import time
-from collections import defaultdict
+from collections import OrderedDict
 from urllib.parse import urlparse
 
 from fastapi import Request, Response
@@ -135,12 +136,59 @@ def _is_excluded(path: str) -> bool:
     return False
 
 
-def _resolve_limit(path: str, settings: Settings) -> int:
+#: Rate-limit categories.  A category — not a path — owns a budget: two paths
+#: in one category share a bucket per client, two categories never do.
+CATEGORY_ANALYTICS = "analytics"
+CATEGORY_ENRICHMENT = "enrichment"
+CATEGORY_CHAT = "chat"
+
+
+def _resolve_category(path: str) -> str:
+    """Rate-limit category owning *path*'s budget."""
     if path.startswith(("/api/enrich", "/api/cultural")):
-        return settings.rate_limit_enrichment
+        return CATEGORY_ENRICHMENT
     if path.startswith("/api/chat"):
+        return CATEGORY_CHAT
+    return CATEGORY_ANALYTICS
+
+
+def _limit_for_category(category: str, settings: Settings) -> int:
+    """Tokens per minute for *category*."""
+    if category == CATEGORY_ENRICHMENT:
+        return settings.rate_limit_enrichment
+    if category == CATEGORY_CHAT:
         return settings.rate_limit_chat
     return settings.rate_limit_analytics
+
+
+def _resolve_limit(path: str, settings: Settings) -> int:
+    return _limit_for_category(_resolve_category(path), settings)
+
+
+def _client_key(request: Request, trust_forwarded_headers: bool) -> str:
+    """The address a request is charged to.
+
+    ``request.client.host`` is the only honest answer when nothing in front of
+    the app rewrites the connection, because ``X-Forwarded-For`` is
+    caller-supplied: trusting it by default would let any caller mint a fresh
+    budget per request.  Behind a platform that does terminate the connection
+    (Cloud Run's front end, a reverse proxy) the peer address *is* the proxy, so
+    every real client would collapse into one global bucket — there the
+    forwarded address has to be used, and it is the leftmost entry, the one the
+    platform prepends and appends its own hops after.
+    """
+    if trust_forwarded_headers:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            first = forwarded.split(",")[0].strip()
+            if first:
+                return first
+        real_ip = request.headers.get("x-real-ip", "").strip()
+        if real_ip:
+            return real_ip
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
 
 
 class TokenBucket:
@@ -166,6 +214,55 @@ class TokenBucket:
     def remaining(self) -> int:
         return int(self.tokens)
 
+    @property
+    def retry_after(self) -> int:
+        """Whole seconds until the next token — what ``Retry-After`` should say.
+
+        A fixed 60 over-sleeps a client on a 30/minute budget and under-sleeps
+        one on a 1/minute budget; either way it teaches the wrong pacing.
+        """
+        if self.tokens >= 1.0 or self.refill_rate <= 0:
+            return 1
+        return max(1, math.ceil((1.0 - self.tokens) / self.refill_rate))
+
+
+class BucketStore:
+    """Bounded LRU map of ``(category, client)`` to :class:`TokenBucket`.
+
+    Unbounded per-client state is a memory-exhaustion vector by itself, and the
+    caller chooses the key (its forwarded address, which in the cloud is always
+    trusted).  LRU eviction keeps the hot clients and forfeits the dictionary of
+    one-shot addresses.
+    """
+
+    def __init__(self, max_entries: int = 10_000) -> None:
+        self._max_entries = max(1, max_entries)
+        self._buckets: OrderedDict[tuple[str, str], TokenBucket] = OrderedDict()
+        self.evictions = 0
+
+    def get(self, key: tuple[str, str], limit: int) -> TokenBucket:
+        """Bucket for *key*, created or retuned to *limit* tokens per minute."""
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            bucket = TokenBucket(capacity=limit, refill_rate=float(limit) / 60.0)
+        elif bucket.capacity != limit:
+            # Settings changed while running (tests, a config reload).  The key
+            # is already per category, so retuning cannot cross categories.
+            bucket.capacity = limit
+            bucket.refill_rate = float(limit) / 60.0
+        self._buckets[key] = bucket
+        self._buckets.move_to_end(key)
+        while len(self._buckets) > self._max_entries:
+            self._buckets.popitem(last=False)
+            self.evictions += 1
+        return bucket
+
+    def __len__(self) -> int:
+        return len(self._buckets)
+
+    def __contains__(self, key: tuple[str, str]) -> bool:
+        return key in self._buckets
+
 
 class AuthRateLimitMiddleware(BaseHTTPMiddleware):
     """Optional API key authentication + per-endpoint token-bucket rate limiting.
@@ -174,17 +271,24 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
     include ``X-API-Key`` or ``Authorization: Bearer *** — except same-origin
     browser calls to the page-owned UI surfaces, which carry no key by design.
 
-    All ``/api/*`` requests are rate-limited per IP using token buckets
-    with category-specific limits (analytics, enrichment, chat).
+    All ``/api/*`` requests are rate-limited per **(category, client)** using
+    token buckets with category-specific limits (analytics, enrichment, chat):
+    one client's chat budget never eats its analytics budget, and two clients
+    never share a budget.  The client is the socket peer unless the platform is
+    known to terminate the connection (Cloud Run, a reverse proxy), in which
+    case the forwarded client address is used — see
+    ``settings.rate_limit_trust_forwarded_headers``.  The bucket map is bounded
+    (LRU), so distinct client addresses cannot grow it without limit.
     """
 
     def __init__(self, app: ASGIApp, settings: Settings | None = None) -> None:
         super().__init__(app)
         self._settings = settings or Settings()
         self._api_key = self._settings.api_key
-        self._buckets: defaultdict[str, TokenBucket] = defaultdict(
-            lambda: TokenBucket(capacity=60, refill_rate=1.0)
+        self._trust_forwarded_headers = (
+            self._settings.rate_limit_trust_forwarded_headers
         )
+        self._buckets = BucketStore(max_entries=self._settings.rate_limit_max_buckets)
 
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
@@ -216,12 +320,10 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
                     headers={"WWW-Authenticate": "Bearer"},
                 )
 
-        limit = _resolve_limit(path, self._settings)
-        client_ip = request.client.host if request.client else "unknown"
-        bucket = self._buckets[client_ip]
-        if bucket.capacity != limit:
-            bucket.capacity = limit
-            bucket.refill_rate = float(limit) / 60.0
+        category = _resolve_category(path)
+        limit = _limit_for_category(category, self._settings)
+        client = _client_key(request, self._trust_forwarded_headers)
+        bucket = self._buckets.get((category, client), limit)
 
         if not bucket.consume():
             return Response(
@@ -231,11 +333,18 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
                 headers={
                     "X-RateLimit-Limit": str(limit),
                     "X-RateLimit-Remaining": "0",
-                    "Retry-After": "60",
+                    "X-RateLimit-Category": category,
+                    "Retry-After": str(bucket.retry_after),
                 },
             )
 
         response = await call_next(request)
         response.headers["X-RateLimit-Limit"] = str(limit)
         response.headers["X-RateLimit-Remaining"] = str(bucket.remaining)
+        response.headers["X-RateLimit-Category"] = category
         return response
+
+    @property
+    def tracked_buckets(self) -> int:
+        """Live ``(category, client)`` buckets — bounded by the settings cap."""
+        return len(self._buckets)

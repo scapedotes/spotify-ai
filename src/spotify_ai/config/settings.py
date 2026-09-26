@@ -257,6 +257,13 @@ class Settings(BaseSettings):
     rate_limit_analytics: int = 60
     rate_limit_enrichment: int = 10
     rate_limit_chat: int = 30
+    #: Cloud Run (and any reverse proxy) replaces the socket peer with its own
+    #: address, so without this every real client shares one bucket.  Off by
+    #: default because a forwarded header is caller-supplied unless a trusted
+    #: proxy overwrites it — set true only where the platform terminates TLS.
+    rate_limit_trust_forwarded_headers: bool = False
+    #: Cap on live (category, client) buckets; least-recently-used are evicted.
+    rate_limit_max_buckets: int = 10_000
 
     # ── Enrichment: External API Keys ──────────────────────────────────────────
     genius_api_key: str = ""
