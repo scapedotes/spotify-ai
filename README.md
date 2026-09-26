@@ -181,7 +181,7 @@ Checks:
 
 ```bash
 uv run ruff format && uv run ruff check --fix
-uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1136 passed in ~2.5 min
+uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1158 passed in ~2.5 min
 ```
 
 The suite is deterministic and offline: `tests/conftest.py` pins the API key
@@ -192,7 +192,8 @@ deliberately left alone — the database DSN derives from it.
 Two markers opt into things that need more than a checkout: `live` (real
 external services) and `e2e` (a running server and an installed Chromium).
 `tests/test_oauth_playwright.py` resolves the browser Playwright would use and
-skips itself when the browser or the server on `:8765` is missing, so
+skips itself when the browser or the server on `:8765` is missing (with both
+present the 19 e2e tests run and pass), so
 
 ```bash
 uv run playwright install chromium      # once, to actually run the e2e flow

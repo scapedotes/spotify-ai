@@ -44,6 +44,18 @@ UI_API_PREFIXES = (
 )
 
 
+#: Endpoints a browser must be able to reach with no key at all.  The OAuth
+#: dance starts with a top-level navigation (``Sec-Fetch-Site: none``, no
+#: Referer) and finishes with a cross-site redirect back from Spotify, so
+#: neither request can carry an API key and neither looks same-origin.  They are
+#: protected by the PKCE ``state`` parameter instead, and the callback is what
+#: *stores* the token — a 401 here means the login flow can never complete.
+PUBLIC_API_PATHS = (
+    "/api/spotify/login",
+    "/api/spotify/callback",
+)
+
+
 #: Read-only status endpoints the system-status page displays.  Only GET/HEAD
 #: qualify, so the job triggers on the same prefix stay key-protected.
 UI_READONLY_API_PATHS = (
@@ -151,6 +163,9 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         if _is_excluded(path):
+            return await call_next(request)
+
+        if path in PUBLIC_API_PATHS:
             return await call_next(request)
 
         page_request = _is_ui_path(path, request.method) and _is_same_origin_browser(

@@ -260,3 +260,13 @@ class TestSameOriginPageExemption:
 
     def test_system_status_from_a_script_still_needs_a_key(self, auth_client):
         assert auth_client.get("/api/system/status").status_code == 401
+
+    def test_oauth_login_and_callback_are_public(self, auth_client):
+        """The OAuth dance cannot carry a key: navigation, then a cross-site
+        redirect from Spotify.  Both must reach the handler."""
+        for path in ("/api/spotify/login", "/api/spotify/callback"):
+            resp = auth_client.get(path, follow_redirects=False)
+            assert resp.status_code != 401, path
+
+    def test_other_spotify_endpoints_still_need_a_key(self, auth_client):
+        assert auth_client.get("/api/spotify/broker-status").status_code == 401
