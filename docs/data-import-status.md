@@ -248,3 +248,30 @@ Its 282,972 records match the count that earlier revision quoted.
    fills `lyrical_sentiment_score` and `cultural_relevance_tags`.
 3. `scripts/verify_import.py` still hardcodes a "before" baseline from the old
    dataset and needs updating to the figures above before it is trusted.
+
+## Protecting the data
+
+Every protection layer on the instance is on, verified 2026-09-26:
+
+| Layer | State |
+|---|---|
+| Deletion protection | **enabled** — the instance can no longer be deleted by accident |
+| Point-in-time recovery | **enabled**, 7-day transaction-log retention (roll back to any second) |
+| Daily automated backups | enabled, 02:00, 7 retained |
+| On-demand snapshot | taken before these changes (backup `1790413706208`, SUCCESSFUL) |
+| SSL mode | `ENCRYPTED_ONLY` (was `ALLOW_UNENCRYPTED_AND_ENCRYPTED`) |
+| Authorized networks | none — the public IP accepts nothing directly; only the Auth Proxy with IAM |
+| Off-instance dump | `gs://project-a6cd5f66-cb83-4cbd-a21-db-backups/spotify-2026-09-26.sql.gz` (15 MB; bucket has public access prevention enforced, uniform access, 7-day soft delete) |
+
+```bash
+# a fresh snapshot
+gcloud sql backups create --instance=spotify-ai-db --description="manual"
+# an independent logical dump, outside the instance's own backups
+gcloud sql export sql spotify-ai-db \
+  gs://project-a6cd5f66-cb83-4cbd-a21-db-backups/spotify-$(date +%F).sql.gz --database=spotify
+# restore it
+gcloud sql import sql spotify-ai-db <gcs-uri> --database=spotify
+```
+
+The instance's service account needs `roles/storage.objectAdmin` on the bucket for
+either export or import to work — without it the export fails with HTTP 412.
