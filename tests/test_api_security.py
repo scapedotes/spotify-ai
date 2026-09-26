@@ -242,3 +242,21 @@ class TestSameOriginPageExemption:
             headers={"X-API-Key": "test-key-123"},
         )
         assert resp.status_code != 401
+
+    def test_system_status_read_needs_no_key_from_a_page(self, auth_client):
+        resp = auth_client.get(
+            "/api/system/status",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        assert resp.status_code != 401
+
+    def test_system_job_trigger_still_needs_a_key(self, auth_client):
+        """Only GET/HEAD are exempt: the POST triggers stay key-protected."""
+        resp = auth_client.post(
+            "/api/system/learning/run/taste",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        assert resp.status_code == 401
+
+    def test_system_status_from_a_script_still_needs_a_key(self, auth_client):
+        assert auth_client.get("/api/system/status").status_code == 401

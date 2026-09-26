@@ -44,9 +44,20 @@ UI_API_PREFIXES = (
 )
 
 
-def _is_ui_path(path: str) -> bool:
+#: Read-only status endpoints the system-status page displays.  Only GET/HEAD
+#: qualify, so the job triggers on the same prefix stay key-protected.
+UI_READONLY_API_PATHS = (
+    "/api/system/status",
+    "/api/system/scheduler",
+    "/api/system/learning",
+)
+
+
+def _is_ui_path(path: str, method: str = "GET") -> bool:
     """True when *path* belongs to a surface our own pages call."""
-    return path.startswith(UI_API_PREFIXES)
+    if path.startswith(UI_API_PREFIXES):
+        return True
+    return method.upper() in {"GET", "HEAD"} and path in UI_READONLY_API_PATHS
 
 
 def _is_same_origin_browser(request: Request) -> bool:
@@ -142,7 +153,9 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         if _is_excluded(path):
             return await call_next(request)
 
-        page_request = _is_ui_path(path) and _is_same_origin_browser(request)
+        page_request = _is_ui_path(path, request.method) and _is_same_origin_browser(
+            request
+        )
         if self._api_key and not page_request:
             auth_header = request.headers.get("Authorization", "")
             api_key_header = request.headers.get("X-API-Key", "")
