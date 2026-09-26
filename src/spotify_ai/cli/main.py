@@ -174,6 +174,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="API enrichment pipeline",
     )
 
+    # -- job -- one learning job, headless, for Cloud Run Jobs + Cloud Scheduler
+    j = sub.add_parser(
+        "job",
+        help="Run one background learning job and exit (used by Cloud Run Jobs)",
+    )
+    j.add_argument(
+        "name",
+        choices=["ingest", "enrich", "taste", "snapshots"],
+        help="Which learning job to run once",
+    )
+
     return parser
 
 
@@ -277,6 +288,36 @@ def _handle_recommend(args: argparse.Namespace) -> None:
         if reason:
             print(f"     {reason}")
         print()
+
+
+def _handle_job(args: argparse.Namespace) -> int:
+    """Run one learning job headlessly and return the process exit code.
+
+    This is the Cloud Run Jobs entrypoint for work that used to happen inside the
+    web process on an asyncio timer, where it only ran while an instance happened
+    to be alive (KI-004).  A failed job must be a failed *execution*, otherwise
+    the run history and any alert on it are worthless — hence the exit code
+    rather than a printed warning.
+    """
+    import json
+
+    from spotify_ai.services.learning_scheduler import LearningScheduler
+
+    scheduler = LearningScheduler()
+
+    async def _run() -> dict[str, Any]:
+        return await scheduler.run_job(args.name)
+
+    result = asyncio.run(_run())
+    print(json.dumps(result, indent=2, default=str))
+
+    status = (
+        str(result.get("status", "success")) if isinstance(result, dict) else "success"
+    )
+    if status != "success":
+        print(f"job {args.name} reported status={status}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _handle_cloud_export(args: argparse.Namespace) -> None:
@@ -540,6 +581,13 @@ def main(argv: list[str] | None = None) -> None:
         fn(args)
     elif args.command == "enrich":
         _enrich_handler()(args)
+    elif args.command == "job":
+        # No trailing "Completed in" line: the exit code is the whole contract,
+        # and the Cloud Run Jobs log should carry only the job's own JSON.
+        code = _handle_job(args)
+        if code != 0:
+            sys.exit(code)
+        return
     else:
         parser.print_help()
         sys.exit(1)
