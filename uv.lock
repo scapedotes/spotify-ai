@@ -2697,7 +2697,6 @@ ai = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "scikit-learn" },
-    { name = "sentence-transformers" },
     { name = "statsmodels" },
     { name = "textblob" },
     { name = "vadersentiment" },
@@ -2738,6 +2737,9 @@ gcp = [
 oracle = [
     { name = "oci" },
     { name = "oracledb" },
+]
+sentence-transformers = [
+    { name = "sentence-transformers" },
 ]
 
 [package.dev-dependencies]
@@ -2783,13 +2785,14 @@ requires-dist = [
     { name = "pydantic-settings" },
     { name = "python-multipart" },
     { name = "scikit-learn", marker = "extra == 'ai'" },
-    { name = "sentence-transformers", marker = "extra == 'ai'" },
+    { name = "sentence-transformers", marker = "extra == 'sentence-transformers'" },
     { name = "spotify-ai", extras = ["ai"], marker = "extra == 'all'" },
     { name = "spotify-ai", extras = ["alibaba"], marker = "extra == 'all'" },
     { name = "spotify-ai", extras = ["aws"], marker = "extra == 'all'" },
     { name = "spotify-ai", extras = ["azure"], marker = "extra == 'all'" },
     { name = "spotify-ai", extras = ["gcp"], marker = "extra == 'all'" },
     { name = "spotify-ai", extras = ["oracle"], marker = "extra == 'all'" },
+    { name = "spotify-ai", extras = ["sentence-transformers"], marker = "extra == 'all'" },
     { name = "sqlalchemy" },
     { name = "sse-starlette" },
     { name = "statsmodels", marker = "extra == 'ai'" },
@@ -2798,7 +2801,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"] },
     { name = "vadersentiment", marker = "extra == 'ai'", specifier = ">=3.3.2" },
 ]
-provides-extras = ["ai", "aws", "oracle", "azure", "gcp", "alibaba", "all"]
+provides-extras = ["ai", "sentence-transformers", "aws", "oracle", "azure", "gcp", "alibaba", "all"]
 
 [package.metadata.requires-dev]
 dev = [

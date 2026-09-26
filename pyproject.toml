@@ -27,15 +27,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The NLP stack the sentiment fallback actually imports.  `sentence-transformers`
+# used to sit here and is not imported anywhere in src/, tests/ or scripts/; it
+# drags the full CUDA torch stack (several GB) into every install that asks for
+# this extra, including CI.  Local embeddings come from the core `fastembed`
+# dependency (ONNX), so the heavy package is opt-in now.
 ai = [
     "boto3",
-    "sentence-transformers",
     "scikit-learn",
     "statsmodels",
     "pandas",
     "numpy",
     "vadersentiment>=3.3.2",
     "textblob>=0.17.1",
+]
+sentence-transformers = [
+    "sentence-transformers",
 ]
 
 # Cloud provider dependencies — install the ones you need with:
@@ -63,6 +70,7 @@ alibaba = [
 ]
 all = [
     "spotify-ai[ai]",
+    "spotify-ai[sentence-transformers]",
     "spotify-ai[aws]",
     "spotify-ai[oracle]",
     "spotify-ai[azure]",

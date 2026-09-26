@@ -9,8 +9,10 @@ The goal is not a dashboard. It is a system that starts with a complete copy of 
 memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what I actually
 listen to next.
 
-> **Status, 2026-09-26.** The local app is healthy and the test suite is green (1,219 passed — the
-> previously documented 1,225 did not reproduce; see `docs/PROGRESS.md`). The Google Cloud
+> **Status, 2026-09-26.** The local app is healthy and the test suite is green — `1246 passed,
+> 13 skipped` with the extras installed, plus `46 passed` for `tests/e2e`, coverage 71 % (see
+> `docs/PROGRESS.md`; the previously documented 1,225 did not reproduce, and 1,219 was the figure
+> for a venv that happened to have the optional SDKs installed). The Google Cloud
 > deployment **answers questions with real numbers again**: revision `spotify-ai-00004-shc` runs the
 > image built from this branch, and `scripts/deploy.sh` verifies it after every deploy with
 > `smoke/test_deployed.py` (all six checks pass). What is still missing there: a human access path
@@ -24,7 +26,7 @@ listen to next.
 
 | | Verified 2026-09-26 |
 |---|---|
-| **Works** | 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1,219 passed + 3 skipped in ~4:14 (host-load dependent) |
+| **Works** | 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1246 passed + 13 skipped (coverage 71 %), plus 46 browser e2e tests |
 | **Deployed** | `spotify-ai-00004-shc`, image tag `9f2a04e` (this branch) · chat answers with real SQL and real numbers on the deployed URL (271,613 plays verified) · smoke test passes 6/6 · dedicated runtime SA `spotify-ai-run` with `cloudsql.client` + `aiplatform.user` · Vertex rail `google_genai` |
 | **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · cloud schedulers only tick while an instance is alive · exports are container-local · rate limiting is per-IP and proxy-blind · no alerting on failing jobs · CI has never run for this branch · vibe vectors cover 229 of 79,996 tracks · 1 cultural reference · ~18 memory rows |
 
@@ -180,7 +182,8 @@ Checks:
 
 ```bash
 uv run ruff format && uv run ruff check --fix
-uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1219 passed, 3 skipped, ~4:14 measured
+uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1219 passed, 3 skipped (~2 min)
+bash scripts/ci.sh                                      # every CI gate, incl. coverage + e2e
 ```
 
 The suite is deterministic and offline: `tests/conftest.py` pins the API key off, the Spotify broker

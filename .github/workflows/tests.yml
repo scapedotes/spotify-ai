@@ -38,7 +38,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       - run: uv run ruff format --check
 
   ruff-check:
@@ -47,7 +53,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       - run: uv run ruff check
 
   pytest:
@@ -70,7 +82,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       # tests/e2e has its own job: it needs a browser and a live server.
       - run: >-
           uv run pytest -q --tb=short --ignore=tests/e2e
@@ -113,7 +131,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       - name: Install Chromium for Playwright
         run: uv run playwright install --with-deps chromium
       # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a

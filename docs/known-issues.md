@@ -152,15 +152,62 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Fix.** Roadmap **R-3**: a doc-freshness check that compares the documented counts with a live
   query, run in CI.
 
-### KI-013 · CI has never run for this work
-- **Evidence.** `.github/workflows/tests.yml` triggers on `push`/`pull_request` to `master|main`
-  only; all 14 commits live on `feat/personalization-learning-loop`. No coverage step, no
-  post-deploy smoke test. Its **format step would also have failed**: re-measured 2026-09-26,
-  `uv run ruff format --check` rewrites 30 files on this branch's tip (the pinned ruff targets
-  Python 3.14 and applies PEP 758 parenthesis-free `except` clauses).
-- **Impact.** The green suite that was verified locally is not verified by anyone else, and the
-  branch could not have been merged without a manual run.
-- **Fix.** Roadmap **P0-9** (all branches + coverage) and **P0-10** (deploy smoke test).
+### KI-013 · CI has never run — twice over
+**Status: the configuration half is fixed; the runs are now refused by the account, not by us.**
+
+- **Evidence, configuration half.** `.github/workflows/tests.yml` fired on `push`/`pull_request` to
+  `master|main` only, and this work was on `feat/personalization-learning-loop`. Its **format step
+  would also have failed**: re-measured 2026-09-26, `uv run ruff format --check` rewrote 30 files on
+  the branch's tip (the pinned ruff targets Python 3.14 and applies PEP 758 parenthesis-free
+  `except` clauses). There was no coverage step, and the unit job collected `tests/e2e` — 44 tests
+  that need a browser and could only error there.
+- **Evidence, execution half (found 2026-09-26, after the trigger was fixed).** The first run this
+  branch ever produced — `36259297669`, on push, four jobs in 4 s — reports on *every* job:
+
+  ```
+  The job was not started because recent account payments have failed or your spending
+  limit needs to be increased. Please check the 'Billing & plans' section in your settings
+  ```
+
+  Zero steps ran. Checked against the whole repository: **all 7 runs ever created here failed the
+  same way**, and the six on `master` sat ~6 h before failing, which is what a queued job that will
+  never be allocated looks like. So the earlier diagnosis ("the workflow only fires on master")
+  explained why *this branch* had none, but not why `master`'s were red: **no Actions job has ever
+  executed for this repository**, and the green suite has never been corroborated by GitHub.
+- **Impact.** A merge gate claimed by the repository does not exist. Locally-green is the only
+  signal there has ever been, and the branch's own format/lint/test state went unchecked — which is
+  exactly how four stale e2e assertions (below) survived in a suite described as passing.
+- **Fix.** Roadmap **P0-9**. Landed: the workflow now fires on every branch and PR (with
+  `merge_group`, `workflow_dispatch`, a concurrency group), measures coverage and publishes it to
+  the run summary plus an artifact, and runs `tests/e2e` in its own job with Chromium installed;
+  `scripts/ci.sh` mirrors the same gates for local use — measured against it 2026-09-26:
+  `1246 passed, 13 skipped` (127 s, coverage 71 %) plus `46 passed` for `tests/e2e`, exit 0.
+  **Still blocking a green run: the account's GitHub Actions billing** — a payment / spending-limit
+  problem only the account owner can clear. Until then a green run is unprovable, and
+  `scripts/ci.sh` is the substitute (verified by running it, not by reading the workflow).
+  **Also blocking the third criterion of P0-9:** "the branch is protected by the check" is
+  unavailable on this repository — `gh api repos/devcloner/my-spotify-app/branches/master/protection`
+  returns *"Upgrade to GitHub Pro or make this repository public"*, and the account is on the free
+  plan with a private repo. That is a spending/visibility decision for the owner, not a task.
+- **Same session, a third defect: the workflow installed the wrong environment.** `uv sync` with no
+  flags installs neither the provider SDKs nor the sentiment stack, so **115 of the suite's tests
+  cannot even import**: measured 2026-09-26 after a plain `uv sync`, `49 failed, 1131 passed, 13
+  skipped, 66 errors`, all of it `No module named 'boto3' | 'oci' | 'dashscope' | 'google.genai' |
+  'vertexai' | 'vaderSentiment'`. The extras exist and are declared (`aws`, `oracle`, `gcp`,
+  `alibaba`, `ai`), and `google-genai` — the SDK of the rail the deployment actually runs — reaches
+  the environment only through the `gcp` extra (`google-cloud-aiplatform` depends on it). So the
+  workflow could not have been green even with a working runner, and a green local run depended on
+  extras someone had installed by hand. CI and `scripts/ci.sh` now `uv sync --all-extras`, and
+  `tests/test_vertex_rail_shaping.py` skips with a reason when the SDK is absent instead of failing.
+- **Same session, found by making the suite runnable:** `tests/e2e/conftest.py` hardcoded a Chromium
+  path inside a CI image's home directory (`/home/ubuntu/.cache/ms-playwright/...`), so the suite
+  errored 44 times wherever that path did not exist — including this project's own dev machine.
+  With the path resolved properly, 46 e2e tests run and **four assertions turned out to be wrong
+  about the pages they describe**: the dashboard Top Artists card was asserted to have `7d/30d/90d/
+  1y/All` buttons (it has three, wired to `/dashboard/top-artists?period={7,30,90}`), two insights
+  pages locators matched two elements by design and failed Playwright strict mode, and the
+  recommendations test read the async recommendation list while assuming it was the seed-track card.
+  All four are fixed to assert the real contract, including the htmx wiring.
 
 ### KI-021 · The container has no route to any Google API
 - **Evidence.** The revision ran with `run.googleapis.com/vpc-access-egress=all-traffic` onto subnet

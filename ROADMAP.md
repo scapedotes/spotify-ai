@@ -34,8 +34,8 @@ Five principles decide what gets built and in what order:
 | Dimension | Today |
 |---|---|
 | Data | 271,613 plays, 2009-02-17 → 2026-09-25, 54,064 distinct tracks, 79,996 tracks, 17,819 artists, 260 MB |
-| Tests | **1,219 passed, 3 skipped** locally in ~4:14 (re-measured 2026-09-26; the earlier 1,225 did not reproduce — 1,195 before the day's 24 new tests); 89 test files (81 + 8 e2e); e2e browser suites opt-in |
-| CI | Configured, but has never run for this branch (KI-013) |
+| Tests | **1246 passed, 13 skipped** (coverage 71 %) with the optional SDKs installed, **plus 46 browser e2e tests that now actually run** — re-measured 2026-09-26. Earlier figures were environment artefacts: 1,225 did not reproduce, and 1,219 was a venv where the extras had been installed by hand (a bare `uv sync` cannot even import 115 of the tests — KI-013) |
+| CI | Configured for every branch as of P0-9 (coverage published, `tests/e2e` in its own job) — but **no Actions job has ever executed in this repository**: all 7 runs are refused before their first step over the account's Actions billing (KI-013). `scripts/ci.sh` mirrors the gates locally |
 | Local dev | Working: 13/13 pages load with no console error and no failed subresource; suite green |
 | Deployed | Cloud Run service Ready, analytics + pages work with an identity token; **chat broken**; stale image; no human access path; schedulers dormant (KI-001…KI-006) |
 | Memory | ~18 memory rows (mutable — see the README's as-of note), 229/79,996 vibe vectors, 1 cultural reference, taste model v12 (conf. 0.9965) |
@@ -59,7 +59,7 @@ ran.** Nothing else in this roadmap starts before this phase is done.
 | **P0-6** | Set `DATA_ANCHOR_DATE` (or derive "recent" from `max(listening_history.ts)`) | KI-006: unset in the cloud, so "this month" defaults can return empty | A test pins the behaviour; the deployed app's "recent" views are non-empty | 1 h | Low |
 | **P0-7** | Fix the rate limiter: key by `(category, client)`, resolve the client through the platform's forwarded headers, bound the bucket map | KI-007/KI-008: one bucket per IP for three different limits; behind a proxy that is one global bucket | Two categories from one client get independent budgets; two clients get independent budgets; the map is bounded; tests cover both | 2 h | Low |
 | **P0-8** | Least-privilege identity: a dedicated service account (Cloud SQL client, scoped storage, `aiplatform.user`) replacing the default compute SA; all secrets from Secret Manager | KI-015 | `describe` shows the dedicated SA; the default compute SA is not attached; the app still works end to end | 1 h | Low |
-| **P0-9** | Make CI run for every branch and every PR, and add coverage reporting | KI-013: the workflow only fires on `master`/`main`, so today's 1,219-test suite has never been checked by CI | A push to a feature branch shows a green run; coverage is published; the branch is protected by the check | 1 h | Low |
+| **P0-9** | Make CI run for every branch and every PR, and add coverage reporting | KI-013: the workflow only fires on `master`/`main`, so today's 1,219-test suite has never been checked by CI | A push to a feature branch shows a green run; coverage is published; the branch is protected by the check | 1 h | Low. **Partially done 2026-09-26:** the trigger, coverage reporting and a real `tests/e2e` job landed, and `scripts/ci.sh` mirrors them locally. A push *does* now produce a run on the branch (fired in 4 s) — but every job is refused before its first step, because the account's Actions billing has a failed payment / spending limit; that, and branch protection on a private repo, are account-owner actions. Until billing is cleared, "green run" is unprovable |
 | **P0-10** | One-command deploy + post-deploy smoke test | The stale revision and dead chat both survived because nothing checked | `scripts/deploy.sh` builds, deploys, waits for readiness and runs `smoke/test_deployed.py` (health, a page with real numbers, a chat round-trip, the image tag assertion); the smoke test fails loudly on a stale tag or a broken rail | 1 session | Low |
 | **P0-11** | Alerting that a human will notice: log-based alert on `learning_runs.status='error'` and on HTTP 5xx, plus an uptime check on `/health` | KI-014: four job errors sit in a table nobody reads | Killing a job on purpose produces a notification within minutes; the uptime check flips red when the service is stopped | 2 h | Low |
 
@@ -70,8 +70,12 @@ session-sized items plus 10 h; see the effort vocabulary in §0).
 **Status, 2026-09-26 (first Phase 0 pass).** `done (verified on the deployed URL)`: **P0-1**,
 **P0-2**, **P0-6**, **P0-8**, **P0-10** — the evidence is `smoke/test_deployed.py` passing 6/6 against
 revision `spotify-ai-00004-shc` (image tag `9f2a04e`, this branch) and the deployed chat answering
-*"you have a grand total of 271,613 plays"*. `open`: P0-3, P0-4, P0-5, P0-7, P0-9, P0-11 — **M1 is not
-met**, because P0-3 is what lets a person with a browser (rather than an identity token) in.
+*"you have a grand total of 271,613 plays"*. `done 2026-09-26 (second pass, verified locally)`: **P0-7**
+(bucket per `(category, client)`, forwarded client address behind a declared proxy, bounded map — 27
+tests, 4 of which fail against the old dispatch) and **P0-9**'s configuration half. **P0-9's "green
+run" criterion is blocked on the account's GitHub Actions billing** (KI-013): the run is created,
+every job is refused before it starts. `open`: P0-3, P0-4, P0-5, P0-11 — **M1 is not met**, because
+P0-3 is what lets a person with a browser (rather than an identity token) in.
 
 ---
 

@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
-# CI sequence for spotify-ai.
+# CI sequence for spotify-ai — the local mirror of .github/workflows/tests.yml.
 # Usage: ./scripts/ci.sh [--only <step>] [--skip <step>] [--dry-run]
 #
-# Steps: format, check, ty, pytest
+# Steps: format, check, ty, pytest, e2e
+#
+# Steps mirror the workflow so that a green run here means the workflow would be
+# green on a runner.  Install the same environment first:
+#
+#   uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+#
+# A bare `uv sync` leaves ~115 tests unable to import their SDKs, and
+# `--all-extras` drags in the CUDA torch stack for a package the suite never
+# imports (KI-013).  That matters more than usual: no Actions job in this
+# repository has ever started — each run is refused before its first step with
+# "recent account payments have failed or your spending limit needs to be
+# increased" (KI-013), so this script is currently the only way to run the gates
+# that CI is supposed to run.
 #
 # --dry-run prints commands without running them.
 # --only <step>   runs only that step (can repeat).
@@ -13,7 +26,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-STEPS=(format check ty pytest)
+STEPS=(format check ty pytest e2e)
 ONLY=()
 SKIP=()
 DRY_RUN=false
@@ -65,7 +78,16 @@ if should_run ty; then
 fi
 
 if should_run pytest; then
-    run uv run pytest -v --tb=short
+    # The unit/integration suite: tests/e2e has its own step, as it has its own
+    # job in the workflow (it needs a browser and a live server).
+    run uv run pytest -q --tb=short --ignore=tests/e2e \
+        --cov=spotify_ai --cov-report=term-missing:skip-covered
+fi
+
+if should_run e2e; then
+    # Skips with a reason when Chromium or the database is missing; the workflow
+    # installs Chromium first so it runs for real there.
+    run uv run pytest -q --tb=short tests/e2e
 fi
 
 echo ""

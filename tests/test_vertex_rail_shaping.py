@@ -17,6 +17,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# The rails here are shaped by the Gen AI SDK types; without them the module
+# cannot even be imported, and a missing optional extra is an environment fact
+# rather than a failing assertion.  Skip with that reason instead of erroring in
+# setup (which is what a bare `uv sync` used to produce).
+pytest.importorskip("google.genai", reason="needs the gcp extra: uv sync --extra gcp")
+
 from spotify_ai.ai.abstract.factory import LLMClientFactory
 from spotify_ai.ai.abstract.google_genai import (
     _THINKING_TOKEN_FLOOR,

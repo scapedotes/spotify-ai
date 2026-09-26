@@ -6,6 +6,61 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-26 · Phase 0, second pass — the rate limiter, and CI that still cannot run (`0056835`, `e5f289e`)
+
+**What changed.** Two items, one of them only half-closable.
+
+*P0-7, the rate limiter.* One bucket per client address, retuned to whichever limit the last request
+asked for, became a bucket per **(category, client)**; the client is the forwarded address only when
+`RATE_LIMIT_TRUST_FORWARDED_HEADERS` declares a proxy that terminates the connection (leftmost
+`X-Forwarded-For` entry, `X-Real-IP` fallback — a forwarded header is caller-supplied otherwise);
+the bucket map is now a bounded LRU (`RATE_LIMIT_MAX_BUCKETS`, 10,000) instead of an unbounded
+`defaultdict` keyed by caller-influenced input; `Retry-After` is the real time to the next token
+rather than a hardcoded 60; responses carry `X-RateLimit-Category`. The live service got
+`RATE_LIMIT_TRUST_FORWARDED_HEADERS=true`.
+
+*P0-9, CI.* The workflow now fires on every branch and PR, publishes coverage, and runs
+`tests/e2e` in its own job with Chromium installed. `scripts/ci.sh` mirrors the same gates for local
+use. Making the suite runnable at all exposed four defects, three of them in the CI/environment
+setup rather than in the app (below).
+
+**Measured afterwards.**
+- 27 new tests; **4 of them fail against the old dispatch** (verified by reverting the keying and
+  re-running), including *"a second client behind one proxy is 429'd by the first client's
+  traffic"* — KI-008's symptom, now a regression test.
+- Live revision `spotify-ai-00005-zjl` (same image `9f2a04e`) carries the new flag; smoke test 5/6,
+  the only failure being the tag check, because HEAD had moved on to `0056835` — the check working.
+- `tests/e2e` went from **44 setup errors + 4 failures to 46 passed** once `tests/e2e/conftest.py`
+  stopped hardcoding a Chromium path inside a CI image's home directory (`/home/ubuntu/.cache/...`)
+  and resolved it from the environment instead.
+- The four failures that surfaced were **wrong assertions, not broken pages** — the evidence is the
+  markup plus the live DOM: Top Artists was asserted to carry `7d/30d/90d/1y/All` (it has three,
+  each wired to `/dashboard/top-artists?period={7,30,90}`, which is now what is asserted), two
+  insights locators matched two elements by design and tripped Playwright strict mode, and the
+  seed-track test read the async recommendation list while assuming it was the seed card.
+- `bash scripts/ci.sh`: **1246 passed, 13 skipped, coverage 71 %**, then **46 passed** for e2e,
+  exit 0 (127 s + 27 s).
+- CI run `36259297669` was created on push within seconds with four correctly-named jobs — and
+  **every one of them was refused before its first step**: *"The job was not started because recent
+  account payments have failed or your spending limit needs to be increased."* Checking the whole
+  repository found **all 7 runs ever created there failed the same way** (the six on `master` sat
+  ~6 h first), so the earlier KI-013 reading — "the workflow only fires on `master`/`main`" —
+  explained the missing branch run but not the red `master` runs *after* the trigger was fixed.
+
+**Unverified.**
+- **No GitHub Actions job has ever executed for this repository**, so the workflow's greenness is
+  inferred from the local mirror, not observed on a runner. Coverage publication (run summary +
+  artifact) is likewise unexercised.
+- Branch protection — P0-9's third criterion — is unavailable here: the API returns *"Upgrade to
+  GitHub Pro or make this repository public"* and the account is on the free plan with a private
+  repo. Owner decision; nothing was changed.
+- The forwarded-header path is configured on the service but was not observed from a real client:
+  the unit tests prove the resolution rule, not Cloud Run's header shape.
+- Two figures moved because the *environment* moved, not the code: a bare `uv sync` cannot import
+  115 of the tests (`boto3`, `oci`, `dashscope`, `google.genai`, `vertexai`……the CI jobs now
+  sync the extras the suite needs), and the run collects `smoke/` too when no path is given, which
+  is where 13 skips (10 RDS-less live tests, 3 browser modules without a server) come from.
+
 ## 2026-09-26 · Phase 0, first pass — the deployed app answers again (`118dcb8`, `2dde281`, `5f4eaed`, `9f2a04e`)
 
 **What changed.** Four commits, all on `feat/personalization-learning-loop`. P0-1 was re-proven at
