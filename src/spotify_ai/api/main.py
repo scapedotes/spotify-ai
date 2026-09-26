@@ -33,6 +33,7 @@ from spotify_ai.api.quiz_routes import router as quiz_router
 from spotify_ai.api.spotify_routes import root_router as spotify_root_router
 from spotify_ai.api.spotify_routes import router as spotify_router
 from spotify_ai.api.system_routes import router as system_router
+from spotify_ai.api.taste_routes import router as taste_router
 from spotify_ai.api.ui_routes import router as ui_router
 from spotify_ai.api.visualizer_routes import router as visualizer_router
 
@@ -79,9 +80,22 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("Background scheduler failed to start (%s).", exc)
         app.state.scheduler = None
 
+    # Start the continuous learning loop (ingest / enrich / taste / snapshots).
+    try:
+        from spotify_ai.services.learning_scheduler import LearningScheduler
+
+        app.state.learning_scheduler = LearningScheduler()
+        await app.state.learning_scheduler.start()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Learning scheduler failed to start (%s).", exc)
+        app.state.learning_scheduler = None
+
     yield
 
-    # Shutdown: stop scheduler, then dispose of the connection pool.
+    # Shutdown: stop schedulers, then dispose of the connection pool.
+    learning_scheduler = getattr(app.state, "learning_scheduler", None)
+    if learning_scheduler is not None:
+        await learning_scheduler.stop()
     if app.state.scheduler is not None:
         await app.state.scheduler.stop()
     await async_engine.dispose()
@@ -154,6 +168,7 @@ def create_app() -> FastAPI:
     app.include_router(spotify_router)
     app.include_router(spotify_root_router)
     app.include_router(system_router)
+    app.include_router(taste_router)
     app.include_router(ui_router)
     app.include_router(visualizer_router)
 

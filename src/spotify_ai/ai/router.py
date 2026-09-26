@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 from spotify_ai.ai.client import LLMClient
-from spotify_ai.ai.gate_validator import WaveGateValidator # Import the validator
+from spotify_ai.ai.gate_validator import WaveGateValidator  # Import the validator
 from spotify_ai.ai.handlers import HandlerBase, HandlerResult, Intent, IntentResult
 from spotify_ai.ai.handlers.agentic_recommender import AgenticRecommender
 from spotify_ai.ai.handlers.contextual_discovery_handler import (
@@ -20,6 +20,7 @@ from spotify_ai.ai.handlers.queue_curation_handler import QueueCurationHandler
 from spotify_ai.ai.handlers.recommend_handler import RecommendHandler
 from spotify_ai.ai.handlers.search_handler import ArtistSearchHandler
 from spotify_ai.ai.handlers.sql_handler import SQLQueryHandler
+from spotify_ai.ai.handlers.taste_handler import TasteHandler
 from spotify_ai.ai.handlers.web_search_handler import WebSearchHandler
 from spotify_ai.ai.intent_classifier import IntentClassifier
 
@@ -38,6 +39,7 @@ _INTENT_TO_HANDLER: dict[Intent, type[HandlerBase]] = {
     Intent.AGENTIC_RECOMMEND: AgenticRecommender,
     Intent.DISCOVER: ContextualDiscoveryHandler,
     Intent.QUEUE_CURATE: QueueCurationHandler,
+    Intent.TASTE: TasteHandler,
     Intent.UNKNOWN: FallbackHandler,
 }
 
@@ -61,7 +63,7 @@ class Router:
         """
         self.llm = llm
         self.classifier = IntentClassifier(llm=llm)
-        self.gate_validator = WaveGateValidator() # Instantiate the validator
+        self.gate_validator = WaveGateValidator()  # Instantiate the validator
         self._handlers: dict[Intent, HandlerBase] = {}
         self.post_process = (
             None  # Optional async callable(session_id, question, answer)

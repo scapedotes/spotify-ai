@@ -30,6 +30,9 @@ MIGRATION_ORDER = [
     "007_pkce_states.sql",
     "008_memory_vector_768.sql",
     "009_widen_platform.sql",
+    "010_personalization.sql",
+    "011_feature_vector_norm.sql",
+    "012_artist_spotify_id.sql",
 ]
 
 

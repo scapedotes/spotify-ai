@@ -1,0 +1,340 @@
+"""The continuous learning loop.
+
+Five independent jobs run on their own timers, each recording a ``learning_runs``
+row so the UI (and the operator) can see what the system has actually learned and
+when:
+
+* ``ingest``      — recently-played, liked songs, library, artist genres
+* ``enrich``      — lyrics, sentiment, vibe vectors for tracks that lack them
+* ``taste``       — recompute the taste model from all evidence streams
+* ``snapshots``   — roll the current period into a snapshot and score drift
+* ``insights``    — refresh the proactive digest (new artists, drift, milestones)
+
+Design notes: every job runs in a worker thread against a sync session, so a slow
+Spotify page or a big aggregate never blocks the event loop; a failing job is
+recorded as an error and retried on its next tick rather than killing the loop.
+"""
+
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any, Callable
+
+from spotify_ai.config.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+
+class LearningScheduler:
+    """Run the ingest, enrich, taste, snapshot and insight jobs on timers."""
+
+    JOB_INTERVALS: dict[str, timedelta] = {}
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        """Configure the loop from settings.
+
+        Args:
+            settings: App settings (defaults to ``Settings()``).
+        """
+        self._settings = settings or Settings()
+        self._tick = max(30, int(self._settings.learning_tick_seconds))
+        self._enabled = bool(self._settings.learning_scheduler_enabled)
+        self._running = False
+        self._task: asyncio.Task[None] | None = None
+        self._last_tick: datetime | None = None
+        self._jobs: dict[str, dict[str, Any]] = {
+            "ingest": {
+                "interval": timedelta(
+                    seconds=max(
+                        300, int(self._settings.learning_ingest_interval_seconds)
+                    )
+                ),
+                "last_run": None,
+                "last_status": None,
+                "last_error": None,
+                "runs": 0,
+            },
+            "enrich": {
+                "interval": timedelta(
+                    minutes=max(
+                        30, int(self._settings.learning_enrich_interval_minutes)
+                    )
+                ),
+                "last_run": None,
+                "last_status": None,
+                "last_error": None,
+                "runs": 0,
+            },
+            "taste": {
+                "interval": timedelta(
+                    minutes=max(60, int(self._settings.learning_taste_interval_minutes))
+                ),
+                "last_run": None,
+                "last_status": None,
+                "last_error": None,
+                "runs": 0,
+            },
+            "snapshots": {
+                "interval": timedelta(
+                    minutes=max(
+                        360, int(self._settings.learning_snapshot_interval_minutes)
+                    )
+                ),
+                "last_run": None,
+                "last_status": None,
+                "last_error": None,
+                "runs": 0,
+            },
+        }
+
+    # ── Public API ──────────────────────────────────────────────────────────
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the loop is configured to run."""
+        return self._enabled
+
+    async def start(self) -> None:
+        """Start the loop unless it is disabled or already running."""
+        if not self._enabled:
+            logger.info(
+                "Learning scheduler disabled — set LEARNING_SCHEDULER_ENABLED=true"
+            )
+            return
+        if self._running:
+            return
+        self._running = True
+        self._task = asyncio.create_task(self._loop())
+        logger.info("Learning scheduler started (tick %ds)", self._tick)
+
+    async def stop(self) -> None:
+        """Stop the loop and wait for the current tick to finish."""
+        self._running = False
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+        logger.info("Learning scheduler stopped after %d ticks", self._tick_count)
+
+    def status(self) -> dict[str, Any]:
+        """Return the loop's state and its per-job bookkeeping."""
+        return {
+            "enabled": self._enabled,
+            "running": self._running,
+            "tick_seconds": self._tick,
+            "ticks": getattr(self, "_tick_count", 0),
+            "last_tick": self._last_tick.isoformat() if self._last_tick else None,
+            "jobs": {
+                name: {
+                    "interval_seconds": int(state["interval"].total_seconds()),
+                    "last_run": state["last_run"].isoformat()
+                    if state["last_run"]
+                    else None,
+                    "last_status": state["last_status"],
+                    "last_error": state["last_error"],
+                    "runs": state["runs"],
+                }
+                for name, state in self._jobs.items()
+            },
+        }
+
+    async def run_job(self, name: str) -> dict[str, Any]:
+        """Run one job now, regardless of its timer."""
+        handlers: dict[str, Callable[[], Any]] = {
+            "ingest": self._job_ingest,
+            "enrich": self._job_enrich,
+            "taste": self._job_taste,
+            "snapshots": self._job_snapshots,
+        }
+        handler = handlers.get(name)
+        if handler is None:
+            raise ValueError(f"Unknown learning job: {name!r}")
+        return await handler()
+
+    # ── Loop ────────────────────────────────────────────────────────────────
+
+    async def _loop(self) -> None:
+        """Tick forever: run every job whose interval has elapsed."""
+        self._tick_count = 0
+        while self._running:
+            self._last_tick = datetime.now(UTC)
+            self._tick_count += 1
+            for name in list(self._jobs):
+                state = self._jobs[name]
+                last = state["last_run"]
+                if last is None or datetime.now(UTC) - last >= state["interval"]:
+                    try:
+                        await self.run_job(name)
+                    except Exception:  # noqa: BLE001 — one bad job must not stop the loop
+                        logger.exception("Learning job %s crashed", name)
+                        state["last_status"] = "error"
+                        state["last_error"] = "unhandled exception — see logs"
+                        state["last_run"] = datetime.now(UTC)
+            await asyncio.sleep(self._tick)
+
+    async def _run_tracked(
+        self, name: str, fn: Callable[[], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Run a *synchronous* job in a worker thread, recording bookkeeping."""
+        return await self._run_recorded(name, lambda: asyncio.to_thread(fn))
+
+    async def _run_tracked_async(
+        self, name: str, factory: Callable[[], Any]
+    ) -> dict[str, Any]:
+        """Run an *async* job on the app's event loop.
+
+        Async jobs must not be pushed through ``asyncio.run`` in a worker thread:
+        the shared async engine's connections are bound to the app's loop, and a
+        fresh loop fails with "attached to a different loop".
+        """
+        return await self._run_recorded(name, factory)
+
+    async def _run_recorded(
+        self, name: str, invoke: Callable[[], Any]
+    ) -> dict[str, Any]:
+        """Execute *invoke*, record bookkeeping and a ``learning_runs`` row."""
+        state = self._jobs[name]
+        started = datetime.now(UTC)
+        try:
+            result = await invoke()
+            status = (
+                str(result.get("status", "success"))
+                if isinstance(result, dict)
+                else "success"
+            )
+        except Exception as exc:  # noqa: BLE001 — recorded, retried next tick
+            logger.exception("Learning job %s failed", name)
+            state["last_run"] = started
+            state["last_status"] = "error"
+            state["last_error"] = str(exc)[:500]
+            state["runs"] += 1
+            self._record_run(
+                f"learning.{name}", "error", 0, 0, {"error": str(exc)[:500]}
+            )
+            return {"status": "error", "error": str(exc)[:500]}
+
+        state["last_run"] = started
+        state["last_status"] = status
+        state["last_error"] = None
+        state["runs"] += 1
+        processed = (
+            int(result.get("items_processed", 0)) if isinstance(result, dict) else 0
+        )
+        created = int(result.get("items_created", 0)) if isinstance(result, dict) else 0
+        self._record_run(
+            f"learning.{name}",
+            status,
+            processed,
+            created,
+            result if isinstance(result, dict) else {},
+        )
+        return result if isinstance(result, dict) else {"status": status}
+
+    @staticmethod
+    def _record_run(
+        kind: str, status: str, processed: int, created: int, details: dict[str, Any]
+    ) -> None:
+        """Write one ``learning_runs`` audit row (best-effort)."""
+        try:
+            from spotify_ai.db.models import LearningRun
+            from spotify_ai.db.session import sync_session_factory
+
+            with sync_session_factory() as db:
+                db.add(
+                    LearningRun(
+                        kind=kind,
+                        status=status,
+                        started_at=datetime.now(UTC),
+                        finished_at=datetime.now(UTC),
+                        items_processed=processed,
+                        items_created=created,
+                        details=details,
+                    )
+                )
+                db.commit()
+        except Exception:  # noqa: BLE001 — auditing must never break the job
+            logger.warning("Could not record learning run for %s", kind)
+
+    # ── Jobs ────────────────────────────────────────────────────────────────
+
+    async def _job_ingest(self) -> dict[str, Any]:
+        """Pull new plays, likes, library rows and artist genres."""
+
+        def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import sync_session_factory
+            from spotify_ai.services.ingest_service import SpotifyIngestService
+
+            with sync_session_factory() as db:
+                result = SpotifyIngestService.run_due(db)
+                ran = result.get("ran", []) if isinstance(result, dict) else []
+                return {
+                    "status": "success",
+                    "items_processed": len(ran),
+                    "details": result,
+                }
+
+        return await self._run_tracked("ingest", _run)
+
+    async def _job_enrich(self) -> dict[str, Any]:
+        """Run the enrichment pipeline for tracks that still lack data."""
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.enrichment.pipeline import EnrichmentPipeline
+
+            async with async_session_factory() as session:
+                pipeline = EnrichmentPipeline(settings=self._settings)
+                result = await pipeline.run_all(
+                    session=session,
+                    mode=self._settings.enrichment_scheduler_mode,
+                    limit=self._settings.enrichment_scheduler_limit,
+                )
+                return {
+                    "status": "success",
+                    "items_processed": result.tracks_processed,
+                    "items_created": result.vibe_enriched + result.lyrics_enriched,
+                    "errors": result.errors,
+                }
+
+        return await self._run_tracked_async("enrich", _run)
+
+    async def _job_taste(self) -> dict[str, Any]:
+        """Recompute the taste model from all evidence streams."""
+
+        def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import sync_session_factory
+            from spotify_ai.services.taste_engine import TasteEngine
+
+            with sync_session_factory() as db:
+                profile = TasteEngine.compute_profile(
+                    db,
+                    lookback_days=self._settings.taste_lookback_days,
+                    half_life_days=self._settings.taste_half_life_days,
+                )
+                return {
+                    "status": "success",
+                    "items_processed": profile.get("sample_plays", 0),
+                    "version": profile.get("version"),
+                    "confidence": profile.get("confidence"),
+                }
+
+        return await self._run_tracked("taste", _run)
+
+    async def _job_snapshots(self) -> dict[str, Any]:
+        """Roll the current period into a snapshot and refresh drift scores."""
+
+        def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import sync_session_factory
+            from spotify_ai.services.taste_engine import TasteEngine
+
+            with sync_session_factory() as db:
+                snapshots = TasteEngine.build_snapshots(db, mode="year")
+                return {
+                    "status": "success",
+                    "items_processed": len(snapshots),
+                }
+
+        return await self._run_tracked("snapshots", _run)

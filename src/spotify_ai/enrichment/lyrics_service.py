@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.config.settings import Settings
 from spotify_ai.enrichment.sentiment_fallback import compute_sentiment_fallback
 
@@ -60,7 +60,7 @@ class LyricsService:
         """
         self.settings = settings or Settings()
         self._http_client = http_client
-        self._llm = llm or LLMClient()
+        self._llm = llm or build_background_client()
 
     # ── Internal: HTTP client ─────────────────────────────────────────────
 

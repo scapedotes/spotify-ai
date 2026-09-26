@@ -18,6 +18,16 @@ logger = logging.getLogger(__name__)
 _KEYWORD_RULES: list[tuple[re.Pattern, Intent, str]] = [
     (
         re.compile(
+            r"(?:my taste|taste profile|what do i like|what kind of music|why.*recommend|"
+            r"recommendation reason|how has my taste|taste changed|taste drift|my listening personality|"
+            r"my music personality|what.s my vibe)",
+            re.IGNORECASE,
+        ),
+        Intent.TASTE,
+        "question",
+    ),
+    (
+        re.compile(
             r"(?:look up|search web|find online|what is|who is|weather|news about)",
             re.IGNORECASE,
         ),

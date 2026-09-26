@@ -86,7 +86,7 @@ class TestConversationMemory:
     def test_memory_vector_type(self):
         col = ConversationMemory.__table__.c["memory_vector"]
         assert isinstance(col.type, Vector)
-        assert col.type.dim == 256
+        assert col.type.dim == 768
 
     def test_memory_type_column(self):
         col = ConversationMemory.__table__.c["memory_type"]

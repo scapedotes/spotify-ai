@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # ---------------------------------------------------------------------------
@@ -63,6 +64,26 @@ class Artist(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     spotify_uri: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    genres: Mapped[list] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+        doc="Spotify artist genres, refreshed by the genre-sync job",
+    )
+    genre_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="When genres were last fetched from Spotify",
+    )
+    popularity: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, doc="Spotify popularity score (0-100)"
+    )
+    spotify_id: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        doc="Real Spotify artist ID; resolved by name when spotify_uri is a synthetic local: URI",
+    )
 
     tracks: Mapped[list[Track]] = relationship("Track", back_populates="artist")
 
@@ -743,3 +764,283 @@ class UserProfile(Base):
 
     def __repr__(self) -> str:
         return f"<UserProfile id={self.id} username={self.username!r}>"
+
+
+# ---------------------------------------------------------------------------
+# Personalization: taste signals, chat persistence, taste model, job audit
+# ---------------------------------------------------------------------------
+
+
+class AppFeedback(Base):
+    """A single taste signal — explicit (like/dislike) or implicit (skip/repeat).
+
+    Every signal the UI, the chat or an ingest job observes lands here so the
+    learning engine can recompute a taste model from evidence rather than from a
+    single mutable counter on ``tracks``.
+    """
+
+    __tablename__ = "app_feedback"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="default", server_default="default"
+    )
+    signal: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        doc="like | dislike | skip | play | repeat | save | unsave | queue_add | remove | mood",
+    )
+    track_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("tracks.id", ondelete="SET NULL"), nullable=True
+    )
+    artist_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("artists.id", ondelete="SET NULL"), nullable=True
+    )
+    playlist_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    weight: Mapped[float] = mapped_column(
+        Float, nullable=False, default=1.0, doc="Signal strength used when learning"
+    )
+    source: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="ui",
+        doc="ui | chat | spotify_sync | quiz | digest",
+    )
+    context: Mapped[dict] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default="{}",
+        doc="Hour, weekday, platform, session id, originating query",
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<AppFeedback id={self.id} signal={self.signal!r} "
+            f"track_id={self.track_id} weight={self.weight}>"
+        )
+
+
+class ChatSession(Base):
+    """A durable chat session; the in-memory manager is a cache in front of it."""
+
+    __tablename__ = "chat_sessions"
+
+    session_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    turn_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_intent: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    metadata_: Mapped[dict] = mapped_column(
+        "metadata", JSONB, nullable=False, default=dict, server_default="{}"
+    )
+
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        "ChatMessage", back_populates="session", cascade="all, delete-orphan"
+    )
+
+    def __repr__(self) -> str:
+        return f"<ChatSession id={self.session_id!r} turns={self.turn_count}>"
+
+
+class ChatMessage(Base):
+    """One persisted chat turn with the routing and model metadata that produced it."""
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("chat_sessions.session_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(
+        String(16), nullable=False, doc="user | assistant | system"
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    intent: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    provider: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        doc="Rail that answered: google_genai | openai_compatible | …",
+    )
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tool_calls: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    sources: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    session: Mapped[ChatSession] = relationship(
+        "ChatSession", back_populates="messages"
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ChatMessage id={self.id} session={self.session_id!r} role={self.role!r}>"
+        )
+
+
+class TasteProfile(Base):
+    """A versioned taste model snapshot — appended, never updated in place.
+
+    ``feature_prefs`` holds per-audio-feature means and learned weights,
+    ``artist_affinity``/``genre_affinity`` hold ranked lists, ``mood_mix`` the
+    valence/energy distribution, and ``context_patterns`` the time-of-day and
+    weekday behaviour used to contextualise recommendations.
+    """
+
+    __tablename__ = "taste_profiles"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="default", server_default="default"
+    )
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    profile_class: Mapped[str] = mapped_column(
+        "class", String(24), nullable=False, default="rolling"
+    )
+    lookback_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    sample_plays: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    feature_prefs: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    artist_affinity: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    genre_affinity: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    mood_mix: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    context_patterns: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    novelty_preference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    energy_preference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valence_preference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    diversity_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    narrative: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metrics: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<TasteProfile id={self.id} user={self.user_id!r} "
+            f"plays={self.sample_plays} confidence={self.confidence:.2f}>"
+        )
+
+
+class TasteSnapshot(Base):
+    """Per-period listening snapshot used for drift, eras and Wrapped-style reports."""
+
+    __tablename__ = "taste_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="default", server_default="default"
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    plays: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    distinct_artists: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    top_artists: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    top_tracks: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    top_genres: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    feature_means: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    drift_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    narrative: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<TasteSnapshot {self.period_start}..{self.period_end} "
+            f"plays={self.plays} drift={self.drift_score}>"
+        )
+
+
+class LearningRun(Base):
+    """Audit row for one ingest / enrichment / learning / digest execution."""
+
+    __tablename__ = "learning_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(
+        String(48),
+        nullable=False,
+        doc="ingest.recent | taste.recompute | enrich.vibe | digest.weekly",
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="running",
+        doc="running | success | partial | error",
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    items_processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    items_created: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    details: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<LearningRun id={self.id} kind={self.kind!r} status={self.status!r}>"
+
+
+class SyncState(Base):
+    """Per-source ingest cursor and last-run bookkeeping."""
+
+    __tablename__ = "sync_state"
+
+    source: Mapped[str] = mapped_column(String(48), primary_key=True)
+    cursor: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    items_total: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    details: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+
+    def __repr__(self) -> str:
+        return f"<SyncState source={self.source!r} status={self.last_status!r}>"

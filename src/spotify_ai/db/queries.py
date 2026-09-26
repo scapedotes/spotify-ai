@@ -108,18 +108,32 @@ def get_unique_counts_range() -> TextClause:
 
 
 # ---------------------------------------------------------------------------
-# Genre distribution (placeholder — artists table has no genres column)
+# Genre distribution (from artists.genres — the Spotify genre-sync column)
 # ---------------------------------------------------------------------------
 
 
 def get_genre_distribution(period_days: int = 30) -> TextClause:
-    """Genre distribution is unavailable — returns empty result."""
+    """Return the most-played genres for the last *period_days*.
+
+    Genres live per artist as a JSONB array (populated by the ingest genre sync),
+    so a play contributes to every genre its artist carries. Only artists with
+    synced genres can contribute; the ingest job fills them in by play volume, so
+    coverage grows over time rather than blocking the chart.
+    """
     return text(
         """
-        SELECT 'unknown' AS genre, 0 AS plays
-        WHERE FALSE
+        SELECT g.genre AS genre, COUNT(*) AS plays,
+               COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(a.genres) AS g(genre)
+        WHERE lh.ts >= NOW() - INTERVAL '1' DAY * :period_days
+        GROUP BY g.genre
+        ORDER BY plays DESC
+        LIMIT 20
         """
-    )
+    ).bindparams(period_days=period_days)
 
 
 # ---------------------------------------------------------------------------

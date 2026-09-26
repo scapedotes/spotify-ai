@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.ai.context import ConversationManager
 from spotify_ai.ai.embedding import EmbeddingService
 from spotify_ai.ai.memory import MemoryExtractor, MemoryInjector, MemoryStore
@@ -92,7 +92,11 @@ def create_chat_services() -> ChatServices:
 
     embed_service = EmbeddingService()
     memory_store = MemoryStore(embed_service=embed_service)
-    memory_extractor = MemoryExtractor(llm=llm, memory_store=memory_store)
+    # Memory extraction is bulk, post-turn work — it belongs on the background
+    # rail so it never competes with the interactive chat model.
+    memory_extractor = MemoryExtractor(
+        llm=build_background_client(), memory_store=memory_store
+    )
     memory_injector = MemoryInjector(memory_store=memory_store)
 
     engine = NaturalLanguageQueryEngine(llm=llm)
@@ -184,6 +188,29 @@ class HistoryResponse(BaseModel):
     turn: int
 
 
+class StoredTurn(BaseModel):
+    """One persisted chat turn, as stored in ``chat_messages``.
+
+    The durable store returns richer rows than the legacy in-memory shape, so
+    this model accepts both: ``role``/``content`` for stored turns and the
+    legacy ``question``/``answer``/``turn`` trio.
+    """
+
+    id: int | None = None
+    role: str | None = None
+    content: str | None = None
+    intent: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    tool_calls: list[Any] = Field(default_factory=list)
+    sources: list[Any] = Field(default_factory=list)
+    created_at: str | None = None
+    question: str | None = None
+    answer: str | None = None
+    turn: int | None = None
+
+
 # ---------------------------------------------------------------------------
 # POST /api/chat/query  (SSE stream)
 # ---------------------------------------------------------------------------
@@ -254,8 +281,26 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             global_telemetry.track_sse_message()
             yield _sse_event("text", answer)
 
-            # Record the turn
+            # Record the turn in memory (prompt context) and durably (history UI)
             conversation.add_turn(body.session_id, body.question, answer)
+            try:
+                from spotify_ai.services.chat_store import ChatStore
+
+                active_provider = getattr(svc.llm, "_active_provider", None)
+                active_model = getattr(svc.llm, "_active_model", None)
+                await ChatStore.ensure_session(body.session_id)
+                await ChatStore.append_turn(
+                    body.session_id,
+                    body.question,
+                    answer,
+                    intent=intent_result.intent.value,
+                    provider=active_provider,
+                    model=active_model,
+                    tool_calls=handler_result.tool_calls or [],
+                    sources=handler_result.memory_entries or [],
+                )
+            except Exception:  # noqa: BLE001 — persistence must never break a reply
+                logger.warning("Failed to persist chat turn for %s", body.session_id)
 
             # Extract and persist memories from this turn
             extractor = svc.memory_extractor
@@ -307,15 +352,63 @@ async def chat_recommend(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/history", response_model=list[HistoryResponse])
+@router.get("/history", response_model=list[StoredTurn])
 async def chat_history(
     request: Request,
     session_id: str = Query("default", description="Session identifier"),
     limit: int = Query(20, ge=1, le=100, description="Maximum number of turns"),
 ) -> list[dict[str, Any]]:
-    """Return conversation history for a session."""
+    """Return conversation history for a session.
+
+    Reads the durable store first so history survives restarts; falls back to
+    the in-memory conversation when the session has never been persisted.
+    """
+    from spotify_ai.services.chat_store import ChatStore
+
+    try:
+        stored = await ChatStore.history(session_id, limit=limit)
+    except Exception:  # noqa: BLE001 — history endpoint must degrade, not fail
+        logger.warning("Chat history read failed for %s", session_id)
+        stored = []
+    if stored:
+        return stored
     svc = _services(request)
     return svc.conversation.get_history(session_id, limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Chat sessions
+# ---------------------------------------------------------------------------
+
+
+@router.get("/sessions", summary="List durable chat sessions")
+async def chat_sessions(
+    limit: int = Query(50, ge=1, le=200),
+    include_archived: bool = Query(False),
+) -> list[dict[str, Any]]:
+    """List chat sessions newest first with turn counts and last intent."""
+    from spotify_ai.services.chat_store import ChatStore
+
+    return await ChatStore.list_sessions(limit=limit, include_archived=include_archived)
+
+
+@router.get("/sessions/stats", summary="Chat store statistics")
+async def chat_session_stats() -> dict[str, Any]:
+    """Return session/message counts and the most frequent intents."""
+    from spotify_ai.services.chat_store import ChatStore
+
+    return await ChatStore.stats()
+
+
+@router.delete("/sessions/{session_id}", summary="Delete a chat session")
+async def delete_chat_session(session_id: str) -> dict[str, Any]:
+    """Delete a session and all of its turns."""
+    from spotify_ai.services.chat_store import ChatStore
+
+    deleted = await ChatStore.delete(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"deleted": True, "session_id": session_id}
 
 
 # ---------------------------------------------------------------------------

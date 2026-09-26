@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.config.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -74,7 +74,7 @@ class VibeVectorService:
             llm: Optional LLM client (defaults to ``LLMClient()``).
         """
         self.settings = settings or Settings()
-        self._llm = llm or LLMClient()
+        self._llm = llm or build_background_client()
 
     # ------------------------------------------------------------------
     # Public API

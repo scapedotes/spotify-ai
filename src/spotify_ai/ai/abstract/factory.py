@@ -9,9 +9,17 @@ from spotify_ai.ai.abstract.alibaba_tongyi import (
     AlibabaTongyiConfig,
 )
 from spotify_ai.ai.abstract.azure_openai import AzureOpenAIClient, AzureOpenAIConfig
+from spotify_ai.ai.abstract.google_genai import (
+    GoogleGenAIClient,
+    GoogleGenAIConfig,
+)
 from spotify_ai.ai.abstract.google_vertexai import (
     GoogleVertexAIClient,
     GoogleVertexAIConfig,
+)
+from spotify_ai.ai.abstract.openai_compatible import (
+    OpenAICompatibleClient,
+    OpenAICompatibleConfig,
 )
 
 
@@ -26,9 +34,16 @@ class LLMClientFactory:
             "alibaba_tongyi": "alibaba",
             "azure_openai": "azure",
             "google_vertexai": "google",
+            "google_genai": "google_genai",
+            "gemini": "google_genai",
+            "vertex": "google_genai",
             "aws_bedrock": "aws",
             "bedrock": "aws",
             "proxy": "aws",
+            "litellm": "openai_compatible",
+            "opencode_go": "openai_compatible",
+            "opencode-go": "openai_compatible",
+            "openai": "openai_compatible",
         }
         return _ALIASES.get(provider.lower(), provider.lower())
 
@@ -75,6 +90,18 @@ class LLMClientFactory:
                 location=config_dict.get("location", "us-central1"),
                 model_id=config_dict.get("model_id", "gemini-1.5-pro"),
             )
+        elif provider == "google_genai":
+            return GoogleGenAIConfig(
+                project_id=config_dict.get("project_id", ""),
+                location=config_dict.get("location", "global"),
+                model_id=config_dict.get("model_id", "gemini-3.7-flash"),
+            )
+        elif provider == "openai_compatible":
+            return OpenAICompatibleConfig(
+                endpoint=config_dict.get("endpoint", ""),
+                api_key=config_dict.get("api_key", ""),
+                model_id=config_dict.get("model_id", ""),
+            )
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")
 
@@ -92,5 +119,9 @@ class LLMClientFactory:
             return AzureOpenAIClient(config_dict)
         elif provider == "google":
             return GoogleVertexAIClient(config_dict)
+        elif provider == "google_genai":
+            return GoogleGenAIClient(config_dict)
+        elif provider == "openai_compatible":
+            return OpenAICompatibleClient(config_dict)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")

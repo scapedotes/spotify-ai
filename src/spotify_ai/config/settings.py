@@ -5,6 +5,7 @@ env-file naming convention as the original ``RDS_*`` fields; new cloud-provider
 fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
 """
 
+import json
 from datetime import date
 from typing import Any, Optional
 
@@ -146,6 +147,48 @@ class Settings(BaseSettings):
     gcp_vertexai_location: str = "us-central1"
     gcp_vertexai_model_id: str = "gemini-1.5-pro"
 
+    # ── LLM Provider: Google Gen AI SDK (Vertex AI, thinking models) ──────────
+    # ``google_genai`` uses the modern google-genai SDK and is the chat rail for
+    # Gemini 3.x thinking models.  Project/model come from the Vertex fields
+    # above; the location defaults to the global endpoint, which is what the
+    # 3.x models are served from.
+    gcp_genai_location: str = "global"
+
+    # ── Chat failover rail (any OpenAI-compatible endpoint) ──────────────────
+    # Used when the primary chat provider fails.  Point it at OpenCode Go or any
+    # other OpenAI-compatible gateway; leave the endpoint empty to disable.
+    llm_fallback_provider: str = "openai_compatible"
+    llm_fallback_endpoint: str = ""
+    llm_fallback_model: str = ""
+    llm_fallback_api_key: str = ""
+    # Extra request headers as JSON, e.g. {"x-opencode-session": "spotify-ai"}.
+    # OpenCode Go rejects requests without its session-affinity header.
+    llm_fallback_headers: str = ""
+
+    # ── Background / learning rail ───────────────────────────────────────────
+    # High-volume, non-interactive work (enrichment, vibe vectors, memory
+    # extraction, digests) runs here instead of the interactive chat model.  The
+    # default points at the LiteLLM proxy with its rotating Gemini key pool.
+    llm_background_provider: str = "openai_compatible"
+    llm_background_endpoint: str = "http://127.0.0.1:8000/v1/chat/completions"
+    llm_background_model: str = "gemini-flash-proxy"
+    llm_background_api_key: str = ""
+    llm_background_headers: str = ""
+    llm_background_timeout_seconds: int = 180
+
+    @staticmethod
+    def _parse_headers(raw: str) -> dict[str, str]:
+        """Parse a JSON object of extra request headers, ignoring bad input."""
+        if not raw or not raw.strip():
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        return {str(k): str(v) for k, v in parsed.items()}
+
     # ── Cloud Storage Provider ───────────────────────────────────────────────
     # Defaults to the same value as cloud_provider
     cloud_storage_provider: str = ""
@@ -229,6 +272,19 @@ class Settings(BaseSettings):
     enrichment_scheduler_mode: str = "vibe"
     enrichment_scheduler_limit: int = 50
 
+    # ── Continuous learning loop ────────────────────────────────────────────
+    # The learning scheduler runs five independent jobs on their own timers:
+    # ingest (new plays/likes/library/genres), enrich (lyrics/vibe/audio),
+    # taste (recompute the taste model), snapshots (period rollups + drift).
+    learning_scheduler_enabled: bool = False
+    learning_tick_seconds: int = 300
+    learning_ingest_interval_seconds: int = 900
+    learning_enrich_interval_minutes: int = 360
+    learning_taste_interval_minutes: int = 1440
+    learning_snapshot_interval_minutes: int = 10080
+    taste_lookback_days: int = 730
+    taste_half_life_days: int = 180
+
     # ── Scraper / RSS Configuration ───────────────────────────────────────────────
     scraper_pitchfork_feed_url: str = "https://pitchfork.com/rss/reviews/albums/"
     scraper_podcast_feed_urls: str = ""  # comma-separated RSS feed URLs
@@ -308,11 +364,33 @@ class Settings(BaseSettings):
             }
         raise ValueError(f"Unsupported cloud_provider: {provider!r}")
 
-    def get_llm_config(self) -> dict[str, Any]:
-        """Return the active LLM config for the current ``llm_provider``.
+    def get_llm_config(self, rail: str = "chat") -> dict[str, Any]:
+        """Return the LLM config for a named rail.
 
-        Returns a dict with provider name and provider-specific fields.
+        Args:
+            rail: ``chat`` (interactive model), ``fallback`` (chat failover) or
+                ``background`` (learning/enrichment rail).
+
+        Returns:
+            A dict with provider name and provider-specific fields.
         """
+        if rail == "fallback":
+            return {
+                "provider": self.llm_fallback_provider,
+                "endpoint": self.llm_fallback_endpoint,
+                "api_key": self.llm_fallback_api_key,
+                "model_id": self.llm_fallback_model,
+                "headers": self._parse_headers(self.llm_fallback_headers),
+            }
+        if rail == "background":
+            return {
+                "provider": self.llm_background_provider,
+                "endpoint": self.llm_background_endpoint,
+                "api_key": self.llm_background_api_key,
+                "model_id": self.llm_background_model,
+                "headers": self._parse_headers(self.llm_background_headers),
+            }
+
         provider = self.llm_provider
         if provider == "proxy":
             return {
@@ -351,7 +429,41 @@ class Settings(BaseSettings):
                 "location": self.gcp_vertexai_location,
                 "model_id": self.gcp_vertexai_model_id,
             }
+        if provider == "google_genai":
+            return {
+                "project_id": self.gcp_vertexai_project_id,
+                "location": self.gcp_genai_location or self.gcp_vertexai_location,
+                "model_id": self.gcp_vertexai_model_id,
+            }
+        if provider in ("openai_compatible", "litellm", "opencode_go", "openai"):
+            return {
+                "endpoint": self.llm_background_endpoint,
+                "api_key": self.llm_background_api_key,
+                "model_id": self.llm_background_model,
+            }
         raise ValueError(f"Unsupported llm_provider: {provider!r}")
+
+    def has_fallback_rail(self) -> bool:
+        """Return True when a chat failover endpoint is configured."""
+        return bool(self.llm_fallback_endpoint and self.llm_fallback_model)
+
+    def get_rail_config(self, rail: str) -> dict[str, Any]:
+        """Return the provider config for a rail, keyed for the client factory.
+
+        Unlike :meth:`get_llm_config`, this always returns the raw
+        ``endpoint``/``api_key``/``model_id`` triple so a caller can build a
+        client for any rail without depending on the primary provider.
+        """
+        config = self.get_llm_config(rail)
+        if rail == "chat":
+            config.setdefault(
+                "model_id", config.get("model") or config.get("deployment_name", "")
+            )
+            config.setdefault("endpoint", config.get("endpoint", ""))
+            config.setdefault(
+                "api_key", config.get("token") or config.get("api_key", "")
+            )
+        return config
 
     def get_storage_config(self) -> dict[str, Any]:
         """Return the active cloud storage config for the resolved provider."""

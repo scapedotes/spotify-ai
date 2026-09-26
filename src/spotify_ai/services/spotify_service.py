@@ -58,6 +58,13 @@ class SpotifyService:
             if broker.configured:
                 token = broker.get_valid_access_token()
                 if token:
+                    document = broker.fetch_token_document()
+                    if document:
+                        from spotify_ai.services.spotify_token_bridge import (
+                            SpotifyTokenBridge,
+                        )
+
+                        SpotifyTokenBridge.mirror(db, document)
                     return token
                 logger.info(
                     "Appwrite broker configured but returned no token; "

@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.config.settings import Settings
 from spotify_ai.core.type_utils import safe_float
 from spotify_ai.db.queries import update_track_audio_features
@@ -244,7 +244,7 @@ class AudioFeatureService:
     ) -> None:
         """Initialize AudioFeatureService."""
         self.settings = settings or Settings()
-        self._llm = llm or LLMClient()
+        self._llm = llm or build_background_client()
         self._http_client = http_client
         # Spotify API rate limiting state
         self._rate_limit_semaphore = asyncio.Semaphore(_SPOTIFY_MAX_CONCURRENCY)

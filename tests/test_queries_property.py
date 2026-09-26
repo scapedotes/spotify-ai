@@ -164,20 +164,33 @@ class TestDailySkipRate:
 
 
 class TestGenreDistribution:
-    """Property-based invariants for ``get_genre_distribution`` (placeholder)."""
+    """Property-based invariants for ``get_genre_distribution``."""
 
     @given(period_days=positive_ints)
     @settings(max_examples=20)
-    def test_placeholder_returns_false(self, period_days: int) -> None:
+    def test_expands_artist_genres(self, period_days: int) -> None:
+        """The query reads genres from the artists genre column."""
         stmt = get_genre_distribution(period_days=period_days)
-        _assert_textclause(stmt, "FALSE")
-        sql = str(stmt)
-        assert "unknown" in sql.lower()
+        _assert_textclause(stmt)
+        for keyword in (
+            "listening_history",
+            "artists",
+            "genres",
+            "jsonb_array_elements_text",
+        ):
+            _assert_textclause(stmt, keyword)
 
-    def test_placeholder_always_empty(self) -> None:
-        """The placeholder always returns zero rows regardless of input."""
+    def test_binds_the_period_parameter(self) -> None:
+        """The window is a bound parameter, not interpolated text."""
         stmt = get_genre_distribution(period_days=9999)
-        _assert_textclause(stmt, "WHERE FALSE")
+        _assert_textclause(stmt, "period_days")
+        assert stmt.compile().params["period_days"] == 9999
+
+    def test_orders_by_plays_and_limits(self) -> None:
+        """Results are ranked by play count and capped for the chart."""
+        stmt = get_genre_distribution(period_days=30)
+        _assert_textclause(stmt, "ORDER BY plays DESC")
+        _assert_textclause(stmt, "LIMIT 20")
 
 
 # ---------------------------------------------------------------------------

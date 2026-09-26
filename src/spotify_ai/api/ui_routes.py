@@ -80,13 +80,6 @@ class OembedResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# In-memory feedback store (ephemeral; replace with DB in production)
-# ---------------------------------------------------------------------------
-
-_feedback_store: list[dict[str, Any]] = []
-
-
-# ---------------------------------------------------------------------------
 # GET /api/ui/oembed — Spotify oEmbed proxy
 # ---------------------------------------------------------------------------
 
@@ -132,7 +125,11 @@ async def oembed_proxy(
 async def track_feedback(
     body: TrackFeedback, db: AsyncSession = Depends(get_db)
 ) -> FeedbackResponse:
-    """Persist user feedback by updating historical_skip_ratio on the track."""
+    """Record a taste signal on a track and adjust its derived skip ratio.
+
+    The signal itself is durable (``app_feedback``); ``historical_skip_ratio`` is
+    kept as a cheap derived counter for the recommender's tolerance engine.
+    """
     action_delta: dict[str, float] = {"like": -0.05, "dislike": 0.15, "skip": 0.08}
     delta = action_delta[body.action]
 
@@ -145,16 +142,31 @@ async def track_feedback(
     new_ratio = max(0.0, min(1.0, current + delta))
     track.historical_skip_ratio = new_ratio
 
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    recorded = await FeedbackService.record(
+        db,
+        body.action,
+        track_id=track.id,
+        artist_id=track.artist_id,
+        source="ui",
+        context={"surface": "track_feedback", "skip_ratio_before": current},
+    )
+
     log.info(
-        "Feedback: %s on %s | skip_ratio %.3f -> %.3f",
+        "Feedback: %s on %s | skip_ratio %.3f -> %.3f | persisted=%s",
         body.action,
         body.track_uri,
         current,
         new_ratio,
+        recorded["ok"],
     )
     return FeedbackResponse(
-        ok=True,
-        message=f"{body.action} recorded — skip_ratio updated to {new_ratio:.3f}",
+        ok=bool(recorded["ok"]),
+        message=(
+            f"{body.action} recorded (weight {recorded['weight']:+.2f}) — "
+            f"skip_ratio updated to {new_ratio:.3f}"
+        ),
     )
 
 
@@ -227,39 +239,68 @@ async def delete_memory(
 
 
 @router.post("/recommend/feedback")
-async def recommend_feedback(request: Request, body: FeedbackRequest) -> dict[str, Any]:
-    """Record user feedback (like/dislike) on a recommended track."""
-    entry: dict[str, Any] = {
-        "track_uri": body.track_uri,
-        "session_id": body.session_id,
-        "rating": body.rating,
-        "seed_track_uri": body.seed_track_uri,
-    }
-    _feedback_store.append(entry)
+async def recommend_feedback(
+    body: FeedbackRequest, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    """Record like/dislike on a recommended track as a durable taste signal."""
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    signal = "like" if body.rating else "dislike"
+    recorded = await FeedbackService.record(
+        db,
+        signal,
+        track_uri=body.track_uri,
+        source="recommend",
+        context={
+            "session_id": body.session_id,
+            "seed_track_uri": body.seed_track_uri,
+            "rating": body.rating,
+        },
+    )
     log.info(
-        "Feedback recorded: %s rating=%d (seed=%s)",
+        "Recommendation feedback: %s rating=%d (seed=%s) persisted=%s",
         body.track_uri,
         body.rating,
         body.seed_track_uri or "none",
+        recorded["ok"],
     )
 
-    likes = sum(
-        1
-        for f in _feedback_store
-        if f["track_uri"] == body.track_uri and f["rating"] == 1
-    )
-    dislikes = sum(
-        1
-        for f in _feedback_store
-        if f["track_uri"] == body.track_uri and f["rating"] == 0
-    )
-
+    summary = await FeedbackService.summary(db, days=90)
     return {
-        "status": "ok",
+        "status": "ok" if recorded["ok"] else "unmatched",
         "track_uri": body.track_uri,
-        "likes": likes,
-        "dislikes": dislikes,
+        "signal": signal,
+        "weight": recorded["weight"],
+        "likes": summary["per_signal"].get("like", 0),
+        "dislikes": summary["per_signal"].get("dislike", 0),
     }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/feedback/recent + /api/feedback/summary
+# ---------------------------------------------------------------------------
+
+
+@router.get("/feedback/recent", summary="Recent taste signals")
+async def recent_feedback(
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    """Return the newest stored taste signals."""
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    return await FeedbackService.recent(db, limit=limit)
+
+
+@router.get("/feedback/summary", summary="Taste-signal summary")
+async def feedback_summary(
+    db: AsyncSession = Depends(get_db),
+    days: int = Query(90, ge=1, le=3650),
+) -> dict[str, Any]:
+    """Aggregate signals over a window: counts plus strongest tracks and artists."""
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    return await FeedbackService.summary(db, days=days)
 
 
 # ---------------------------------------------------------------------------

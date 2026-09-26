@@ -8,7 +8,7 @@ Endpoints:
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
@@ -23,7 +23,8 @@ async def get_system_status(request: Request) -> dict[str, Any]:
     cache_summary = global_query_cache.get_stats()
     scheduler_status = (
         request.app.state.scheduler.status()
-        if hasattr(request.app.state, "scheduler") and request.app.state.scheduler is not None
+        if hasattr(request.app.state, "scheduler")
+        and request.app.state.scheduler is not None
         else {"enabled": False, "running": False}
     )
 
@@ -49,6 +50,30 @@ async def flush_query_cache() -> dict[str, Any]:
 @router.get("/scheduler", summary="Get background scheduler status")
 async def get_scheduler_status(request: Request) -> dict[str, Any]:
     """Return the background enrichment scheduler's current status."""
-    if hasattr(request.app.state, "scheduler") and request.app.state.scheduler is not None:
+    if (
+        hasattr(request.app.state, "scheduler")
+        and request.app.state.scheduler is not None
+    ):
         return request.app.state.scheduler.status()
     return {"enabled": False, "running": False}
+
+
+@router.get("/learning", summary="Get the continuous learning loop status")
+async def get_learning_status(request: Request) -> dict[str, Any]:
+    """Return per-job state for the ingest/enrich/taste/snapshot loop."""
+    scheduler = getattr(request.app.state, "learning_scheduler", None)
+    if scheduler is None:
+        return {"enabled": False, "running": False, "jobs": {}}
+    return scheduler.status()
+
+
+@router.post("/learning/run/{job}", summary="Run one learning job now")
+async def run_learning_job(job: str, request: Request) -> dict[str, Any]:
+    """Trigger a single learning job immediately (ingest/enrich/taste/snapshots)."""
+    scheduler = getattr(request.app.state, "learning_scheduler", None)
+    if scheduler is None:
+        raise HTTPException(status_code=503, detail="Learning scheduler is not running")
+    try:
+        return await scheduler.run_job(job)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
