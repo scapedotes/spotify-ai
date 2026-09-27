@@ -6,7 +6,63 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
-## 2026-09-27 · `A-7` — the data anchor is derived from the newest play, and drawn on lazily
+## 2026-09-27 · `I-7` — README and architecture documentation a stranger can follow
+
+**What changed.** Three documents, rewritten so that every claim in them can be traced to the code or
+to a query, and so that a number nobody can vouch for is *labelled* instead of asserted.
+
+- **`README.md`** — restructured around the two documented ways to a database: the throwaway Docker
+  stack (`scripts/dev_up.sh`, port 5433, no `.env`, no proxy) and the real Cloud SQL instance through
+  the Cloud SQL Auth Proxy on `127.0.0.1:5432` with a `.env` whose keys are named and never valued.
+  Records the prerequisites (`uv` + Python 3.14, Docker, the proxy, `cloud-sql-proxy`), the exact
+  serve command and why there is no `--reload`, what a boot looks like (`/health`, the `/` → `/onboarding`
+  redirect, `/signin`, the `401` a bare `curl` gets from `/api/*`), the test commands with their
+  measured results, and the documentation map. The per-table counts stay in the file — they are what
+  `tests/test_doc_freshness.py` gates — with the live readings and the as-of stamp kept honest.
+- **`docs/architecture.md` (new)** — the component and router map with the attach order from
+  `create_app`; the middleware order and what each layer does when its configuration is absent; the
+  three real request flows (SSR page, HTMX fragment, SSE chat) including degraded mode; where each
+  kind of data lives (Postgres + pgvector, the migration ledger in its own schema, the bucket layout,
+  Appwrite, Secret Manager); the **two environments** and the one storage key layout they share, plus
+  the fact that a local-filesystem provider does not exist (`CLOUD_STORAGE_PROVIDER=local` raises
+  `ValueError`); and twelve invariants with the artefact that enforces each one.
+- **`docs/running-locally.md` (new)** — the ordered sequence: `uv sync`, database (both options),
+  `scripts/env_check.py`, the migration runner's `--status` / `--dry-run` / `--baseline` semantics
+  with their real outputs (including the refusal text a populated, unledgered database gets), running
+  the app with and without the session gate, the test commands, the `APP_BASE_URL` +
+  `SESSION_PASSWORD` journey, and a troubleshooting table.
+- **Corrections the rewrite surfaced**, each fixed in the text rather than left standing: the stale
+  revision and test counts are gone; the page count is now the journey harness's own list; the
+  `scripts/bench_db.py` reference is removed (no such file exists); and `scripts/reconcile_history.py`
+  is documented as **not runnable from a clean checkout** — it reads its duplicate-id list from an
+  uncommitted scratch path and raises `FileNotFoundError` (verified).
+
+**Measured afterwards.**
+
+- `uv run python scripts/check_doc_refs.py` → `RESULT: PASS` (102 declared item rows; 227 live
+  cross-references checked, up from 224; 0 broken relative links; 21 register issues, all cited).
+- `uv run pytest -q -p no:cacheprovider tests/test_doc_freshness.py tests/test_changelog.py` →
+  **136 passed in 4.95 s**, nothing skipped (the proxy was up, so every documented count really was
+  compared against the database).
+- `uv run pytest -q -p no:cacheprovider --collect-only --ignore=tests/e2e` → **1785 tests collected
+  in 3.41 s**; `… --collect-only tests/e2e` → **51 tests collected in 0.42 s**.
+- `uv run pytest -q -p no:cacheprovider tests/e2e/test_mobile_journey.py -k harness` → **4 passed,
+  1 deselected in 8.63 s** (the harness really does catch the three failure classes).
+- The app was started twice with the schedulers off: on `:8766` the documented boot sequence was
+  reproduced verbatim (`/health` 200 with `db_available: true`, `/` → `303 /onboarding`, `/signin`
+  200, `/api/stats` 401, every page 200); on `:8767` with `SESSION_SECRET` + `SESSION_PASSWORD` set,
+  a page answered **302 → `/signin?next=/dashboard`** while `/health` stayed 200 — the gate and its
+  exemption, measured rather than read.
+- Every row of the data table was re-read live and none had drifted; the freshness registry was
+  exercised end to end.
+
+**Unverified.** The deployed half of the status block is **carried** from
+`docs/deployment-status.md`, not re-checked: this item ran no deploy and no `gcloud`. A full-suite
+pass/skip count is deliberately not stated as a measurement here — running the whole suite is outside
+this item's session, and `--collect-only` is not a result; `docs/PROGRESS.md`'s standing-state table
+keeps the last recorded run. `scripts/dev_up.sh` was not executed (this session may not run
+`docker`), so path A is documented from the script and from `tests/test_dev_up.py`, not from a run.
+Whether the deployed revision has the session gate configured is also carried, not checked.
 
 **What changed.** `Settings` now answers the question the trailing windows ask — *what does "recent"
 mean here?* — with `effective_data_anchor_date()`: `DATA_ANCHOR_DATE` when it is set, otherwise the

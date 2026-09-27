@@ -1,43 +1,209 @@
 # Spotify AI Analytics
 
-My personal Spotify analytics and listening-memory platform. It holds my full streaming history in
-PostgreSQL, learns from it, and answers questions about it in natural language — then keeps learning
-from every play, like and playlist it syncs.
+A personal Spotify analytics and listening-memory platform. It holds a full streaming history in
+PostgreSQL, learns a taste model from it, and answers questions about it in natural language — then
+keeps learning from every play, like and playlist it syncs.
 
-The goal is not a dashboard. It is a system that starts with a complete copy of my listening history
-(every play, track URI, audio features, dates) and grows a model of my taste over time: conversation
-memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what I actually
-listen to next.
+The goal is not a dashboard. It is a system that starts with a complete copy of the listening
+history (every play, track URI, audio feature, date) and grows a model of taste over time:
+conversation memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what
+the owner actually listens to next.
 
-> **Status, 2026-09-26.** The local app is healthy and the test suite is green — `1246 passed,
-> 13 skipped` with the extras installed, plus `46 passed` for `tests/e2e`, coverage 71 % (see
-> `docs/PROGRESS.md`; the previously documented 1,225 did not reproduce, and 1,219 was the figure
-> for a venv that happened to have the optional SDKs installed). The Google Cloud
-> deployment **answers questions with real numbers again**: revision `spotify-ai-00004-shc` runs the
-> image built from this branch, and `scripts/deploy.sh` verifies it after every deploy with
-> `smoke/test_deployed.py` (all six checks pass). What is still missing there: a human access path
-> (no IAP — a browser still gets 403), schedulers that run outside a live instance, durable exports,
-> alerting, and CI. Those gaps are itemised with evidence in
-> [`docs/known-issues.md`](docs/known-issues.md) and are Phase 0 of
-> [`ROADMAP.md`](ROADMAP.md). Measured state of the deployment:
-> [`docs/deployment-status.md`](docs/deployment-status.md).
+> **Status — 2026-09-27.** The local app is healthy: `GET /health` answers
+> `{"status":"ok","db_available":true,"ai_available":true}` (`ai_available` is what a configured AI
+> rail buys — it reports `false` when no rail is set, and the data pages still work), the pages
+> render, and the specific gates named under [Running the tests](#running-the-tests) were re-measured
+> green. (A whole-suite pass count is not in that statement, for the reason given there.)
+>
+> The deployed half is carried from [`docs/deployment-status.md`](docs/deployment-status.md) —
+> **it was not re-checked while writing this document** (no deploy, no `gcloud`: that is a hard
+> constraint of the roadmap item that produced this file). What is recorded there: the service is
+> Ready and its chat answers with real numbers from the same Cloud SQL instance this file measures —
+> "deployed URL (271,618 plays verified)" is the smoke test's assertion that the chat answer carried
+> the database's own play count, not a reading of the live revision taken here. The running revision
+> is `spotify-ai-00010-2ff`, image tag `app:24e3d6e`. What is still missing there: a human access
+> path (no IAP — an anonymous browser still gets 403), alerting, and CI. Those gaps are itemised with
+> evidence in [`docs/known-issues.md`](docs/known-issues.md) and are Phase 0 and Phase I of
+> [`ROADMAP.md`](ROADMAP.md).
 
-## What works today, and what does not
+## Quick start
 
-| | Verified 2026-09-26 |
+### Prerequisites
+
+| Tool / thing | Needed for | Check |
+|---|---|---|
+| `uv` (with a Python 3.14 toolchain) | everything; `requires-python = ">=3.14"` and `.python-version` pin the interpreter | `uv --version` |
+| Docker (Desktop or engine) | **only** the throwaway dev database of path A below | `docker compose version` |
+| `cloud-sql-proxy` | **only** the real database of path B (Cloud SQL has a private IP, so it is not directly routable from this host) | `cloud-sql-proxy --version` |
+| a `.env` | **only** path B — the keys are named below and the names are listed in [`.env.example`](.env.example) | — |
+
+`uv sync` is the only install step in either path; `uv run …` never needs an activated venv.
+
+### Path A — a self-contained local stack (no `.env`, no cloud, no proxy)
+
+One command brings up a throwaway database **and** serves the app:
+
+```bash
+uv sync                    # install the Python deps (Python 3.14)
+bash scripts/dev_up.sh     # docker compose db → bootstrap → migrations → fixture → serve
+```
+
+What it does, in order:
+
+1. Starts **PostgreSQL 17 + pgvector** in Docker (`pgvector/pgvector:pg17`, service `db` in
+   [`docker-compose.yml`](docker-compose.yml)). The host port defaults to **5433**
+   (`DEV_DB_PORT` overrides it) — never 5432, so the stack cannot reach a real database that
+   happens to occupy the default port. Credentials are fixed dev values (`devuser` / `devpassword`,
+   database `spotify`), committed on purpose: this container holds only the fixture.
+2. Creates the base schema (`scripts/bootstrap_schema.py`) and applies every file in `migrations/`
+   in order (`scripts/apply_migrations.py`). Both are idempotent.
+3. Loads the **committed dev fixture** `tests/fixtures/dev_fixture.csv`
+   (`scripts/seed_dev_fixture.py`), so a clean checkout renders real pages and real numbers:
+   16 plays, 14 tracks, 4 artists, between 2026-01-12 and 2026-03-31.
+4. Serves the app at **http://127.0.0.1:8765** (uvicorn, `spotify_ai.api.main:create_app`,
+   `--factory`).
+
+Paths 3 and 4 are the whole local configuration: `dev_up.sh` exports `CLOUD_PROVIDER=aws` plus the
+six `RDS_*` variables and an `LLM_PROVIDER=proxy` placeholder, and starts uvicorn itself. The AI
+rail stays unconfigured locally — `/health` reports `ai_available: false` there while every data
+page still works. The script's own check that the fixture landed: `/health` answers 200 and
+`/api/stats` shows the fixture's 16 plays (a direct `curl` to `/api/*` is answered `401` whenever
+`API_KEY` is set, which is why that check is done from a page in the browser rather than the
+command line).
+
+`--no-serve` stops before the uvicorn step (useful when the Playwright suites will point their own
+server at the same database). `docker compose -f docker-compose.yml down -v` is the off-switch.
+
+> **Not verified in this repository state:** `scripts/dev_up.sh` was not executed while writing
+> this document — the work session that produced it is not allowed to run `docker`. It is
+> documented from the script itself, which is the only authority on it; the commands inside it are
+> the same ones that *were* run individually (bootstrap, migration runner, fixture seed are
+> exercised by `tests/test_dev_up.py` and `tests/test_import_script.py`).
+
+### Path B — the real database, through the Cloud SQL Auth Proxy
+
+Cloud SQL sits on a private IP. The documented local route to it is the proxy on
+**127.0.0.1:5432**:
+
+```bash
+cloud-sql-proxy --credentials-file <service-account.json> --port 5432 \
+  project-a6cd5f66-cb83-4cbd-a21:europe-north2:spotify-ai-db
+```
+
+Then copy the example environment file and fill it in:
+
+```bash
+cp .env.example .env      # then edit it
+uv run uvicorn spotify_ai.api.main:create_app --factory --host 127.0.0.1 --port 8765
+```
+
+The dev server does **not** use `--reload`: template, static and Python edits need a restart.
+
+`.env` keys, **by name only** — never put a value in a document or a commit:
+
+* Database. Either provider works; the DSN is derived from `CLOUD_PROVIDER`:
+
+  | `CLOUD_PROVIDER` | keys |
+  |---|---|
+  | `google` (what the deployment uses) | `GCP_HOST` (`127.0.0.1` for the proxy), `GCP_PORT`, `GCP_DB`, `GCP_USER`, `GCP_PASSWORD`, `GCP_PROJECT_ID`, `GCP_REGION` |
+  | `aws` (what `dev_up.sh` and CI use) | `RDS_HOST`, `RDS_PORT`, `RDS_DB`, `RDS_USER`, `RDS_PASSWORD`, `RDS_REGION` |
+
+* AI rail (required for chat; the rest of the app works without it): `LLM_PROVIDER` plus the keys
+  that rail needs — `PROXY_ENDPOINT` / `PROXY_TOKEN` / `PROXY_MODEL` for `proxy`, or
+  `GCP_VERTEXAI_PROJECT_ID` / `GCP_VERTEXAI_LOCATION` / `GCP_VERTEXAI_MODEL_ID` (and
+  `GCP_PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS`) for `google_genai`.
+* App surface: `API_KEY` (gates `/api/*`), `SESSION_SECRET` **and** `SESSION_PASSWORD` (both, to
+  turn the browser session gate on), `CORS_ORIGINS` (optional).
+* Spotify: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI`,
+  `SPOTIFY_BROKER_URL`, and the `APPWRITE_*` keys the broker uses.
+* Storage (exports): `CLOUD_STORAGE_PROVIDER` (defaults to `CLOUD_PROVIDER`) plus that provider's
+  `*_BUCKET` / `*_PREFIX` pair — `GCP_STORAGE_BUCKET` / `GCP_STORAGE_PREFIX`,
+  `S3_BUCKET` / `S3_PREFIX`, and the equivalents for the other providers.
+* Scheduling: `LEARNING_SCHEDULER_ENABLED`, `ENRICHMENT_SCHEDULER_ENABLED` (both `true` by default
+  *in-process*; the deployment sets both `false` because background work is Cloud Run Jobs there —
+  see [Architecture](docs/architecture.md)).
+
+What answering looks like afterwards (measured with this exact command, this checkout):
+
+```bash
+curl -s http://127.0.0.1:8765/health
+# {"status": "ok", "db_available": true, "ai_available": true}
+
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1:8765/
+# 303 http://127.0.0.1:8765/onboarding   ← the B-9 first-run screen owns the app until dismissed
+
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/signin
+# 200     ← the sign-in page always renders; it is only *enforced* when the pair below is set
+
+curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:8765/api/stats?from_date=2026-09-01&to_date=2026-09-27"
+# 401     ← API_KEY is set; a browser page passes the same-origin check instead, curl does not
+```
+
+`/signin` is the login path, not `/login`: `/login` is the Spotify OAuth redirect.
+
+### Migrations
+
+`scripts/apply_migrations.py` owns the schema. The three flags that matter when you meet an
+existing database live in [`docs/running-locally.md`](docs/running-locally.md); in short:
+`--status` shows the ledger against the plan, `--dry-run` lists pending files without applying
+them, and `--baseline` records the files as applied **without executing them** (refused unless the
+ledger is empty) — which is what an already-migrated database needs. A populated database with no
+ledger is refused outright rather than re-migrated.
+
+## Running the tests
+
+The suite is deterministic and offline: [`tests/conftest.py`](tests/conftest.py) pins the API key
+off, the Spotify broker URL empty, the learning scheduler disabled and **both** session variables
+empty at import time, so a developer's `.env` or shell cannot change what the tests exercise.
+`CLOUD_PROVIDER` is deliberately left alone — the database DSN derives from it.
+
+```bash
+uv run ruff format && uv run ruff check --fix          # the repository's formatting and lint gates
+bash scripts/ci.sh                                     # every gate scripts/ci.sh knows: format, check, ty, pytest, e2e
+uv run pytest -q --tb=short --ignore=tests/e2e         # the unit/integration suite
+```
+
+Two markers opt into things a checkout does not have. `live` hits real external services; `e2e`
+needs a running server and an installed Chromium. The browser suites resolve the browser Playwright
+would use and **skip themselves with a reason** when the browser or the server on `:8765` is
+missing:
+
+```bash
+uv run playwright install chromium      # once
+uv run pytest -q tests/e2e
+```
+
+A per-test timeout of 180 s is configured (`pyproject.toml`) so a deadlock fails the run instead of
+hanging it.
+
+**Measured while writing this document (2026-09-27), with the commands shown:**
+
+| Command | Result |
 |---|---|
-| **Works** | background work runs as four Cloud Run Jobs on Cloud Scheduler (proven by a schedule that fired and produced a successful execution) · exports are durable and downloadable without credentials (GCS bucket, 30-day lifecycle, V4 signed URLs; a 35 MB export was written and re-fetched anonymously) · rate limiting is per category per client, not one global bucket · 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v14, confidence 0.9965 over 42,925 plays · suite 1246 passed + 13 skipped (coverage 71 %), plus 46 browser e2e tests |
-| **Deployed** | `spotify-ai-00004-shc`, image tag `9f2a04e` (this branch) · chat answers with real SQL and real numbers on the deployed URL (271,618 plays verified) · smoke test passes 6/6 · dedicated runtime SA `spotify-ai-run` with `cloudsql.client` + `aiplatform.user` · Vertex rail `google_genai` |
-| **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · no alerting on a failing job · **no CI has ever run** (the account's Actions billing refuses every job) · vibe vectors cover 408 of 84,185 tracks · 1 cultural reference · ~19 memory rows |
+| `uv run pytest -q -p no:cacheprovider --collect-only --ignore=tests/e2e` | `1785 tests collected in 3.41s` |
+| `uv run pytest -q -p no:cacheprovider --collect-only tests/e2e` | `51 tests collected in 0.42s` |
+| `uv run pytest -q -p no:cacheprovider tests/e2e/test_mobile_journey.py -k harness` | `4 passed, 1 deselected in 8.63s` |
+| `uv run python scripts/check_doc_refs.py` | `RESULT: PASS` |
+| `uv run pytest -q -p no:cacheprovider tests/test_doc_freshness.py tests/test_changelog.py` | `136 passed` (nothing skipped — the Cloud SQL proxy was up, so the count checks really ran; the run took ~5 s) |
+
+**Unverified.** A full pass/skip count for the whole suite is *not* restated here as a measurement:
+running the whole suite is not allowed in the session that wrote this, and the collected counts
+above are not a result. The most recent recorded run is in
+[`docs/PROGRESS.md`](docs/PROGRESS.md) — **1,327 passed, 10 skipped, ~3 min (2026-09-27)** — with
+the standing caveat recorded there: CI has never run the suite (KI-013), so that figure is a
+developer-tree reading, not a CI result. The collected count also depends on which optional SDK
+extras are installed; `tests/conftest.py` and the workflow both document that a bare `uv sync`
+leaves the cloud-adapter tests unable to import their SDKs.
 
 ## Data status — measured 2026-09-27
 
-Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17, `europe-north2`).
-Every number below came from a query, not from a previous document. Counters that grow with use
-(`conversation_memory`, `chat_messages`, `learning_runs`) are marked **~** and were read at
-**2026-09-27 14:50 CEST** — they had already moved by 18:00, which is the point. Those readings are
-not gated by `tests/test_doc_freshness.py` (a reading is not a claim); every other number in this
-table is, against the live database and `scripts/env_check.py`'s one-day-of-plays tolerance.
+Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17, `europe-north2`),
+read locally through the Cloud SQL proxy. Every number below came from a query, not from a previous
+document. Counters that grow with use (`conversation_memory`, `chat_sessions`, `chat_messages`,
+`learning_runs`) are marked **~** and were read at **2026-09-27 15:10 CEST** — they move within the
+hour, which is the point. Those readings are not gated by `tests/test_doc_freshness.py` (a reading is not a claim);
+every other number in this table is, against the live database and `scripts/env_check.py`'s
+one-day-of-plays tolerance.
 
 | Table | Rows | Notes |
 |---|---|---|
@@ -55,41 +221,59 @@ table is, against the live database and `scripts/env_check.py`'s one-day-of-play
 | `conversation_memory` | **~19** | 13 observation · 3 behavioural pattern · 3 preference |
 | `cultural_references` | 1 | the cultural layer is effectively empty (KI-010) |
 | `taste_profiles` / `taste_snapshots` | 14 / 19 | newest profile: v14, confidence 0.9965, 42,925 sample plays |
-| `learning_runs` | **~304** | ingest/enrich/taste audit trail; 7 historical errors, none since the fixes |
+| `learning_runs` | **~307** | ingest/enrich/taste audit trail; 7 historical errors, none since the fixes |
 | `app_feedback` | 121 | explicit thumbs up/down that bends the ranking |
-| `chat_sessions` / `chat_messages` | **~13 / ~140** | |
+| `chat_sessions` / `chat_messages` | **~13 / ~146** | |
 
 Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), extensions
-`plpgsql` + `vector`, 304 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
+`plpgsql` + `vector`, 303 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
 2013 4,161 · 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
 2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,378
 (through 2026-09-26; the buckets sum to the 271,618 in the table above, and the live sync appends).
 
-`scripts/reconcile_history.py` re-derives the archive comparison and reports `0` duplicates and `0`
-unaccounted rows.
+Two coverage numbers are the ones to watch, because they are the two the memory layer depends on. The
+taste model v14, confidence 0.9965 over 42,925 plays — that sample is the plays inside the profile's
+lookback window, and the model is rebuilt by the learning loop from listening history plus
+enrichment. And the vibe vectors cover 408 of 84,185 tracks: the table and its vector indexes are
+healthy, so the coverage gap is the open problem (KI-009), not the schema.
+
+`scripts/reconcile_history.py`
+([source](scripts/reconcile_history.py)) applies that rule, but **it is not runnable from a clean
+checkout**: it reads the duplicate-id list it should delete from a fixed scratch path
+(`~/.hermes/cache/scratch/dedup_delete_ids.json`), which is not committed and is not produced by any
+script in this repository. The finding it acted on — 88,383 near-duplicate pairs, **zero** rows
+unique to the older export, so nothing unique was lost — is recorded rather than re-verified while
+writing this document.
 
 **The last 362 played tracks** have no features and no duration. This is not an import failure:
 every one of them is written as the literal string `null` in all five `Missing AF Batch` exports, so
-the backfiller rejects them as incomplete (the target columns are NOT NULL). The gap is Spotify's own
-endpoint restriction: with this app's client-credentials token `/v1/tracks` and `/v1/artists` return
-200 while `/v1/audio-features` returns **403**. Two routes could close it: re-export the playlists
-that hold them from Skiley, or fetch them from a Spotify-shaped third party (ReccoBeats returns
-values for these tracks (audit-reported; not independently re-verified), but they are ML estimates and must be marked with a different
-provenance rather than mixed silently into the same columns).
+the backfiller rejects them as incomplete (the target columns are NOT NULL). The gap is Spotify's
+own endpoint restriction (recorded in the import audit — not re-checked while writing this): with
+this app's client-credentials token `/v1/tracks` and `/v1/artists` return 200 while
+`/v1/audio-features` returns **403**. Two routes could close it: re-export the
+playlists that hold them from Skiley, or fetch them from a Spotify-shaped third party (ReccoBeats
+returns values for these tracks (audit-reported; not independently re-verified), but they are ML
+estimates and must be marked with a different provenance rather than mixed silently into the same
+columns).
 
-## Keeping the history true to the archive
+### Keeping the history true to the archive
 
 A Spotify account can hold several export generations, and they do not agree on timestamps: the same
 play appears as `2013-01-05 16:36:34+00:00` in one and `2013-01-05T16:36:33Z` in another — one second
 apart, so `(ts, track_id, ms_played)` does not collide and a naive import doubles the table. Loading
 the newest archive next to the older generation's rows produced exactly that: 88,383 near-duplicate
-pairs, all 1–2 s apart, and **zero** rows unique to the older export. Keep the newest generation,
-drop the rest:
+pairs, all 1–2 s apart, and **zero** rows unique to the older export.
 
-```bash
-uv run python scripts/reconcile_history.py --dry-run   # sample the pairs, change nothing
-uv run python scripts/reconcile_history.py --execute   # keep the archive's play set
-```
+The rule that keeps the newest generation: a row whose `(track_id, ts, ms_played)` is an archive key
+stays; a row that is not an archive key but has an archive row for the same track within a couple of
+seconds is the older export's recording of the same play, and goes.
+
+`scripts/reconcile_history.py` implements that rule, but **as committed it cannot be run from a
+clean checkout**: it reads its duplicate-id list from a fixed scratch path
+(`~/.hermes/cache/scratch/dedup_delete_ids.json`) that is not committed and is not produced by any
+script in this repository, and raises `FileNotFoundError` before touching the database (verified by
+running `--dry-run`). The reconciliation it performed — 88,383 pairs collapsed, nothing unique lost
+— is recorded here rather than re-run.
 
 Import and reconciliation together:
 
@@ -102,177 +286,72 @@ uv run python scripts/derive_track_metrics.py
 ```
 
 Source exports (Spotify extended streaming history + audio-feature joins) are enumerated with their
-coverage in `docs/data-import-status.md`.
+coverage in [`docs/data-import-status.md`](docs/data-import-status.md).
 
 ## Architecture
 
 ```
 CLI (spotify-ai)          FastAPI + Jinja2/HTMX web UI          Cloud Run
 query / recommend         /dashboard /chat /insights            (europe-north2)
-import / enrich           /memory /recommend /explore
-                          /visualizer /cultural /quiz
+import / enrich           /memory /recommend /explore           + four Cloud Run Jobs
+job <name>                /visualizer /cultural /compatibility  (ingest enrich taste snapshots)
+                          /quiz /system-status /onboarding
         │                          │                                │
         └──────────────┬───────────┴────────────────┬───────────────┘
                        ▼                            ▼
               AI subsystem                Enrichment pipeline
-              13 intent handlers           lyrics → cultural → vibe
+              intent router + handlers    lyrics → cultural → vibe
               SSE chat streaming           → track stats → sentiment
               RAG memory (pgvector)        background scheduler
                        │                            │
                        └────────────┬───────────────┘
                                     ▼
                      PostgreSQL 17 + pgvector
-                     25 tables · 4 materialized views · HNSW indexes
+                     25 tables · 4 materialised views · 4 HNSW indexes
 ```
 
 **Stack**: Python 3.14 · FastAPI · SQLAlchemy 2.0 (sync + async) · PostgreSQL + pgvector ·
 HTMX/Jinja2 (no JS build step) · pytest + Hypothesis + Playwright · Cloud Run + Cloud SQL on Google
 Cloud.
 
+The component map, the request paths through the middleware stack, where each kind of data lives,
+the two environments and the invariants a change must not break are in
+[`docs/architecture.md`](docs/architecture.md). How to run each piece is in
+[`docs/running-locally.md`](docs/running-locally.md).
+
 ## Repository layout
 
 ```
 src/spotify_ai/          the application
-  ai/                    LLM client, intent classifier, router, 13 handlers, RAG memory
+  ai/                    LLM client, intent classifier, router, handlers, RAG memory
   api/                   FastAPI app factory + REST/SSE/OAuth routers + the auth middleware
   analytics/             AnalyticsService, schemas, cache, telemetry
   cli/                   `spotify-ai` command line
-  config/                pydantic-settings (env-driven)
+  cloud/                 the storage facade (`s3.py`) over the provider adapters
+  config/                pydantic-settings (env-driven) + startup validation
   core/                  key management, shared types
   db/                    ORM models, session, queries, importer, matviews
   enrichment/            audio features, lyrics, cultural, vibe vectors, sentiment
+  jobs/                  the resumable vibe-vector backfill (B-10)
   services/              Spotify OAuth/sync, Appwrite broker, schedulers, ingest, taste,
                          recommendations, insights, quiz, compatibility
   web/                   Jinja2 templates, HTMX partials, CSS/JS
-migrations/              001–012 SQL migrations
-scripts/                 schema bootstrap, importers, audio-feature fill, verification
-deploy/gcp/              Dockerfile, Cloud Build pipeline, deploy scripts, deploy runbook
+migrations/              13 forward SQL migrations (001, 001b, 002 … 012) + 3 rollbacks + the
+                         golden schema hash
+scripts/                 schema bootstrap, the migration runner, importers, env_check, dev_up
+deploy/gcp/              Dockerfile, Cloud Build pipeline, deploy scripts, job setup, runbook
 spotify-oauth-function/  Appwrite Function — the live Spotify OAuth broker
-smoke/                   live-DB smoke tests
+smoke/                   live-DB smoke tests (`test_deployed.py`)
 tests/                   unit, property (Hypothesis) and Playwright e2e suites
-docs/                    known issues, deployment status, memory strategy, progress, runbooks
+docs/                    known issues, architecture, running locally, deployment status,
+                         memory strategy, progress, cost notes
 ```
-
-## Quick start
-
-```bash
-uv sync                                  # Python 3.14
-cp .env.example .env                     # then fill in values
-uv run uvicorn spotify_ai.api.main:create_app --factory --host 127.0.0.1 --port 8765
-```
-
-The dev server does **not** use `--reload`: template, static and Python edits need a restart.
-
-### Local dev from a clean checkout (A-4)
-
-One command brings up a throwaway database **and** serves the app — no `.env`, no cloud
-project, no `cloud-sql-proxy`:
-
-```bash
-uv sync                    # install the Python deps
-bash scripts/dev_up.sh     # docker compose db → bootstrap → migrations → fixture → serve
-```
-
-What it does, in order:
-
-1. Starts **PostgreSQL 17 + pgvector** in Docker (`pgvector/pgvector:pg17`, service `db` in
-   `docker-compose.yml`). The host port defaults to **5433** (`DEV_DB_PORT` overrides it) — never
-   5432, so the stack cannot reach a real database that happens to occupy the default port.
-   Credentials are fixed dev values (`devuser` / `devpassword` / db `spotify`), committed on
-   purpose: this database holds only the fixture.
-2. Creates the base schema (`scripts/bootstrap_schema.py`) and applies every file in
-   `migrations/` in order (`scripts/apply_migrations.py`). Both are idempotent — re-running the
-   script never destroys or duplicates data.
-3. Loads the **committed dev fixture** `tests/fixtures/dev_fixture.csv`
-   (`scripts/seed_dev_fixture.py`), so the app immediately has something to show: 16 plays,
-   14 tracks, 4 artists, between 2026-01-12 and 2026-03-31. The fixture exists so a clean
-   checkout renders real pages and real numbers; it is deliberately tiny and can be swapped by
-   passing `--fixture <path>` to the seed script or `DEV_DB_PORT` to `dev_up.sh`.
-4. Serves the app at **http://127.0.0.1:8765**. `/health` should answer
-   `{"status":"ok","db_available":true,"ai_available":…}` — `200` (the LLM rail stays
-   unconfigured locally, which `/health` reports as degraded AI availability but the data pages
-   all work). A data endpoint proves the fixture loaded:
-
-   ```bash
-   curl -s "http://127.0.0.1:8765/api/stats?from_date=2026-01-01&to_date=2026-12-31"
-   # → total_plays: 16, unique_artists: 4, unique_tracks: 14
-   curl -s "http://127.0.0.1:8765/api/top-artists?period=3650&limit=5"
-   ```
-
-   Open http://127.0.0.1:8765/ in a browser for the dashboard — the same fixture plays power
-   every page.
-
-`--no-serve` stops before the uvicorn step (useful in CI or when the Playwright suites will
-point their own server at the database). `docker compose -f docker-compose.yml down -v` is the
-off-switch. The AI/chat features need an LLM endpoint and are intentionally not part of this
-local stack — the fixture is what `scripts/bench_db.py` (H-2) seeds from, and
-`scripts/env_check.py --local` (A-3) reports for the local side when run with the same six
-`RDS_*` variables `dev_up.sh` exports.
-
-Local database access goes through Cloud SQL Proxy (the owner's flow against the *real* database;
-A-4's `scripts/dev_up.sh` above needs none of this):
-
-```bash
-cloud-sql-proxy --credentials-file ~/.gcp/hermes-vertex.json --port 5432 \
-  project-a6cd5f66-cb83-4cbd-a21:europe-north2:spotify-ai-db
-```
-
-CLI (same code paths as the API):
-
-```bash
-uv run spotify-ai --help
-uv run spotify-ai analytics stats
-uv run spotify-ai query "what did I overplay in 2019?"
-uv run spotify-ai recommend "something like Jessica Pratt"
-uv run spotify-ai data import <path-to-extended-streaming-history>
-```
-
-Checks:
-
-```bash
-uv run ruff format && uv run ruff check --fix
-uv run pytest -q --tb=short tests/ --ignore=tests/e2e   # 1219 passed, 3 skipped (~2 min)
-bash scripts/ci.sh                                      # every CI gate, incl. coverage + e2e
-```
-
-The suite is deterministic and offline: `tests/conftest.py` pins the API key off, the Spotify broker
-URL empty and the learning scheduler disabled, so a developer's `.env` cannot change what the tests
-exercise. `CLOUD_PROVIDER` is deliberately left alone — the database DSN derives from it.
-
-Two markers opt into things that need more than a checkout: `live` (real external services) and `e2e`
-(a running server and an installed Chromium). The browser suites resolve the browser Playwright would
-use and skip themselves when the browser or the server on `:8765` is missing:
-
-```bash
-uv run playwright install chromium      # once
-uv run pytest -q tests/test_oauth_playwright.py tests/test_chat_page_playwright.py \
-                  tests/test_memory_page_playwright.py
-```
-
-A per-test timeout of 180 s is configured so a deadlock fails the run instead of hanging it.
-
-## Data pipeline
-
-Import order (each step is idempotent):
-
-```bash
-uv run python scripts/bootstrap_schema.py            # base tables
-uv run python scripts/apply_migrations.py            # 001–012
-uv run python scripts/import_extended_csv.py --csv <extended_history.csv>
-uv run python scripts/import_audio_features.py       # Spotify audio-features API
-uv run python scripts/fill_missing_audio_features.py # backfill from local exports
-uv run python scripts/verify_import.py               # row counts + coverage audit
-```
-
-`scripts/fill_missing_audio_features.py` matches rows by track URI first, then ISRC, then normalised
-name+artist, so feature coverage can be maximised from existing CSV/JSON exports without hitting the
-Spotify API.
 
 ## Spotify authentication
 
 Spotify OAuth is brokered by an Appwrite Function at `https://auth.lunaclone.me` (function
-`spotify-oauth`, project `69e55525003b3a548682`). It owns the Spotify client credentials, runs PKCE
-and stores the token pair in Appwrite, so the Spotify dashboard only ever needs one redirect URI:
+`spotify-oauth`). It owns the Spotify client credentials, runs PKCE and stores the token pair in
+Appwrite, so the Spotify dashboard only ever needs one redirect URI:
 `https://auth.lunaclone.me/callback`.
 
 | Broker route | Purpose |
@@ -284,8 +363,9 @@ and stores the token pair in Appwrite, so the Spotify dashboard only ever needs 
 
 The app consumes it via `GET /api/spotify/connect`, `/api/spotify/broker-status` and
 `/api/spotify/me`; `services/appwrite_broker.py` reads and refreshes tokens and falls back to the
-Postgres `spotify_tokens` row when Appwrite is unset. `/api/spotify/login` and `/api/spotify/callback`
-are deliberately public (a browser navigation and a cross-site redirect cannot carry an API key).
+Postgres `spotify_tokens` row when Appwrite is unset. `/api/spotify/login` and
+`/api/spotify/callback` are deliberately public (a browser navigation and a cross-site redirect
+cannot carry an API key).
 
 ## Learning and memory
 
@@ -305,39 +385,45 @@ The layer that makes this more than an analytics dashboard:
 | `services/insight_service.py` | Mood journey, listening sessions, drift series and semantic vibe search |
 | `services/learning_scheduler.py` | Runs ingest → enrich → taste → snapshots on their own timers (in-process: see KI-004 for why that must become Cloud Run Jobs) |
 
-Architecture, measured numbers and the decisions behind them:
-`docs/personalization-learning-loop.md`. What memory should become, and why Hindsight is *not* the
-answer for the product: `docs/memory-strategy.md`.
+The measured numbers and the decisions behind them:
+[`docs/personalization-learning-loop.md`](docs/personalization-learning-loop.md). What memory
+should become, and why Hindsight is *not* the answer for the product:
+[`docs/memory-strategy.md`](docs/memory-strategy.md).
 
 ## Deployment
 
 Google Cloud, `europe-north2`: Cloud SQL for PostgreSQL 17 + pgvector on a private IP, one Cloud Run
 service reached over Direct VPC egress, Secret Manager for credentials, Artifact Registry + Cloud
-Build for images, and (planned) Cloud Run Jobs with Cloud Scheduler for background work.
+Build for images, four Cloud Run Jobs with Cloud Scheduler for background work.
 
-**Measured state and gaps: `docs/deployment-status.md`.** In short: the service is Ready and its
-analytics work with an identity token, but the deployed image is stale, its chat rail is
-unreachable, and there is no browser access path yet. Full plan, sizing and runbook:
-`docs/gcp-deployment-plan.md`; deploy assets: `deploy/gcp/`.
+**Measured state and gaps: [`docs/deployment-status.md`](docs/deployment-status.md)** — that file is
+the authority and this one does not restate its numbers. The deploy command is
+`scripts/deploy.sh` (build, deploy, wait for `Ready`, assert the running image tag, run
+`smoke/test_deployed.py`). Full plan, sizing and runbook:
+[`docs/gcp-deployment-plan.md`](docs/gcp-deployment-plan.md); deploy assets: `deploy/gcp/`. What
+shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Documentation
 
 | File | Contents |
 |---|---|
-| `ROADMAP.md` | **Roadmap v2** — Phases 0–7 with acceptance criteria, sequencing and open decisions |
-| `docs/known-issues.md` | Numbered defect register (20 issues) with repro evidence and severities |
-| `docs/deployment-status.md` | Live Google Cloud state, cost posture, redeploy procedure |
-| `docs/memory-strategy.md` | Memory decision record (in-app pgvector vs Hindsight vs hybrid; the VM question) |
-| `docs/PROGRESS.md` | Running progress log, with an explicit "unverified" list per entry |
-| `docs/roadmap-history.md` | Roadmap v1 (phases 1–11), preserved verbatim |
-| `ARCHITECTURE.md` | Subsystem map, protocol boundaries, extension points |
-| `docs/database-architecture.md` | Schema reference, vector indexes |
-| `docs/data-import-status.md` | Import ledger, source exports, coverage gaps |
-| `docs/gcp-deployment-plan.md` | Google Cloud plan and runbook |
-| `docs/personalization-learning-loop.md` | The learning loop: rails, ingest, taste model, recommendations, insights, enrichment |
-| `deploy/gcp/README.md` | Deploy runbook and the known gaps after the first deploy |
-| `docs/superpowers/` | Design specs and plans for the memory/learning subprojects |
-| `AGENTS.md` / `CLAUDE.md` | Working agreements for this repo |
+| [`ROADMAP.md`](ROADMAP.md) | The roadmap: phases A–I with acceptance criteria, sequencing and open decisions |
+| [`docs/architecture.md`](docs/architecture.md) | Components, request flow, where the data lives, the two environments, the invariants |
+| [`docs/running-locally.md`](docs/running-locally.md) | The exact local sequence: database, migrations, app, e2e journey, tests |
+| [`docs/known-issues.md`](docs/known-issues.md) | Numbered defect register (21 issues) with repro evidence and severities |
+| [`docs/deployment-status.md`](docs/deployment-status.md) | Live Google Cloud state, cost posture, redeploy procedure |
+| [`docs/memory-strategy.md`](docs/memory-strategy.md) | Memory decision record (in-app pgvector vs Hindsight vs hybrid; the VM question) |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | Running progress log, with an explicit "unverified" list per entry |
+| [`docs/roadmap-history.md`](docs/roadmap-history.md) | The previous roadmap generations, preserved verbatim |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | An earlier, longer subsystem map. **Some of its counts predate the current tree** (it names 8 migrations and a smaller test count); read it for the narrative, not for numbers |
+| [`docs/database-architecture.md`](docs/database-architecture.md) | Schema reference, vector indexes |
+| [`docs/data-import-status.md`](docs/data-import-status.md) | Import ledger, source exports, coverage gaps |
+| [`docs/gcp-deployment-plan.md`](docs/gcp-deployment-plan.md) | Google Cloud plan and runbook |
+| [`docs/personalization-learning-loop.md`](docs/personalization-learning-loop.md) | The learning loop: rails, ingest, taste model, recommendations, insights, enrichment |
+| [`docs/image-inspiration-inventory.md`](docs/image-inspiration-inventory.md) | Visual inspirations the UI work draws on |
+| [`deploy/gcp/README.md`](deploy/gcp/README.md) | Deploy runbook and the known gaps after the first deploy |
+| [`docs/superpowers/plans/`](docs/superpowers/plans/2026-07-16-subproject3-continuous-learning-memory.md) | Design specs and plans for the memory/learning subprojects |
+| [`AGENTS.md`](AGENTS.md) | Working agreements for this repository |
 
 ## Security
 
@@ -345,10 +431,16 @@ unreachable, and there is no browser access path yet. Full plan, sizing and runb
   belongs in the tree.
 - `API_KEY` guards `/api/*`. Browser calls from the app's own pages are exempted per-endpoint
   (`UI_API_PREFIXES` / `UI_ACTION_API_PATHS` in `src/spotify_ai/api/security.py`) and must prove they
-  are same-origin via `Sec-Fetch-Site`; a test scans the templates and scripts so a new page cannot
-  call an endpoint that is not allowed.
-- **The HTML pages themselves have no login.** The deployment is therefore locked at the edge (Cloud
-  Run IAM; anonymous requests get 403). Putting a human in front of it needs IAP — KI-003, roadmap
-  P0-3.
+  are same-origin via `Sec-Fetch-Site`; `tests/test_api_security.py` scans the templates and scripts
+  so a new page cannot call an endpoint that is not allowed.
+- **The browser session gate is opt-in.** `src/spotify_ai/api/session.py` puts a signed,
+  stateless cookie in front of every surface — but only when `SESSION_SECRET` **and**
+  `SESSION_PASSWORD` are both set, because `SESSION_SECRET` is a name this host's shared environment
+  already sets. With either one missing, requests pass exactly as before. `SESSION_TOKEN_VERSION`
+  is the revocation switch; `/health` and `/static/` are the only session-exempt paths and both
+  exemptions are asserted by `tests/test_session_auth.py`.
+- **The deployed revision does not have that gate configured**, so its access path is still Cloud
+  Run IAM alone (anonymous → 403). That is KI-003 / roadmap P0-3. **Unverified here** — the claim
+  is carried from `docs/deployment-status.md`, not checked in this session.
 - Spotify tokens never leave the broker; the app reads them server-side only.
 - The repository is private.
