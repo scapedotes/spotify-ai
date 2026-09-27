@@ -19,6 +19,7 @@ and v2 verbatim; its ids are historical and are deliberately not live references
 so resolving them against the current roadmap would be a false failure. This is a
 stated exclusion, not a silent skip.
 """
+
 from __future__ import annotations
 
 import json
@@ -66,7 +67,11 @@ for path in files:
     for lineno, line in enumerate(path.read_text().splitlines(), 1):
         for m in re.finditer(r"\]\(([a-zA-Z0-9_./-]+\.md)\)", line):
             target = m.group(1)
-            target_path = (ROOT / target.lstrip("/")) if target.startswith("/") else (path.parent / target)
+            target_path = (
+                (ROOT / target.lstrip("/"))
+                if target.startswith("/")
+                else (path.parent / target)
+            )
             if not target_path.exists():
                 bad_links.append(f"{path.relative_to(ROOT)}:{lineno}: {target}")
 print(f"broken relative links: {len(bad_links)}")
@@ -77,8 +82,13 @@ if bad_links:
 
 # --- 3. required documents ---------------------------------------------------
 required = [
-    "README.md", "ROADMAP.md", "docs/known-issues.md", "docs/deployment-status.md",
-    "docs/memory-strategy.md", "docs/PROGRESS.md", "docs/roadmap-history.md",
+    "README.md",
+    "ROADMAP.md",
+    "docs/known-issues.md",
+    "docs/deployment-status.md",
+    "docs/memory-strategy.md",
+    "docs/PROGRESS.md",
+    "docs/roadmap-history.md",
     "docs/image-inspiration-inventory.md",
 ]
 missing = [f for f in required if not (ROOT / f).exists()]
@@ -103,17 +113,32 @@ for line in rm.splitlines():
         cells = [c for c in line.split("|")[1:-1]]
         if len(cells) >= 2 and not set(line) <= set("|-: "):
             brief_rows.append(cells)
-brief_section = rm.split("## Does this roadmap cover the brief?")[-1].split("## Anti-scope")[0]
-brief_table = [l for l in brief_section.splitlines() if l.startswith("|")]
-short = [l for l in brief_table if len([c for c in l.split("|")[1:-1] if c.strip()]) < 2]
-print(f"brief-coverage table: {len(brief_table) - 2} data rows; malformed: {len(short)}")
+brief_section = rm.split("## Does this roadmap cover the brief?")[-1].split(
+    "## Anti-scope"
+)[0]
+brief_table = [row for row in brief_section.splitlines() if row.startswith("|")]
+short = [
+    row
+    for row in brief_table
+    if len([c for c in row.split("|")[1:-1] if c.strip()]) < 2
+]
+print(
+    f"brief-coverage table: {len(brief_table) - 2} data rows; malformed: {len(short)}"
+)
 if short:
     failures.append(f"{len(short)} malformed brief-table rows")
     for s in short[:5]:
         print("  " + s[:90])
 
 # --- 6. a count in a register title must match its source --------------------
-counts = {"Eleven": 11, "Twelve": 12, "Thirteen": 13, "Fourteen": 14, "Fifteen": 15, "Sixteen": 16}
+counts = {
+    "Eleven": 11,
+    "Twelve": 12,
+    "Thirteen": 13,
+    "Fourteen": 14,
+    "Fifteen": 15,
+    "Sixteen": 16,
+}
 mismatches = []
 for block in re.split(r"^### ", ki, flags=re.M)[1:]:
     title = block.splitlines()[0]
@@ -127,7 +152,9 @@ for block in re.split(r"^### ", ki, flags=re.M)[1:]:
             probes = json.loads(sweep.read_text())["probes"]
             actual = sum(1 for x in probes if str(x.get("status")) == "401")
             if actual != claimed:
-                mismatches.append(f"{title[:52]}: title says {claimed}, sweep recorded {actual}")
+                mismatches.append(
+                    f"{title[:52]}: title says {claimed}, sweep recorded {actual}"
+                )
         else:
             print(f"  note: {title[:40]}: no scripts/routes.json, count unverified")
 print("register title vs source count mismatches:", len(mismatches))

@@ -20,7 +20,7 @@ deploy/gcp/
 | Cloud SQL | `spotify-ai-db`, private IP `10.21.0.3`, database `spotify`, user `spotify_ai` |
 | Artifact Registry | `europe-north2-docker.pkg.dev/project-a6cd5f66-cb83-4cbd-a21/spotify-ai` |
 | Secrets | `spotify-db-password`, `appwrite-api-key`, `spotify-app-api-key`, `spotify-client-secret`, `session-secret`, `session-password` |
-| Runtime SA | `965165278348-compute@developer.gserviceaccount.com` (holds `secretmanager.secretAccessor` on all four) |
+| Runtime SA | `965165278348-compute@developer.gserviceaccount.com` (holds `secretmanager.secretAccessor` on all six) |
 
 Add a secret value (never on a command line — pipe it, so it stays out of the
 shell history and out of any log):
@@ -124,8 +124,11 @@ signed cookie that lasts `SESSION_TTL_DAYS` (default **90**) and is extended on
 every visit, so the owner stays signed in across deploys, restarts and long
 absences. Two levers end sessions — bumping `SESSION_TOKEN_VERSION` ("sign out
 everywhere", the cheap one) and rotating `SESSION_SECRET` (the nuclear option:
-every issued cookie **and** every in-flight login dies). With `SESSION_SECRET`
-unset the gate is off entirely, which is a *local-dev-only* posture.
+every issued cookie **and** every in-flight login dies). **Both values are
+required**: with either one missing the gate stays off, every request is served
+as before, and the log names the missing variable. That open posture is for
+local dev only — `SESSION_SECRET` is a name other host tooling already exports,
+which is exactly why one lone variable must never close the app.
 
 ## Known gaps after the first deploy
 
