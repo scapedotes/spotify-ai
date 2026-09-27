@@ -79,6 +79,16 @@ PUBLIC_API_PATHS = (
 )
 
 
+#: Endpoints a browser must reach without an API key, but which are **still
+#: rate-limited** (unlike ``PUBLIC_API_PATHS``).  The login form is a plain
+#: HTML form: it has no way to carry a key, and the password — attempt-limited
+#: by the ``login`` category and logged — is what protects it.
+UNKEYED_API_PATHS = (
+    "/api/session/login",
+    "/api/session/logout",
+)
+
+
 #: Read-only status endpoints the system-status page displays.  Only GET/HEAD
 #: qualify, so the job triggers on the same prefix stay key-protected.
 UI_READONLY_API_PATHS = (
@@ -141,10 +151,13 @@ def _is_excluded(path: str) -> bool:
 CATEGORY_ANALYTICS = "analytics"
 CATEGORY_ENRICHMENT = "enrichment"
 CATEGORY_CHAT = "chat"
+CATEGORY_LOGIN = "login"
 
 
 def _resolve_category(path: str) -> str:
     """Rate-limit category owning *path*'s budget."""
+    if path.startswith("/api/session/login"):
+        return CATEGORY_LOGIN
     if path.startswith(("/api/enrich", "/api/cultural")):
         return CATEGORY_ENRICHMENT
     if path.startswith("/api/chat"):
@@ -154,6 +167,8 @@ def _resolve_category(path: str) -> str:
 
 def _limit_for_category(category: str, settings: Settings) -> int:
     """Tokens per minute for *category*."""
+    if category == CATEGORY_LOGIN:
+        return settings.rate_limit_login
     if category == CATEGORY_ENRICHMENT:
         return settings.rate_limit_enrichment
     if category == CATEGORY_CHAT:
@@ -304,7 +319,7 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         page_request = _is_ui_path(path, request.method) and _is_same_origin_browser(
             request
         )
-        if self._api_key and not page_request:
+        if self._api_key and not page_request and path not in UNKEYED_API_PATHS:
             auth_header = request.headers.get("Authorization", "")
             api_key_header = request.headers.get("X-API-Key", "")
             provided = ""

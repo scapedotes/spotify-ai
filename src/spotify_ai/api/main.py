@@ -20,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from spotify_ai.api.security import AuthRateLimitMiddleware
+from spotify_ai.api.session import SessionAuthMiddleware
+from spotify_ai.api.session import router as session_router
 from spotify_ai.ai.routes import router as chat_router
 from spotify_ai.api.analytics_routes import router as analytics_router
 from spotify_ai.api.compatibility_routes import router as compatibility_router
@@ -146,7 +148,15 @@ def create_app() -> FastAPI:
     from spotify_ai.config.settings import Settings as _Settings
 
     _settings = _Settings()
+    # The login/logout routes read the same Settings instance the middleware
+    # was built with, so one environment is described in one place.
+    app.state.session_settings = _settings
     app.add_middleware(AuthRateLimitMiddleware, settings=_settings)
+    # Added after the API-key middleware so it is the outermost layer: a
+    # request with no session is turned away before it can spend a rate-limit
+    # budget or reach a route.  Sessions are the human access path (A-1);
+    # with SESSION_SECRET unset this is a pass-through.  See api/session.py.
+    app.add_middleware(SessionAuthMiddleware, settings=_settings)
 
     # ── Static files ──────────────────────────────────────────────────────
     _static_dir = Path(__file__).resolve().parent.parent / "web" / "static"
@@ -169,6 +179,7 @@ def create_app() -> FastAPI:
     # Server-rendered pages (Jinja2 + HTMX) — mounted before the root-level
     # Spotify OAuth routes so the dashboard owns "/".
     app.include_router(pages_router)
+    app.include_router(session_router)
     app.include_router(spotify_router)
     app.include_router(spotify_root_router)
     app.include_router(system_router)

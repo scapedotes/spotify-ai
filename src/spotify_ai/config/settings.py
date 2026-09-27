@@ -252,11 +252,35 @@ class Settings(BaseSettings):
     # ── Data Options ─────────────────────────────────────────────────────────
     data_anchor_date: Optional[date] = None
 
+    # ── Session login (single owner, one long-lived signed cookie) ───────────
+    # ``SESSION_SECRET`` is the HMAC key that signs the session cookie.  Leaving
+    # it empty disables the gate entirely (the app behaves exactly as it did
+    # before this feature existed), which is what local dev and the test suite
+    # rely on.  Set it in every deployed environment.
+    #
+    # Two ways to end every session at once:
+    #   1. Bump ``SESSION_TOKEN_VERSION`` — cheap, deliberate, reversible.
+    #   2. Rotate ``SESSION_SECRET`` — the nuclear option: every issued cookie
+    #      AND every in-flight login dies, because the key that verified them is
+    #      gone.  Rotating it also means anyone mid-login has to start over.
+    session_secret: str = ""
+    #: The owner's login password.  A secret with no password means no login can
+    #: succeed — the gate fails closed and the log says so.
+    session_password: str = ""
+    #: Cookie lifetime in days.  Long by design and rolled forward on every
+    #: authenticated request: "a session that's long, without logging out".
+    session_ttl_days: int = 90
+    #: Carried inside the signed payload and compared on every request.
+    session_token_version: int = 1
+
     # ── API Security ─────────────────────────────────────────────────────────
     api_key: str = ""
     rate_limit_analytics: int = 60
     rate_limit_enrichment: int = 10
     rate_limit_chat: int = 30
+    #: Login attempts per minute per client — small on purpose: the password is
+    #: the only credential, so guessing must be expensive.
+    rate_limit_login: int = 5
     #: Cloud Run (and any reverse proxy) replaces the socket peer with its own
     #: address, so without this every real client shares one bucket.  Off by
     #: default because a forwarded header is caller-supplied unless a trusted

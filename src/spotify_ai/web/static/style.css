@@ -198,6 +198,26 @@ button {
   color: var(--text-muted);
 }
 
+/* The sign-out control: a form button that has to look like the sibling
+   links, so it borrows .sidebar-link and only removes the button chrome. */
+.sidebar-logout {
+  margin-bottom: 8px;
+}
+
+.sidebar-logout-button {
+  width: 100%;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.sidebar-logout-button:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text-primary);
+}
+
 /* ── Main Content ──────────────────────────────────────────────────────── */
 
 .main-content {
@@ -3149,4 +3169,105 @@ span.flatpickr-weekday {
   .explore-heatmap-grid {
     grid-template-columns: repeat(4, 1fr);
   }
+}
+
+/* ── Login (pre-auth) ─────────────────────────────────────────────────── */
+/* The one page outside the app shell: no sidebar, no HTMX, one field.  It is
+   served without a session, so its stylesheet must live at /static/ (exempt)
+   and it must not depend on any script. */
+
+.login-body {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 22rem;
+  padding: 2rem 1.75rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.login-logo {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 1rem;
+}
+
+.login-title {
+  font-size: 1.35rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.login-subtitle {
+  margin: 0.5rem 0 1.5rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.login-error {
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.85rem;
+  color: var(--danger);
+  background: rgba(231, 76, 60, 0.12);
+  border: 1px solid rgba(231, 76, 60, 0.35);
+  border-radius: var(--radius-sm);
+}
+
+.login-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.login-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6rem 0.75rem;
+  font-family: inherit;
+  font-size: 1rem;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.login-input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.login-submit {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 1rem;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--bg-sidebar);
+  cursor: pointer;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition);
+}
+
+.login-submit:hover {
+  background: var(--accent-hover);
 }
