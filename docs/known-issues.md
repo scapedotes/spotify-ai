@@ -372,6 +372,22 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   scale-to-zero instance still pays container start + DB pool warm-up.
 - **Fix.** Roadmap **A-13**: measure a real cold start, then decide min-instances vs. cost.
 
+### KI-022 · A *hanging* database is indistinguishable from a slow page
+- **Evidence.** Found by the I-14 failure drill
+  (`uv run python scripts/failure_drills.py`, record in `docs/failure-drills.md`). With the
+  database **refusing** connections (`GCP_HOST=127.0.0.1 GCP_PORT=1`) the app degrades honestly:
+  `/dashboard` answers 200 with an explicit "Database unavailable" state, and the analytics
+  endpoint answers through the degrade policy rather than pretending. With the database
+  **hanging** (`GCP_HOST=203.0.113.9`, RFC 5737 blackhole — packets route nowhere) the request
+  never returns: the whole probe had to be killed at 90 s. Nothing bounds the connect attempt, so
+  the user sees a spinner forever and cannot tell a hung database from a slow page.
+- **Why it matters.** This is the failure mode a *network* partition produces in practice, and it
+  is the one the honest-degradation story does not cover: fast refusal is handled, silence is not.
+- **Fix.** Roadmap **I-14** (the drill that found it) owns the follow-up: bound the connect attempt
+  in the database connection arguments (`src/spotify_ai/db/session.py`) so a hanging host fails
+  within a few seconds into the same explicit "Database unavailable" path the refused case already
+  proves works, with a test that reuses the drill's blackhole probe.
+
 ---
 
 ## N/A — checked, not defects (do not re-report)
