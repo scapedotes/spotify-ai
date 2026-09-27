@@ -177,7 +177,12 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   408 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
   library.
 - **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,068 distinct played tracks) as a
-  background job with a cost estimate before it runs.
+  background job with a cost estimate before it runs. Landed 2026-09-27: the scheduled, resumable
+  job exists (`src/spotify_ai/jobs/vibe_backfill.py`, `spotify-ai job vibe-backfill`) and reports
+  its own coverage — on that date **408 of 54,068 played tracks, 0.7546 %**, against a 95 % bar, so
+  the number is now measured rather than assumed. The ≥95 % run itself is owner-gated (it spends
+  real embedding budget); its token counts are recorded as `usage_source='estimated'` because the
+  LLM client returns text without a usage object.
 
 ### KI-010 · The cultural layer holds a single row
 - **Evidence.** `SELECT count(*) FROM cultural_references` → **1**. `enrichment_jobs` → **0 rows**
@@ -387,6 +392,36 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   in the database connection arguments (`src/spotify_ai/db/session.py`) so a hanging host fails
   within a few seconds into the same explicit "Database unavailable" path the refused case already
   proves works, with a test that reuses the drill's blackhole probe.
+
+### KI-023 · Live and a from-scratch rebuild are **not the same schema**
+- **Evidence.** Measured 2026-09-27 while landing the I-11 migration runner, on the live Cloud SQL
+  database (PostgreSQL 17.11, 25 public base tables, 4 matviews). The golden hash recorded from
+  live is `03231a62…b0122d9`; building the same database from scratch (ORM bootstrap plus all 13
+  migrations, in a temporary database that was then dropped) produces a **different** hash,
+  `6cf39e43…`. The differences:
+  - **9 columns are `real` on live but `double precision` from scratch** —
+    `app_feedback.weight`, `taste_profiles.{confidence,diversity_score,energy_preference,novelty_preference,valence_preference}`,
+    `taste_snapshots.{drift_score,hours}`, and `conversation_memory.memory_vector` (position 10 on
+    live, 11 from scratch);
+  - **3 unique constraints/indexes exist only on live** — `uq_listening_history_play`,
+    `uq_playlist_tracks_position`, `taste_snapshots_user_id_period_start_period_end_key`.
+- **Cause.** The migrations add columns with `ADD COLUMN IF NOT EXISTS`, and the ORM bootstrap
+  creates some of those columns first, so which definition wins depends on which ran first. The
+  uniques that exist only on live were evidently created out of band.
+- **Why it matters.** "The migrations are the source of truth" is currently false: a rebuild — the
+  thing a disaster-recovery drill or `A-4`/`H-4`'s database move depends on — yields a schema that
+  differs from production in column widths and in three uniqueness guarantees. Nothing catches it,
+  because the drift guard compares live against a hash *recorded from live*.
+- **Also uncovered by the same work.** The runner's first invocation against live must be
+  `--baseline` (record the 13 files without executing them): live is migrated but was never
+  ledgered, so an unconditional run would re-execute `008`, which drops and recreates
+  `conversation_memory.memory_vector`, and the `001b` data backfill. The I-11 guard added for this
+  refuses the run and points at `--baseline` (`40bff11`).
+- **Fix.** Roadmap **I-11** owns it, as an owner decision with two acceptable answers: align the
+  ORM and the migrations so a rebuild reproduces live (then re-record the golden hash), or keep the
+  divergence deliberately and record *why* in `migrations/README.md`. Either way the drift guard
+  should compare against a hash recorded from a **rebuild**, not from live, or it can never fail
+  for this class of drift.
 
 ---
 

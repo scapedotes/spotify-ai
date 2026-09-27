@@ -217,7 +217,7 @@ one-day-of-plays tolerance.
 | `saved_tracks` | 7,928 | Liked Songs |
 | `saved_albums` | 3,740 | |
 | `followed_artists` / `followed_users` | 143 / 9 | |
-| `semantic_vibe_vectors` | 408 | per-track vibe embeddings — 0.48 % of the catalog (see KI-009) |
+| `semantic_vibe_vectors` | 408 | per-track vibe embeddings — 0.48 % of the 84,185-track catalogue, and **0.75 %** of the 54,068 played tracks (the played share is what B-10's 95 % bar measures). See KI-009. |
 | `conversation_memory` | **~19** | 13 observation · 3 behavioural pattern · 3 preference |
 | `cultural_references` | 1 | the cultural layer is effectively empty (KI-010) |
 | `taste_profiles` / `taste_snapshots` | 14 / 19 | newest profile: v14, confidence 0.9965, 42,925 sample plays |
