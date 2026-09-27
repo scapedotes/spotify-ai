@@ -14,30 +14,52 @@ from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def sync_dsn_for(settings: "Settings") -> Optional[str]:
-    """The sync-DSN string ``db.session`` would build for *settings*' provider.
+def dsn_for(settings: "Settings", *, async_driver: bool = False) -> str:
+    """The DSN ``db.session`` connects with for *settings*' provider.
 
-    ``db.session`` cannot be imported from here (it constructs a ``Settings()``
-    at import time, so the import is circular), so this mirrors the DSN shapes
-    of ``db.session._get_sync_dsn``: the aws provider reads the ``RDS_*`` fields
-    through ``rds_dsn``; every other known provider goes through
-    ``get_db_config``.  A provider ``get_db_config`` does not accept (unknown,
-    not-yet-added) yields ``None`` instead of raising — the caller decides what
-    an unresolvable DSN means.  An unusable or empty DSN also yields ``None``.
+    This is the one description of a connection string in the codebase: both of
+    ``db.session``'s engines are built from it, and so is the anchor probe
+    (:func:`derived_data_anchor_date`), so the app's engines and the probe can
+    never disagree about where the data lives.
+
+    Raises:
+        ValueError: When *cloud_provider* is unrecognised — delegated to
+            :meth:`Settings.get_db_config`, which is the thing that knows which
+            providers exist.
     """
     provider = settings.cloud_provider.lower()
     if provider == "aws":
-        return settings.rds_dsn
-    try:
-        cfg = settings.get_db_config()
-    except ValueError:
-        return None
-    if not cfg or not cfg.get("database") or not cfg.get("host"):
-        return None
+        return settings.rds_async_dsn if async_driver else settings.rds_dsn
+    cfg = settings.get_db_config()
+    if provider == "oracle":
+        driver = "oracle+oracledb_async" if async_driver else "oracle+oracledb"
+        return (
+            f"{driver}://{cfg['username']}:{cfg['password']}@{cfg['host']}:"
+            f"{cfg['port']}/{cfg.get('service_name', cfg['database'])}"
+        )
+    driver = "postgresql+asyncpg" if async_driver else "postgresql"
     return (
-        f"postgresql://{cfg['username']}:{cfg['password']}"
+        f"{driver}://{cfg['username']}:{cfg['password']}"
         f"@{cfg['host']}:{cfg['port']}/{cfg['database']}"
     )
+
+
+def sync_dsn_for(settings: "Settings") -> Optional[str]:
+    """The sync DSN the anchor probe may use, or ``None`` when there is none.
+
+    Never raises and never hands back a half-built string: a provider
+    :meth:`Settings.get_db_config` does not accept, or an address without a host
+    or a database, yields ``None`` — the caller then leaves the queries' own
+    data-derived default in force instead of failing a request.
+    """
+    try:
+        cfg = settings.get_db_config()
+        dsn = dsn_for(settings)
+    except ValueError, KeyError:
+        return None
+    if not cfg.get("database") or not cfg.get("host"):
+        return None
+    return dsn
 
 
 def derived_data_anchor_date(dsn: Optional[str]) -> Optional[date]:

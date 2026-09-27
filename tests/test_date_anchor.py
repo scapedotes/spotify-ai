@@ -22,6 +22,7 @@ from spotify_ai.config.settings import (
     Settings,
     _derived_anchor_cached,
     derived_data_anchor_date,
+    dsn_for,
     sync_dsn_for,
 )
 from spotify_ai.db.queries import (
@@ -369,6 +370,78 @@ class TestTheAnchorReachesTheService:
             if "data_anchor_date=_settings.data_anchor_date)" in path.read_text()
         ]
         assert offenders == []
+
+
+class TestTheDsnHasOneDescription:
+    """``config.settings.dsn_for`` is the one place a connection string is built."""
+
+    PROVIDERS: dict[str, dict[str, Any]] = {
+        "google": {
+            "gcp_host": "10.0.0.2",
+            "gcp_port": 5432,
+            "gcp_db": "spotify",
+            "gcp_user": "u",
+            "gcp_password": "p",
+        },
+        "azure": {
+            "azure_host": "az.example",
+            "azure_port": 5432,
+            "azure_db": "spotify",
+            "azure_user": "u",
+            "azure_password": "p",
+        },
+        "alibaba": {
+            "alibaba_host": "ali.example",
+            "alibaba_port": 5432,
+            "alibaba_db": "spotify",
+            "alibaba_user": "u",
+            "alibaba_password": "p",
+        },
+        "oracle": {
+            "oracle_host": "oci.example",
+            "oracle_port": 1521,
+            "oracle_db": "spotify",
+            "oracle_user": "u",
+            "oracle_password": "p",
+            "oracle_service_name": "svc",
+        },
+    }
+
+    @pytest.mark.parametrize("provider", ["google", "azure", "alibaba", "oracle"])
+    def test_the_session_engines_build_exactly_what_dsn_for_builds(
+        self, provider: str
+    ) -> None:
+        """No second copy of the DSN shapes: the engines call ``dsn_for``."""
+        from spotify_ai.db import session as db_session
+
+        settings = Settings(cloud_provider=provider, **self.PROVIDERS[provider])
+        with patch.object(db_session, "_settings", settings):
+            assert db_session._get_sync_dsn() == dsn_for(settings)
+            assert db_session._get_async_dsn() == dsn_for(settings, async_driver=True)
+
+    def test_the_async_driver_changes_only_the_scheme(self) -> None:
+        settings = Settings(cloud_provider="google", **self.PROVIDERS["google"])
+        assert dsn_for(settings).replace(
+            "postgresql://", "postgresql+asyncpg://", 1
+        ) == dsn_for(settings, async_driver=True)
+
+    def test_oracle_uses_the_oracledb_drivers_and_its_service_name(self) -> None:
+        settings = Settings(cloud_provider="oracle", **self.PROVIDERS["oracle"])
+        assert dsn_for(settings) == "oracle+oracledb://u:p@oci.example:1521/svc"
+        assert dsn_for(settings, async_driver=True) == (
+            "oracle+oracledb_async://u:p@oci.example:1521/svc"
+        )
+
+    def test_the_aws_provider_reads_the_rds_fields(self) -> None:
+        settings = Settings(
+            cloud_provider="aws",
+            rds_host="rds.example",
+            rds_db="spotify",
+            rds_user="u",
+            rds_password="p",
+        )
+        assert dsn_for(settings) == "postgresql://u:p@rds.example:5432/spotify"
+        assert dsn_for(settings, async_driver=True).startswith("postgresql+asyncpg://")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from spotify_ai.config.settings import Settings
+from spotify_ai.config.settings import Settings, dsn_for
 from spotify_ai.db.abstract.service import UniversalDatabaseService
 
 __all__ = [
@@ -48,13 +48,8 @@ _settings = Settings()
 
 
 def _get_async_dsn() -> str:
-    provider = _settings.cloud_provider.lower()
-    if provider == "aws":
-        return _settings.rds_async_dsn
-    cfg = _settings.get_db_config()
-    if provider == "oracle":
-        return f"oracle+oracledb_async://{cfg['username']}:{cfg['password']}@{cfg['host']}:{cfg['port']}/{cfg.get('service_name', cfg['database'])}"
-    return f"postgresql+asyncpg://{cfg['username']}:{cfg['password']}@{cfg['host']}:{cfg['port']}/{cfg['database']}"
+    """The async-driver DSN for the active provider — see ``config.settings.dsn_for``."""
+    return dsn_for(_settings, async_driver=True)
 
 
 def _build_async_engine():
@@ -70,13 +65,8 @@ def _build_async_engine():
 
 
 def _get_sync_dsn() -> str:
-    provider = _settings.cloud_provider.lower()
-    if provider == "aws":
-        return _settings.rds_dsn
-    cfg = _settings.get_db_config()
-    if provider == "oracle":
-        return f"oracle+oracledb://{cfg['username']}:{cfg['password']}@{cfg['host']}:{cfg['port']}/{cfg.get('service_name', cfg['database'])}"
-    return f"postgresql://{cfg['username']}:{cfg['password']}@{cfg['host']}:{cfg['port']}/{cfg['database']}"
+    """The sync-driver DSN for the active provider — see ``config.settings.dsn_for``."""
+    return dsn_for(_settings)
 
 
 def _build_sync_engine():
