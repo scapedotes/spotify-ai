@@ -473,6 +473,33 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   done. Until then the install prompt path is real (manifest + registered worker) but the
   offline/first-paint guarantees are not, and the deployed-URL half of B-3 remains owner-gated.
 
+### KI-026 · A failed statement poisons the session, and the onboarding gate reads that as "first run"
+- **Evidence.** Measured 2026-09-27 on the live database through the Cloud SQL proxy. A connection
+  that hits one failed statement is left in an aborted transaction and refuses every subsequent
+  statement until it is rolled back:
+  `select 1` OK → `select 1/0` raises DataError → the *same* connection then raises
+  `InternalError (psycopg2.errors.InFailedSqlTransaction) current transaction is aborted` →
+  after `rollback()`, `select 3` works again. So the poisoning is per-connection and clears on a
+  rollback, which is why it comes and goes: `pg_stat_activity` showed 0 sessions in that state the
+  moment it was measured, and it had been non-zero earlier in the session.
+- **The user-visible defect.** The first-run gate added by B-9 reads its flag before rendering the
+  dashboard. When that read lands on a poisoned session it fails, the gate logs
+  `onboarding flag read failed — treating as first run` and answers `303 → /onboarding` for `/` and
+  `/dashboard`. An owner who has already dismissed the screen is shown it again, because
+  "the flag says no" and "I could not read the flag" are treated as the same thing. It also makes
+  `tests/e2e/test_dashboard.py::TestDashboardPage` red — 8 failures, all of them this redirect.
+- **Why it was misread as environmental.** The failure looks like a database problem
+  (`InFailedSqlTransaction`), and it goes away on its own. It is not environmental: the poisoned
+  session is a *code* path — some statement failed and the session kept being used without a
+  rollback — and the redirect is a second, independent code path that turns an unreadable flag into
+  a confident wrong answer.
+- **Fix.** Roadmap **B-9** owns the wrong answer: distinguish "flag absent" from "flag unreadable",
+  failing open to the dashboard (with the failure visible in the response or the log) rather than
+  claiming a first run. The session-poisoning half belongs with the read path that keeps a session
+  after a failed statement — roll back or use a savepoint before the next statement. Related:
+  **KI-024** is the same intermittency pattern in the test suite, and **KI-022** is the same class
+  of the database failing quietly instead of loudly.
+
 ---
 
 ## N/A — checked, not defects (do not re-report)
