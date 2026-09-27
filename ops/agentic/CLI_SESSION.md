@@ -125,3 +125,5 @@ Not finished, deliberately not ticked:
   a TS/JSDoc layer, or restating the item as a Python-side contract.
 
 Campaign: 24/98 = 24.5 % (unchanged - three known issues closed, two items advanced).
+- 2026-09-27 18:36 CEST — wave 7: KI-022/024/027 fixed, B-7 + I-9 advanced; gate 1988 passed 0 failed — feature `bcce5a5`, snapshot `e92b0a1`
+- 2026-09-27 18:43 CEST — C-1 done (25/98); control verified live; wave 8 agents still running — feature `c22af8d`, snapshot `b118294`
