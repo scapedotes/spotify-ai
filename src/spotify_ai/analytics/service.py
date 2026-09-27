@@ -5,7 +5,7 @@ queries defined in :mod:`spotify_ai.db.queries`, and returns Pydantic models.
 """
 
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal
 from typing import Any
 
@@ -21,6 +21,7 @@ from spotify_ai.analytics.schemas import (
     HistoryExportRow,
     HourlyPattern,
     InsightsSummary,
+    ListeningClock,
     ListeningStats,
     ListeningStreak,
     MonthlyTrend,
@@ -476,6 +477,75 @@ class AnalyticsService:
         ]
         global_query_cache.set(key, results)
         return results
+
+    async def listening_clock(self, tz: str | None = None) -> ListeningClock:
+        """C-7 · Hour-of-day histogram with computed peak and configurable timezone.
+
+        Fetches hourly patterns from the materialized view. If an explicit timezone
+        name is provided (or configured via ``display_timezone`` in settings), the
+        UTC hourly bins are shifted by the timezone offset for the current anchor date.
+
+        The peak hour is computed (the hour slot with the highest play count) and
+        a user-facing headline sentence ('You press play most at HH:00') is produced.
+        """
+        raw_patterns = await self.hourly_patterns()
+        from spotify_ai.config.settings import Settings
+
+        effective_tz = tz or Settings().display_timezone
+        offset_hours = 0
+        if effective_tz and effective_tz.upper() != "UTC":
+            try:
+                from zoneinfo import ZoneInfo
+
+                target_zone = ZoneInfo(effective_tz)
+                ref_dt = self._data_anchor_date or datetime.now(dt_timezone.utc)
+                if isinstance(ref_dt, date) and not isinstance(ref_dt, datetime):
+                    ref_dt = datetime.combine(
+                        ref_dt, datetime.min.time(), tzinfo=dt_timezone.utc
+                    )
+                offset = target_zone.utcoffset(ref_dt)
+                if offset is not None:
+                    offset_hours = int(offset.total_seconds() // 3600)
+            except Exception:
+                effective_tz = "UTC"
+                offset_hours = 0
+        else:
+            effective_tz = "UTC"
+
+        hour_map = {h.hour: h for h in raw_patterns}
+        adjusted_patterns: list[HourlyPattern] = []
+        for h in range(24):
+            utc_hour = (h - offset_hours) % 24
+            pat = hour_map.get(utc_hour)
+            if pat is not None:
+                adjusted_patterns.append(
+                    HourlyPattern(
+                        hour=h,
+                        plays=pat.plays,
+                        avg_duration_seconds=pat.avg_duration_seconds,
+                    )
+                )
+            else:
+                adjusted_patterns.append(
+                    HourlyPattern(hour=h, plays=0, avg_duration_seconds=None)
+                )
+
+        if adjusted_patterns:
+            peak = max(adjusted_patterns, key=lambda p: p.plays)
+            peak_hour = peak.hour
+            peak_plays = peak.plays
+        else:
+            peak_hour = 0
+            peak_plays = 0
+
+        headline = f"You press play most at {peak_hour:02d}:00"
+        return ListeningClock(
+            hours=adjusted_patterns,
+            peak_hour=peak_hour,
+            peak_plays=peak_plays,
+            headline_sentence=headline,
+            timezone=effective_tz,
+        )
 
     async def daily_trend(self, days: int = 30) -> list[DailyTrend]:
         """Return daily play counts, hours, and skip rates over the trailing *days*.

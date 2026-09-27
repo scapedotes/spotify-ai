@@ -116,6 +116,24 @@ class HourlyPattern(BaseModel):
     )
 
 
+class ListeningClock(BaseModel):
+    """C-7 · Listening clock: hour-of-day histogram with computed peak and timezone."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    hours: list[HourlyPattern] = Field(
+        description="24 hour slots (0-23) with play counts and duration"
+    )
+    peak_hour: int = Field(ge=0, le=23, description="Hour with the most plays (0-23)")
+    peak_plays: int = Field(ge=0, description="Play count at the peak hour")
+    headline_sentence: str = Field(
+        description="Formatted sentence, e.g. 'You press play most at 17:00'"
+    )
+    timezone: str = Field(
+        default="UTC", description="Timezone name for display and calculation"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Daily trend
 # ---------------------------------------------------------------------------

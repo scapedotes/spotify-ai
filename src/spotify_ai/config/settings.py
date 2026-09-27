@@ -217,6 +217,11 @@ class Settings(BaseSettings):
     # raise it per deployment if a slow network needs a longer handshake.
     db_connect_timeout_seconds: int = 5
 
+    # ── Display timezone (C-7) ─────────────────────────────────────────────
+    # Timezone used for hour-of-day listening patterns and clock calculations.
+    # Default is UTC; can be set to any IANA timezone (e.g. "Europe/Stockholm").
+    display_timezone: str = "UTC"
+
     # ── LLM Provider Selection ──────────────────────────────────────────────
     # One of: proxy, bedrock, oracle_genai, alibaba_tongyi, azure_openai, google_vertexai
     llm_provider: str = "proxy"

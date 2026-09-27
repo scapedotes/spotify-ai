@@ -525,7 +525,14 @@ async def page_dashboard(
     data = await _safe(
         request, service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
     )
-    return _render(request, "dashboard.html", {"data": data, **_period_context(period)})
+    clock = await _safe(
+        request, service.listening_clock, None, what="listening_clock"
+    )
+    return _render(
+        request,
+        "dashboard.html",
+        {"data": data, "clock": clock, **_period_context(period)},
+    )
 
 
 @router.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
@@ -622,10 +629,19 @@ async def page_insights(
         None,
         what="mood_map",
     )
+    clock = await _safe(
+        request, service.listening_clock, None, what="listening_clock"
+    )
     return _render(
         request,
         "insights.html",
-        {"data": data, "stats_home": home, "mood_map": mood_map, **context},
+        {
+            "data": data,
+            "stats_home": home,
+            "mood_map": mood_map,
+            "clock": clock,
+            **context,
+        },
     )
 
 
