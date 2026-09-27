@@ -6,74 +6,11 @@ fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
 """
 
 import json
-import logging
 from datetime import date
 from typing import Any, Optional
 
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-def _settings_sync_dsn(settings: "Settings") -> str:
-    """The sync DSN for *settings*' active provider.
-
-    Mirrors ``db.session._get_sync_dsn`` (which cannot be imported from here —
-    that module constructs a ``Settings()`` at import time, so the import would
-    be circular).  A new cloud provider adds its branch in both places.
-    """
-    provider = settings.cloud_provider.lower()
-    if provider == "aws":
-        return settings.rds_dsn
-    cfg = settings.get_db_config()
-    if provider == "oracle":
-        return (
-            f"oracle+oracledb://{cfg['username']}:{cfg['password']}"
-            f"@{cfg['host']}:{cfg['port']}"
-            f"/{cfg.get('service_name', cfg['database'])}"
-        )
-    return (
-        f"postgresql://{cfg['username']}:{cfg['password']}"
-        f"@{cfg['host']}:{cfg['port']}/{cfg['database']}"
-    )
-
-
-def derived_data_anchor_date(dsn: str) -> Optional[date]:
-    """The newest play in the database, as a ``date`` (roadmap A-7 / KI-006).
-
-    What "recent" means when ``DATA_ANCHOR_DATE`` is not configured: the same
-    value the trailing-window queries' own
-    ``(SELECT MAX(anchor_play.ts) FROM listening_history)`` fallback computes,
-    read once per ``Settings()`` construction.  Returns ``None`` when the table
-    is empty or unreachable — callers fall back to the queries' data-derived
-    anchor rather than to the wall clock, so nothing here can silently produce
-    an empty "this month".
-
-    Takes the sync DSN as its argument (the validator passes this module's
-    ``_settings_sync_dsn``); no engine is imported from ``db.session`` because
-    that module constructs a ``Settings()`` at import time and the import would
-    be circular.
-    """
-    from sqlalchemy import create_engine, text
-
-    try:
-        engine = create_engine(dsn, pool_pre_ping=True)
-    except Exception:  # noqa: BLE001 — an unusable DSN must not block Settings()
-        return None
-    try:
-        with engine.connect() as conn:
-            value = conn.execute(
-                text("SELECT CAST(MAX(anchor_play.ts) AS DATE) "
-                     "FROM listening_history anchor_play")
-            ).scalar()
-    except Exception:  # noqa: BLE001 — an unreachable DB must not block Settings()
-        return None
-    finally:
-        engine.dispose()
-    if isinstance(value, date):
-        return value
-    if isinstance(value, str):
-        return date.fromisoformat(value[:10])
-    return None
 
 
 class Settings(BaseSettings):
@@ -89,16 +26,6 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-
-    # ── PostgreSQL DSN helper ────────────────────────────────────────────────
-    # The sync DSN for the *active* provider, shared with db.session (which
-    # builds the same string for its engines) and used by this module's own
-    # anchor-derivation probe.  Kept in one place so a new provider only ever
-    # adds its branch here.  Defined after the provider fields below via the
-    # module-level helper ``_settings_sync_dsn`` to keep the field order sane;
-    # the bound method here just forwards to it.
-    def _get_sync_dsn(self) -> str:
-        return _settings_sync_dsn(self)
 
     # ── Cloud Provider Selection ────────────────────────────────────────────
     # One of: aws, oracle, alibaba, azure, google
@@ -323,34 +250,7 @@ class Settings(BaseSettings):
         )
 
     # ── Data Options ─────────────────────────────────────────────────────────
-    # What "recent" means when no date is configured.  Leaving this unset used
-    # to mean ``None`` here and a wall-clock fallback in SQL, and a dataset that
-    # stops in the past answered "this month" with nothing (KI-006).  When the
-    # variable is absent the anchor is *derived* — the newest play in the
-    # database, the same value the queries' own
-    # ``(SELECT MAX(anchor_play.ts) FROM listening_history)`` fallback computes —
-    # so no environment variable can rot and no environment reports "unset".
-    # Setting ``DATA_ANCHOR_DATE`` explicitly still wins (reproducible analytics
-    # against a fixed date).  An empty database or an unreachable one degrades to
-    # ``None``: the SQL keeps its data-derived fallback, so behaviour is
-    # unchanged, only the reported fact differs.
     data_anchor_date: Optional[date] = None
-
-    @model_validator(mode="after")
-    def _derive_data_anchor_date(self) -> "Settings":
-        """Derive ``data_anchor_date`` from the newest play when unset (A-7)."""
-        if self.data_anchor_date is not None:
-            return self
-        value = derived_data_anchor_date(_settings_sync_dsn(self))
-        if value is not None:
-            self.data_anchor_date = value
-        else:
-            logging.getLogger(__name__).debug(
-                "DATA_ANCHOR_DATE unset and derivable anchor unavailable "
-                "(empty or unreachable database); the queries' own "
-                "max(ts) fallback stays in force"
-            )
-        return self
 
     # ── Session login (single owner, one long-lived signed cookie) ───────────
     # ``SESSION_SECRET`` is the HMAC key that signs the session cookie.  Leaving
