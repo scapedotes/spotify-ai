@@ -6,7 +6,7 @@
 
 | Drill | What was broken | Executed | Honest? |
 | --- | --- | --- | --- |
-| database unreachable | GCP_HOST=127.0.0.1 GCP_PORT=1 (connection refused) and GCP_HOST=203.0.113.9 (RFC 5737 blackhole — hangs) | yes | **no** |
+| database unreachable | GCP_HOST=127.0.0.1 GCP_PORT=1 (connection refused) and GCP_HOST=203.0.113.9 (RFC 5737 blackhole — hangs) | yes | yes |
 | chat rail broken | PROXY_ENDPOINT and LLM_FALLBACK_ENDPOINT = http://127.0.0.1:9/v1 (nothing listens) | yes | yes |
 | job killed mid-batch | the vibe-vector backfill interrupted between batches | no — see note | yes |
 | Spotify scope revoked | HTTP 403 with 'Insufficient client scope' from the Spotify API | yes | yes |
@@ -15,10 +15,8 @@
 
 - **Broke:** GCP_HOST=127.0.0.1 GCP_PORT=1 (connection refused) and GCP_HOST=203.0.113.9 (RFC 5737 blackhole — hangs)
 - **Executed:** yes
-- **Verdict:** LIES
+- **Verdict:** honest
 - **Evidence:** `scripts/failure_drills.py::drill_database_unreachable`
-- **Defect candidates:**
-  - hanging: no answer within 90 s — a hanging database is indistinguishable from a slow page (no connect timeout)
 
 ```text
 {
@@ -46,9 +44,19 @@
     }
   },
   "hanging": {
-    "timeout": 90
-  }
-}
+    "/": {
+      "status": 200,
+      "has_traceback": false,
+      "leaks_credentials": false,
+      "admits_degradation": true,
+      "visible_head": "Dashboard \u2014 Spotify AI Analytics rather than repeated as a hex literal here: B-1's ad-hoc-CSS ratchet counts colour literals in templates and sits at its ceilin"
+    },
+    "/dashboard": {
+      "status": 200,
+      "has_traceback": false,
+      "leaks_credentials": false,
+      "admits_degradation": true,
+      "visible_head": "Dashboard \u2014 Spotify AI Analytics rather than repeated as a hex literal here: B-1's ad-hoc-CSS ratchet c
 ```
 
 ## chat rail broken
