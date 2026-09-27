@@ -6,10 +6,39 @@
   <meta name="color-scheme" content="dark">
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
+       today) and the theme colour is read from the B-1 token sheet at the
+       bottom of <head> rather than repeated as a hex literal here: B-1's
+       ad-hoc-CSS ratchet counts colour literals in templates and sits at its
+       ceiling, so this file may not introduce one. -->
+  <meta name="theme-color" content="">
+  <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/css/design-tokens.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script>
+    /* B-3 · PWA glue.  Both halves stay conservative: the theme colour is
+       copied out of the B-1 token sheet (one source of truth, and no hex
+       literal in this template), and the worker is registered only where the
+       browser has one and the page is a secure context — no polyfill.  The
+       install affordance is the browser's own, driven by the manifest and by
+       this registration; we do not draw a button the browser has not offered
+       an event for. */
+    (function () {
+      var themeColour = getComputedStyle(document.documentElement)
+        .getPropertyValue('--color-surface')
+        .trim();
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta && themeColour) meta.setAttribute('content', themeColour);
+
+      if ('serviceWorker' in navigator && window.isSecureContext) {
+        navigator.serviceWorker.register('/static/sw.js').catch(function () {
+          /* an enhancement, never a requirement */
+        });
+      }
+    })();
+  </script>
   {% block head %}{% endblock %}
 </head>
 <body>
