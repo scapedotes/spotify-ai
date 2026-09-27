@@ -171,3 +171,25 @@ Caveats recorded rather than smoothed over:
   tree at every commit after `6ef0100` is green.
 
 Campaign: **27/98 = 27.6 %**.
+- 2026-09-27 19:14 CEST — wave 8: B-7 + C-2 done, KI-023 closed (27/98); gate 2124 passed 0 failed — feature `67128d8`, snapshot `192e7d7`
+
+## Wave 9 & 30% Milestone (2026-09-27, night) — three items + one defect closed, 30% reached
+
+Delivered, verified and committed:
+- `633930c` **KI-025 closed** — service worker served from root `/sw.js` via dedicated route in `main.py`
+  with `Service-Worker-Allowed: /` and `Cache-Control: no-cache`. `base.html` registers `/sw.js` and
+  unregisters legacy `/static/sw.js`. Cache bumped to v2. 32 unit + 5 Playwright tests passed.
+- `5f11678` **C-3 done** — Mood map: energy × valence with named quadrant counts (Happy, Angry, Sad, Chill)
+  computed in SQL, explicit denominator stating excluded tracks lacking audio features (363 on live).
+  Tappable quadrant filtering, period selector integrated. 57 unit/live + 6 Playwright tests passed.
+- `8d31a7d` **I-12 done** — Streaming lifecycle: heartbeats every 15s (configurable), client-abort handling
+  with socket disconnection detection, connection accounting registry visible on `/api/system/status`,
+  and 3600s Cloud Run ceiling clamp (default 3300s). 27 tests passed.
+- `ff10929` **C-4 done** — Genre bars with period applied. Proved ranking changes on real data across periods
+  (30d leads with emo/pop punk, 1y leads with darkwave, all-time leads with underground hip hop). Bar widths
+  proportional to peak (100% top). 6 tests in `tests/test_genre_bars.py` passed.
+- `11846` **30% Milestone Report sent to Telegram** (@hermes_jofc7qdtpet4cp3j_bot to chat 980200810).
+
+Full offline gate: **2223 passed, 10 skipped, 0 failed**. `ruff check` clean repo-wide.
+Campaign: **30/98 = 30.6%**.
+- 2026-09-27 21:45 CEST — 30% milestone reported to Telegram (msg 11846); C-4 landed; 30/98 (30.6%) — feature `ff10929`, snapshot `476a109`
