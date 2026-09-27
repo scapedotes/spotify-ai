@@ -45,6 +45,77 @@
   {% block head %}{% endblock %}
 </head>
 <body>
+  {#
+    B-2 · Bottom tab navigation.
+
+    The five destinations and the pages each one owns are declared once, here,
+    and both the tab bar and the section switcher below read from this list.
+    ``paths`` is every path that belongs to a tab (a page can have an alias,
+    e.g. /dashboard, and still be Home); ``pages`` is what the switcher shows,
+    and a page's ``also`` lists the aliases that mark its chip.  The active tab
+    is decided by the server from request.url.path, so the
+    marking is part of the response: no script runs, and back/forward and deep
+    links work with JavaScript disabled.  tests/test_tab_nav.py asserts this
+    mapping against the router's own page list, so a page added without a home
+    fails the suite rather than disappearing from the navigation.
+  #}
+  {% set path = request.url.path %}
+  {% set tab_sections = [
+    {
+      "id": "home",
+      "label": "Home",
+      "href": "/",
+      "paths": ["/", "/dashboard", "/onboarding"],
+      "pages": [
+        {"href": "/", "label": "Dashboard", "also": ["/dashboard"]},
+        {"href": "/onboarding", "label": "Welcome"},
+      ],
+    },
+    {
+      "id": "library",
+      "label": "Library",
+      "href": "/insights",
+      "paths": ["/insights", "/explore", "/visualizer"],
+      "pages": [
+        {"href": "/insights", "label": "Insights"},
+        {"href": "/explore", "label": "Explore"},
+        {"href": "/visualizer", "label": "Visualizer"},
+      ],
+    },
+    {
+      "id": "discover",
+      "label": "Discover",
+      "href": "/recommend",
+      "paths": ["/recommend", "/cultural", "/quiz"],
+      "pages": [
+        {"href": "/recommend", "label": "Recommendations"},
+        {"href": "/cultural", "label": "Cultural"},
+        {"href": "/quiz", "label": "Vibe quiz"},
+      ],
+    },
+    {
+      "id": "chat",
+      "label": "Chat",
+      "href": "/chat",
+      "paths": ["/chat"],
+      "pages": [{"href": "/chat", "label": "Chat"}],
+    },
+    {
+      "id": "you",
+      "label": "You",
+      "href": "/memory",
+      "paths": ["/memory", "/compatibility", "/system-status"],
+      "pages": [
+        {"href": "/memory", "label": "Memory"},
+        {"href": "/compatibility", "label": "Blend"},
+        {"href": "/system-status", "label": "Status"},
+      ],
+    },
+  ] %}
+  {% set current = namespace(id="") %}
+  {% for section in tab_sections %}
+    {% if path in section.paths %}{% set current.id = section.id %}{% endif %}
+  {% endfor %}
   <div class="app-layout">
     <!-- Sidebar -->
     <aside class="sidebar" role="navigation" aria-label="Main navigation">
@@ -122,9 +193,70 @@
 
     <!-- Main content -->
     <main class="main-content">
+      {#
+        B-2 · the section switcher: the pages inside the tab you are on, one tap
+        away, so every page is at most "tab, then one link" from any other.
+        Rendered only when it can carry more than the page you are already on.
+      #}
+      {% set current_section = namespace(obj=none) %}
+      {% for section in tab_sections %}
+        {% if section.id == current.id %}{% set current_section.obj = section %}{% endif %}
+      {% endfor %}
+      {% if current_section.obj and (current_section.obj.pages | length > 1 or current_section.obj.id == 'you') %}
+      <div class="section-bar" data-section="{{ current_section.obj.id }}">
+        {% if current_section.obj.pages | length > 1 %}
+        <nav class="section-nav" aria-label="{{ current_section.obj.label }} pages">
+          {% for page in current_section.obj.pages %}
+          {% set is_here = path == page.href or path in page.get('also', []) %}
+          <a class="section-link{% if is_here %} is-current{% endif %}" href="{{ page.href }}"{% if is_here %} aria-current="page"{% endif %}>{{ page.label }}</a>
+          {% endfor %}
+        </nav>
+        {% endif %}
+        {% if current_section.obj.id == 'you' %}
+        {# The sidebar carries the sign-out on a desktop; it is hidden on a
+           phone, so the You section carries it too and a phone can still sign
+           out. #}
+        <form class="section-signout" method="post" action="/api/session/logout">
+          <button class="section-link" type="submit">Sign out</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>
+
+  {#
+    B-2 · the tab bar itself. Five plain links, no script: the server marks the
+    current destination (``is-current`` + ``aria-current``) from
+    request.url.path, so back/forward and a pasted deep link both work with
+    JavaScript disabled.  It is the phone's navigation (the sidebar is hidden
+    at the phone breakpoint and the bar is fixed to the bottom, clear of the
+    home indicator via env(safe-area-inset-bottom)); on a desktop viewport the
+    sidebar stays and the bar is not displayed.
+  #}
+  <nav class="tabbar" data-testid="tabbar" aria-label="Primary navigation">
+    <a class="tabbar-link{% if current.id == 'home' %} is-current{% endif %}" href="/" data-tab="home" data-href="/"{% if current.id == 'home' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      <span class="tabbar-label">Home</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'library' %} is-current{% endif %}" href="/insights" data-tab="library" data-href="/insights"{% if current.id == 'library' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      <span class="tabbar-label">Library</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'discover' %} is-current{% endif %}" href="/recommend" data-tab="discover" data-href="/recommend"{% if current.id == 'discover' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+      <span class="tabbar-label">Discover</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'chat' %} is-current{% endif %}" href="/chat" data-tab="chat" data-href="/chat"{% if current.id == 'chat' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span class="tabbar-label">Chat</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'you' %} is-current{% endif %}" href="/memory" data-tab="you" data-href="/memory"{% if current.id == 'you' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span class="tabbar-label">You</span>
+    </a>
+  </nav>
 
   {% block scripts %}{% endblock %}
 </body>

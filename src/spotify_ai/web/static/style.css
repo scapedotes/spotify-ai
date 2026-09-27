@@ -3402,3 +3402,150 @@ span.flatpickr-weekday {
     min-width: var(--tap-min);
   }
 }
+
+/* =========================================================================
+   Bottom tab navigation (B-2)
+   =========================================================================
+   Home · Library · Discover · Chat · You as a fixed bottom bar.  Every value
+   below comes from design-tokens.css (--tap-comfortable, the spacing scale,
+   the surface/accent tokens): the block states no colour or spacing literal,
+   so the B-1 ad-hoc-CSS ratchet's ceiling still holds.
+
+   The bar is the phone's navigation.  Below the phone breakpoint the sidebar
+   is hidden and the bar takes over, fixed to the bottom edge and clear of the
+   home indicator via env(safe-area-inset-bottom); at and above it the sidebar
+   stays and the bar is not displayed.  The marking is server-side
+   (``is-current`` + ``aria-current`` in base.html), so it needs no script.
+
+   .section-bar is the second half of the information architecture: it names
+   the pages inside the tab you are on, so any page is at most "tap a tab, tap
+   a page" away.  See tests/test_tab_nav.py.
+   ========================================================================= */
+
+.tabbar {
+  display: none;
+}
+
+.section-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-lg);
+}
+
+.section-nav,
+.section-signout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.section-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: var(--space-2xs) var(--space-sm);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border-radius: var(--radius-full);
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.section-link:hover {
+  color: var(--text-primary);
+  background: var(--bg-card-hover);
+}
+
+.section-link.is-current,
+.section-link.is-current:hover {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+@media (max-width: 768px) {
+  /* The bar replaces the sidebar on a phone: the icon rail is gone, so the
+     bottom edge belongs to the navigation and nothing competes with it. */
+  .sidebar {
+    display: none;
+  }
+
+  .main-content {
+    margin-left: 0;
+    max-width: 100%;
+    /* Clear the bar — and the home indicator under it — so the last row of a
+       page is never behind the navigation. */
+    padding-bottom: calc(
+      var(--tap-comfortable) + var(--space-2xl) + env(safe-area-inset-bottom)
+    );
+  }
+
+  /* The chat column is a fixed-height flex box whose input bar sits at its
+     bottom: give the bar its room there too, or the input is covered. */
+  .chat-layout {
+    height: calc(
+      100vh - var(--space-2xl) - var(--tap-comfortable) -
+        env(safe-area-inset-bottom)
+    );
+  }
+
+  .toast {
+    bottom: calc(var(--tap-comfortable) + var(--space-lg));
+  }
+
+  .tabbar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    align-items: stretch;
+    background: var(--bg-sidebar);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* The bar's top edge.  Drawn rather than bordered so the rule states no
+     width literal: the thickness is the spacing scale's smallest step. */
+  .tabbar::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: var(--space-3xs);
+    background: var(--border-color);
+  }
+
+  .tabbar-link {
+    flex: 1 1 0;
+    min-width: var(--tap-min);
+    min-height: var(--tap-comfortable);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3xs);
+    padding: var(--space-xs) var(--space-2xs);
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-tight);
+  }
+
+  .tabbar-link:hover {
+    color: var(--text-primary);
+  }
+
+  .tabbar-link.is-current,
+  .tabbar-link.is-current:hover {
+    color: var(--accent);
+  }
+}
