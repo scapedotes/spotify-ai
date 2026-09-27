@@ -151,6 +151,7 @@ class LearningScheduler:
             "enrich": self._job_enrich,
             "taste": self._job_taste,
             "snapshots": self._job_snapshots,
+            "vibe-backfill": self._job_vibe_backfill,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -341,3 +342,21 @@ class LearningScheduler:
                 }
 
         return await self._run_tracked("snapshots", _run)
+
+    async def _job_vibe_backfill(self) -> dict[str, Any]:
+        """Embed the played catalogue that lacks a vibe vector (roadmap B-10).
+
+        Deliberately **not** routed through ``_run_recorded``: this job writes
+        its own ``learning_runs`` row (kind ``vibe.backfill``) with its token and
+        cost accounting, and it is scheduled by Cloud Scheduler rather than by
+        this in-process loop, so it is not in :attr:`_jobs`.
+        """
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.jobs.vibe_backfill import VibeBackfillJob
+
+            async with async_session_factory() as session:
+                return await VibeBackfillJob(settings=self._settings).run(session)
+
+        return await _run()

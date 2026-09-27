@@ -33,6 +33,7 @@ JOBS=(
     "enrich:0 * * * *:enrichment pass every hour"
     "taste:0 4 * * *:rebuild the taste model nightly"
     "snapshots:30 4 * * *:roll the period into a snapshot nightly"
+    "vibe-backfill:15 * * * *:embed played tracks still missing a vibe vector (roadmap B-10)"
 )
 
 SKIP_SCHEDULES=false
