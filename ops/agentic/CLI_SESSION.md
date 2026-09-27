@@ -127,3 +127,47 @@ Not finished, deliberately not ticked:
 Campaign: 24/98 = 24.5 % (unchanged - three known issues closed, two items advanced).
 - 2026-09-27 18:36 CEST — wave 7: KI-022/024/027 fixed, B-7 + I-9 advanced; gate 1988 passed 0 failed — feature `bcce5a5`, snapshot `e92b0a1`
 - 2026-09-27 18:43 CEST — C-1 done (25/98); control verified live; wave 8 agents still running — feature `c22af8d`, snapshot `b118294`
+
+
+## Wave 8 (2026-09-27, late) - two roadmap items finished, one defect closed
+
+Three agents (B-7 remainder, C-2, KI-023) on deepseek-v4.1-flash, verified before commit: the five
+non-e2e test files they named ran for real (289 passed), the contrast table was re-measured from
+their own script, and the migration refusal was re-read from their output.
+
+Commits:
+- `0d318ca` **B-7 done** - the theme choice is a sync_state row on the profile (plain form POST to
+  /theme, read per render, same-origin-only redirect target), and every claimed surface pairing now
+  passes AA: light muted 3.06:1 -> 5.11:1, dark muted 2.51:1 -> 5.21:1, light accent 2.48:1 -> 5.21:1.
+  One pairing stays below AA and is written down as an exemption, not claimed: dark muted on the
+  input surface is the ::placeholder rule in components.css, which the item does not own.
+- `6ef0100` **C-2 done** - the stats home, period-aware. artist_affinity is deliberately not read (a
+  global rolling matview cannot answer a window - the roadmap's own caveat), the genre query moves off
+  NOW() onto the data anchor, every row carries :period_days, and stats_home() reads its window off the
+  compiled statement rather than echoing the caller. Live rows per period, 7d/30d equal by data. 78
+  tests + 5 Chromium; the /insights wiring is mine and is in this commit.
+- `45e7929` **KI-023 closed** - a first run against a populated, unledgered database refuses and names
+  --baseline (measured: exit 1 naming 008 and 44 rows), --allow-destructive exists as the explicit
+  override, --baseline's latent InvalidRequestError is fixed, and --check-drift now compares live
+  against a from-scratch rebuild golden too and fails loudly if it cannot rebuild. After migration 013
+  the two schemas agree on 25 tables / 198 columns / 48 constraints / 69 indexes; the one remaining
+  difference is a column ordinal, recorded with its reason.
+- `e616bd4` lint (my E402 debt from C-1), `498a645` briefs + this log, plus an unused-import fix.
+
+Gate on the committed tree: **2124 passed, 10 skipped, 0 failed** (only tests/e2e ignored); the
+deliverable subsets re-run after the commits: 316 passed. `ruff check src scripts tests` clean.
+
+Caveats recorded rather than smoothed over:
+- **B-7's cross-device claim has no browser-level proof.** It is unit-level: a POST writes the row and
+  a second client with no cookie renders it. A browser test would need the owner's real database and a
+  clear-state the row does not have; the first attempt wrote a real row and broke later runs.
+- **C-2's /insights route change was mine**, not the agent's (it did not own pages.py); its own test
+  pinned the contract, which made it a wiring job.
+- **KI-023's ledger rows were written and then deleted** by the agent while demonstrating --baseline;
+  the live bookkeeping is back to as-found so the trap stays reproducible. The one irreducible
+  difference (conversation_memory.memory_vector's ordinal) is documented, not papered over.
+- **History blemish:** `0d318ca` contains C-2's /insights wiring (my attempt to split the shared
+  pages.py produced an invalid intermediate, which the next commit corrected). HEAD is the truth; the
+  tree at every commit after `6ef0100` is green.
+
+Campaign: **27/98 = 27.6 %**.
