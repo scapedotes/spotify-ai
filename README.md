@@ -26,47 +26,49 @@ listen to next.
 
 | | Verified 2026-09-26 |
 |---|---|
-| **Works** | background work runs as four Cloud Run Jobs on Cloud Scheduler (proven by a schedule that fired and produced a successful execution) · exports are durable and downloadable without credentials (GCS bucket, 30-day lifecycle, V4 signed URLs; a 35 MB export was written and re-fetched anonymously) · rate limiting is per category per client, not one global bucket · 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v12, confidence 0.9965 over 42,920 plays · suite 1246 passed + 13 skipped (coverage 71 %), plus 46 browser e2e tests |
-| **Deployed** | `spotify-ai-00004-shc`, image tag `9f2a04e` (this branch) · chat answers with real SQL and real numbers on the deployed URL (271,613 plays verified) · smoke test passes 6/6 · dedicated runtime SA `spotify-ai-run` with `cloudsql.client` + `aiplatform.user` · Vertex rail `google_genai` |
-| **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · no alerting on a failing job · **no CI has ever run** (the account's Actions billing refuses every job) · vibe vectors cover 229 of 79,996 tracks · 1 cultural reference · ~18 memory rows |
+| **Works** | background work runs as four Cloud Run Jobs on Cloud Scheduler (proven by a schedule that fired and produced a successful execution) · exports are durable and downloadable without credentials (GCS bucket, 30-day lifecycle, V4 signed URLs; a 35 MB export was written and re-fetched anonymously) · rate limiting is per category per client, not one global bucket · 13/13 pages load in Chromium with no console error and no failed subresource · analytics, insights, recommendations, memory browser, export CSV (100 real rows), OAuth via the Appwrite broker · chat answers questions with real SQL and real numbers (locally) · taste model v14, confidence 0.9965 over 42,925 plays · suite 1246 passed + 13 skipped (coverage 71 %), plus 46 browser e2e tests |
+| **Deployed** | `spotify-ai-00004-shc`, image tag `9f2a04e` (this branch) · chat answers with real SQL and real numbers on the deployed URL (271,618 plays verified) · smoke test passes 6/6 · dedicated runtime SA `spotify-ai-run` with `cloudsql.client` + `aiplatform.user` · Vertex rail `google_genai` |
+| **Does not work** | No browser access to the deployment (anonymous → 403, no IAP) · no alerting on a failing job · **no CI has ever run** (the account's Actions billing refuses every job) · vibe vectors cover 408 of 84,185 tracks · 1 cultural reference · ~19 memory rows |
 
-## Data status — measured 2026-09-26
+## Data status — measured 2026-09-27
 
 Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17, `europe-north2`).
 Every number below came from a query, not from a previous document. Counters that grow with use
 (`conversation_memory`, `chat_messages`, `learning_runs`) are marked **~** and were read at
-**2026-09-26 17:00 CEST** — they had already moved by 18:00, which is the point.
+**2026-09-27 14:50 CEST** — they had already moved by 18:00, which is the point. Those readings are
+not gated by `tests/test_doc_freshness.py` (a reading is not a claim); every other number in this
+table is, against the live database and `scripts/env_check.py`'s one-day-of-plays tolerance.
 
 | Table | Rows | Notes |
 |---|---|---|
-| `listening_history` | 271,613 | 2009-02-17 → 2026-09-25 (17.6 years); the live sync appends new plays |
-| `tracks` | 79,996 | 54,064 of them played at least once |
-| `artists` | 17,819 | 3,231 with genres |
-| `albums` | 41,836 | |
-| `track_features` | 79,560 | 99.45 % of the catalog; 358 *played* tracks still lack features |
-| `user_playlists` | 796 | |
-| `playlist_tracks` | 273,940 | |
+| `listening_history` | 271,618 | 2009-02-17 → 2026-09-26 (17.6 years); the live sync appends new plays |
+| `tracks` | 84,185 | 54,068 of them played at least once |
+| `artists` | 19,646 | 3,231 with genres |
+| `albums` | 44,570 | |
+| `track_features` | 79,560 | 94.51 % of the catalog; 362 *played* tracks still lack features |
+| `user_playlists` | 1,739 | |
+| `playlist_tracks` | 636,229 | |
 | `saved_tracks` | 7,928 | Liked Songs |
 | `saved_albums` | 3,740 | |
 | `followed_artists` / `followed_users` | 143 / 9 | |
-| `semantic_vibe_vectors` | 229 | per-track vibe embeddings — 0.29 % of the catalog (see KI-009) |
-| `conversation_memory` | **~18** | 12 observation · 3 behavioural pattern · 3 preference |
+| `semantic_vibe_vectors` | 408 | per-track vibe embeddings — 0.48 % of the catalog (see KI-009) |
+| `conversation_memory` | **~19** | 13 observation · 3 behavioural pattern · 3 preference |
 | `cultural_references` | 1 | the cultural layer is effectively empty (KI-010) |
-| `taste_profiles` / `taste_snapshots` | 12 / 18 | newest profile: v12, confidence 0.9965, 42,920 sample plays |
-| `learning_runs` | **~97** | ingest/enrich/taste audit trail; 4 historical errors, none since the fixes |
+| `taste_profiles` / `taste_snapshots` | 14 / 19 | newest profile: v14, confidence 0.9965, 42,925 sample plays |
+| `learning_runs` | **~304** | ingest/enrich/taste audit trail; 7 historical errors, none since the fixes |
 | `app_feedback` | 121 | explicit thumbs up/down that bends the ranking |
-| `chat_sessions` / `chat_messages` | **~6 / ~28** | |
+| `chat_sessions` / `chat_messages` | **~13 / ~140** | |
 
 Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), extensions
-`plpgsql` + `vector`, 260 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
+`plpgsql` + `vector`, 304 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
 2013 4,161 · 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
-2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,373
-(through 2026-09-25; the buckets sum to the 271,613 in the table above, and the live sync appends).
+2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,378
+(through 2026-09-26; the buckets sum to the 271,618 in the table above, and the live sync appends).
 
 `scripts/reconcile_history.py` re-derives the archive comparison and reports `0` duplicates and `0`
 unaccounted rows.
 
-**The last 358 played tracks** have no features and no duration. This is not an import failure:
+**The last 362 played tracks** have no features and no duration. This is not an import failure:
 every one of them is written as the literal string `null` in all five `Missing AF Batch` exports, so
 the backfiller rejects them as incomplete (the target columns are NOT NULL). The gap is Spotify's own
 endpoint restriction: with this app's client-credentials token `/v1/tracks` and `/v1/artists` return

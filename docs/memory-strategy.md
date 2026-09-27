@@ -17,11 +17,11 @@ provisioned.
 
 | Store | Rows | What it holds | How it is produced |
 |---|---|---|---|
-| `conversation_memory` | **18** (12 `observation`, 3 `behavioral_pattern`, 3 `preference`) | chat-visible facts about the listener | written by the memory layer; 768-d vector column added in `migrations/008_memory_vector_768.sql`, sentiment in `006`, freshness index in `002` |
-| `taste_profiles` | **12** versions, v12 confidence 0.9965 over 42,920 plays | the learned taste model (genre/artist affinity, mood mix, novelty, diversity, narrative) | recomputed by the learning loop from listening history + enrichment |
-| `semantic_vibe_vectors` | **229** | dense vector per track for vibe similarity | enrichment pass (coverage is the problem — KI-009) |
+| `conversation_memory` | **19** (12 `observation`, 3 `behavioral_pattern`, 3 `preference`) | chat-visible facts about the listener | written by the memory layer; 768-d vector column added in `migrations/008_memory_vector_768.sql`, sentiment in `006`, freshness index in `002` |
+| `taste_profiles` | **14** versions, v14 confidence 0.9965 over 42,925 plays | the learned taste model (genre/artist affinity, mood mix, novelty, diversity, narrative) | recomputed by the learning loop from listening history + enrichment |
+| `semantic_vibe_vectors` | **408** | dense vector per track for vibe similarity | enrichment pass (coverage is the problem — KI-009) |
 | `cultural_references` | **1** | external cultural context per artist/track | scrapers (KI-010) |
-| `track_features` | 79,560 / 79,996 tracks | Spotify audio features | imports + backfills |
+| `track_features` | 79,560 / 84,185 tracks | Spotify audio features | imports + backfills |
 
 Embeddings are computed **in-process** by `fastembed` (ONNX, `BAAI/bge-base-en-v1.5`, 768-d), baked
 into the container image at build time so a cold start does not download ~130 MB. That detail

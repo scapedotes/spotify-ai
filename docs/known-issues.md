@@ -170,13 +170,13 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Fix.** Roadmap **I-6**: trust the platform's forwarded headers (uvicorn `--proxy-headers`
   / `FORWARDED_ALLOW_IPS`), then key on the resolved client.
 
-### KI-009 · Semantic vibe vectors cover 0.29 % of the catalog
-- **Evidence.** `SELECT count(*), count(DISTINCT track_id) FROM semantic_vibe_vectors` → **229 / 229**
-  rows for **79,996** tracks in `tracks`.
+### KI-009 · Semantic vibe vectors cover 0.48 % of the catalog
+- **Evidence.** `SELECT count(*), count(DISTINCT track_id) FROM semantic_vibe_vectors` → **408 / 408**
+  rows for **84,185** tracks in `tracks`.
 - **Impact.** Vibe search, vibe-based pick scoring and any 128-d similarity feature are computed over
-  229 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
+  408 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
   library.
-- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,064 distinct played tracks) as a
+- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,068 distinct played tracks) as a
   background job with a cost estimate before it runs.
 
 ### KI-010 · The cultural layer holds a single row
@@ -189,7 +189,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   page and the table honestly.
 
 ### KI-011 · Played artists with no genres, and the Spotify ceiling behind it
-- **Evidence.** `artists`: 17,819 total, 5,075 attempted (`genre_synced_at`), **3,231 with genres**.
+- **Evidence.** `artists`: 19,646 total, 5,075 attempted (`genre_synced_at`), **3,231 with genres**.
   Of artists with ≥5 plays, **1,620** still have no genres after the backfill drained its queue —
   they were attempted and Spotify returned an empty genre list.
 - **Impact.** Genre-driven pages (genres dashboard, taste genre affinity, mood/vibe framing) are
@@ -200,7 +200,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 ### KI-012 · Documentation has drifted from the database
 - **Evidence.** `docs/database-architecture.md` states `listening_history` = 294,095 rows,
   `artists` = 42,269, `conversation_memory` = 0 rows, `semantic_vibe_vectors` = 0 rows. Measured
-  today: **271,613 / 17,819 / 18 / 229**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
+  2026-09-27: **271,618 / 19,646 / 19 / 408**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
   the repository has **88** test files and the suite reports **1,225 passed**. It also documents a
   `user_playlists.owner` column that does not exist.
 - **Impact.** Every new reader (including a future agent) starts from wrong numbers.
@@ -307,9 +307,9 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   it in `deploy/gcp/cloudbuild.yaml`.
 
 ### KI-016 · Product memory is nearly empty
-- **Evidence.** `conversation_memory`: **18 rows** (12 `observation`, 3 `behavioral_pattern`,
-  3 `preference`), all created 2026-09-26. `taste_profiles` v12 (confidence 0.9965, 42,920 sample
-  plays) is healthy; `semantic_vibe_vectors` 229 (see KI-009).
+- **Evidence.** `conversation_memory`: **19 rows** (12 `observation`, 3 `behavioral_pattern`,
+  3 `preference`), all created 2026-09-26. `taste_profiles` v14 (confidence 0.9965, 42,925 sample
+  plays) is healthy; `semantic_vibe_vectors` 408 (see KI-009).
 - **Impact.** Memory-dependent behaviour (recall in chat, personalisation) has almost nothing to
   recall. The taste model is good; the memory store is not.
 - **Fix.** Roadmap **F-5**…**F-11** (the whole memory phase) and `docs/memory-strategy.md`.
@@ -331,15 +331,15 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Fix.** Roadmap **E-11**: classify each as *admin API* (document it) or *wire it into the UI*
   (search, top tracks/artists are obviously useful) or *delete*.
 
-### KI-018 · 358 played tracks have no audio features
-- **Evidence.** `track_features` covers 79,560 of 79,996 tracks (99.45 %); the gap that matters is
-  the **358 distinct played** tracks with no features, since every feature-driven analysis skips
+### KI-018 · 362 played tracks have no audio features
+- **Evidence.** `track_features` covers 79,560 of 84,185 tracks (94.51 %); the gap that matters is
+  the **362 distinct played** tracks with no features, since every feature-driven analysis skips
   them.
 - **Fix.** Roadmap **C-15**: extend the existing `scripts/fill_missing_audio_features.py` pass.
 
 ### KI-019 · Docs claim a dataset end date that is no longer true
 - **Evidence.** `deploy/gcp/README.md` says the data "ends 2024-05-05"; the database ends
-  **2026-09-25** (`SELECT max(ts) FROM listening_history`).
+  **2026-09-26** (`SELECT max(ts) FROM listening_history`).
 - **Fix.** Roadmap **I-4** (doc freshness) covers it.
 
 ### KI-020 · Cold starts are unbounded at zero
@@ -359,4 +359,4 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 | `GET /callback`, `/api/spotify/callback` → 422 | Correct: `code`/`state` are required. Public by design. |
 | `GET /api/insights/vibe-search` → 422 | Correct: `q` is required. |
 | All 13 pages load with no failed subresource and no console error | Verified in Chromium (see `docs/PROGRESS.md`). |
-| Postgres: 25 tables, 69 indexes, 4 matviews populated, extensions `plpgsql`+`vector`, 260 MB | Healthy. |
+| Postgres: 25 tables, 69 indexes, 4 matviews populated, extensions `plpgsql`+`vector`, 304 MB | Healthy. |

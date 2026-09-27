@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Validate the documentation set's internal cross-references and key claims.
 
-    .venv/bin/python scripts/check_doc_refs.py        # exit 0 = PASS
+    uv run python scripts/check_doc_refs.py        # exit 0 = PASS
+    uv run python scripts/check_doc_refs.py --root <dir>   # check another tree
+
+This is the repository artefact required by roadmap item **I-4**; it is run by
+``tests/test_doc_freshness.py``, which points ``--root`` at throwaway fixture
+trees to prove each defect class below is actually caught rather than merely
+claimed.
 
 Checks, in order:
 
@@ -22,12 +28,27 @@ stated exclusion, not a silent skip.
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
 import re
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+_parser = argparse.ArgumentParser(description=__doc__)
+_parser.add_argument(
+    "--root",
+    default=None,
+    help="repository root to check (default: this script's parent's parent). "
+    "tests/test_doc_freshness.py points it at a throwaway fixture tree to prove "
+    "each defect class is actually caught.",
+)
+_args, _unknown = _parser.parse_known_args()
+
+ROOT = (
+    pathlib.Path(_args.root).resolve()
+    if _args.root
+    else pathlib.Path(__file__).resolve().parent.parent
+)
 ARCHIVE = {"docs/roadmap-history.md"}
 LEGACY_IDS = re.compile(r"\b(?:P[0-9]|U|E|S|R)-\d+\b")
 ITEM_ID = r"([A-Z]+-\d+)"
