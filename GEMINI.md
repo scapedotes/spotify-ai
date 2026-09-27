@@ -1,8 +1,6 @@
-# GEMINI.md
+# CLAUDE.md
 
-> Keep `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` identical — three filenames, one source of
-> truth, so every agent (Claude Code, Gemini CLI / Gemini Code Assist) reads the same rules.
-
+> Keep `AGENTS.md` and `CLAUDE.md` identical.
 
 ## ⚡ Quick Start (read this first, skip the rest if context is tight)
 

@@ -52,4 +52,5 @@ EOF
 )"
 
 echo "== Gemini review: ${BASE_REF}...HEAD | model=${MODEL} | $(printf '%s' "$DIFF" | wc -l) diff lines =="
-printf '%s' "$PROMPT" | gemini -m "$MODEL" -p "Review the pull request described on stdin."
+# --approval-mode plan = read-only: the reviewer may read the repo but cannot edit it.
+printf '%s' "$PROMPT" | gemini -m "$MODEL" --approval-mode plan -p "Review the pull request described on stdin."
