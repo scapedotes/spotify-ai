@@ -602,6 +602,9 @@ async def page_insights(
     The window is resolved here so the stats home renders with real rows on first paint instead of
     asking each panel for a fragment (C-2). A failed stats query degrades to ``None`` and the panels
     fall back to the fragment routes, which is the same discipline the rest of the page follows.
+
+    The C-3 mood map follows the same shape: resolved here, rendered server-side from the period's
+    own rows, and degraded to ``None`` (the partial renders nothing) if its query fails.
     """
     context = _period_context(period)
     data = await _safe(
@@ -613,7 +616,17 @@ async def page_insights(
         None,
         what="stats_home",
     )
-    return _render(request, "insights.html", {"data": data, "stats_home": home, **context})
+    mood_map = await _safe(
+        request,
+        lambda: service.mood_map(period_days=context["period"]),
+        None,
+        what="mood_map",
+    )
+    return _render(
+        request,
+        "insights.html",
+        {"data": data, "stats_home": home, "mood_map": mood_map, **context},
+    )
 
 
 @router.get("/recommend", response_class=HTMLResponse, include_in_schema=False)

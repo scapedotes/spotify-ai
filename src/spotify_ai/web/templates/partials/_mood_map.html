@@ -1,0 +1,217 @@
+{#
+  C-3 · the mood map.
+
+  Every *feature-bearing* track of the selected period, plotted as one dot at
+  (valence, energy), with the four named quadrant counts — Happy (top-right),
+  Angry (top-left), Sad (bottom-left), Chill (bottom-right).  The point of the
+  labels is that the whole feature table becomes legible at a glance.
+
+  The numbers are the SQL's own: `mood_map.mapped_tracks` is the period's
+  feature-bearing track count, the four quadrant counts come off the same rows
+  the dots are drawn from, so they sum to it exactly.  A played track the map
+  cannot place — no feature row, or one missing energy/valence — has no quadrant
+  and is *not* counted as a mood: it is stated as an excluded figure beside the
+  map.  That denominator is the C-3 rule (the gap itself is C-15's).
+
+  One window per screen: the period comes from the page's resolved context and
+  the heading states it, so a "7d" label can never sit over a 30-day cloud.
+
+  Every value below is a design token: this block adds no colour or spacing
+  literal, so the B-1 ad-hoc-CSS ratchet's ceiling is untouched.
+#}
+{% if mood_map %}
+{% set total = mood_map.mapped_tracks %}
+<section class="dashboard-section"
+         id="mood-map"
+         data-testid="mood-map"
+         data-period-days="{{ mood_map.period_days }}"
+         data-period-label="{{ mood_map.period_label }}"
+         data-mapped-tracks="{{ total }}"
+         data-excluded-tracks="{{ mood_map.excluded_tracks }}">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+        Mood map
+      </h2>
+      <span class="mood-window" data-testid="mood-map-window">{{ mood_map.period_label }}</span>
+    </div>
+    <div class="card-body">
+      <p class="page-subtitle mood-summary" data-testid="mood-map-summary">
+        {{ total }} feature-bearing tracks in {{ mood_map.period_label }} — one dot per track,
+        placed by valence (x) against energy (y).
+        {% if mood_map.excluded_tracks %}
+          {{ mood_map.excluded_tracks }} of {{ mood_map.played_tracks }} played tracks have no
+          usable audio features: they have no quadrant and are excluded from the counts below,
+          never counted as a mood.
+        {% else %}
+          Every one of the {{ mood_map.played_tracks }} played tracks has usable audio features.
+        {% endif %}
+      </p>
+
+      {# The named quadrant counts.  Each tile filters the track list below. #}
+      <div class="mood-quadrants" role="group" aria-label="Mood quadrants">
+        {% for q in mood_map.quadrants %}
+        <button type="button"
+                class="mood-tile mood-tile-{{ q.name|lower }}"
+                data-mm-filter="{{ q.name }}"
+                aria-pressed="false">
+          <span class="mood-tile-name">{{ q.name }}</span>
+          <span class="mood-tile-count" data-testid="mood-count-{{ q.name|lower }}">{{ '{:,}'.format(q.count) }}</span>
+          <span class="mood-tile-share">{{ (q.share * 100)|round(1) }}% of {{ '{:,}'.format(total) }}</span>
+        </button>
+        {% endfor %}
+      </div>
+
+      <div class="mood-grid">
+        <div class="mood-plot">
+          <svg class="mood-scatter"
+               viewBox="0 0 100 100"
+               preserveAspectRatio="xMidYMid meet"
+               role="img"
+               aria-label="Valence by energy scatter of {{ total }} tracks">
+            {# quadrant washes, then the 0.5 dividers, then the points #}
+            <rect class="mood-bg mood-bg-happy" x="50" y="0" width="50" height="50"/>
+            <rect class="mood-bg mood-bg-angry" x="0" y="0" width="50" height="50"/>
+            <rect class="mood-bg mood-bg-sad" x="0" y="50" width="50" height="50"/>
+            <rect class="mood-bg mood-bg-chill" x="50" y="50" width="50" height="50"/>
+            <line class="mood-divider" x1="50" y1="0" x2="50" y2="100"/>
+            <line class="mood-divider" x1="0" y1="50" x2="100" y2="50"/>
+            <text class="mood-axis" x="97" y="7" text-anchor="end">Happy</text>
+            <text class="mood-axis" x="3" y="7" text-anchor="start">Angry</text>
+            <text class="mood-axis" x="3" y="97" text-anchor="start">Sad</text>
+            <text class="mood-axis" x="97" y="97" text-anchor="end">Chill</text>
+            {% for q in mood_map.quadrants %}
+            {# one <circle class="mood-point"> per row the query returned — no sampling #}
+            <g class="mood-points mood-points-{{ q.name|lower }}">{% for p in mood_map.points if p.quadrant == q.name %}<circle class="mood-point" cx="{{ '%.2f'|format(p.valence * 100) }}" cy="{{ '%.2f'|format((1 - p.energy) * 100) }}" r="0.7"/>{% endfor %}</g>
+            {% endfor %}
+            <rect class="mood-frame" x="0" y="0" width="100" height="100"/>
+          </svg>
+          <p class="mood-axis-labels"><span>Valence →</span><span>↑ Energy</span></p>
+        </div>
+
+        <div class="mood-list-wrap">
+          <h3 class="insight-subheading">
+            Tracks
+            <span class="mood-list-filter" data-testid="mood-list-filter">all quadrants</span>
+          </h3>
+          <ol class="ranked-list mood-list" data-testid="mood-list">
+            {% for p in mood_map.points[:60] %}
+            <li class="ranked-item mood-list-item" data-mm-quadrant="{{ p.quadrant }}">
+              <span class="rank-number">{{ loop.index }}</span>
+              <div class="ranked-info">
+                <span class="ranked-name">{{ p.name }}</span>
+                <span class="ranked-sub">{{ p.artist_name }} · {{ p.quadrant|lower }}</span>
+              </div>
+              <div class="ranked-metrics">
+                <span class="ranked-plays">{{ '{:,}'.format(p.plays) }}</span>
+                <span class="ranked-hours">plays</span>
+              </div>
+            </li>
+            {% endfor %}
+          </ol>
+          {% if total > 60 %}
+          <p class="empty-state">Showing the 60 most-played of {{ '{:,}'.format(total) }} tracks — the map plots all of them.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<style>
+  #mood-map .mood-window { margin-left: auto; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+  #mood-map .mood-summary { margin-bottom: var(--space-sm); }
+  #mood-map .mood-quadrants {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 45ch), 1fr));
+    gap: var(--space-xs);
+    margin-bottom: var(--space-md);
+  }
+  #mood-map .mood-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3xs);
+    min-height: var(--tap-min);
+    padding: var(--space-xs);
+    border: var(--space-3xs) solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-input);
+    color: var(--color-text);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--transition-fast);
+  }
+  #mood-map .mood-tile:hover { background: var(--color-surface-card-hover); }
+  #mood-map .mood-tile[aria-pressed="true"] { box-shadow: var(--shadow-md); }
+  #mood-map .mood-tile-name { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
+  #mood-map .mood-tile-count { font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; }
+  #mood-map .mood-tile-share { font-size: var(--font-size-xs); color: var(--color-text-muted); }
+  #mood-map .mood-tile-happy { border-color: var(--color-warning); }
+  #mood-map .mood-tile-angry { border-color: var(--color-danger); }
+  #mood-map .mood-tile-sad { border-color: var(--color-purple); }
+  #mood-map .mood-tile-chill { border-color: var(--color-info); }
+  #mood-map .mood-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 45ch), 1fr));
+    gap: var(--space-md);
+    align-items: start;
+  }
+  #mood-map .mood-plot { min-width: 0; }
+  #mood-map .mood-scatter { display: block; width: 100%; height: auto; max-width: 100%; background: var(--color-surface-raised); border-radius: var(--radius-md); }
+  #mood-map .mood-points .mood-point { opacity: 0.55; }
+  #mood-map .mood-points-happy .mood-point { fill: var(--color-warning); }
+  #mood-map .mood-points-angry .mood-point { fill: var(--color-danger); }
+  #mood-map .mood-points-sad .mood-point { fill: var(--color-purple); }
+  #mood-map .mood-points-chill .mood-point { fill: var(--color-info); }
+  #mood-map .mood-bg { opacity: 0.07; }
+  #mood-map .mood-bg-happy { fill: var(--color-warning); }
+  #mood-map .mood-bg-angry { fill: var(--color-danger); }
+  #mood-map .mood-bg-sad { fill: var(--color-purple); }
+  #mood-map .mood-bg-chill { fill: var(--color-info); }
+  #mood-map .mood-divider { stroke: var(--border-color); stroke-width: 0.3; }
+  #mood-map .mood-frame { fill: none; stroke: var(--border-color); stroke-width: 0.5; }
+  #mood-map .mood-axis { fill: var(--color-text-muted); font-size: var(--font-size-2xs); }
+  #mood-map .mood-axis-labels { display: flex; justify-content: space-between; margin-top: var(--space-2xs); font-size: var(--font-size-xs); color: var(--color-text-muted); }
+  #mood-map .mood-list-wrap { min-width: 0; }
+  #mood-map .mood-list-filter { margin-left: var(--space-xs); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); color: var(--color-text-secondary); }
+  #mood-map .mood-list { max-height: 50vh; overflow-y: auto; }
+</style>
+<script>
+  (function () {
+    var root = document.getElementById("mood-map");
+    if (!root) return;
+    var tiles = Array.prototype.slice.call(root.querySelectorAll("[data-mm-filter]"));
+    var items = Array.prototype.slice.call(root.querySelectorAll("[data-mm-quadrant]"));
+    var label = root.querySelector('[data-testid="mood-list-filter"]');
+    var active = null;
+
+    function apply() {
+      var shown = 0;
+      items.forEach(function (el) {
+        var ok = !active || el.getAttribute("data-mm-quadrant") === active;
+        el.hidden = !ok;
+        if (ok) shown += 1;
+      });
+      tiles.forEach(function (t) {
+        t.setAttribute(
+          "aria-pressed",
+          t.getAttribute("data-mm-filter") === active ? "true" : "false"
+        );
+      });
+      if (label) {
+        label.textContent = active ? active + " (" + shown + ")" : "all quadrants";
+      }
+    }
+
+    // Tapping a quadrant filters the list below it; tapping it again clears.
+    tiles.forEach(function (tile) {
+      tile.addEventListener("click", function () {
+        var name = tile.getAttribute("data-mm-filter");
+        active = active === name ? null : name;
+        apply();
+      });
+    });
+  })();
+</script>
+{% endif %}

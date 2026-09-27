@@ -293,6 +293,79 @@ class StatsHome(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Mood map (C-3)
+# ---------------------------------------------------------------------------
+
+
+class MoodPoint(BaseModel):
+    """One feature-bearing track of the period, as plotted on the mood map.
+
+    ``energy``/``valence`` are the point's coordinates; ``quadrant`` is the
+    named quadrant the SQL put it in.  A point always has both coordinates and
+    therefore always has a quadrant — a track the map cannot place (no feature
+    row) simply has no point, and is reported as an excluded figure instead.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="Track database ID")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    energy: float = Field(ge=0, le=1, description="Energy axis (0-1)")
+    valence: float = Field(ge=0, le=1, description="Valence axis (0-1)")
+    plays: int = Field(ge=0, description="Plays of this track within the period")
+    quadrant: str = Field(description="Named quadrant: Happy | Angry | Sad | Chill")
+
+
+class MoodQuadrant(BaseModel):
+    """A named quadrant and the number of plotted tracks that fall in it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str = Field(description="Quadrant name (Happy | Angry | Sad | Chill)")
+    count: int = Field(ge=0, description="Feature-bearing tracks in this quadrant")
+    share: float = Field(
+        ge=0, le=1, description="count / mapped_tracks (0 when nothing is mapped)"
+    )
+
+
+class MoodMap(BaseModel):
+    """C-3 · every feature-bearing track of the period, energy × valence.
+
+    One payload, one window.  ``points`` are the plotted tracks and ``quadrants``
+    are the four named counts, both taken from the same SQL rows, so
+    ``sum(quadrant counts) == mapped_tracks == len(points)`` holds by
+    construction.  ``excluded_tracks`` is the period's played tracks the map
+    cannot place (no usable features); it is shown beside the map, never folded
+    into a quadrant.  ``played_tracks`` is the explicit denominator:
+    ``mapped_tracks + excluded_tracks``.
+    """
+
+    period_days: int = Field(
+        ge=1, description="The trailing window, in days, the map was counted over"
+    )
+    period_label: str = Field(
+        description="Human label for the window (from the period table)"
+    )
+    points: list[MoodPoint] = Field(
+        description="Every feature-bearing track of the period — one plotted point each"
+    )
+    quadrants: list[MoodQuadrant] = Field(
+        description="The four named quadrant counts, SQL-computed, in display order"
+    )
+    mapped_tracks: int = Field(
+        ge=0, description="Feature-bearing tracks in the period (== len(points))"
+    )
+    excluded_tracks: int = Field(
+        ge=0, description="Played tracks with no usable features — excluded, not a mood"
+    )
+    played_tracks: int = Field(
+        ge=0,
+        description="Every distinct track played in the period (mapped + excluded)",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Search result
 # ---------------------------------------------------------------------------
 

@@ -8,9 +8,19 @@
 <header class="page-header">
   <div class="page-header-left">
     <h1 class="page-title">Insights</h1>
-    <p class="page-subtitle">Deep analysis of your listening patterns across all time</p>
+    <p class="page-subtitle">Deep analysis of your listening patterns — {{ period_label }}</p>
   </div>
 </header>
+
+<!-- =================================================================== -->
+<!-- C-1 · the one period control. Every surface below reads the same     -->
+<!-- resolved window, so the choice in the URL is the window shown.       -->
+<!-- =================================================================== -->
+{% if periods is defined %}
+<div class="dashboard-section" data-testid="insights-period">
+  {% include "partials/_period_selector.html" %}
+</div>
+{% endif %}
 
 {% if db_offline %}
 <!-- Degraded-mode banner: database is unavailable -->
@@ -36,6 +46,12 @@
 <!-- Stats home (C-2): Top artists · Top songs · Top genres, one window  -->
 <!-- =================================================================== -->
 {% include "partials/_stats_home.html" %}
+
+<!-- =================================================================== -->
+<!-- Mood map (C-3): every feature-bearing track of the period,          -->
+<!-- energy × valence, with the four named quadrant counts               -->
+<!-- =================================================================== -->
+{% include "partials/_mood_map.html" %}
 
 <!-- =================================================================== -->
 <!-- Monthly Trend — SVG bar chart                                       -->

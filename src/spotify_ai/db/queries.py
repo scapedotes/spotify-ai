@@ -196,6 +196,122 @@ def get_genre_distribution(period_days: int = 30) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Mood map (C-3): every feature-bearing track in the period, one point each
+# ---------------------------------------------------------------------------
+
+#: The four named valence/energy quadrants, in the order the map renders them.
+#: The cut is ``0.5`` on both axes — the same cut ``services.recommend_service.
+#: mood_of`` and the taste profile's mood mix use — so a track can only ever be
+#: in one named quadrant and the four counts are exhaustive over the tracks that
+#: have usable features.  The names are the roadmap's, not the older internal
+#: happy/calm/intense/melancholy labels: Happy is the top-right, Angry the
+#: top-left, Sad the bottom-left and Chill the bottom-right.
+MOOD_QUADRANTS: tuple[str, ...] = ("Happy", "Angry", "Sad", "Chill")
+
+#: The one expression that names a track's quadrant.  It is written once and
+#: reused, so the SQL that counts a quadrant and the SQL that labels a point can
+#: never disagree.  ``ELSE 'Chill'`` is only reachable for a non-NULL pair with
+#: ``valence >= 0.5 and energy < 0.5`` because both columns are filtered NOT NULL
+#: below — a NULL pair would otherwise fall through to the ELSE and be silently
+#: counted as a mood, which is exactly what C-3 forbids.
+_QUADRANT_CASE = (
+    "CASE WHEN tf.valence >= 0.5 AND tf.energy >= 0.5 THEN 'Happy' "
+    "WHEN tf.valence < 0.5 AND tf.energy >= 0.5 THEN 'Angry' "
+    "WHEN tf.valence < 0.5 AND tf.energy < 0.5 THEN 'Sad' "
+    "ELSE 'Chill' END"
+)
+
+
+def get_mood_map(period_days: int = 30) -> TextClause:
+    """One row per feature-bearing track played in the trailing window.
+
+    Each row is a plotted point — ``energy`` × ``valence`` — and the quadrant it
+    falls in, both computed in SQL.  The quadrant counts ride on every row as
+    ``quadrant_count``/``mapped_tracks`` window columns, so the counts the page
+    states are the SQL's own counts over exactly the rows it plotted: the four
+    quadrant counts and the plotted-point count cannot disagree, and neither can
+    drift from what the map draws (the C-3 rule that the denominator is the
+    feature-bearing track count of the period).
+
+    A played track with no feature row is *not* here: the JOIN is inner, so it
+    has no point and no mood.  :func:`get_mood_map_excluded` counts those and the
+    page states them as an excluded figure rather than folding them into a
+    quadrant.  ``lh.track_id IS NOT NULL`` and the ``energy/valence IS NOT NULL``
+    filter keep the same discipline for a track whose feature row is incomplete:
+    it is excluded, never defaulted into a quadrant.
+    """
+    return text(
+        f"""
+        WITH period_plays AS (
+            SELECT lh.track_id, COUNT(*) AS plays
+            FROM listening_history lh
+            WHERE lh.ts >= {_trailing_window()}
+              AND lh.track_id IS NOT NULL
+            GROUP BY lh.track_id
+        ),
+        mapped AS (
+            SELECT
+                t.id                          AS track_id,
+                t.name                        AS name,
+                COALESCE(a.name, '(unknown)') AS artist_name,
+                tf.energy                     AS energy,
+                tf.valence                    AS valence,
+                pp.plays                      AS plays,
+                {_QUADRANT_CASE}              AS quadrant
+            FROM period_plays pp
+            JOIN tracks t ON t.id = pp.track_id
+            JOIN track_features tf ON tf.track_id = t.id
+            LEFT JOIN artists a ON a.id = t.artist_id
+            WHERE tf.energy IS NOT NULL
+              AND tf.valence IS NOT NULL
+        )
+        SELECT
+            track_id,
+            name,
+            artist_name,
+            energy,
+            valence,
+            plays,
+            quadrant,
+            COUNT(*) OVER (PARTITION BY quadrant) AS quadrant_count,
+            COUNT(*) OVER ()                      AS mapped_tracks,
+            {_PERIOD_DAYS_COLUMN}
+        FROM mapped
+        ORDER BY plays DESC, name
+        """
+    ).bindparams(period_days=period_days, data_anchor=None)
+
+
+def get_mood_map_excluded(period_days: int = 30) -> TextClause:
+    """The period's played-track denominator and its excluded remainder.
+
+    ``played_tracks`` is every distinct track played in the window;
+    ``excluded_tracks`` is the subset the mood map cannot place — no feature row
+    at all, or a feature row missing ``energy``/``valence``.  Those tracks have
+    no quadrant, so the page shows this figure beside the map instead of letting
+    them disappear into a quadrant count (C-3; the gap itself is C-15's).
+
+    Returns a single row: ``played_tracks``, ``excluded_tracks``, ``period_days``.
+    """
+    return text(
+        f"""
+        SELECT
+            COUNT(DISTINCT lh.track_id) AS played_tracks,
+            COUNT(DISTINCT CASE
+                WHEN tf.track_id IS NULL
+                  OR tf.energy IS NULL
+                  OR tf.valence IS NULL
+                THEN lh.track_id
+            END)                        AS excluded_tracks,
+            {_PERIOD_DAYS_COLUMN}
+        FROM listening_history lh
+        LEFT JOIN track_features tf ON tf.track_id = lh.track_id
+        WHERE lh.ts >= {_trailing_window()}
+        """
+    ).bindparams(period_days=period_days, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
 # Hourly patterns  (uses hourly_patterns MV)
 # ---------------------------------------------------------------------------
 

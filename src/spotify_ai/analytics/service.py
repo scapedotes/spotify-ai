@@ -24,6 +24,9 @@ from spotify_ai.analytics.schemas import (
     ListeningStats,
     ListeningStreak,
     MonthlyTrend,
+    MoodMap,
+    MoodPoint,
+    MoodQuadrant,
     PeriodRange,
     PlatformUsageItem,
     SearchResult,
@@ -33,6 +36,7 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.db.queries import (
+    MOOD_QUADRANTS,
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
@@ -42,6 +46,8 @@ from spotify_ai.db.queries import (
     get_hourly_patterns,
     get_listening_stats_daily,
     get_listening_streak,
+    get_mood_map,
+    get_mood_map_excluded,
     get_monthly_trend,
     get_overall_skip_rate,
     get_platform_breakdown,
@@ -358,6 +364,90 @@ class AnalyticsService:
         )
         global_query_cache.set(key, home)
         return home
+
+    async def mood_map(self, period_days: int = 30) -> MoodMap:
+        """C-3 · every feature-bearing track of the window, energy × valence.
+
+        One window, one payload, following :meth:`stats_home`: the window is read
+        off the query that produces the numbers (``:period_days AS period_days``)
+        rather than echoed back from the caller, so a "7d" heading can never sit
+        over a 30-day point cloud.
+
+        The quadrant counts are the SQL's own (``quadrant_count`` on the rows),
+        not recounted here, and the plotted points are exactly the rows that
+        query returned — so ``sum(quadrant counts) == len(points) ==
+        mapped_tracks`` cannot drift.  The period's played tracks the map cannot
+        place are counted by a second query and reported as ``excluded_tracks``:
+        a track with no feature row (or an incomplete one) has no mood and is
+        shown as an excluded figure, never folded into a quadrant.
+
+        The window is the only cache key component that varies with the period;
+        the data anchor is part of the key too, so a shifted anchor does not
+        serve a stale map.
+        """
+        key = self._cache_key("mood_map", period_days=period_days)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        points_stmt = get_mood_map(period_days=period_days)
+        named_window = self._named_window(points_stmt)
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+
+        rows = await self._fetch_all(points_stmt, params or None)
+        excluded_row = await self._fetch_one(
+            get_mood_map_excluded(period_days=period_days), params or None
+        )
+
+        points = [
+            MoodPoint(
+                track_id=self._coerce_int(r["track_id"]),
+                name=r["name"],
+                artist_name=r["artist_name"],
+                energy=self._coerce_float(r["energy"]),
+                valence=self._coerce_float(r["valence"]),
+                plays=self._coerce_int(r["plays"]),
+                quadrant=r["quadrant"],
+            )
+            for r in rows
+        ]
+
+        # The counts come off the rows the SQL counted them on.  Every row of a
+        # quadrant carries that quadrant's count, so one row answers for all.
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[r["quadrant"]] = self._coerce_int(r["quadrant_count"])
+        mapped_tracks = self._coerce_int(rows[0]["mapped_tracks"]) if rows else 0
+
+        excluded_tracks = (
+            self._coerce_int(excluded_row["excluded_tracks"]) if excluded_row else 0
+        )
+        played_tracks = (
+            self._coerce_int(excluded_row["played_tracks"]) if excluded_row else 0
+        )
+
+        mood = MoodMap(
+            period_days=named_window,
+            period_label=resolve_period(named_window).label,
+            points=points,
+            quadrants=[
+                MoodQuadrant(
+                    name=name,
+                    count=counts.get(name, 0),
+                    share=round(counts.get(name, 0) / mapped_tracks, 4)
+                    if mapped_tracks
+                    else 0.0,
+                )
+                for name in MOOD_QUADRANTS
+            ],
+            mapped_tracks=mapped_tracks,
+            excluded_tracks=excluded_tracks,
+            played_tracks=played_tracks,
+        )
+        global_query_cache.set(key, mood)
+        return mood
 
     async def hourly_patterns(self) -> list[HourlyPattern]:
         """Return listening volume across all hours of the day.
