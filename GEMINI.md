@@ -1,6 +1,8 @@
-# CLAUDE.md
+# AGENTS.md · CLAUDE.md · GEMINI.md
 
-> Keep `AGENTS.md` and `CLAUDE.md` identical.
+> Keep `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` byte-identical — one rulebook, three
+> filenames, so Claude Code and Gemini (Gemini CLI + Gemini Code Assist) read the same rules.
+
 
 ## ⚡ Quick Start (read this first, skip the rest if context is tight)
 
@@ -175,7 +177,7 @@ uv run pytest -v --tb=short smoke/ -m live                    # live smoke (need
 - **Hypothesis**: `@given` + custom strategies, `max_examples=50`, validate `TextClause` type + SQL keywords without DB execution
 - **DB row mocks**: `_mock_row(data)` with `._asdict()` (pipeline tests), or `row._mapping = {...}` (memory/tolerance tests)
 
-**Test coverage**: ~384 tests across 34 files. Run all before every commit.
+**Test coverage**: ~1,111 tests across 73 files. Run all before every commit.
 
 ---
 

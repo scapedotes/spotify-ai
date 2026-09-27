@@ -11,11 +11,22 @@
 set -euo pipefail
 
 BASE_REF="${1:-origin/master}"
-MODEL="${2:-gemini-3.8-flash}"
+MODEL="${2:-${GEMINI_MODEL:-gemini-3.8-flash}}"
 
+# Overridable so the script is not tied to one machine: export GEMINI_GCP_PROJECT /
+# GEMINI_GCP_LOCATION / GEMINI_GCP_CREDENTIALS to point at another project or key.
 : "${GEMINI_GCP_PROJECT:=project-a6cd5f66-cb83-4cbd-a21}"
 : "${GEMINI_GCP_LOCATION:=global}"
-: "${GEMINI_GCP_CREDENTIALS:=/home/hoffe/.gcp/hermes-vertex.json}"
+: "${GEMINI_GCP_CREDENTIALS:=${HOME}/.gcp/hermes-vertex.json}"
+
+if ! command -v gemini >/dev/null 2>&1; then
+  echo "error: the 'gemini' CLI is not on PATH — install it (npm i -g @google/gemini-cli) or use ~/.local/bin/gemini-vertex" >&2
+  exit 1
+fi
+if [ ! -r "$GEMINI_GCP_CREDENTIALS" ]; then
+  echo "error: Vertex credentials not readable at '$GEMINI_GCP_CREDENTIALS' (set GEMINI_GCP_CREDENTIALS)" >&2
+  exit 1
+fi
 
 unset GOOGLE_API_KEY GEMINI_API_KEY
 export GOOGLE_GENAI_USE_VERTEXAI=true
