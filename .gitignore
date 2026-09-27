@@ -62,3 +62,4 @@ screenshots/
 # Agentic campaign runtime state (plan snapshot + worklog live here; the plan
 # itself is rebuilt by ops/agentic/seed_plan.py)
 ops/agentic/state/
+ops/agentic/plan.json

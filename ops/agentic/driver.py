@@ -36,7 +36,9 @@ REPO = HERE.parents[1]
 STATE = HERE / "state"
 LOGS = STATE / "logs"
 BRIEFS = STATE / "briefs"
-PLAN_PATH = HERE / "plan.json"
+PLAN_PATH = (
+    STATE / "plan.json"
+)  # live plan; the committed record is docs/agentic-campaign.md
 CAMPAIGN_LOG = REPO / "docs" / "agentic-campaign.md"
 BRANCH = "feat/personalization-learning-loop"
 
@@ -621,7 +623,7 @@ def cmd_run(args) -> int:
             print(f"--- next item: {item['id']} — {item.get('title', '')}")
             print(f"--- worker: {' '.join(worker_command(brief, ITEM_BUDGET)[:6])} …")
             print(brief.read_text())
-            break
+            return 0  # a dry run must not touch plan.json
 
         heartbeat(item["id"])
         write_status(plan, True, f"working on {item['id']}")

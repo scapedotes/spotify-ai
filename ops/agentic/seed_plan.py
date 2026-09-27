@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 ROADMAP = REPO / "ROADMAP.md"
-PLAN = HERE / "plan.json"
+PLAN = HERE / "state" / "plan.json"  # gitignored: derived from ROADMAP.md
 
 #: Items whose entire deliverable is an action only the owner can take (a GCP change,
 #: a measurement on the deployed service, a decision).  They are excluded from the
@@ -129,6 +129,7 @@ def main() -> int:
     if args.dry_run:
         print(json.dumps(payload, indent=2)[:4000])
         return 0
+    PLAN.parent.mkdir(parents=True, exist_ok=True)
     PLAN.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     owner = [i["id"] for i in items if i["skip_reason"]]
     print(f"plan.json: {len(items)} items across phases {sorted(phases)}")
