@@ -402,3 +402,95 @@ class TestRenderedPage:
             response = client.get(path)
             assert response.status_code == 200, path
             assert title in response.text, path
+
+
+# ── the ad-hoc-CSS ratchet ───────────────────────────────────────────────────
+
+#: The token files are where colour and spacing literals are *supposed* to live.
+TOKEN_FILES = frozenset({TOKENS.name, COMPONENTS.name})
+
+COLOUR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
+SPACING_LITERAL = re.compile(r"(?<![\w-])\d+(?:\.\d+)?(?:px|rem|em)(?![\w-])")
+
+#: Measured 2026-09-27 at the B-1 commit, across the page templates, the legacy
+#: ``style.css`` and the scripts, with the two token files excluded: **273 colour
+#: and 925 spacing literals**.  This is the restyling debt the roadmap's B-1 says
+#: must not be paid twice; B-5 migrates page by page.  Lower these when a page
+#: moves onto the tokens — never raise them.
+COLOUR_LITERAL_CEILING = 273
+SPACING_LITERAL_CEILING = 925
+
+
+def _ad_hoc_css_census() -> list[tuple[str, int, int]]:
+    """``(path, colour literals, spacing literals)`` for every styled file."""
+    files = [
+        path
+        for path in sorted(
+            list((WEB_DIR / "templates").rglob("*.html"))
+            + list((WEB_DIR / "static").rglob("*.css"))
+            + list((WEB_DIR / "static").rglob("*.js"))
+        )
+        if path.name not in TOKEN_FILES
+    ]
+    census: list[tuple[str, int, int]] = []
+    for path in files:
+        text = path.read_text(errors="ignore")
+        census.append(
+            (
+                str(path.relative_to(WEB_DIR)),
+                len(COLOUR_LITERAL.findall(text)),
+                len(SPACING_LITERAL.findall(text)),
+            )
+        )
+    return census
+
+
+def _ratchet_message(
+    kind: str,
+    total: int,
+    ceiling: int,
+    census: list[tuple[str, int, int]],
+    column: int,
+) -> str:
+    worst = sorted(census, key=lambda row: -int(row[column]))[:5]
+    offenders = ", ".join(f"{row[0]} ({row[column]})" for row in worst)
+    return (
+        f"{kind} literals outside the token files: {total} (ceiling {ceiling}). "
+        f"Worst: {offenders}. Use a custom property from design-tokens.css "
+        f"instead of a literal, and lower the ceiling when a page migrates."
+    )
+
+
+class TestTheAdHocCssRatchet:
+    """B-1's check: a page template or stylesheet that states a raw colour or
+    spacing value is migration debt, and the debt is pinned so it can only fall.
+
+    Forbidding literals outright is not possible today (they predate the tokens
+    by the whole application); letting them grow is what makes \"make it mobile\"
+    mean restyling thirteen pages twice. The ceiling is the honest middle: each
+    deletion sticks, and the next page cannot re-introduce what the tokens exist
+    to replace.
+    """
+
+    def test_no_more_colour_literals_than_at_the_b1_commit(self) -> None:
+        census = _ad_hoc_css_census()
+        total = sum(row[1] for row in census)
+        assert total <= COLOUR_LITERAL_CEILING, _ratchet_message(
+            "colour", total, COLOUR_LITERAL_CEILING, census, 1
+        )
+
+    def test_no_more_spacing_literals_than_at_the_b1_commit(self) -> None:
+        census = _ad_hoc_css_census()
+        total = sum(row[2] for row in census)
+        assert total <= SPACING_LITERAL_CEILING, _ratchet_message(
+            "spacing", total, SPACING_LITERAL_CEILING, census, 2
+        )
+
+    def test_the_token_file_owns_the_palette_and_is_exempt_from_the_census(
+        self,
+    ) -> None:
+        """The census must skip the token files — they are the single home."""
+        assert len(COLOUR_LITERAL.findall(TOKENS.read_text())) >= 40
+        assert not [
+            row for row in _ad_hoc_css_census() if Path(row[0]).name in TOKEN_FILES
+        ]
