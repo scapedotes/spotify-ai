@@ -165,6 +165,22 @@ def create_app() -> FastAPI:
     # with SESSION_SECRET unset this is a pass-through.  See api/session.py.
     app.add_middleware(SessionAuthMiddleware, settings=_settings)
 
+    # I-5: one place where an error becomes an answer.  Correlation ids are
+    # minted (or honoured from the caller) for every request, stamped on the
+    # response and written next to the traceback; ConfigError, validation
+    # failures and everything unforeseen render as typed, user-safe bodies.
+    # Added last so it is the outermost layer and sees every response, including
+    # the ones the exception handlers produce.
+    from spotify_ai.api.errors import (
+        add_correlation_middleware,
+        install_correlation_logging,
+        register_error_handlers,
+    )
+
+    install_correlation_logging()
+    register_error_handlers(app)
+    add_correlation_middleware(app)
+
     # ── Static files ──────────────────────────────────────────────────────
     _static_dir = Path(__file__).resolve().parent.parent / "web" / "static"
     if _static_dir.is_dir():
