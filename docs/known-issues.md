@@ -500,6 +500,74 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   **KI-024** is the same intermittency pattern in the test suite, and **KI-022** is the same class
   of the database failing quietly instead of loudly.
 
+### KI-027 · "Open on Spotify" opens a search, not the track
+- **Evidence.** Live render of `/insights` against the live database on 2026-09-27 (real uvicorn,
+  `/health` = `db_available: true`): the page carries **15** action rows and every one of their 15
+  Spotify links is a search URL — the first is
+  `https://open.spotify.com/search/Amnesia%20Freddie%20Gibbs`. Not one is
+  `open.spotify.com/track/<id>`. The macro's deep-link path exists and is asserted at macro level
+  with an exact `href`; it is simply never taken by a real page.
+- **Cause.** `TopTrackResponse` (and the other track responses the server-rendered lists use) carries
+  no track id, so `track_actions` cannot build a track URL and takes its disclosed search fallback.
+  The id exists in the database; it is not in the response model the templates receive.
+- **Why it matters.** The row's whole point is a second quarry: one action to our own context, one to
+  Spotify. A search URL sends the owner to a results page they then have to pick from — the same
+  number of taps the row was meant to save, for the most-used action on the page.
+- **Fix.** Roadmap **B-6** owns it: carry the track id (and ideally the URI) through the analytics
+  response for the server-rendered lists, then the macro's existing deep-link branch produces the
+  official URL with no template change. The search fallback should stay for rows that genuinely have
+  no id, and the test that asserts the exact `href` should then point at a real page rather than only
+  at the macro.
+
+### KI-028 · One browser test file was poisoning every test that ran after it
+- **Evidence.** Measured 2026-09-27 on the committed tree. `tests/test_ui_routes.py` alone:
+  **11 passed**. The same file after `tests/test_mobile_layout.py` in one pytest process:
+  **11 failed, 26 passed**, with `RuntimeWarning: coroutine … was never awaited`. A whole-suite run
+  with it included: **123 failed, 1728 passed**; with it excluded: **0 failed**. Its file was the
+  only variable, and the failures were not in the file itself — they were in whatever ran next.
+- **Cause.** `tests/test_mobile_layout.py` drove Playwright's **synchronous** API inside the plain
+  pytest process. Playwright's sync API runs its own event loop machinery in the same process, so
+  every later asyncio/anyio test — the whole `TestClient`-based route suite, the vibe/backfill
+  suites — then fails with "another event loop is running" or a coroutine that is never awaited. It
+  was worse than a failing test: it made a green gate impossible and made a *red* one meaningless,
+  and it is why two gate runs earlier the same day disagreed about the same tree.
+- **Fix.** Roadmap **B-5** owns it: the file now lives at `tests/e2e/test_mobile_layout.py`, because
+  `tests/e2e/` is the one suite that is already invoked as its own process (that is why the campaign
+  runs the gate with `--ignore=tests/e2e`). Verified after the move: the plain slice is clean
+  (`tests/test_ui_routes.py tests/test_vibe_backfill.py tests/test_tab_nav.py
+  tests/test_action_row.py` → 86 passed) and the file itself still passes where it belongs
+  (`tests/e2e/test_mobile_layout.py` → 26 passed, starting its own server).
+- **Rule for this repo.** A test that launches a browser belongs under `tests/e2e/` and must never
+  share a pytest process with the plain suite. Any new browser check added under `tests/` will
+  silently poison the gate, and the failure will appear in an unrelated file — so a "flake" that
+  moves to whichever test runs next is this defect, not flakiness.
+
+### KI-029 · The documented-count gate fails because the app is running, not because a document is stale
+- **Evidence.** `tests/test_doc_freshness.py` → **23 failed, 108 passed** on the committed tree on
+  2026-09-27, in a fresh process, and all 23 are `test_the_count_agrees_with_the_database`. The same
+  file passed (**131 passed**) a few minutes earlier the same session. Nothing in the documents
+  changed in between; the database did: `conversation_memory` 19 → **26**, `semantic_vibe_vectors`
+  408 → **416**, `learning_runs` 307 → **320**, `chat_messages` 146 → **200**. Those rows were
+  written by the application itself — the learning scheduler and the vibe-vector job run in every
+  local app this session started, including the ones the test agents started to check their pages.
+- **Cause.** The gate compares a documented number with the live number for *equality*, with a
+  tolerance that only exists for plays (one day of plays = 5). Counters the running app increments
+  have no tolerance, so the test's verdict depends on whether the app happened to tick between two
+  runs. It is not testing the document; it is testing whether the machine is idle.
+- **Why it matters.** A gate that fails for activity trains everyone to ignore it, which is worse
+  than not having it: the *real* stale-number findings it was built for (52 of them, worth having)
+  arrive mixed with noise, and a genuine regression in a document would look identical.
+- **Fix.** Roadmap **I-4** owns it, and it needs a rule per claim rather than one rule for all:
+  - library and schema counts (`tracks`, `artists`, `albums`, `playlists`, `playlist_tracks`, plays
+    with its play-day tolerance) stay gated by equality — they only move when data is imported, which
+    is exactly the event a stale document should be caught on;
+  - counters the app increments while running (`semantic_vibe_vectors`, `conversation_memory`,
+    `learning_runs`, `chat_sessions`, `chat_messages`) become monotonic claims — the document states
+    a value **as of a date**, and the gate asserts the live value is **not lower** than that, so a
+    backfill moving it forward is not a failure but a roll-back of it is;
+  - the vibe *percentage* must be computed against the same denominator the sentence uses.
+  Related: **KI-023** (the same class of a gate that cannot fail for the drift it exists to catch).
+
 ---
 
 ## N/A — checked, not defects (do not re-report)
