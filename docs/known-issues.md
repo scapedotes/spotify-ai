@@ -450,6 +450,25 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   `tests/test_vibe_vector_service.py` and `tests/test_vibe_backfill.py`, so stubbing it here costs no
   coverage. Related: **KI-022** is the same missing-timeout class on the database side.
 
+### KI-025 · The service worker is installed, but it cannot see a page navigation
+- **Evidence.** B-3 registers `/static/sw.js` (`src/spotify_ai/web/templates/base.html`) because the
+  worker lives under the `StaticFiles` mount at `src/spotify_ai/web/static/`. A worker's default
+  scope is its own directory, and the static mount sends no `Service-Worker-Allowed` header, so the
+  registered scope is **`/static/`**, not `/`.
+- **Consequence, stated plainly.** Everything that concerns a *navigation* — the network-first HTML
+  policy, the cached-copy fallback and the offline notice — is implemented, unit-tested and
+  **dormant in production**, because a navigation to `/dashboard` is outside the worker's scope. What
+  does work is the part that matters most for correctness: the `/static/` app-shell assets are
+  precached and cache-first served, old cache versions are retired on activate, and the `/api/`
+  exclusion and the "never cache HTML" rule are enforced in code, so moving the worker cannot
+  regress them. Calling B-3 "installable with a conservative cache policy" is accurate; calling it
+  "offline-capable" would not be.
+- **Fix.** Roadmap **B-3** owns it: serve the same file from the root (one route, plus
+  `Service-Worker-Allowed: /`), which turns the dormant paths on. That route belongs to whoever owns
+  `src/spotify_ai/web/pages.py`/the app routes — B-3's brief excluded it, which is why it was not
+  done. Until then the install prompt path is real (manifest + registered worker) but the
+  offline/first-paint guarantees are not, and the deployed-URL half of B-3 remains owner-gated.
+
 ---
 
 ## N/A — checked, not defects (do not re-report)

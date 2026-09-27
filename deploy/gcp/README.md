@@ -145,4 +145,4 @@ which is exactly why one lone variable must never close the app.
   run with CPU throttling removed... it does run, but scale-to-zero means it only
   ticks while an instance is alive. Move it to a Cloud Run Job + Cloud Scheduler.
 - **`DATA_ANCHOR_DATE` is unset**, so endpoints that default to "this month"
-  return zero against a dataset that ends 2024-05-05.
+  return zero against a dataset that ends 2026-09-26.
