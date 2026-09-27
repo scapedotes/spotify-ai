@@ -10,51 +10,6 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
-## 2026-09-27 · `A-7` — the data anchor is derived everywhere, and a fresh "this month" is never empty
-
-**What changed.** KI-006's SQL half (the five trailing-window queries falling back to
-`(SELECT MAX(anchor_play.ts) FROM listening_history)` instead of the wall clock) landed with the
-Phase 0 pass; A-7's own three criteria are now closed too. **`Settings()` derives the anchor** when
-`DATA_ANCHOR_DATE` is unset (`derived_data_anchor_date()` in `src/spotify_ai/config/settings.py`:
-one read-only `SELECT CAST(MAX(anchor_play.ts) AS DATE) FROM listening_history` over the active
-provider's DSN — the same DSN shape `db.session` builds, mirrored because importing `db.session`
-from a validator is circular). An explicit `DATA_ANCHOR_DATE` still wins; an empty or unreachable
-database degrades to `None` (construction never raises, the queries' own fallback stays in force)
-— so no environment reports "unset" on a populated database and no environment variable can rot.
-**A-3 reports the value for both environments** because `scripts/env_check.py` reads
-`Settings().data_anchor_date` after the validator ran. **The recent-view check** is new in the
-smoke run: `check_recent_view_nonempty` gets `/api/top-artists?period=30` and fails on 200-with-`[]`
-— exactly KI-006's deployed regression shape — pinned in `tests/test_smoke_deployed_engine.py`.
-`.env.example` documents the derived default; `deploy/gcp/README.md`'s "known gaps" line is marked
-superseded; KI-006 in `docs/known-issues.md` records the completion. The campaign driver stashed
-these edits mid-run (`agentic:A-7:partial-edits-when-driver-was-stopped`); they were popped and
-re-verified afterwards.
-
-**Measured afterwards.**
-
-- `scripts/env_check.py --local` → exit 0, `data_anchor_date 2026-09-26` (was "unset" before this
-  item; A-3 pre-change output captured in-session showed `"data_anchor_date": "unset"`).
-- `scripts/env_check.py --cloud` with `ENV_CHECK_CLOUD_DSN` from the same `.env` the app deploys
-  with → exit 0, `data_anchor_date 2026-09-26` — the same live Cloud SQL database through the
-  documented `cloud-sql-proxy` path, no cloud CLI touched.
-- The queries the deployed endpoints run, no anchor bound, live database:
-  `top_artists(30d)` → **20 rows** (`My Chemical Romance` 22 first), `daily_trend(30d)` → 3 rows
-  ending **2026-09-26**; the service with the derived anchor → 20 rows, same first artist.
-- `Settings()` probes: derived `2026-09-26` from the live DB; explicit
-  `Settings(data_anchor_date="2030-01-01")` → `2030-01-01` (override wins); unreachable
-  `rds_port=59999` → `None` without raising.
-- `uv run pytest -q -p no:cacheprovider tests/test_data_anchor_derivation.py tests/test_date_anchor.py tests/test_env_check.py tests/test_smoke_deployed_engine.py` → **49 + 27 passed** (the
-  derivation module is 17 new tests; the rest are the pre-existing pins, all still green).
-
-**Unverified — the deployed half.** Nothing was deployed (hard campaign rule): the smoke run's new
-recent-view check has never executed against Cloud Run, and the deployed image predates this
-change, so `A-7` is **landed (undeployed)**, not done. What closes it: the owner's next
-`scripts/deploy.sh` — the smoke run then asserts `the deployed recent view (top artists, trailing
-30 days) is non-empty` on the real URL, and `env_check --compare` shows the derived anchor on both
-sides.
-
----
-
 ## 2026-09-27 · `A-6` — the chat answer carries its SQL, and the smoke run fails loudly without it
 
 **What changed.** The regression half of KI-001 is now owned by machine checks on both sides of the

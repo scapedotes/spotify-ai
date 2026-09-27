@@ -145,13 +145,6 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   `top_artists(period_days=30)` → `[('My Chemical Romance', 21), ('Frayser Boy', 5), ('Agoria', 2)]`
   and `daily_trend(days=30)` → 30 rows ending 2026-09-25. Nine tests pin it, one per query
   asserting no trailing window anchors on the clock.
-- **Completed 2026-09-27 (A-7):** the *settings* side derives too — `Settings()` fills
-  `data_anchor_date` from the newest play (`derived_data_anchor_date()` in
-  `src/spotify_ai/config/settings.py`) when the variable is unset, so `scripts/env_check.py`
-  (A-3) reports a real date — `2026-09-26` on this database — instead of "unset" on every
-  environment, and the smoke run (`smoke/test_deployed.py`) asserts the deployed
-  trailing-30-day view returns rows. `tests/test_data_anchor_derivation.py` pins the
-  derivation; the deployed-URL half stays with the owner (no deploys from this campaign).
 
 ---
 

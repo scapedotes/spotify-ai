@@ -29,13 +29,6 @@ count, the materialized-view count, the schema hash, and the row counts of
   which is printed beside every number.
 * A mismatch outside tolerance exits non-zero and names the fact.
 
-``data_anchor_date`` is read from ``Settings()`` *after* its derivation ran
-(roadmap A-7): when ``DATA_ANCHOR_DATE`` is unset, the anchor is the newest
-play in each side's own database, so both environments report a real date
-rather than "unset".  A side whose database is empty or unreachable prints
-"unset" for the fact, not an error — the queries' own max(ts) fallback stays
-in force there.
-
 One stated limitation: PostgreSQL does not expose a materialized-view refresh
 timestamp anywhere in its catalogs, so the four "refresh times" are printed as
 the freshest content timestamp each view carries (its watermark), which moves
