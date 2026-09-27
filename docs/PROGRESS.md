@@ -6,9 +6,54 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-27 · `A-7` — the data anchor is derived from the newest play, and drawn on lazily
 
+**What changed.** `Settings` now answers the question the trailing windows ask — *what does "recent"
+mean here?* — with `effective_data_anchor_date()`: `DATA_ANCHOR_DATE` when it is set, otherwise the
+newest play in the database (`sync_dsn_for()` mirrors `db.session._get_sync_dsn`'s DSN shapes,
+including the `aws`/`RDS_*` branch; `derived_data_anchor_date()` runs the same
+`MAX(anchor_play.ts)` predicate the queries' own `COALESCE(:data_anchor, …)` fallback uses). The
+derivation is **lazy** — `Settings()` never opens a connection — and memoised per DSN
+(`_derived_anchor_cached`, `lru_cache(16)`), so the probe runs once per process rather than per
+request. Any failure (unusable DSN, unreachable database, empty table) returns `None`, which leaves
+the SQL fallback in force: it can never turn an answer into an empty month. The four construction
+sites (`web/pages.py`, `api/analytics_routes.py`, `cli/main.py`, `cloud/s3.py`) pass the effective
+value, and `scripts/env_check.py` (A-3) reports the effective value for both environments instead of
+echoing an unset variable back as `unset`. Fifteen tests pin it, including the two the first attempt
+broke: `Settings(cloud_provider="nonexistent")` still constructs with only `get_db_config()` raising,
+and construction triggers no token refresh.
+
+**Measured afterwards.**
+
+- `uv run pytest -q … tests/test_date_anchor.py tests/test_settings_cloud.py tests/test_spotify_sync.py
+  tests/test_env_check.py` → **104 passed in 2.18 s**.
+- Full rule-4 suite, isolated `git worktree` at `3a954d6` (its venv synced with `--all-extras`, so 16
+  more tests exist there than in the developer venv): **1423 passed, 10 skipped, 0 failed, 173.01 s**.
+  The same suite run in that fresh worktree *before* `.env` was copied over failed 4 tests in
+  `tests/test_api_security.py` — a missing-environment artefact, not code: the same file is
+  **47 passed in 7.34 s** in the developer tree.
+- The item's own test caught a real defect before commit: `create_engine` sat outside the `try`, so a
+  malformed DSN could escape `derived_data_anchor_date` instead of degrading to the SQL fallback. It
+  is inside now, with `engine` guarded in `finally`.
+- Live database, through the app's own `sync_engine` (no cloud CLI): with `DATA_ANCHOR_DATE` unset
+  the anchor derived to **2026-09-26**, the newest play (`2026-09-26 18:53:13+00`); `get_top_artists
+  (period_days=30)` bound to that anchor returned **5 rows, first `('My Chemical Romance', 22)`**, and
+  `get_top_tracks(period_days=30)` **5 rows, first `('How I Came Up', 'Frayser Boy')`** — the
+  "recent views are non-empty" half, answered from the data the deployment serves.
+- `uv run ruff format` → 3 files reformatted; `uv run ruff check --fix` → **All checks passed!**
+- Committed as `3a954d6`; `git status --porcelain` → empty at commit time.
+
+**Unverified.**
+
+- The *deployed* URL was not exercised (deploying is this campaign's hard constraint): the evidence
+  above is the same database the Cloud Run revision reads, not the revision itself. What closes it:
+  the owner's next deploy plus a `/insights` visit with no `DATA_ANCHOR_DATE` in the service env.
+- The anchor is deliberately not re-derived inside a long-running process (memoised per DSN). A
+  process that outlives a large import will keep serving the anchor it first derived until it is
+  restarted; the SQL fallback still answers correctly in the meantime.
 
 ---
+
 
 ## 2026-09-27 · `A-6` — the chat answer carries its SQL, and the smoke run fails loudly without it
 
