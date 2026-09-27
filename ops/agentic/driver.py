@@ -544,6 +544,38 @@ def commit_campaign_log(item: dict) -> None:
     )
 
 
+def revert_item_commits(pre_sha: str) -> list[str]:
+    """Undo every commit an item added, newest first.  Returns the SHAs reverted.
+
+    An item's worker may make several commits — A-7 made four, A-6 two — and undoing only
+    the last one leaves the rest of the change in the tree, so the suite is still red for
+    the next item even though the driver says it kept the tree green.  That is exactly what
+    happened to A-6: its feature commit outlived the revert of its docs commit.  A revert
+    that conflicts is aborted rather than left half-applied.
+    """
+    shas = [sha for sha in git("rev-list", f"{pre_sha}..HEAD").split() if sha]
+    reverted: list[str] = []
+    for sha in shas:
+        proc = subprocess.run(
+            ["git", "revert", "--no-edit", sha],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            subprocess.run(
+                ["git", "revert", "--abort"], cwd=REPO, capture_output=True, text=True
+            )
+            log(
+                f"revert of {sha[:9]} conflicted — aborted. "
+                f"{len(reverted)} of {len(shas)} commits were undone; "
+                "the item's change may still be in the tree."
+            )
+            break
+        reverted.append(sha[:9])
+    return reverted
+
+
 # ── the loop ─────────────────────────────────────────────────────────────────
 def acquire_lock():
     STATE.mkdir(parents=True, exist_ok=True)
@@ -634,14 +666,16 @@ def run_item(item: dict, plan: dict) -> bool:
             commit_campaign_log(item)
             return True
 
-        # The item's commit broke the suite: undo just that commit, keep the tree
+        # The item broke the suite: undo everything it committed, so the tree really is
         # green for the next item, and record the failure with its evidence.
         item["status"] = "failed"
         item["commit"] = sha
         item["notes"] = f"suite red after commit {sha[:9]}: {summary}"
-        if git("rev-parse", "HEAD") == sha and sha != pre_sha:
-            git("revert", "--no-edit", sha)
-            item["notes"] += " (reverted)"
+        reverted = revert_item_commits(pre_sha)
+        if reverted:
+            item["notes"] += (
+                f" (reverted {len(reverted)} commit(s): {', '.join(reverted)})"
+            )
         append_campaign_log(item)
         commit_campaign_log(item)
         return False

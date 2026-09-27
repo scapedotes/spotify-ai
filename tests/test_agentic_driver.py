@@ -14,6 +14,7 @@ Both directions are pinned here.
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -182,3 +183,59 @@ class TestTheSuiteVerdict:
 
     def test_an_empty_output_with_a_zero_exit_is_green(self) -> None:
         assert driver.suite_verdict(0, "")[0] is True
+
+
+class TestAFailedItemIsRevertedWhole:
+    """An item may make several commits; failing it must undo all of them.
+
+    Reverting only the newest one left A-6's feature commit in the tree after its docs
+    commit was undone, and would have left three of A-7's four — so the suite stayed red
+    for the next item while the driver reported that it had kept the tree green.
+    """
+
+    @staticmethod
+    def _repo(tmp_path: Path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+
+        def run(*args: str) -> str:
+            proc = subprocess.run(
+                ["git", *args], cwd=repo, capture_output=True, text=True
+            )
+            assert proc.returncode == 0, proc.stderr
+            return proc.stdout.strip()
+
+        run("init", "-q")
+        run("config", "user.email", "t@example.com")
+        run("config", "user.name", "t")
+        (repo / "base.txt").write_text("base\n")
+        run("add", "-A")
+        run("commit", "-qm", "base")
+        base = run("rev-parse", "HEAD")
+        for n in (1, 2, 3):
+            (repo / f"item{n}.txt").write_text(f"{n}\n")
+            run("add", "-A")
+            run("commit", "-qm", f"item {n}")
+        return repo, base
+
+    def test_every_commit_of_the_item_is_undone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo, base = self._repo(tmp_path)
+        monkeypatch.setattr(driver, "REPO", repo)
+
+        reverted = driver.revert_item_commits(base)
+
+        assert len(reverted) == 3
+        assert driver.git("status", "--porcelain") == ""
+        assert not (repo / "item1.txt").exists()
+        assert not (repo / "item3.txt").exists()
+        assert (repo / "base.txt").exists()
+
+    def test_an_item_that_committed_nothing_reverts_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo, _ = self._repo(tmp_path)
+        monkeypatch.setattr(driver, "REPO", repo)
+
+        assert driver.revert_item_commits(driver.git("rev-parse", "HEAD")) == []
