@@ -52,6 +52,8 @@ WORKER_MODEL = os.environ.get("AGENTIC_MODEL", "")
 WORKER_PROVIDER = os.environ.get("AGENTIC_PROVIDER", "")
 MAX_TURNS = os.environ.get("AGENTIC_MAX_TURNS", "120")
 HEARTBEAT_STALE_S = int(os.environ.get("AGENTIC_HEARTBEAT_STALE_S", "2700"))
+#: Worker silence that counts as a stall (no output at all, no CPU, a dead stream).
+STALL_S = int(os.environ.get("AGENTIC_STALL_S", "600"))
 DIGEST_QUIET_H = float(os.environ.get("AGENTIC_DIGEST_QUIET_H", "6"))
 
 SUITE_CMD = [
@@ -308,13 +310,31 @@ def worker_command(brief_path: Path, budget: int) -> list[str]:
     sys.exit(f"unknown AGENTIC_WORKER={WORKER!r}")
 
 
-def run_worker(item: dict, attempt: int) -> tuple[int, Path, float]:
+def _stop_worker(proc: subprocess.Popen) -> None:
+    """Terminate the worker's whole process group (it runs in its own session)."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            return
+        time.sleep(5 if sig is signal.SIGTERM else 0)
+
+
+def run_worker(item: dict, attempt: int) -> tuple[int, Path, float, str]:
+    """Run the worker for one attempt, watching for a stall and not only the clock.
+
+    A stalled model stream — the socket half-closed, the process parked on a futex,
+    no output and no CPU — would otherwise burn the whole item budget.  Silence
+    longer than ``AGENTIC_STALL_S`` ends the attempt instead.
+    """
     brief = write_brief(item)
     budget = int(item.get("budget_s") or ITEM_BUDGET)
     log_path = LOGS / f"{item['id']}.attempt{attempt}.stream.json"
     LOGS.mkdir(parents=True, exist_ok=True)
     cmd = worker_command(brief, budget)
     started = time.time()
+    reason = ""
+    last_size, last_change = -1, started
     with log_path.open("wb") as sink:
         proc = subprocess.Popen(
             cmd,
@@ -324,14 +344,20 @@ def run_worker(item: dict, attempt: int) -> tuple[int, Path, float]:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-        try:
-            proc.wait(timeout=budget + 600)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGTERM)
-            time.sleep(10)
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
-    return (proc.returncode or 0), log_path, time.time() - started
+        while proc.poll() is None:
+            time.sleep(15)
+            if time.time() - started > budget + 600:
+                reason = f"item budget exhausted ({budget + 600}s)"
+                _stop_worker(proc)
+                break
+            size = log_path.stat().st_size if log_path.exists() else 0
+            if size != last_size:
+                last_size, last_change = size, time.time()
+            elif time.time() - last_change > STALL_S:
+                reason = f"stalled: no worker output for {STALL_S}s"
+                _stop_worker(proc)
+                break
+    return (proc.returncode or 0), log_path, time.time() - started, reason
 
 
 def walk_strings(node, out: list[str], depth: int = 0) -> None:
@@ -449,10 +475,17 @@ def run_item(item: dict, plan: dict) -> bool:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         heartbeat(item["id"])
         log(f"[{item['id']}] attempt {attempt}: worker starts at {pre_sha[:9]}")
-        rc, stream, secs = run_worker(item, attempt)
+        rc, stream, secs, reason = run_worker(item, attempt)
         violations = scan_violations(stream)
-        item["attempts"].append({"attempt": attempt, "rc": rc, "seconds": round(secs)})
-        log(f"[{item['id']}] attempt {attempt}: rc={rc} after {secs:.0f}s")
+        item["attempts"].append(
+            {"attempt": attempt, "rc": rc, "seconds": round(secs), "note": reason}
+        )
+        log(
+            f"[{item['id']}] attempt {attempt}: rc={rc} after {secs:.0f}s {reason}".strip()
+        )
+        if reason:
+            # A stall is not the item's fault: retry once after a short cooldown.
+            time.sleep(20)
 
         if violations:
             item["status"] = "policy_violation"
@@ -503,9 +536,11 @@ def run_item(item: dict, plan: dict) -> bool:
         return False
 
     item["status"] = "failed"
-    item.setdefault("notes", "")
+    reasons = "; ".join(a.get("note", "") for a in item["attempts"] if a.get("note"))
     item["notes"] = (
-        item["notes"] + f" no verified commit after {MAX_ATTEMPTS} attempts."
+        item.get("notes", "")
+        + f" no verified commit after {MAX_ATTEMPTS} attempts."
+        + (f" Attempt notes: {reasons}." if reasons else "")
     ).strip()
     append_campaign_log(item)
     commit_campaign_log(item)
