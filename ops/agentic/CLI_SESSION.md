@@ -86,3 +86,42 @@ Verification baseline (pre-existing, unchanged by this session): 1407 passed, 10
 - 2026-09-27 16:28 CEST — B-2 + B-6 committed; KI-027/028/029 registered; browser file moved out of the plain suite; 24/98 — feature `dcdf298`, snapshot `9deb2b3`
 - 2026-09-27 16:38 CEST — KI-029 fixed: documented-count gate honest again; 1825 passed / 0 failed; 24/98 — feature `7ed0c00`, snapshot `df9d962`
 - 2026-09-27 18:15 CEST — C-1 wiring + KI-026 + KI-029 fixed; 5 agents running — feature `949a889`, snapshot `9ac658d`
+
+
+## Wave 7 (2026-09-27, evening) - three defects fixed, two items advanced but NOT finished
+
+Five agents on deepseek-v4.1-flash, files disjoint, verified by the main worker before commit
+(a subagent's "done" is a claim, not a result).
+
+Commits:
+- `e10783e` **KI-022 fixed** - one `_connect_args(dsn)` bounds every engine (`db_connect_timeout_seconds`,
+  default 5 s). Proof at the artifact level: `scripts/failure_drills.py --report` now prints
+  `[honest] database unreachable` where it printed `[LIES]`, and bound=300 against the drill's
+  BLACKHOLE_HOST never answers (the pre-fix behaviour). The real hang was in `settings.py`'s anchor
+  probe, not `session.py`.
+- `5342a49` **KI-024 fixed** - the enrichment suite is offline; 147.27 s -> 0.38 s, and a non-vacuity
+  test fails if any pass falls back to a live producer.
+- `bcf1d07` **KI-027 fixed** - the Spotify action opens the track (15/15 rows on `/insights`, 0 search
+  URLs, checked against each row's own `spotify_uri`).
+- `951a23a` **B-7 partial** - theme resolved server-side before first paint (+ a real B-1 defect: the
+  light block never applied at all).
+- `3e0963f` **I-9 partial** - generated, drift-checked typed Python client; `--check` OK at 73 operations.
+- `0c40b66` briefs; `61f99a2` drill record.
+- Test isolation: the last three browser tests moved out of `tests/` (KI-028 recurrence - they gated
+  only on "something is listening on :8765", so any dev server left up poisoned a sibling's run; that
+  is what three agents reported as failures in files they never touched).
+
+Gate: **1988 passed, 10 skipped, 0 failed** - no ignores besides `tests/e2e`, and the formerly
+hanging `tests/test_enrichment_pipeline.py` is included.
+
+Not finished, deliberately not ticked:
+- **B-7** needs the choice stored on the profile (it is a per-browser cookie today; `base.html`
+  already outranks the cookie with a context var, so the remainder is a `sync_state` row plus one
+  POST route in `pages.py`) and the unclaimed tokens need contrast work (`--color-text-muted`
+  3.06:1 light / 2.51:1 dark, B-1's `--color-accent` 2.48:1).
+- **I-9** meets "a test asserts the generated client is current", but its headline is a *frontend*
+  contract and the frontend still builds URLs by hand (13 `fetch('/api/...')` in templates, plus
+  `chat.js`). The generated client is Python; adopting it in Jinja+vanilla JS needs a decision -
+  a TS/JSDoc layer, or restating the item as a Python-side contract.
+
+Campaign: 24/98 = 24.5 % (unchanged - three known issues closed, two items advanced).
