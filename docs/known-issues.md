@@ -440,6 +440,10 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   a network call with no bounded connect timeout, which in this environment does not answer.
   So the failure is not "the pipeline is broken": it is **a test that only stubs two of the four
   passes, and therefore reaches the network**, where it can hang instead of failing.
+- **It is intermittent, not a deadlock.** A gate run earlier the same day that *included* this file
+  completed normally — `1713 passed, 13 skipped` — so the outcome depends on what the live endpoint
+  does at that moment (answer, refuse fast, or hang). That makes it worse, not better: the same
+  command sometimes yields a verdict and sometimes yields none, and only the network decides which.
 - **Why it matters.** A hanging test is worse than a failing one: it takes the suite's verdict with
   it, and two different gate runs this session produced "no count" instead of a result because of it.
   It also hides real regressions behind a timeout banner.
