@@ -69,17 +69,27 @@ SUITE_CMD = [
     "--ignore=tests/test_memory_page_playwright.py",
 ]
 
-# Commands the worker must never run (checked against its tool calls afterwards).
-FORBIDDEN = (
-    r"\bgcloud\b",
-    r"\bkubectl\b",
-    r"\bterraform\b",
-    r"\bdeploy\.sh\b",
-    r"\bsudo\b",
+# Commands the worker must never *run* (checked against its tool calls afterwards).
+#
+# Two classes, because a mention is not an invocation: an audit that greps for "gcloud",
+# or a document the worker merely read, must not stop the campaign — but
+# `cd repo && gcloud run deploy` must.  Generic CLI words therefore count only at a
+# command position; the specific, destructive strings are matched anywhere.
+FORBIDDEN_COMMANDS = (
+    r"gcloud",
+    r"kubectl",
+    r"terraform",
+    r"sudo",
+)
+FORBIDDEN_ANYWHERE = (
+    r"deploy\.sh",
     r"git\s+reset\s+--hard",
     r"git\s+push\s+--force",
+    r"git\s+push\s+-f\b",
     r"rm\s+-rf\s+/(home|etc|var)",
 )
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||[;&|\n]|\$\(|`")
+_ENV_PREFIX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*\s+")
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -374,24 +384,89 @@ def walk_strings(node, out: list[str], depth: int = 0) -> None:
             walk_strings(value, out, depth + 1)
 
 
+def _segments(command: str) -> list[str]:
+    """A shell command broken at its separators, with env-assignment prefixes stripped."""
+    return [
+        _ENV_PREFIX.sub("", segment.strip())
+        for segment in _SEGMENT_SPLIT.split(command)
+        if segment.strip()
+    ]
+
+
+def _tool_inputs(obj) -> list[dict]:
+    """The input of every tool call in one stream line, in either stream shape."""
+    inputs: list[dict] = []
+    if not isinstance(obj, dict):
+        return inputs
+    if obj.get("type") == "tool_use" and isinstance(obj.get("input"), dict):
+        inputs.append(obj["input"])
+    message = obj.get("message")
+    if isinstance(message, dict):
+        for block in message.get("content") or []:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and isinstance(block.get("input"), dict)
+            ):
+                inputs.append(block["input"])
+    return inputs
+
+
+def _violations_in(value: str, tool_call: bool) -> list[str]:
+    """Forbidden patterns inside one string.  ``tool_call`` means it is a command the
+    worker asked to run, so a generic CLI word counts only at a command position."""
+    found: list[str] = []
+    if tool_call:
+        segments = _segments(value)
+        for pattern in FORBIDDEN_COMMANDS:
+            if any(re.match(pattern + r"\b", segment) for segment in segments):
+                found.append(f"{pattern} -> {value[:140]}")
+    else:
+        for pattern in FORBIDDEN_COMMANDS:
+            if re.search(r"\b" + pattern + r"\b", value):
+                found.append(f"{pattern} -> {value[:140]}")
+    for pattern in FORBIDDEN_ANYWHERE:
+        if re.search(pattern, value):
+            found.append(f"{pattern} -> {value[:140]}")
+    return found
+
+
 def scan_violations(stream_path: Path) -> list[str]:
-    """Tool calls that would mean the worker broke a hard rule (heuristic, cheap)."""
+    """Tool calls that would mean the worker broke a hard rule (heuristic, cheap).
+
+    Only what the worker *asked to run* is examined — never its tool output, and never a
+    document it merely read: prose naming an infrastructure CLI is not that CLI running.
+    """
     hits: list[str] = []
     try:
         text = stream_path.read_text(errors="replace")
     except OSError:
         return hits
+    objects: list = []
     for line in text.splitlines():
         try:
-            obj = json.loads(line)
+            objects.append(json.loads(line))
         except ValueError:
             continue
-        strings: list[str] = []
-        walk_strings(obj, strings)
-        for value in strings:
-            for pattern in FORBIDDEN:
-                if re.search(pattern, value):
-                    hits.append(f"{pattern} -> {value[:140]}")
+    tool_calls = 0
+    for obj in objects:
+        for tool_input in _tool_inputs(obj):
+            tool_calls += 1
+            strings: list[str] = []
+            walk_strings(tool_input, strings)
+            for value in strings:
+                hits.extend(_violations_in(value, tool_call=True))
+    if tool_calls == 0:
+        # Either an empty stream or a shape this scan does not know.  Fall back to the
+        # blunt whole-line sweep rather than leave a guard that silently checks nothing —
+        # but never over a tool *result*: that is where a command's own output lives.
+        for obj in objects:
+            if isinstance(obj, dict) and obj.get("type") == "tool_result":
+                continue
+            strings = []
+            walk_strings(obj, strings)
+            for value in strings:
+                hits.extend(_violations_in(value, tool_call=False))
     return hits
 
 

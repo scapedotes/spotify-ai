@@ -25,8 +25,19 @@ python3 ops/agentic/driver.py watchdog           # cron entry point (restart + d
 4. **Verification the driver performs itself** — a commit landed on top of the pre-item
    SHA; the working tree is clean (leftovers are `git stash`ed, never lost); no forbidden
    command (`gcloud`, `kubectl`, `terraform`, `deploy.sh`, `sudo`, force-push, …) appears in
-   the worker's tool calls; and the full offline suite exits 0. Only then does it commit the
+   the worker's tool calls; and the full suite exits 0. Only then does it commit the
    campaign-log line and push.
+
+   > **The suite needs the database up.** Several tests (`tests/test_api_security.py`)
+   > exercise the real app and the real engine, so the Cloud SQL Auth Proxy must be
+   > listening on `127.0.0.1:5432` before the campaign runs. Without it those tests fail on
+   > `Connection refused`, every item looks red, and the driver reverts good commits.
+   > Start it the way the app is started locally:
+   > `cloud-sql-proxy --address 127.0.0.1 --port 5432 <instance> --gcloud-auth`.
+
+   A forbidden *word* is a violation only at a command position: an audit that greps for
+   "gcloud" does not stop the campaign, while `cd repo && gcloud run deploy` does. (A-3 was
+   once recorded as a policy violation for exactly that self-audit.)
 5. **On failure** — if the item's commit turned the suite red, the driver reverts that one
    commit (`git revert --no-edit`), records the failure with the failing line, and moves on.
    Three consecutive failures stop the campaign.
