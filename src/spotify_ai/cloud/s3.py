@@ -247,7 +247,9 @@ class CloudStorageFacade(CloudStorageClient):
         from spotify_ai.config import Settings
 
         _settings = Settings()
-        svc = AnalyticsService(session, data_anchor_date=_settings.data_anchor_date)
+        svc = AnalyticsService(
+            session, data_anchor_date=_settings.effective_data_anchor_date()
+        )
 
         summary: Dict[str, Any] = {
             "exported_at": ts,

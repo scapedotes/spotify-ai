@@ -80,14 +80,20 @@ CLOUD_DSN_VAR = "ENV_CHECK_CLOUD_DSN"
 
 
 def _settings_facts() -> list[dict[str, Any]]:
-    """LLM_PROVIDER and DATA_ANCHOR_DATE come from the environment."""
+    """``LLM_PROVIDER`` from the environment; ``DATA_ANCHOR_DATE`` explicit or derived.
+
+    The anchor is reported as the effective value — ``DATA_ANCHOR_DATE`` when it
+    is set, otherwise the newest play the database holds (roadmap A-7) — so this
+    fact answers "what does 'recent' mean here?" for both environments instead of
+    echoing an unset variable back as ``unset``.
+    """
     settings = Settings()
     return [
         {"name": "llm_provider", "klass": "env", "value": settings.llm_provider},
         {
             "name": "data_anchor_date",
             "klass": "env",
-            "value": settings.data_anchor_date,
+            "value": settings.effective_data_anchor_date(),
         },
     ]
 

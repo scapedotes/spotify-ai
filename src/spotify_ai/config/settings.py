@@ -7,10 +7,92 @@ fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
 
 import json
 from datetime import date
+from functools import lru_cache
 from typing import Any, Optional
 
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def sync_dsn_for(settings: "Settings") -> Optional[str]:
+    """The sync-DSN string ``db.session`` would build for *settings*' provider.
+
+    ``db.session`` cannot be imported from here (it constructs a ``Settings()``
+    at import time, so the import is circular), so this mirrors the DSN shapes
+    of ``db.session._get_sync_dsn``: the aws provider reads the ``RDS_*`` fields
+    through ``rds_dsn``; every other known provider goes through
+    ``get_db_config``.  A provider ``get_db_config`` does not accept (unknown,
+    not-yet-added) yields ``None`` instead of raising — the caller decides what
+    an unresolvable DSN means.  An unusable or empty DSN also yields ``None``.
+    """
+    provider = settings.cloud_provider.lower()
+    if provider == "aws":
+        return settings.rds_dsn
+    try:
+        cfg = settings.get_db_config()
+    except ValueError:
+        return None
+    if not cfg or not cfg.get("database") or not cfg.get("host"):
+        return None
+    return (
+        f"postgresql://{cfg['username']}:{cfg['password']}"
+        f"@{cfg['host']}:{cfg['port']}/{cfg['database']}"
+    )
+
+
+def derived_data_anchor_date(dsn: Optional[str]) -> Optional[date]:
+    """The newest play in the database, as a ``date`` (roadmap A-7 / KI-006).
+
+    What "recent" means when ``DATA_ANCHOR_DATE`` is not configured: the same
+    value the trailing-window queries' own
+    ``(SELECT MAX(anchor_play.ts) FROM listening_history anchor_play)`` fallback
+    computes.  Any failure — unreachable database, empty table, unusable DSN —
+    yields ``None`` and the queries' own fallback stays in force, so this can
+    never silently produce an empty "this month".
+
+    The probe must never raise, and ``Settings()`` construction never reaches
+    it: :meth:`Settings.effective_data_anchor_date` calls it lazily, so the
+    test suite, the CLI and an offline machine all still construct ``Settings``
+    without a database.
+    """
+    if not dsn:
+        return None
+    from sqlalchemy import create_engine, text
+
+    engine: Any = None
+    try:
+        engine = create_engine(dsn, pool_pre_ping=True)
+        with engine.connect() as conn:
+            value = conn.execute(
+                text(
+                    "SELECT CAST(MAX(anchor_play.ts) AS DATE) "
+                    "FROM listening_history anchor_play"
+                )
+            ).scalar()
+    except Exception:  # noqa: BLE001 — an unusable DSN must not break a request
+        return None
+    finally:
+        if engine is not None:
+            engine.dispose()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+@lru_cache(maxsize=16)
+def _derived_anchor_cached(dsn: Optional[str]) -> Optional[date]:
+    """``derived_data_anchor_date`` memoised per DSN — one probe per process.
+
+    Every page and endpoint asks for the anchor; the newest play cannot change
+    under a running process without new data arriving, and the probe is a single
+    indexed ``MAX(ts)``, so it runs once per distinct DSN.
+    """
+    return derived_data_anchor_date(dsn)
 
 
 class Settings(BaseSettings):
@@ -398,6 +480,27 @@ class Settings(BaseSettings):
                 "region": self.gcp_region,
             }
         raise ValueError(f"Unsupported cloud_provider: {provider!r}")
+
+    # ── Data anchor: what "recent" means (roadmap A-7 / KI-006) ─────────────
+
+    def effective_data_anchor_date(self) -> Optional[date]:
+        """The date every trailing window should be measured back from.
+
+        ``DATA_ANCHOR_DATE`` when it is set, otherwise the newest play in the
+        database.  ``None`` means "nothing to pin", and the trailing-window
+        queries' own ``COALESCE(:data_anchor, (SELECT MAX(anchor_play.ts) …))``
+        fallback then answers from the data — the property this item asks for
+        is that a relative window ("this month", "the last 30 days") is measured
+        against the dataset, never against the wall clock (KI-006).
+
+        Deliberately lazy: constructing ``Settings`` never opens a connection,
+        so an unreachable database degrades to the SQL fallback instead of
+        failing the boot, and the test suite stays offline.  Derivation is
+        memoised per DSN by :func:`_derived_anchor_cached`.
+        """
+        if self.data_anchor_date is not None:
+            return self.data_anchor_date
+        return _derived_anchor_cached(sync_dsn_for(self))
 
     def get_llm_config(self, rail: str = "chat") -> dict[str, Any]:
         """Return the LLM config for a named rail.

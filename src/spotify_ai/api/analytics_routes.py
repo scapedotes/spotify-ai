@@ -41,7 +41,7 @@ _settings = Settings()
 
 def _service(db: AsyncSession = Depends(get_db)) -> AnalyticsService:
     """FastAPI dependency: build an ``AnalyticsService`` from the DB session."""
-    return AnalyticsService(db, data_anchor_date=_settings.data_anchor_date)
+    return AnalyticsService(db, data_anchor_date=_settings.effective_data_anchor_date())
 
 
 SessionDep = Depends(get_db)

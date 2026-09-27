@@ -76,7 +76,7 @@ _EMPTY_TOTAL_STATS = TotalStats(
 
 def get_service(db: AsyncSession = Depends(get_db)) -> AnalyticsService:
     """FastAPI dependency — the analytics service backing every page."""
-    return AnalyticsService(db, data_anchor_date=_settings.data_anchor_date)
+    return AnalyticsService(db, data_anchor_date=_settings.effective_data_anchor_date())
 
 
 ServiceDep = Depends(get_service)

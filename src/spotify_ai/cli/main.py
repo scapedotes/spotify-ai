@@ -35,7 +35,9 @@ async def _run_analytics(coro: Any) -> Any:
 
     _settings = Settings()
     async with async_session_factory() as session:
-        svc = AnalyticsService(session, data_anchor_date=_settings.data_anchor_date)
+        svc = AnalyticsService(
+            session, data_anchor_date=_settings.effective_data_anchor_date()
+        )
         return await coro(svc)
 
 
