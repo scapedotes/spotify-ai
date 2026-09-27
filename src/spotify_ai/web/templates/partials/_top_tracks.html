@@ -1,4 +1,6 @@
 <div class="card-body">
+  {# B-6 · the one dual-action row, rendered by the shared macro #}
+  {% from "_macros.html" import track_actions with context %}
   <span id="top-tracks-loading" class="htmx-indicator loading-spinner"></span>
   {% if tracks %}
   <ol class="ranked-list">
@@ -8,6 +10,7 @@
       <div class="ranked-info">
         <span class="ranked-name">{{ track.name }}</span>
         <span class="ranked-sub">{{ track.artist_name }}</span>
+        {{ track_actions(track) }}
       </div>
       <div class="ranked-metrics">
         <span class="ranked-plays">{{ track.plays }} plays</span>

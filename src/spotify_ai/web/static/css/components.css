@@ -267,3 +267,29 @@
   font-weight: var(--font-weight-semibold);
   color: var(--color-text);
 }
+
+/* ── Track action row (B-6) ──────────────────────────────────────────── */
+/* One shared row for every surface that lists a track: the primary action
+   (add to queue while the playback scope is granted, otherwise open on
+   Spotify), open on Spotify, open context.  It renders inside the narrow
+   info column of a ranked list, so it wraps instead of widening the page —
+   B-5's 380 px no-horizontal-scroll guarantee is measured by
+   tests/test_mobile_layout.py. */
+.ui-track-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-2xs);
+}
+
+.ui-track-actions > a,
+.ui-track-actions > button {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+  padding: 0 var(--space-sm);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}

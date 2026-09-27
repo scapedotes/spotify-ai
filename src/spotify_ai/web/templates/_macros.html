@@ -1,0 +1,78 @@
+{# =========================================================================
+   B-6 · The dual-action row — one macro, every surface a track appears on
+   =========================================================================
+   ``track_actions(track, …)`` is the *single* renderer of a track's actions.
+   Roadmap B-6 names three, in this order:
+
+     primary    add to queue / play   (only while the playback scope is granted)
+     secondary  OPEN ON SPOTIFY       (the official ``open.spotify.com`` URL)
+     third      OPEN CONTEXT          (our own view for that track — the
+                                       explorer today, C-5's track page later)
+
+   The primary slot is gated by roadmap ``A-11``: until the owner's token
+   carries ``user-modify-playback-state`` the primary action renders as
+   *OPEN ON SPOTIFY* instead of a play/queue control, and **no play/queue
+   endpoint is emitted at all** (the dual action collapses onto the Spotify
+   action rather than printing the same link twice).  ``A-11`` is not done, so
+   the flag below is ``false``; ``tests/test_action_row.py`` pins both states.
+
+   The flag has one source of truth — ``QUEUE_PLAYBACK_SCOPE_GRANTED`` — and
+   three ways to reach a call, in order of precedence:
+
+     1. the ``queue_enabled`` argument on the call itself;
+     2. ``queue_playback_enabled`` in the render context;
+     3. ``app.state.queue_playback_enabled`` (how ``A-11`` will wire its scope
+        report into the app without touching this template).
+
+   Import it ``with context`` so the flag and ``request`` come along::
+
+     {% from "_macros.html" import track_actions with context %}
+     {{ track_actions(track) }}
+
+   A track only carries a Spotify id on surfaces that know one.  Where the id
+   is known the Spotify action is the official track URL; otherwise it falls
+   back to Spotify's search URL for ``"<name> <artist>"`` (roadmap E-10 owns
+   the URI-scheme side of that fallback), because a row whose Spotify action
+   goes nowhere would be worse than no row.
+   ========================================================================= #}
+
+{#: A-11's ``user-modify-playback-state`` re-consent.  ``false`` until the
+    scope is granted: the primary action is then OPEN ON SPOTIFY. #}
+{%- set QUEUE_PLAYBACK_SCOPE_GRANTED = false -%}
+
+{#: The official web URL for a Spotify track id (E-10 adds the URI scheme). #}
+{%- macro spotify_track_url(track_id) -%}
+https://open.spotify.com/track/{{ track_id }}
+{%- endmacro -%}
+
+{% macro track_actions(track, spotify_id=None, spotify_uri=None, context_url=None, context_label="Open context", queue_enabled=None) -%}
+{%- set _name = track.name if (track is not none and track.name is defined) else "" -%}
+{%- set _artist = track.artist_name if (track is not none and track.artist_name is defined) else "" -%}
+{%- set _uri = spotify_uri or track.spotify_uri or track.uri or track.track_uri -%}
+{%- set _id = spotify_id or (_uri.split(":")[-1] if (_uri and _uri.startswith("spotify:track:")) else none) -%}
+{%- if _id -%}
+{%- set _spotify_href = spotify_track_url(_id) -%}
+{%- else -%}
+{%- set _spotify_href = "https://open.spotify.com/search/" ~ ((_name ~ " " ~ _artist) | trim | urlencode) -%}
+{%- endif -%}
+{%- set _context_href = context_url or ("/explore?track=" ~ (_name | urlencode) ~ "&artist=" ~ (_artist | urlencode)) -%}
+{%- if queue_enabled is not none -%}
+{%- set _queue_enabled = queue_enabled -%}
+{%- elif queue_playback_enabled is defined -%}
+{%- set _queue_enabled = queue_playback_enabled -%}
+{%- elif (request is defined and request) and request.app.state.queue_playback_enabled is defined -%}
+{%- set _queue_enabled = request.app.state.queue_playback_enabled -%}
+{%- else -%}
+{%- set _queue_enabled = QUEUE_PLAYBACK_SCOPE_GRANTED -%}
+{%- endif -%}
+{%- if _queue_enabled -%}
+{%- set _spotify_class = "ui-btn ui-btn-secondary ui-track-action-spotify" -%}
+{%- else -%}
+{%- set _spotify_class = "ui-btn ui-btn-primary ui-track-action-spotify" -%}
+{%- endif -%}
+<div class="ui-track-actions" data-track-actions role="group" aria-label="Track actions for {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}">
+  {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _id or '' }}">Add to queue</button>
+  {% endif %}<a class="{{ _spotify_class }}" data-track-action="spotify" href="{{ _spotify_href }}" target="_blank" rel="noopener">Open on Spotify</a>
+  <a class="ui-btn ui-btn-secondary ui-track-action-context" data-track-action="context" href="{{ _context_href }}">{{ context_label }}</a>
+</div>
+{%- endmacro -%}
