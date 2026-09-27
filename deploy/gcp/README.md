@@ -19,7 +19,7 @@ deploy/gcp/
 | Region | `europe-north2` (Stockholm) |
 | Cloud SQL | `spotify-ai-db`, private IP `10.21.0.3`, database `spotify`, user `spotify_ai` |
 | Artifact Registry | `europe-north2-docker.pkg.dev/project-a6cd5f66-cb83-4cbd-a21/spotify-ai` |
-| Secrets | `spotify-db-password`, `appwrite-api-key`, `spotify-app-api-key`, `spotify-client-secret` |
+| Secrets | `spotify-db-password`, `appwrite-api-key`, `spotify-app-api-key`, `spotify-client-secret`, `session-secret`, `session-password` |
 | Runtime SA | `965165278348-compute@developer.gserviceaccount.com` (holds `secretmanager.secretAccessor` on all four) |
 
 Add a secret value (never on a command line — pipe it, so it stays out of the
@@ -116,7 +116,16 @@ Set with `--set-env-vars`: `CLOUD_PROVIDER=google`, `GCP_HOST=10.21.0.3`,
 `APPWRITE_DATABASE_ID`, `SPOTIFY_REDIRECT_URI`.
 
 Set with `--set-secrets`: `GCP_PASSWORD`, `APPWRITE_API_KEY`, `API_KEY`,
-`SPOTIFY_CLIENT_SECRET`.
+`SPOTIFY_CLIENT_SECRET`, `SESSION_SECRET`, `SESSION_PASSWORD`.
+
+`SESSION_SECRET` and `SESSION_PASSWORD` gate the browser behind a login
+(`ROADMAP.md` A-1/A-2): the page at `/signin` checks the password and sets a
+signed cookie that lasts `SESSION_TTL_DAYS` (default **90**) and is extended on
+every visit, so the owner stays signed in across deploys, restarts and long
+absences. Two levers end sessions — bumping `SESSION_TOKEN_VERSION` ("sign out
+everywhere", the cheap one) and rotating `SESSION_SECRET` (the nuclear option:
+every issued cookie **and** every in-flight login dies). With `SESSION_SECRET`
+unset the gate is off entirely, which is a *local-dev-only* posture.
 
 ## Known gaps after the first deploy
 
