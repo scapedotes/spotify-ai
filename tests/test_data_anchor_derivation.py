@@ -62,7 +62,8 @@ class TestDerivedDataAnchorDate:
     def test_the_pinned_sql_is_the_queries_own_anchor_fallback(self) -> None:
         """The value comes from MAX(ts) over listening_history — KI-006's fix."""
         conn = _FakeConnection(anchor="2013-07-04")
-        with patch.object(sqlalchemy, "create_engine", return_value=_FakeEngine(conn)):
+        with patch.object(sqlalchemy, "create_engine",
+                          return_value=_FakeEngine(conn)):
             derived_data_anchor_date("postgresql://x")
         sql = conn.statements[0]
         assert "MAX(anchor_play.ts)" in sql
@@ -75,9 +76,8 @@ class TestDerivedDataAnchorDate:
             assert derived_data_anchor_date("postgresql://x") is None
 
     def test_an_unreachable_database_yields_none(self) -> None:
-        with patch.object(
-            sqlalchemy, "create_engine", side_effect=RuntimeError("no route to host")
-        ):
+        with patch.object(sqlalchemy, "create_engine",
+                          side_effect=RuntimeError("no route to host")):
             assert derived_data_anchor_date("postgresql://x") is None
 
     def test_a_failing_query_yields_none(self) -> None:
@@ -120,9 +120,8 @@ class TestSettingsDerivesTheAnchor:
     def test_unset_on_an_unreachable_database_stays_none_without_raising(
         self,
     ) -> None:
-        with patch.object(
-            sqlalchemy, "create_engine", side_effect=RuntimeError("no route to host")
-        ):
+        with patch.object(sqlalchemy, "create_engine",
+                          side_effect=RuntimeError("no route to host")):
             s = _settings_without_env_file()
         assert s.data_anchor_date is None
 
@@ -158,22 +157,14 @@ class TestSettingsDerivesTheAnchor:
     ) -> None:
         """aws reads the RDS_* fields; google reads GCP_* via get_db_config."""
         aws = _settings_without_env_file(
-            cloud_provider="aws",
-            rds_host="h",
-            rds_port=5432,
-            rds_db="d",
-            rds_user="u",
-            rds_password="p",
+            cloud_provider="aws", rds_host="h", rds_port=5432,
+            rds_db="d", rds_user="u", rds_password="p",
         )
         assert _settings_sync_dsn(aws).startswith("postgresql://u:p@h:5432/d")
 
         google = _settings_without_env_file(
-            cloud_provider="google",
-            gcp_host="g",
-            gcp_port=5432,
-            gcp_db="d",
-            gcp_user="u",
-            gcp_password="p",
+            cloud_provider="google", gcp_host="g", gcp_port=5432,
+            gcp_db="d", gcp_user="u", gcp_password="p",
         )
         assert _settings_sync_dsn(google).startswith("postgresql://u:p@g:5432/d")
 
