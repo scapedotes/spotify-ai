@@ -1,12 +1,61 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="{% block theme %}dark{% endblock %}">
+{#
+  B-7 · the theme, resolved *on the server*, before any paint.
+
+  Precedence, highest first:
+    1. ``?theme=``          — what the toggle's form just asked for.  It wins
+                              so a click is seen immediately, and it is the
+                              whole mechanism when JavaScript is off.
+    2. ``theme`` (context)  — a page route may set it (e.g. from the owner's
+                              server-side record); base.html accepts it when a
+                              route provides one.
+    3. the ``spotify_theme`` cookie — the choice this browser made last time.
+                              theme.js writes it; the server reads it here, so
+                              the very first byte of the next page already
+                              carries the right theme (no white flash).
+    4. ``auto``             — nothing has been chosen.  ``design-tokens.css``
+                              answers that with a prefers-color-scheme media
+                              query, so the operating system decides with no
+                              script involved.
+
+  A value that is not ``dark``/``light`` (a garbage cookie, a stale route
+  value, ``?theme=neon``) is ignored rather than rendered: an unknown theme
+  name must never reach the DOM, where it would match no palette at all.
+#}
+{% set theme_names = ("dark", "light") %}
+{% set theme_query = request.query_params.get("theme") %}
+{% set theme_route = theme if theme is defined else none %}
+{% set theme_stored = request.cookies.get("spotify_theme") %}
+{% set theme_resolved = theme_query if theme_query in theme_names
+  else theme_route if theme_route in theme_names
+  else theme_stored if theme_stored in theme_names
+  else "auto" %}
+{#
+  B-7 · the control itself.  Declared once, rendered in the sidebar footer
+  (desktop) and in the You section bar (a phone hides the sidebar, exactly as
+  it does for sign-out).  A plain GET form of one hidden field: no script, no
+  HTMX, no route of its own — the server answers with the other theme from
+  the query string, and theme.js only makes that choice stick for later pages.
+#}
+{% macro theme_toggle(form_class, current, action) %}
+{% set other = "dark" if current == "light" else "light" %}
+<form class="{{ form_class }}" method="get" action="{{ action }}" data-testid="theme-toggle-form">
+  <input type="hidden" name="theme" value="{{ other }}">
+  <button class="ui-btn ui-btn-secondary" type="submit" data-testid="theme-toggle">
+    Switch to the {{ other }} theme
+  </button>
+</form>
+{% endmacro %}
+<html lang="en" data-theme="{% block theme %}{{ theme_resolved }}{% endblock %}">
 <head>
   <meta charset="UTF-8">
   <meta
     name="viewport"
     content="width=device-width, initial-scale=1.0, viewport-fit=cover"
   >
-  <meta name="color-scheme" content="dark">
+  {# B-7 · the UA colour scheme follows the resolved theme: an explicit choice
+       names one scheme, an unchosen theme supports both and lets the OS pick. #}
+  <meta name="color-scheme" content="{% if theme_resolved == 'light' %}light{% elif theme_resolved == 'dark' %}dark{% else %}dark light{% endif %}">
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
@@ -20,6 +69,11 @@
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  {# B-7 · the only thing the toggle needs a script for: remembering, in the
+       ``spotify_theme`` cookie the server reads above, the choice the form
+       just made.  Without it the toggle still switches the theme for the page
+       it lands on. #}
+  <script src="/static/js/theme.js" defer></script>
   <script>
     /* B-3 · PWA glue.  Both halves stay conservative: the theme colour is
        copied out of the B-1 token sheet (one source of truth, and no hex
@@ -187,6 +241,7 @@
             <span>Sign out</span>
           </button>
         </form>
+        {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
         <span class="sidebar-version">v0.1.0</span>
       </div>
     </aside>
@@ -219,6 +274,9 @@
         <form class="section-signout" method="post" action="/api/session/logout">
           <button class="section-link" type="submit">Sign out</button>
         </form>
+        {# B-7 · the phone's copy of the theme toggle, beside the phone's copy of
+           sign-out: the sidebar that carries it on a desktop is hidden here. #}
+        {{ theme_toggle("section-theme", theme_resolved, request.url.path) }}
         {% endif %}
       </div>
       {% endif %}
