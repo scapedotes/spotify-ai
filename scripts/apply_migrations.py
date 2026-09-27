@@ -487,6 +487,42 @@ def check_drift(conn: Any) -> list[str]:
 # ── the run ─────────────────────────────────────────────────────────────────
 
 
+def schema_is_populated(conn: Any) -> bool:
+    """True when ``current_schema()`` already holds user tables.
+
+    This is how the runner spots a database that was migrated *before* the
+    ledger existed: the ledger's own schema is never searched (I-11 keeps it
+    outside the drift hash and outside the application schema), so an empty
+    ledger plus real tables means "adopt me", not "apply everything again".
+    """
+    count = conn.execute(
+        text(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = current_schema() "
+            "AND table_type = 'BASE TABLE'"
+        )
+    ).scalar()
+    return bool(count)
+
+
+def adoption_refusal(conn: Any, applied: dict[str, str]) -> str | None:
+    """The message refusing to re-migrate a populated, unledgered database.
+
+    ``None`` means "safe to apply".  Without this guard, adopting the runner on
+    an existing deployment re-runs every migration file against live tables -
+    the exact accident the ordering work exists to prevent.
+    """
+    if applied or not schema_is_populated(conn):
+        return None
+    return (
+        "refusing to apply: this database already has tables but no migration "
+        "ledger has ever been written, so every file would re-run against live "
+        "data.  Adopt the ledger once, without executing anything:\n"
+        "    uv run python scripts/apply_migrations.py --baseline\n"
+        "or inspect the plan first with --dry-run / --status."
+    )
+
+
 def run(
     engine: Engine,
     migrations_dir: Path = MIGRATIONS_DIR,
@@ -523,6 +559,10 @@ def run(
 
         pending = [path for path in plan if path.name not in applied]
         summary["pending"] = [path.name for path in pending]
+
+        refusal = adoption_refusal(conn, applied)
+        if refusal and not (baseline or dry_run):
+            raise RuntimeError(refusal)
 
         if baseline:
             if applied:

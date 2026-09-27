@@ -332,3 +332,34 @@ class TestDriftGuard:
                 ).scalar()
                 is None
             )
+
+
+class TestAdoptionGuard:
+    """A populated database with no ledger is adopted, never re-migrated.
+
+    Adopting the ordered runner on a deployment that predates it must not re-run
+    thirteen migration files against live tables - the accident the ordering work
+    exists to prevent - so a populated schema plus an empty ledger is refused
+    with the one command that fixes it.
+    """
+
+    def test_empty_schema_is_not_refused(self, scratch: Any) -> None:
+        conn, _schema = scratch
+        assert not apply_migrations.schema_is_populated(conn)
+        assert apply_migrations.adoption_refusal(conn, {}) is None
+
+    def test_populated_schema_without_a_ledger_is_refused(self, scratch: Any) -> None:
+        conn, _schema = scratch
+        conn.execute(text("CREATE TABLE preexisting (id integer)"))
+        assert apply_migrations.schema_is_populated(conn)
+        message = apply_migrations.adoption_refusal(conn, {})
+        assert message is not None, "a populated, unledgered schema was not refused"
+        assert "--baseline" in message, message
+
+    def test_a_written_ledger_lifts_the_refusal(self, scratch: Any) -> None:
+        conn, _schema = scratch
+        conn.execute(text("CREATE TABLE preexisting (id integer)"))
+        assert (
+            apply_migrations.adoption_refusal(conn, {"001_alpha.sql": "checksum"})
+            is None
+        )
