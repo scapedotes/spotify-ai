@@ -90,6 +90,9 @@ FORBIDDEN_ANYWHERE = (
 )
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[;&|\n]|\$\(|`")
 _ENV_PREFIX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*\s+")
+_FAILED_MARKER = re.compile(r"^(FAILED|ERROR)\s", re.M)
+_COUNT_FAILED = re.compile(r"\b(\d+)\s+(?:failed|errors?)\b")
+_COUNT_PASSED = re.compile(r"\b\d+\s+passed\b")
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -479,14 +482,38 @@ def scan_violations(stream_path: Path) -> list[str]:
     return hits
 
 
+def suite_verdict(returncode: int, output: str) -> tuple[bool, str]:
+    """Did the suite pass — judged by what the tests reported, not only the exit code.
+
+    The exit code alone is not trustworthy here.  This suite leaks un-awaited coroutines
+    from mocked async connections, and when the garbage collector reaps one at session end,
+    pytest's unraisable-exception hook can exit non-zero on a run in which every single test
+    passed.  A-6 was failed and reverted for exactly that: 1398 passed, 0 failed, non-zero
+    exit.  So zero reported failures/errors decide green; a run that never reached a summary
+    (a collection error, a crash) still falls back to the exit code, and the exit code is
+    kept in the returned summary either way.
+    """
+    summary = ""
+    for line in reversed(output.strip().splitlines()):
+        if _COUNT_PASSED.search(line) or _COUNT_FAILED.search(line):
+            summary = line.strip()[:200]
+            break
+    counted = _COUNT_FAILED.search(summary)
+    if _FAILED_MARKER.search(output) or (counted and int(counted.group(1)) > 0):
+        return False, f"exit={returncode} · {summary}"
+    if not _COUNT_PASSED.search(summary):
+        return returncode == 0, f"exit={returncode} · {summary or 'no pytest summary'}"
+    return True, f"exit={returncode} · {summary}"
+
+
 def run_suite(item_id: str) -> tuple[bool, str]:
     out_path = LOGS / f"{item_id}.tests.txt"
     proc = subprocess.run(
         SUITE_CMD, cwd=REPO, capture_output=True, text=True, timeout=1800
     )
-    out_path.write_text(proc.stdout + proc.stderr)
-    tail = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()][-1:] or [""]
-    return proc.returncode == 0, tail[0][:200]
+    output = proc.stdout + proc.stderr
+    out_path.write_text(output)
+    return suite_verdict(proc.returncode, output)
 
 
 # ── campaign log ─────────────────────────────────────────────────────────────

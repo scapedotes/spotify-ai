@@ -137,3 +137,48 @@ class TestTheRealRegression:
         hits = driver.scan_violations(_stream(tmp_path, _terminal(command)))
         assert hits
         assert all(hit.startswith("gcloud") for hit in hits)
+
+
+class TestTheSuiteVerdict:
+    """The gate that decides whether an item kept the suite green.
+
+    Judging on the exit code alone failed a good item: this suite leaks un-awaited
+    coroutines from mocked async connections, and pytest's unraisable-exception hook can
+    then exit non-zero on a run where every test passed.
+    """
+
+    # The tail of A-6's real suite log, verbatim: an all-green run that exited non-zero.
+    A6_TAIL = (
+        "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n"
+        "1398 passed, 10 skipped, 70 warnings in 264.41s (0:04:24)\n"
+        "/repo/.venv/lib/python3.14/site-packages/_pytest/unraisableexception.py:33: "
+        "RuntimeWarning: coroutine 'Connection._cancel' was never awaited\n"
+        "  gc.collect()\n"
+        "RuntimeWarning: Enable tracemalloc to get the object allocation traceback\n"
+    )
+
+    def test_an_all_green_run_that_exits_non_zero_is_still_green(self) -> None:
+        assert driver.suite_verdict(1, self.A6_TAIL)[0] is True
+
+    def test_a_clean_run_is_green(self) -> None:
+        assert driver.suite_verdict(0, "10 passed in 1.2s\n")[0] is True
+
+    def test_a_real_failure_is_red(self) -> None:
+        output = "FAILED tests/test_x.py::test_y\n5 failed, 1363 passed, 28 skipped\n"
+        assert driver.suite_verdict(1, output)[0] is False
+
+    def test_a_counted_failure_without_a_marker_is_red(self) -> None:
+        assert driver.suite_verdict(1, "2 failed, 10 passed in 3.0s\n")[0] is False
+
+    def test_an_error_count_is_red(self) -> None:
+        assert driver.suite_verdict(1, "1 error, 10 passed in 3.0s\n")[0] is False
+
+    def test_a_crash_with_no_summary_falls_back_to_the_exit_code(self) -> None:
+        """A collection error must not be read as green just because nothing 'failed'."""
+        assert (
+            driver.suite_verdict(2, "ERROR: not found: tests/test_gone.py\n")[0]
+            is False
+        )
+
+    def test_an_empty_output_with_a_zero_exit_is_green(self) -> None:
+        assert driver.suite_verdict(0, "")[0] is True
