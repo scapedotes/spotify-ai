@@ -231,6 +231,31 @@ class Smoke:
             f"HTTP {response.status_code}, {len(body)} bytes, largest number {biggest}",
         )
 
+    def check_recent_view_nonempty(self, client: httpx.Client) -> None:
+        """A default "recent" window answers with rows, not an empty list.
+
+        KI-006: with the anchor on the wall clock, the trailing-30-day window
+        held **0 plays** in the cloud (the dataset ends in the past) — the
+        first thing anyone does on a new app is tap "this month".  The
+        anchor-derivation fix is only proven when the deployed endpoint that
+        a fresh user actually opens returns at least one row.
+        """
+        response = client.get(
+            f"{self.url}/api/top-artists", params={"period": 30, "limit": 20}
+        )
+        rows: list[Any] | None = None
+        if response.status_code == 200:
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            rows = payload if isinstance(payload, list) else None
+        self.check(
+            "the deployed recent view (top artists, trailing 30 days) is non-empty",
+            response.status_code == 200 and rows is not None and len(rows) >= 1,
+            f"HTTP {response.status_code}, {len(rows) if rows is not None else 'non-list'} rows",
+        )
+
     def check_chat_round_trip(self, client: httpx.Client) -> None:
         """The chat answers a question with a number from the database."""
         status_code = None
@@ -308,6 +333,7 @@ class Smoke:
             self.check_health(client)
             self.check_anonymous_is_refused()
             self.check_dashboard_has_real_numbers(client)
+            self.check_recent_view_nonempty(client)
             self.check_chat_round_trip(client)
 
         if self.failures:

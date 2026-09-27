@@ -152,6 +152,65 @@ class TestRoundTripCheckContract:
         assert numbers and max(numbers) >= mod.MIN_PLAYS
 
 
+class TestRecentViewCheckContract:
+    """The A-7 check: the deployed recent view must return at least one row."""
+
+    def test_empty_recent_view_fails_the_check(self) -> None:
+        """The KI-006 regression shape: HTTP 200 with ``[]`` — must fail."""
+
+        class _EmptyResponse:
+            status_code = 200
+            text = "[]"
+
+            def json(self) -> list[Any]:
+                return []
+
+        class _EmptyClient:
+            def get(self, *args: Any, **kwargs: Any) -> _EmptyResponse:
+                return _EmptyResponse()
+
+        smoke = mod.Smoke("https://example.invalid", None, "k")
+        smoke.check_recent_view_nonempty(_EmptyClient())
+        assert (
+            "the deployed recent view (top artists, trailing 30 days) is non-empty"
+            in smoke.failures
+        )
+
+    def test_populated_recent_view_passes(self) -> None:
+        import json as _json
+
+        class _RowsResponse:
+            status_code = 200
+            text = _json.dumps([{"name": "A", "plays": 3, "hours": 0.1}])
+
+            def json(self) -> list[dict[str, Any]]:
+                return [{"name": "A", "plays": 3, "hours": 0.1}]
+
+        class _RowsClient:
+            def get(self, *args: Any, **kwargs: Any) -> _RowsResponse:
+                return _RowsResponse()
+
+        smoke = mod.Smoke("https://example.invalid", None, "k")
+        smoke.check_recent_view_nonempty(_RowsClient())
+        assert smoke.failures == []
+
+    def test_non_200_recent_view_fails(self) -> None:
+        class _ErrorResponse:
+            status_code = 500
+            text = "server error"
+
+        class _ErrorClient:
+            def get(self, *args: Any, **kwargs: Any) -> _ErrorResponse:
+                return _ErrorResponse()
+
+        smoke = mod.Smoke("https://example.invalid", None, "k")
+        smoke.check_recent_view_nonempty(_ErrorClient())
+        assert (
+            "the deployed recent view (top artists, trailing 30 days) is non-empty"
+            in smoke.failures
+        )
+
+
 class TestRoundTripThroughTheSmokeObject:
     """The Smoke object records the round-trip's real outcome."""
 
