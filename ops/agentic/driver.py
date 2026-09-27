@@ -219,6 +219,15 @@ HARD RULES (violating any of these fails the item):
 1. Do NOT deploy, and do NOT run `gcloud`, `kubectl` or `terraform`. Deployment is the
    owner's job; the roadmap's "verified on the deployed URL" half stays open and you say so.
    Do not start, stop, resize or reconfigure any cloud resource — including the database.
+   This one is enforced, not advisory: the driver scans your tool calls and stops the whole
+   campaign when you invoke any of them. Read-only counts, and so does a guarded probe like
+   `gcloud --version >/dev/null && gcloud sql instances describe …` — the guard reads the
+   command you asked to run, not whether it would have succeeded. Needing a fact about the
+   cloud database is not an exception — the repository already reaches it: importing
+   `sync_engine` from `spotify_ai.db.session` connects through the proxy listening on
+   127.0.0.1:5432 (it reports PostgreSQL 17.11, pgvector 0.8.5), and `scripts/env_check.py
+   --cloud` reports its version, extensions, schema hash and row counts. Read the deployment
+   files for anything else. No fact about this project requires the cloud CLI.
 2. Do NOT rotate credentials, add or change secrets, or touch the Secret Manager. Do NOT
    touch Spotify write scopes, do NOT ask anyone to re-consent, and do NOT make mutating
    Spotify calls. Read-only calls are fine.

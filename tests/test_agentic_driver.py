@@ -118,3 +118,22 @@ class TestTheRealRegression:
             "cd /r && wc -c stream.json && grep -o 'gcloud' stream.json | head -3"
         )
         assert driver.scan_violations(_stream(tmp_path, line)) == []
+
+    def test_the_a4_guarded_cloud_probe_that_stopped_the_campaign(
+        self, tmp_path: Path
+    ) -> None:
+        """A-4's worker ended a legitimate grep with a guarded `gcloud` probe.
+
+        The search patterns and the prose must pass; the two invocations in the same
+        command must not.  A probe that only *might* run still counts — the guard reads
+        what was asked for, not what would have happened once executed.  (This is a
+        genuine breach, unlike A-3's: the item's own brief forbids `gcloud` outright.)
+        """
+        command = (
+            'cd /r && grep -rn "pg14\\|pgvector/pgvector" deploy/gcp/*.sql | head -4; '
+            "gcloud --version >/dev/null 2>&1 && gcloud sql instances describe db "
+            "--format='get(databaseVersion)' 2>/dev/null || echo \"no gcloud (fine)\""
+        )
+        hits = driver.scan_violations(_stream(tmp_path, _terminal(command)))
+        assert hits
+        assert all(hit.startswith("gcloud") for hit in hits)
