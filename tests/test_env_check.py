@@ -213,6 +213,13 @@ class TestCloudRefusal:
         self, monkeypatch, capsys
     ) -> None:
         monkeypatch.delenv("ENV_CHECK_CLOUD_DSN", raising=False)
+        # Offline: run("compare") gathers the *local* facts before it can refuse, so the
+        # engine has to be faked here as well — the one under test is the refusal, not the
+        # database.  run() re-imports the engine from spotify_ai.db.session, so that is
+        # where the fake must land.
+        monkeypatch.setattr(
+            "spotify_ai.db.session.sync_engine", FakeEngine(FakeConnection())
+        )
         lines, exit_code, _cloud, _local, _tol = env_check.run("compare")
         out = "\n".join(lines) + capsys.readouterr().err
         assert exit_code == 1
