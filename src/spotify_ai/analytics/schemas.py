@@ -32,7 +32,15 @@ class TopArtistResponse(BaseModel):
 
 
 class TopTrackResponse(BaseModel):
-    """A single track entry in the top-tracks leaderboard."""
+    """A single track entry in the top-tracks leaderboard.
+
+    ``spotify_id``/``spotify_uri`` are what the dual-action row needs to link
+    the official ``open.spotify.com/track/<id>`` URL instead of Spotify's search
+    page (KI-027).  Both are optional and default to ``None``: imported history
+    can identify a track only by a synthetic local URI, and a row with no real
+    id must keep the documented search fallback rather than point at a page
+    Spotify will 404.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -40,6 +48,14 @@ class TopTrackResponse(BaseModel):
     artist_name: str = Field(description="Primary artist name")
     plays: int = Field(ge=0, description="Total play count in the period")
     hours: float = Field(ge=0, description="Total hours listened")
+    spotify_id: str | None = Field(
+        default=None,
+        description="Real Spotify track ID — the deep link's path segment",
+    )
+    spotify_uri: str | None = Field(
+        default=None,
+        description="Stored Spotify track URI (may be a synthetic local id)",
+    )
 
 
 # ---------------------------------------------------------------------------

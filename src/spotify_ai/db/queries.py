@@ -75,19 +75,26 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
 
 
 def get_top_tracks(period_days: int = 30, limit: int = 20) -> TextClause:
-    """Return top tracks by play count over the trailing *period_days*."""
+    """Return top tracks by play count over the trailing *period_days*.
+
+    Carries ``t.spotify_uri`` so the server-rendered track lists can build the
+    official deep link (KI-027): the row's Spotify action must be
+    ``open.spotify.com/track/<id>``, and the id lives on the track row, not in
+    the aggregate.
+    """
     return text(
         f"""
         SELECT
             t.name,
             a.name                AS artist_name,
+            t.spotify_uri,
             COUNT(*)              AS plays,
             COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id
         WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
-        GROUP BY t.id, t.name, a.name
+        GROUP BY t.id, t.name, a.name, t.spotify_uri
         ORDER BY plays DESC
         LIMIT :limit
         """

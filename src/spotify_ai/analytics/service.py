@@ -56,6 +56,30 @@ from spotify_ai.db.queries import (
 )
 
 
+_SPOTIFY_TRACK_PREFIX = "spotify:track:"
+
+
+def spotify_track_id(uri: str | None) -> str | None:
+    """The real Spotify track id inside *uri*, or ``None`` when it has none.
+
+    Imported history identifies some tracks with synthetic ids that no Spotify
+    endpoint accepts, and a response is free to carry a whole ``open.spotify.com``
+    URL instead of a URI.  Only a genuine Spotify identity is returned, so a row
+    without one keeps the row's documented search fallback (KI-027) instead of
+    linking a track page that does not exist.
+    """
+    if not uri:
+        return None
+    candidate = uri.strip()
+    if candidate.startswith(_SPOTIFY_TRACK_PREFIX):
+        return candidate[len(_SPOTIFY_TRACK_PREFIX) :] or None
+    if "/track/" in candidate:
+        return candidate.rsplit("/track/", 1)[-1].split("?")[0] or None
+    if candidate.isalnum() and len(candidate) == 22:
+        return candidate
+    return None
+
+
 class AnalyticsService:
     """Read-only analytics queries against the Spotify listening data.
 
@@ -193,6 +217,11 @@ class AnalyticsService:
                 artist_name=r["artist_name"],
                 plays=self._coerce_int(r["plays"]),
                 hours=round(self._coerce_float(r["hours"]), 2),
+                # KI-027: the row's Spotify action is the official track URL when
+                # the track has a real id, and the search fallback when it has
+                # none (synthetic local URI) — never a deep link to nothing.
+                spotify_id=spotify_track_id(r.get("spotify_uri")),
+                spotify_uri=r.get("spotify_uri"),
             )
             for r in rows
         ]

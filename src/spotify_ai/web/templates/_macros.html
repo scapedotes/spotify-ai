@@ -29,11 +29,13 @@
      {% from "_macros.html" import track_actions with context %}
      {{ track_actions(track) }}
 
-   A track only carries a Spotify id on surfaces that know one.  Where the id
-   is known the Spotify action is the official track URL; otherwise it falls
-   back to Spotify's search URL for ``"<name> <artist>"`` (roadmap E-10 owns
-   the URI-scheme side of that fallback), because a row whose Spotify action
-   goes nowhere would be worse than no row.
+   A track carries its Spotify identity on the analytics responses the
+   server-rendered lists receive (``TopTrackResponse.spotify_id`` /
+   ``.spotify_uri``, KI-027).  Where the id is known the Spotify action is the
+   official track URL; otherwise it falls back to Spotify's search URL for
+   ``"<name> <artist>"`` (roadmap E-10 owns the URI-scheme side of that
+   fallback), because a row whose Spotify action goes nowhere would be worse
+   than no row.
    ========================================================================= #}
 
 {#: A-11's ``user-modify-playback-state`` re-consent.  ``false`` until the
@@ -49,7 +51,7 @@ https://open.spotify.com/track/{{ track_id }}
 {%- set _name = track.name if (track is not none and track.name is defined) else "" -%}
 {%- set _artist = track.artist_name if (track is not none and track.artist_name is defined) else "" -%}
 {%- set _uri = spotify_uri or track.spotify_uri or track.uri or track.track_uri -%}
-{%- set _id = spotify_id or (_uri.split(":")[-1] if (_uri and _uri.startswith("spotify:track:")) else none) -%}
+{%- set _id = spotify_id or track.spotify_id or (_uri.split(":")[-1] if (_uri and _uri.startswith("spotify:track:")) else none) -%}
 {%- if _id -%}
 {%- set _spotify_href = spotify_track_url(_id) -%}
 {%- else -%}

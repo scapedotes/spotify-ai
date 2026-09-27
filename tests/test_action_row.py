@@ -14,7 +14,8 @@ tested here:
 * the Spotify action is the official ``open.spotify.com/track/<id>`` URL when
   the track id is known, and (E-10's documented fallback) Spotify's search URL
   for ``"<name> <artist>"`` when it is not — every server-rendered surface
-  today knows no id, so that fallback is what those pages actually emit;
+  carries the id on the analytics response it renders (KI-027), so those pages
+  emit the deep link, and only a track with no real id still searches;
 * the context action points at our own view, never at Spotify.
 
 The masked state renders two actions rather than three *on purpose*: the
@@ -40,6 +41,7 @@ from spotify_ai.analytics.schemas import (
     TopTrackResponse,
     TotalStats,
 )
+from spotify_ai.analytics.service import spotify_track_id
 from spotify_ai.web import pages
 
 TEMPLATES = Path(pages.__file__).resolve().parent / "templates"
@@ -213,9 +215,22 @@ class TestTheSpotifyAction:
         assert f'href="{OFFICIAL_TRACK_URL}"' in as_object
 
     def test_a_track_without_an_id_falls_back_to_spotify_search(self) -> None:
-        """No server-rendered surface carries an id yet; the row still works."""
+        """A track we cannot identify still gets a working Spotify action."""
         html = _row()
         assert f'href="{SEARCH_URL}"' in html
+
+    def test_the_id_is_read_from_the_track_the_page_received(self) -> None:
+        """KI-027: the response model carries the id, so the row deep-links."""
+        html = _render("{{ track_actions(track) }}", track=TOP_TRACK)
+        assert _href(_spotify_tag(html)) == OFFICIAL_TRACK_URL
+
+    def test_a_synthetic_uri_is_not_turned_into_a_track_url(self) -> None:
+        """Imported tracks identify as ``local:``/UUID ids no Spotify page has."""
+        html = _render(
+            "{{ track_actions(track) }}",
+            track={**TRACK, "spotify_uri": "local:track:2f1c0f9e-3f7b-4d0a-9f1f"},
+        )
+        assert _href(_spotify_tag(html)) == SEARCH_URL
 
     def test_the_link_opens_in_a_new_tab_without_a_referrer(self) -> None:
         html = _row(spotify_id=KNOWN_TRACK_ID)
@@ -309,7 +324,21 @@ TOTAL_STATS = TotalStats(
     avg_daily_plays=3.4,
 )
 TOP_TRACK = TopTrackResponse(
-    name="Roof Garden", artist_name="DJ Roxx", plays=42, hours=1.2
+    name="Roof Garden",
+    artist_name="DJ Roxx",
+    plays=42,
+    hours=1.2,
+    spotify_id=KNOWN_TRACK_ID,
+    spotify_uri=KNOWN_TRACK_URI,
+)
+#: The same track as imported history can leave it: a synthetic local URI, no
+#: real Spotify identity.  Its row must keep the search fallback (KI-027).
+UNIDENTIFIED_TRACK = TopTrackResponse(
+    name="Roof Garden",
+    artist_name="DJ Roxx",
+    plays=42,
+    hours=1.2,
+    spotify_uri="local:track:2f1c0f9e-3f7b-4d0a-9f1f",
 )
 TOP_ARTIST = TopArtistResponse(
     name="DJ Roxx", plays=189, hours=9.5, genre_hint="eurodance"
@@ -319,10 +348,13 @@ TOP_ARTIST = TopArtistResponse(
 class StubService:
     """A database-free AnalyticsService stand-in returning one track."""
 
+    def __init__(self, track: TopTrackResponse | None = None) -> None:
+        self._track = track if track is not None else TOP_TRACK
+
     async def dashboard_summary(self) -> DashboardSummary:
         return DashboardSummary(
             top_artists=[TOP_ARTIST],
-            top_tracks=[TOP_TRACK],
+            top_tracks=[self._track],
             total_stats=TOTAL_STATS,
             hourly_patterns=[],
             platform_breakdown=[],
@@ -337,11 +369,11 @@ class StubService:
             platform_breakdown=[],
             overall_skip_rate=0.25,
             top_artists_all_time=[TOP_ARTIST],
-            top_tracks_all_time=[TOP_TRACK],
+            top_tracks_all_time=[self._track],
         )
 
     async def top_tracks(self, *, period_days: int = 30, limit: int = 20) -> list[Any]:
-        return [TOP_TRACK]
+        return [self._track]
 
     async def top_artists(self, *, period_days: int = 30, limit: int = 10) -> list[Any]:
         return [TOP_ARTIST]
@@ -353,14 +385,16 @@ class StubService:
         return []
 
 
-def client(*, app_state: dict[str, Any] | None = None) -> TestClient:
+def client(
+    *, app_state: dict[str, Any] | None = None, track: TopTrackResponse | None = None
+) -> TestClient:
     """The pages router with the analytics service stubbed out."""
     app = FastAPI()
     app.state.db_available = True
     for key, value in (app_state or {}).items():
         setattr(app.state, key, value)
     app.include_router(pages.router)
-    app.dependency_overrides[pages.get_service] = lambda: StubService()
+    app.dependency_overrides[pages.get_service] = lambda: StubService(track)
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -409,6 +443,65 @@ class TestTheRowAppearsOnEveryTrackList:
             if 'class="ui-track-actions"' in path.read_text(encoding="utf-8")
         ]
         assert owners == ["_macros.html"], owners
+
+
+class TestThePagesEmitTheOfficialTrackUrl:
+    """KI-027: a real page's row is a track deep link, not a search page.
+
+    The macro-level tests above prove the branch; these fetch the rendered page
+    and read the ``href`` back off the row the page actually emitted, which is
+    what the owner clicks.
+    """
+
+    @pytest.mark.parametrize("path", TRACK_LIST_SURFACES)
+    def test_the_row_links_the_track_url(self, path: str) -> None:
+        body = client().get(path).text
+        assert _href(_spotify_tag(body)) == OFFICIAL_TRACK_URL, path
+
+    @pytest.mark.parametrize("path", TRACK_LIST_SURFACES)
+    def test_the_page_never_links_a_search_for_a_track_it_knows(
+        self, path: str
+    ) -> None:
+        body = client().get(path).text
+        assert "open.spotify.com/search/" not in body, path
+
+    @pytest.mark.parametrize("path", TRACK_LIST_SURFACES)
+    def test_a_track_with_no_real_id_still_gets_the_search_fallback(
+        self, path: str
+    ) -> None:
+        body = client(track=UNIDENTIFIED_TRACK).get(path).text
+        assert _href(_spotify_tag(body)) == SEARCH_URL, path
+
+
+class TestTheTrackIdentityOnTheResponse:
+    """KI-027: the response carries the id, and only a real one links a track."""
+
+    def test_the_model_keeps_both_identity_fields_optional(self) -> None:
+        bare = TopTrackResponse(name="T", artist_name="A", plays=1, hours=0.0)
+        assert bare.spotify_id is None
+        assert bare.spotify_uri is None
+
+    def test_the_id_is_extracted_from_a_spotify_track_uri(self) -> None:
+        assert spotify_track_id(KNOWN_TRACK_URI) == KNOWN_TRACK_ID
+
+    def test_the_id_is_extracted_from_an_open_spotify_url(self) -> None:
+        assert spotify_track_id(OFFICIAL_TRACK_URL) == KNOWN_TRACK_ID
+
+    def test_a_bare_id_is_already_an_id(self) -> None:
+        assert spotify_track_id(KNOWN_TRACK_ID) == KNOWN_TRACK_ID
+
+    @pytest.mark.parametrize(
+        "uri",
+        (
+            None,
+            "",
+            "local:track:2f1c0f9e",
+            "2f1c0f9e-3f7b-4d0a-9f1f-0d2c9a7e4b11",  # an import-era synthetic uuid
+            "spotify:artist:4uLU6hMCjMI75M1A2tKUQC",
+        ),
+    )
+    def test_a_track_without_a_real_id_yields_no_id(self, uri: str | None) -> None:
+        assert spotify_track_id(uri) is None
 
 
 class TestTheRowStyles:
