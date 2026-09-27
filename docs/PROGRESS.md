@@ -8,6 +8,64 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 
 
+---
+
+## 2026-09-27 · `A-6` — the chat answer carries its SQL, and the smoke run fails loudly without it
+
+**What changed.** The regression half of KI-001 is now owned by machine checks on both sides of the
+deploy. `smoke/test_deployed.py`'s chat round-trip (which already sent `show_sql=true`) now parses
+every SSE event and asserts a new check — **the stream names the SQL that produced the answer** (a
+`sql` event that starts `SELECT|WITH`, names a `FROM` source, and carries no write verb) — and
+scans **all** payloads for rail error text, because the original `boto3` leak surfaced inside a
+payload, not in the text event; a non-200 response still reports the events it saw instead of
+passing over silently. Locally, `tests/test_chat_cloud_answer.py` drives the real pipeline end to
+end: the real app under its real lifespan (the lifespan is what wires `chat_services`,
+api/main.py:72), real Cloud SQL through the app's own engines, a fake LLM rail that replays a real
+SQL shape and reads the real result row's number into its answer the way a model does with the
+interpretation prompt. It asserts the `sql` event is executable read-only SQL whose executed
+number equals the number in the answer, and no forbidden text anywhere in the stream. The smoke
+checker itself is load-bearing, so `tests/test_smoke_deployed_engine.py` (24 tests) pins it:
+parsing, empty streams, the number floor, write-verb and empty-SQL rejection, and forbidden text
+hidden in `tool_call`/`memory`/`error` payloads. Two lessons cost real time: the suite's pinned
+empty `API_KEY` makes the API-key gate answer 401 before any chat test can run (this module turns
+that gate off for its own app instances), and `EmbeddingService` re-loads the ONNX weights per
+instance (~70 s each) — the fixture shares one loaded model across the module, which took the e2e
+runs from 245 s to 15.6 s. The post-turn `MemoryExtractor` is stubbed at the class: the real one
+would make a real network call to the external failover endpoint, and its own behaviour is already
+covered by `tests/test_memory_extractor.py`.
+
+**Measured afterwards.**
+
+- `uv run pytest ... tests/test_chat_cloud_answer.py --timeout=300` → **3 passed in 15.60 s**
+  (after the shared-weights fix; 245.71 s before).
+- `uv run pytest ... tests/test_smoke_deployed_engine.py` → **24 passed in 0.11 s**; after fixing
+  two of my own wrong test expectations (an assumed boto3-and-Traceback co-report that does not
+  happen, and a fake client whose `stream` never delivered the body), the run was clean on the
+  second attempt.
+- Full rule-4 suite: **1398 passed, 10 skipped, 72 warnings, 211.74 s**, exit 0.
+- Empirical calibration against Cloud SQL through `sync_engine` (the campaign-approved path; no
+  cloud CLI used at any point): `SUM(plays)` over `daily_listening` → **271618**;
+  `COUNT(DISTINCT track_id)` over `listening_history` → **54068**; the "recent window"
+  `DATE(ts) >= (SELECT MAX(DATE(ts))…)` shape → **1**. Three injected regression shapes
+  (other-table-like counts, malformed SQL, and a write verb) fail exactly as predicted.
+- `uv run ruff format` → 270 files unchanged; `uv run ruff check` → **All checks passed!**
+- `scripts/check_doc_refs.py` → **RESULT: PASS** (same day, after the commit).
+- Committed as `5aba965`; `git status --porcelain` → empty.
+
+**Unverified.**
+
+- The deployed half is again the untouched part: nothing was deployed (a hard constraint), and
+  the smoke run's new SQL check has not yet fired against the live URL. What closes it: the
+  owner's next deploy — `bash scripts/deploy.sh` runs the extended smoke automatically, and the
+  `sql` check passes only if the deployed pipeline still emits its SQL with `show_sql=true`.
+- `tests/test_chat_cloud_answer.py`'s interpretation-prompt match ("The query returned these
+  results") is coupled to `sql_engine._INTERPRET_PROMPT_TPL`'s wording; if that template is ever
+  reworded, the fake stops recognising the stage and the test fails loudly rather than silently
+  passing — but the failure will look like a chat regression, not a doc drift. Noted here rather
+  than wrapped in an indirection the roadmap does not ask for.
+
+---
+
 ## 2026-09-27 · `A-4` — local dev that a stranger can start: scripts/dev_up.sh + the committed fixture
 
 **What changed.** `scripts/dev_up.sh` boots the whole local stack from a clean checkout — Docker
