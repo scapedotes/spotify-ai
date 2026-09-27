@@ -81,9 +81,18 @@ def derived_data_anchor_date(dsn: Optional[str]) -> Optional[date]:
         return None
     from sqlalchemy import create_engine, text
 
+    # Bound the probe's connect attempt with the same single definition the
+    # app's engines use (KI-022): a blackholed host must not hang this either,
+    # or the first page that asks for the anchor never answers.  Imported here,
+    # not at module scope, because db.session imports this module.
+    from spotify_ai.db.session import _connect_args
+
     engine: Any = None
     try:
-        engine = create_engine(dsn, pool_pre_ping=True)
+        engine = create_engine(
+            dsn, pool_pre_ping=True, connect_args=_connect_args(dsn)
+        )
+
         with engine.connect() as conn:
             value = conn.execute(
                 text(
@@ -197,6 +206,16 @@ class Settings(BaseSettings):
     # deployment instead of opening 50+ connections per engine.
     db_pool_size: int = 5
     db_max_overflow: int = 5
+
+    # ── Database connect timeout (KI-022) ───────────────────────────────────
+    # A host that blackholes packets (neither refuses nor answers) would
+    # otherwise block the connect attempt forever, so the app never answers —
+    # a hung database is indistinguishable from a slow page.  Every engine in
+    # ``db/session.py`` bounds its connect attempt with this many seconds, which
+    # turns the silence into the *same* honest "Database unavailable"
+    # degradation a refused connection already produces.  Small and tuneable:
+    # raise it per deployment if a slow network needs a longer handshake.
+    db_connect_timeout_seconds: int = 5
 
     # ── LLM Provider Selection ──────────────────────────────────────────────
     # One of: proxy, bedrock, oracle_genai, alibaba_tongyi, azure_openai, google_vertexai
