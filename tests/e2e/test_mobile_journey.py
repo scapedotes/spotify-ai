@@ -61,12 +61,15 @@ def _assert_device_profile(result: journey_harness.JourneyResult) -> None:
 #: instead of being asserted away: a failure NOT on this list fails the
 #: journey, and an entry is deleted the moment its defect is fixed.
 #: Measured 2026-09-27 against the local app on the 390x844 profile.
-KNOWN_MOBILE_DEFECTS: tuple[str, ...] = (
-    "/chat: horizontal overflow",
-    "/explore: horizontal overflow",
-    "/compatibility: horizontal overflow",
-    "/system-status: horizontal overflow",
-)
+#:
+#: Empty since B-5 ("the mobile layout pass"): the four overflows this list
+#: held (/chat 16 px, /explore 134 px, /compatibility 6 px, /system-status
+#: 27 px) were layout bugs - a full-bleed chat column cancelling the desktop
+#: padding at the phone breakpoint, an explore column sized by its widest row,
+#: and `minmax(320px/340px, 1fr)` grids whose minimum exceeded the phone's
+#: column - and all four are fixed in style.css / the page templates.  The
+#: list stays so the next defect is recorded rather than asserted away.
+KNOWN_MOBILE_DEFECTS: tuple[str, ...] = ()
 
 
 def test_full_journey_390x844() -> None:

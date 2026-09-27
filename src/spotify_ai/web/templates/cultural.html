@@ -58,7 +58,7 @@
       </div>
     </div>
     <div class="card-body">
-      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
+      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px;">
         <div style="text-align: center; padding: 40px; color: var(--text-secondary); grid-column: 1 / -1;">
           Loading cultural references...
         </div>
@@ -134,7 +134,7 @@
           html += '    <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0 0 12px 0;">' + esc(item.reference_text || '') + '</p>';
           html += '  </div>';
           if (item.source_url) {
-            html += '  <a href="' + escAttr(item.source_url) + '" target="_blank" style="font-size: 0.8rem; color: #1db954; text-decoration: none; display: flex; align-items: center; gap: 4px;">';
+            html += '  <a href="' + escAttr(item.source_url) + '" target="_blank" class="source-link" style="font-size: 0.8rem; color: var(--accent); text-decoration: none; display: flex; align-items: center; gap: 4px;">';
             html += '    View Source <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
             html += '  </a>';
           }

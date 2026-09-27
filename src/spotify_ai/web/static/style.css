@@ -39,6 +39,10 @@
   --font-mono: "SF Mono", "Fira Code", "Fira Mono", "Roboto Mono", monospace;
   --transition: 150ms ease;
   --sidebar-width: 220px;
+  /* Narrow icon rail the sidebar collapses to at the 768px breakpoint.  The
+     shell's margin and the chat page's full-bleed negative margin both need
+     it, so it lives here as one value rather than three copies. */
+  --sidebar-rail: 60px;
 }
 
 /* ── Reset & Base ──────────────────────────────────────────────────────── */
@@ -1871,7 +1875,7 @@ button {
 
 @media (max-width: 768px) {
   .sidebar {
-    width: 60px;
+    width: var(--sidebar-rail);
   }
 
   .sidebar-title,
@@ -1882,18 +1886,46 @@ button {
 
   .sidebar-header {
     justify-content: center;
-    padding: 16px 8px;
+    padding: var(--space-md) var(--space-xs);
   }
 
   .sidebar-link {
     justify-content: center;
-    padding: 12px;
+    padding: var(--space-sm);
+  }
+
+  /* The icon rail is only --sidebar-rail wide: keep the nav's own gutters
+     small enough that a link is still a full --tap-min hit area, and keep
+     the footer's sign-out button the same size as its siblings. */
+  .sidebar-nav,
+  .sidebar-footer {
+    padding-left: var(--space-2xs);
+    padding-right: var(--space-2xs);
   }
 
   .main-content {
-    margin-left: 60px;
-    padding: 20px 16px 32px;
-    max-width: calc(100vw - 60px);
+    margin-left: var(--sidebar-rail);
+    padding: var(--space-lg) var(--space-md) var(--space-xl);
+    max-width: calc(100vw - var(--sidebar-rail));
+    /* --space-xl is the floor; on a notched phone (viewport-fit=cover, set in
+       base.html) the home indicator's inset wins when it is larger. */
+    padding-bottom: max(var(--space-xl), env(safe-area-inset-bottom));
+  }
+
+  /* The chat page is full-bleed: it cancels the shell's own padding with
+     negative margins, so they have to follow this breakpoint's gutters
+     (--space-md, not the desktop 32px) or the column hangs past the right
+     edge of the viewport. */
+  .chat-layout {
+    margin: calc(-1 * var(--space-lg)) calc(-1 * var(--space-md)) 0;
+    height: calc(100vh - var(--space-2xl));
+  }
+
+  /* A page header whose title and action button cannot fit on one line must
+     wrap rather than push the button off the right edge. */
+  .page-header {
+    flex-wrap: wrap;
+    gap: var(--space-sm);
   }
 
   .stats-bar {
@@ -1910,6 +1942,8 @@ button {
 
   .chat-input-bar {
     padding: 10px 16px;
+    /* Keep the send button clear of the home indicator. */
+    padding-bottom: max(var(--space-sm), env(safe-area-inset-bottom));
   }
 
   .chat-error {
@@ -3127,6 +3161,11 @@ span.flatpickr-weekday {
 @media (max-width: 1024px) {
   .explore-layout {
     flex-direction: column;
+    /* The base rule's flex-start makes every card shrink-to-fit its widest
+       row (the chart's track list), so a narrow viewport got a 448px card in
+       a 298px column.  Stretching the column makes the cards fill the width
+       and the rows inside them ellipsize/wrap instead. */
+    align-items: stretch;
   }
 
   .explore-filters {
@@ -3270,4 +3309,96 @@ span.flatpickr-weekday {
 
 .login-submit:hover {
   background: var(--accent-hover);
+}
+
+/* =========================================================================
+   Mobile layout pass (B-5)
+   =========================================================================
+   The phone-first rules the A-12 device-profile journey is judged on.  Every
+   value comes from design-tokens.css (--tap-min, the spacing scale): nothing
+   here states a raw colour or spacing literal, so the B-1 ratchet's ceiling
+   still holds.  See tests/test_mobile_layout.py, which measures both at 380px.
+   ========================================================================= */
+
+@media (max-width: 768px) {
+  /* ── Tap targets: every control is at least --tap-min (44px) ─────────── */
+  button,
+  select,
+  textarea,
+  .btn,
+  .ui-btn,
+  .search-input,
+  .explore-select,
+  .explore-date-input,
+  .chat-input {
+    min-height: var(--tap-min);
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
+    min-height: var(--tap-min);
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .chat-send-btn,
+  .btn-icon,
+  .period-btn,
+  .chart-type-btn,
+  .suggestion-chip,
+  a.sidebar-link,
+  a.btn,
+  .source-link {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  /* ── Content that must reflow rather than be clipped ──────────────────
+     A <select> is as wide as its widest option, and a segmented control is
+     as wide as its buttons: both stay inside their column instead of hanging
+     past the card. */
+  select {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .segmented-control {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Platform strings in the insights breakdown are single unbreakable
+     tokens ("Partner sonos_ppc Sonos;…"); let them break instead of being
+     sliced off by the card's own overflow clip. */
+  .platform-name {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* The touch-target platform: a coarse pointer gets the same minimum even if
+   the viewport is desktop-wide (tablets, phone landscape). */
+@media (pointer: coarse) {
+  button,
+  select,
+  textarea,
+  .btn,
+  .ui-btn,
+  .search-input,
+  .explore-select,
+  .explore-date-input,
+  .chat-input {
+    min-height: var(--tap-min);
+  }
+
+  .chat-send-btn,
+  .btn-icon,
+  .period-btn,
+  .chart-type-btn,
+  .suggestion-chip,
+  a.sidebar-link,
+  a.btn,
+  .source-link {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
 }

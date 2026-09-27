@@ -112,8 +112,8 @@
     var container = document.getElementById("quiz-choices-container");
     var html = "";
     q.choices.forEach(function(choice, idx) {
-      html += '<button class="btn btn-secondary" onclick="selectChoice(' + idx + ')" style="text-align: left; padding: 14px 18px; font-size: 0.95rem; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between;">';
-      html += '  <span>' + esc(choice.text) + '</span>';
+      html += '<button class="btn btn-secondary" onclick="selectChoice(' + idx + ')" style="text-align: left; padding: 14px 18px; font-size: 0.95rem; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between; white-space: normal;">';
+      html += '  <span style="flex: 1; min-width: 0; text-align: left;">' + esc(choice.text) + '</span>';
       html += '  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
       html += '</button>';
     });

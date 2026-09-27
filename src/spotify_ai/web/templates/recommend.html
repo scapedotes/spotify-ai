@@ -25,7 +25,7 @@
 <!-- For you right now — taste-ranked picks with their explanations      -->
 <!-- =================================================================== -->
 <style>
-  .fy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .fy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
   .fy-card { background: var(--bg-card-hover); border: 1px solid var(--border-color); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 8px; transition: opacity .25s ease, transform .25s ease; }
   .fy-card.fy-gone { opacity: 0; transform: translateY(-4px); }
   .fy-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
