@@ -17,11 +17,31 @@
      · /api/ and everything else — network only: no respondWith(), so the
                       worker is invisible to the API.
 
-   Served from /static/sw.js by the static mount in spotify_ai/api/main.py.
+   KI-025 · served from /sw.js — the URL root — by spotify_ai/api/main.py, so
+   the browser gives it the scope "/" and the navigation branch below is live.
+   It used to be fetched from /static/sw.js, whose scope was /static/, which
+   left every navigation path dormant.  The response is sent with
+   Service-Worker-Allowed: / and Cache-Control: no-cache.
+
+   Shipping a new cache is a version bump and nothing else: change
+   CACHE_VERSION, redeploy, and the browser revalidates this script on the next
+   visit, sees a different body, installs the new worker whose activate deletes
+   every `spotify-ai-shell-*` cache that is not the current name.  Nothing
+   cached is reused across a bump.
+
+   What the app can do offline, stated plainly (KI-025): every page it draws is
+   rendered per request from live analytics, and this worker still refuses to
+   store a document, so there is nothing to show offline but the notice below.
+   Concretely, with no connection the owner gets the stylesheet, the chat
+   script, the manifest, the favicon and the icons out of the cache, and a
+   navigation gets the explicit "You are offline" notice — not a cached page.
+   The navigation branch being live is what makes offline a *stated* condition
+   instead of a browser error page; it is not an offline app, and it must not be
+   described as one.
    ========================================================================= */
 
 const CACHE_PREFIX = 'spotify-ai-shell';
-const CACHE_VERSION = '1';
+const CACHE_VERSION = '2';
 const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo
@@ -132,9 +152,14 @@ self.addEventListener('fetch', function (event) {
   }
 });
 
-/* HTML: always ask the network, and never store the answer. */
+/* HTML: always ask the network, and never store the answer.
+   `cache: 'no-store'` on purpose: a navigation to an authenticated page must
+   not be answered out of the browser's own HTTP cache either, or the owner
+   could still be shown a page rendered for an earlier session.  The request
+   goes to the network or it fails; failure falls through to the offline
+   notice, never to a stored document. */
 function networkFirst(request) {
-  return fetch(request).catch(function () {
+  return fetch(request, { cache: 'no-store' }).catch(function () {
     return caches.match(request).then(function (cached) {
       return cached || offlineNotice();
     });

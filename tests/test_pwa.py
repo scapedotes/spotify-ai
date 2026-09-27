@@ -14,10 +14,18 @@ Guards four contracts, and nothing else:
     every icon it declares exists on disk, matches the size it claims and is
     really served by the ``/static`` mount;
 (d) ``base.html`` links the manifest, declares a theme colour taken from the
-    B-1 token sheet, and registers the worker only where a browser has one.
+    B-1 token sheet, and registers the worker only where a browser has one;
+(e) **KI-025** · the worker is fetched from the *root* (``/sw.js``), because a
+    worker's scope is its script's directory — from ``/static/sw.js`` it was
+    ``/static/``, which covers no navigation, so the network-first HTML branch,
+    the cached fallback and the offline notice were all dormant.  The route
+    that serves it, the header that states the scope, and the update path (a
+    ``CACHE_VERSION`` bump) are pinned here; what a browser *reports* as the
+    scope is measured in ``tests/e2e/test_pwa_playwright.py``.
 """
 
 import json
+import posixpath
 import re
 import struct
 from pathlib import Path
@@ -27,6 +35,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
+from spotify_ai.api.main import create_app
 from spotify_ai.web import pages
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "src" / "spotify_ai" / "web"
@@ -176,10 +185,14 @@ class TestServiceWorkerCachePolicy:
         self, sw_source: str
     ) -> None:
         network_first = _js_function(sw_source, "networkFirst")
-        fetch_at = network_first.index("fetch(request)")
+        fetch_at = network_first.index("fetch(request")
         match_at = network_first.index("caches.match(request)")
         assert fetch_at < match_at, "the network must be tried before the cache"
         assert "offlineNotice()" in network_first, "a fallback for no cache at all"
+        assert "cache: 'no-store'" in network_first, (
+            "KI-025: a navigation must not be answered from the HTTP cache "
+            "either, or a stale authenticated page could reach the owner"
+        )
         assert "request.mode === 'navigate'" in sw_source
         assert "respondWith(networkFirst(request))" in sw_source
         assert sw_source.index("request.mode === 'navigate'") < sw_source.index(
@@ -329,6 +342,8 @@ class TestServedAssets:
         assert json.loads(response.text)["display"] == "standalone"
 
     def test_the_worker_is_served_as_javascript(self, client: TestClient) -> None:
+        """The file is still on the static mount — it is just no longer the URL
+        registrations point at (KI-025)."""
         response = client.get("/static/sw.js")
         assert response.status_code == 200
         assert "javascript" in response.headers["content-type"]
@@ -339,6 +354,94 @@ class TestServedAssets:
     ) -> None:
         for url in _js_array(sw_source, "PRECACHE_URLS"):
             assert client.get(url).status_code == 200, url
+
+
+#: The scope a worker gets by default: the directory of its script.  Spelled
+#: out here so the KI-025 defect is asserted as arithmetic and not as prose.
+def _default_scope(script_url: str) -> str:
+    directory = posixpath.dirname(script_url)
+    return directory if directory.endswith("/") else directory + "/"
+
+
+class TestTheWorkerIsServedFromTheRoot:
+    """(e) KI-025 · registrations point at /sw.js, and the app really serves it."""
+
+    @pytest.fixture(scope="class")
+    @staticmethod
+    def client() -> TestClient:
+        return TestClient(create_app(), raise_server_exceptions=False)
+
+    @pytest.fixture(scope="class")
+    @staticmethod
+    def registered_url() -> str:
+        html = BASE.read_text(encoding="utf-8")
+        match = re.search(r"navigator\.serviceWorker\.register\('([^']+)'\)", html)
+        assert match, "base.html must register the worker"
+        return match.group(1)
+
+    def test_the_worker_is_served_at_the_root(self, client: TestClient) -> None:
+        response = client.get("/sw.js")
+        assert response.status_code == 200, response.status_code
+        assert "javascript" in response.headers["content-type"]
+        assert "addEventListener('fetch'" in response.text
+
+    def test_the_response_states_the_root_scope(self, client: TestClient) -> None:
+        response = client.get("/sw.js")
+        assert response.headers["service-worker-allowed"] == "/", dict(
+            response.headers
+        )
+
+    def test_the_worker_is_never_served_from_a_stale_http_cache(
+        self, client: TestClient
+    ) -> None:
+        """A version bump must be *seen*, so the script revalidates every visit."""
+        response = client.get("/sw.js")
+        assert "no-cache" in response.headers["cache-control"]
+
+    def test_the_served_body_is_the_file_and_no_rendered_page(self, client: TestClient) -> None:
+        response = client.get("/sw.js")
+        assert response.text == SW.read_text(encoding="utf-8")
+        # Nothing user-specific: a page navigation renders the shell, this does not.
+        assert "serviceWorker.register" not in response.text
+
+    def test_the_registered_url_is_the_served_one(self, registered_url: str) -> None:
+        assert registered_url == "/sw.js"
+
+    def test_the_registered_path_gives_a_scope_that_covers_navigation(
+        self, registered_url: str
+    ) -> None:
+        scope = _default_scope(registered_url)
+        assert scope == "/", scope
+        for page_path in DYNAMIC_PATHS:
+            assert page_path.startswith(scope), page_path
+        assert "/static/style.css".startswith(scope)
+
+    def test_the_previous_path_could_not_have_covered_a_navigation(self) -> None:
+        """The defect, as arithmetic: /static/ is not an ancestor of a page."""
+        scope = _default_scope("/static/sw.js")
+        assert scope == "/static/"
+        assert not "/chat".startswith(scope)
+        assert not "/".startswith(scope)
+
+    def test_a_version_bump_is_what_ships_a_new_cache(
+        self, client: TestClient, sw_source: str
+    ) -> None:
+        """The documented update path, pinned end to end.
+
+        Bumping ``CACHE_VERSION`` is the only thing that changes
+        ``CACHE_NAME``; the route serves the script ``Cache-Control: no-cache``
+        so a browser revalidates it on the next visit instead of trusting the
+        copy it holds; a changed body installs the new worker; and that
+        worker's ``activate`` deletes every older ``spotify-ai-shell-*`` cache.
+        Nothing cached survives a bump — which is the point of making one the
+        documented way to ship.
+        """
+        version = re.search(r"const\s+CACHE_VERSION\s*=\s*'([^']+)';", sw_source)
+        assert version and version.group(1), "the cache name must carry a version"
+        assert "caches.delete(name)" in sw_source
+        response = client.get("/sw.js")
+        assert "no-cache" in response.headers["cache-control"]
+        assert response.text == SW.read_text(encoding="utf-8")
 
 
 class TestBaseTemplateWiring:
@@ -365,15 +468,24 @@ class TestBaseTemplateWiring:
 
     def test_base_registers_the_worker_only_where_it_exists(self) -> None:
         html = BASE.read_text(encoding="utf-8")
-        assert "navigator.serviceWorker.register('/static/sw.js')" in html
+        assert "navigator.serviceWorker.register('/sw.js')" in html
         assert "'serviceWorker' in navigator" in html
         guard = html.index("'serviceWorker' in navigator")
         assert guard < html.index("navigator.serviceWorker.register("), (
             "registration must sit behind the feature test"
         )
 
+    def test_base_retires_the_old_static_scoped_registration(self) -> None:
+        """KI-025 · a leftover /static/ registration outranks the root scope for
+        /static/* requests, so it must be unregistered, not merely ignored."""
+        html = BASE.read_text(encoding="utf-8")
+        assert "navigator.serviceWorker.getRegistrations()" in html
+        assert "unregister()" in html
+        assert "worker.scriptURL.indexOf('/static/sw.js')" in html
+
     def test_a_rendered_page_carries_the_pwa_head(self, client: TestClient) -> None:
         html = client.get("/demo/components").text
         assert 'rel="manifest"' in html
         assert 'name="theme-color"' in html
-        assert "/static/sw.js" in html
+        assert "navigator.serviceWorker.register('/sw.js')" in html
+        assert "navigator.serviceWorker.register('/static/sw.js')" not in html

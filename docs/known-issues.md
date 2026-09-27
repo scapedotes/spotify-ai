@@ -487,6 +487,12 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   no coverage. Related: **KI-022** is the same missing-timeout class on the database side.
 
 ### KI-025 · The service worker is installed, but it cannot see a page navigation
+
+**Status: fixed 2026-09-27.** The service worker is now served from `/sw.js` via a dedicated route
+in `src/spotify_ai/api/main.py` with `Service-Worker-Allowed: /` and `Cache-Control: no-cache`.
+`base.html` registers `/sw.js` (scope `/`) and unregisters any legacy `/static/sw.js` registrations.
+`CACHE_VERSION` bumped to 2. Pinned by `tests/test_pwa.py::TestTheWorkerIsServedFromTheRoot` and
+`tests/e2e/test_pwa_playwright.py`.
 - **Evidence.** B-3 registers `/static/sw.js` (`src/spotify_ai/web/templates/base.html`) because the
   worker lives under the `StaticFiles` mount at `src/spotify_ai/web/static/`. A worker's default
   scope is its own directory, and the static mount sends no `Service-Worker-Allowed` header, so the

@@ -186,6 +186,40 @@ def create_app() -> FastAPI:
     if _static_dir.is_dir():
         app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
 
+    # ── KI-025 · the service worker, served from the root ────────────────
+    # A worker's scope defaults to the directory its script is fetched from, so
+    # the mount above could only ever give it "/static/" — and every path that
+    # matters (network-first HTML, the cached fallback, the offline notice) is
+    # a *navigation* outside that scope, so it stayed dormant in production.
+    # The same file, served at the root, declares scope "/" and the navigation
+    # paths are live.  Service-Worker-Allowed states that scope explicitly
+    # rather than leaving it to be inferred from the URL; Cache-Control
+    # no-cache is what makes a version bump ship: the browser revalidates
+    # sw.js on every visit instead of trusting a cached copy, and a changed
+    # body (CACHE_VERSION) installs the new worker, whose activate retires the
+    # older cache.  No route is added to web/pages.py for this.
+    _sw_file = _static_dir / "sw.js"
+    if _sw_file.is_file():
+
+        @app.get("/sw.js", include_in_schema=False)
+        async def service_worker() -> Response:
+            """The service worker, at the root so its scope covers navigation.
+
+            Serving the same file from the URL root gives the worker the
+            scope ``/`` — the whole origin — without widening its cache policy:
+            it still stores allow-listed ``/static/`` assets only, never HTML
+            and never ``/api/``.  It is a plain static file, not a rendered
+            page: no template, no session, nothing user-specific.
+            """
+            return Response(
+                content=_sw_file.read_text(encoding="utf-8"),
+                media_type="text/javascript",
+                headers={
+                    "Service-Worker-Allowed": "/",
+                    "Cache-Control": "no-cache",
+                },
+            )
+
     # ── Routers ──────────────────────────────────────────────────────────
     app.include_router(analytics_router)
     app.include_router(chat_router)

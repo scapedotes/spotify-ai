@@ -97,7 +97,27 @@
       if (meta && themeColour) meta.setAttribute('content', themeColour);
 
       if ('serviceWorker' in navigator && window.isSecureContext) {
-        navigator.serviceWorker.register('/static/sw.js').catch(function () {
+        /* KI-025 · one registration, at the root.  A worker's scope is the
+           directory of its script, so only a script at the root can be given
+           a navigation's URL; /static/sw.js could see assets and nothing
+           else.  register() is idempotent per script URL, so this is safe on
+           every load. */
+        navigator.serviceWorker.register('/sw.js').catch(function () {
+          /* an enhancement, never a requirement */
+        });
+        /* KI-025 · retire the pre-fix registration at /static/sw.js.  Its
+           scope (/static/) matches a stylesheet *more specifically* than the
+           root scope does, so a registration left behind would keep winning
+           those requests and could answer them from a stale shell cache. */
+        navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          registrations.forEach(function (registration) {
+            var worker = registration.active || registration.waiting
+              || registration.installing;
+            if (worker && worker.scriptURL.indexOf('/static/sw.js') !== -1) {
+              registration.unregister();
+            }
+          });
+        }).catch(function () {
           /* an enhancement, never a requirement */
         });
       }
