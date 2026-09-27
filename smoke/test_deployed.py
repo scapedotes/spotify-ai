@@ -152,6 +152,11 @@ class Smoke:
         self.api_key = api_key
         self.failures: list[str] = []
         self.token = ""
+        #: Testing seam: the transport the 380 px layout check drives Chromium
+        #: through.  ``None`` in production — the browser fetches the real
+        #: service URL — but the offline assertion tests point it at a local
+        #: fake target so the layout criterion is measured, not skipped.
+        self.layout_transport: httpx.BaseTransport | None = None
 
     # ── plumbing ───────────────────────────────────────────────────────────
 
@@ -171,6 +176,17 @@ class Smoke:
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"}
+
+    def _client(self) -> httpx.Client:
+        """The authenticated client the HTTP checks share.
+
+        A seam (like ``_anonymous_client``) so the offline assertion tests can
+        substitute a transport that reaches a local fake target while the
+        production path still talks to the real service URL.
+        """
+        return httpx.Client(
+            headers=self._headers(), timeout=60.0, follow_redirects=True
+        )
 
     def _anonymous_client(self) -> httpx.Client:
         """A client carrying no auth at all, for the refusal check.
@@ -447,15 +463,13 @@ class Smoke:
             print(f"FAIL  could not authenticate — {exc}")
             return 1
 
-        with httpx.Client(
-            headers=self._headers(), timeout=60.0, follow_redirects=True
-        ) as client:
+        with self._client() as client:
             self.check_image_tag()
             self.check_health(client)
             self.check_anonymous_is_refused()
             self.check_dashboard_has_real_numbers(client)
             self.check_chat_round_trip(client)
-        self.check_mobile_no_horizontal_scroll()
+        self.check_mobile_no_horizontal_scroll(self.layout_transport)
 
         if self.failures:
             print(f"\n{len(self.failures)} check(s) failed: {', '.join(self.failures)}")

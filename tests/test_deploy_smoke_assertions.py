@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -51,17 +52,29 @@ DEPLOY_SH = REPO_ROOT / "scripts" / "deploy.sh"
 
 
 def _sse(*events: dict[str, str]) -> str:
-    """An ``/api/chat/query`` SSE body from *events*."""
-    return "".join(f"data: {event}\n\n" for event in events)
+    """An ``/api/chat/query`` SSE body from *events*.
+
+    Each event is JSON-encoded exactly as the deployed ``_sse_event``
+    (ai/routes.py) writes it — ``data: {json}`` — so the smoke parser sees the
+    bytes it sees in production, not a Python ``repr`` it would reject.
+    """
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events)
 
 
 HEALTH = '{"status":"ok"}'
 
 #: A plausible dashboard: >20 000 bytes, with a play count above the smoke
-#: test's MIN_PLAYS floor.  The filler is CSS noise, like a real page.
+#: test's MIN_PLAYS floor.  The filler is CSS noise, like a real page.  The
+#: viewport meta is what a real mobile page carries, and what makes Chromium
+#: lay the document out at 380 px instead of its 980 px default — without it
+#: the layout check would be measuring the wrong width.
 DASHBOARD = (
-    "<!doctype html><html><head><title>Dashboard — Spotify AI Analytics</title>"
-    "<style>" + ".card{padding:1rem;border:1px solid #333;border-radius:8px;}" * 400
+    "<!doctype html><html><head>"
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    "<title>Dashboard — Spotify AI Analytics</title>"
+    "<style>"
+    + ".card{padding:1rem;border:1px solid #333;border-radius:8px;}"
+    * 400
     + "</style></head><body>"
     "<h1>Dashboard</h1>"
     '<div class="stat">Total Plays</div><div class="stat-value">2,347,891</div>'
@@ -73,12 +86,15 @@ DASHBOARD = (
 #: desktop layout does at 380 px: real numbers, horizontal scroll anyway.
 DASHBOARD_OVERFLOWING = DASHBOARD.replace(
     "<h1>Dashboard</h1>",
-    "<h1>Dashboard</h1>" '<div style="width:1500px">wide</div>',
+    '<h1>Dashboard</h1><div style="width:1500px">wide</div>',
 )
 
 GOOD_CHAT = _sse(
     {"type": "intent", "content": "query_db"},
-    {"type": "sql", "content": "SELECT SUM(plays) AS total_plays FROM daily_listening;"},
+    {
+        "type": "sql",
+        "content": "SELECT SUM(plays) AS total_plays FROM daily_listening;",
+    },
     {"type": "text", "content": "You have 2,347,891 total plays."},
     {"type": "done", "content": ""},
 )
@@ -129,7 +145,14 @@ class FakeTarget:
                 return httpx.Response(self.anonymous_status, text="forbidden")
             return httpx.Response(self.health_status, text=self.health_body)
         if path == "/dashboard":
-            return httpx.Response(self.dashboard_status, text=self.dashboard_body)
+            # text/html so Chromium renders the page (and measures its layout)
+            # instead of wrapping the bytes in a <pre> as plain text — a
+            # text/plain body would make the 380 px check pass vacuously.
+            return httpx.Response(
+                self.dashboard_status,
+                text=self.dashboard_body,
+                headers={"content-type": "text/html; charset=utf-8"},
+            )
         if path == "/api/chat/query":
             return httpx.Response(
                 self.chat_status,
@@ -139,19 +162,20 @@ class FakeTarget:
         return httpx.Response(404, text=f"no route {path}")
 
 
-def make_client(target: FakeTarget) -> httpx.Client:
-    """An httpx client over the fake target, authed like the smoke run."""
-    return httpx.Client(
-        transport=httpx.MockTransport(target.handler),
-        headers={"Authorization": "Bearer fake-token"},
-        timeout=10.0,
-        follow_redirects=True,
-    )
+def recording_transport(
+    smoke: "RecordingSmoke", target: FakeTarget
+) -> httpx.MockTransport:
+    """A transport that logs every request on *smoke* and answers from *target*.
 
+    This is how the tests read what the smoke run actually sent — the request
+    shape (show_sql, the question) and the layout document fetch alike.
+    """
 
-def make_anonymous_transport(target: FakeTarget) -> httpx.MockTransport:
-    """The same fake target without any auth header — for the refusal check."""
-    return httpx.MockTransport(target.handler)
+    def _handle(request: httpx.Request) -> httpx.Response:
+        smoke.request_log.append(request)
+        return target.handler(request)
+
+    return httpx.MockTransport(_handle)
 
 
 class RecordingSmoke(test_deployed.Smoke):
@@ -170,9 +194,6 @@ class RecordingSmoke(test_deployed.Smoke):
         self.detail_log.append((name, detail))
         super().check(name, ok, detail)
 
-    def _record_request(self, request: httpx.Request) -> None:
-        self.request_log.append(request)
-
 
 def run_smoke(
     target: FakeTarget,
@@ -180,36 +201,35 @@ def run_smoke(
     tag: str | None = "abc1234",
     url: str = "http://fake.test",
 ) -> tuple[int, RecordingSmoke, list[str]]:
-    """Run the real smoke checks against *target* without touching gcloud.
+    """Run the *production* ``Smoke.run()`` against *target* without gcloud.
 
-    The two gcloud subprocesses are replaced at the seam — ``_identity_token``
-    (the fake target never validates the bearer) and ``deployed_image_tag``
-    (which returns the *running_tag* the scenario wants the service to
-    report).  Everything else — the checks, their printed reasons, the exit
-    code — is the production code in ``smoke/test_deployed.py``, including the
-    380 px browser check through the transport seam.
+    The gcloud subprocesses and the HTTP transports are replaced at the seams
+    the module already exposes — ``_identity_token`` (the fake target never
+    validates the bearer), ``deployed_image_tag`` (the running_tag the scenario
+    wants Cloud Run to report), ``_client``, ``_anonymous_client`` and
+    ``layout_transport``.  Everything else — the checks, their printed PASS/FAIL
+    reasons, the ``all checks passed`` / ``N check(s) failed`` footer and the
+    exit code — is the production code in ``smoke/test_deployed.py``, so these
+    tests exercise the real summary and the real 380 px browser check.
     """
     smoke = RecordingSmoke(url, tag, "fake-api-key")
     smoke._identity_token = lambda: "fake-id-token"
     smoke.deployed_image_tag = lambda: target.running_tag
-    recording_transport = httpx.MockTransport(
-        lambda request: (smoke.request_log.append(request), target.handler(request))[1]
+    smoke._client = lambda: httpx.Client(  # noqa: B010 — the seam under test
+        transport=recording_transport(smoke, target),
+        headers={"Authorization": "Bearer fake-token"},
+        timeout=10.0,
+        follow_redirects=True,
     )
-    with make_client(target) as client:
-        smoke.check_image_tag()
-        smoke.check_health(client)
-        smoke._anonymous_client = (  # noqa: B010 — the seam under test
-            lambda: httpx.Client(
-                transport=httpx.MockTransport(target.handler),
-                timeout=10.0,
-                follow_redirects=True,
-            )
+    smoke._anonymous_client = (  # noqa: B010 — the seam under test
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(target.handler),
+            timeout=10.0,
+            follow_redirects=True,
         )
-        smoke.check_anonymous_is_refused()
-        smoke.check_dashboard_has_real_numbers(client)
-        smoke.check_chat_round_trip(client)
-    smoke.check_mobile_no_horizontal_scroll(transport=recording_transport)
-    exit_code = 1 if smoke.failures else 0
+    )
+    smoke.layout_transport = recording_transport(smoke, target)
+    exit_code = smoke.run()
     return exit_code, smoke, list(smoke.failures)
 
 
@@ -252,9 +272,7 @@ def test_passing_target_exits_zero_and_names_every_check(
         assert f"PASS  {name}" in out, name
     assert "all checks passed" in out
     # The chat request really carried the A-6 request shape.
-    chat_requests = [
-        r for r in smoke.request_log if r.url.path == "/api/chat/query"
-    ]
+    chat_requests = [r for r in smoke.request_log if r.url.path == "/api/chat/query"]
     assert chat_requests, "the smoke run never asked the chat"
     body = json.loads(chat_requests[0].content)
     assert body["show_sql"] is True
@@ -364,27 +382,51 @@ def test_every_failure_names_its_check_in_the_output(
 # The deploy script: pre-flight revision check and smoke exit code
 # ─────────────────────────────────────────────────────────────────────────────
 
-#: What the deploy script may call in the shim environment — every cloud
-#: command is a stub that records its invocation and answers canned text.
-_CANNED_GCLOUD = {
-    "builds": "build finished",
-    "run": "https://example.spotify-ai.run.app",
-}
+
+def _git_env(home: Path) -> dict[str, str]:
+    """A clean git environment for the probe repo — and never an ambient GIT_DIR.
+
+    Every git call in this section passes its own environment, so a stray
+    ``GIT_DIR``/``GIT_WORK_TREE`` exported into the orchestrator's shell can
+    never silently re-point the probe at some other repository.
+    """
+    return {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+    }
 
 
-def _shim_dir(tmp_path: Path, log: Path, *, uv_exit_code: int = 0) -> Path:
-    """Write the gcloud/uv stubs *deploy.sh* would reach, and the log path."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
+def _head_short_sha(repo: Path, tmp_path: Path) -> str:
+    """HEAD's short SHA in the probe repo, under a clean git environment."""
+    return subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+        env=_git_env(tmp_path),
+    ).stdout.strip()
+
+
+def _shim_dir(bin_dir: Path, log: Path, *, uv_exit_code: int = 0) -> None:
+    """Write the gcloud/uv stubs *deploy.sh* would reach into *bin_dir*.
+
+    Every cloud command is a stub that records its invocation and answers
+    canned text, so the script's own branch logic is what runs and no gcloud
+    binary is ever invoked.
+    """
+    bin_dir.mkdir(parents=True, exist_ok=True)
     (bin_dir / "gcloud").write_text(
         "#!/usr/bin/env bash\n"
         f'echo "gcloud $*" >> {shlex.quote(str(log))}\n'
         'case "$1 $2" in\n'
-        '  "builds submit") echo \'build finished\' ;;\n'
-        "  \"run services\")\n"
+        "  \"builds submit\") echo 'build finished' ;;\n"
+        '  "run services")\n'
         "    if [[ \"$*\" == *'status.conditions'* ]]; then echo True; else\n"
-        "      echo \"registry/project/spotify-ai:${FAKE_RUNNING_TAG:-set-me}\"; fi ;;\n"
-        "  *) echo \"unexpected gcloud call: $*\" >&2; exit 1 ;;\n"
+        '      echo "registry/project/spotify-ai:${FAKE_RUNNING_TAG:-set-me}"; fi ;;\n'
+        '  *) echo "unexpected gcloud call: $*" >&2; exit 1 ;;\n'
         "esac\n",
         encoding="utf-8",
     )
@@ -396,37 +438,38 @@ def _shim_dir(tmp_path: Path, log: Path, *, uv_exit_code: int = 0) -> Path:
     )
     for stub in bin_dir.iterdir():
         stub.chmod(0o755)
-    return bin_dir
 
 
 def _run_deploy(
     git_repo: Path, tmp_path: Path, tag: str | None, *, uv_exit_code: int = 0
 ) -> subprocess.CompletedProcess[str]:
-    """Run scripts/deploy.sh in a sandbox where every cloud call is a stub.
+    """Run the probe's own copy of scripts/deploy.sh with every cloud call stubbed.
 
-    The shim's gcloud answers like Cloud Build and Cloud Run on the happy
-    path (build finishes, service reports Ready and serves the expected
-    image), so the *only* thing under test is the script's own branch logic:
-    the pre-flight revision check and the smoke step.  No gcloud binary is
-    ever invoked.
+    ``deploy.sh`` resolves its project root from the location of the script
+    itself, so the probe repo must own the script — the fixture copies the real
+    ``scripts/deploy.sh`` into ``<probe>/scripts/``.  Running that copy means
+    the git commands (``rev-parse``, ``merge-base --is-ancestor``) execute
+    inside the probe with no ``GIT_DIR`` override at all, and the deploy
+    script's own pre-flight and smoke branch logic is exactly what runs.
+
+    The shim's gcloud answers like Cloud Build and Cloud Run on the happy path
+    (build finishes, service reports Ready and serves the expected image), and
+    a stub ``deploy/gcp/jobs.sh`` stands in for the Cloud Run Jobs step, so no
+    gcloud binary is ever invoked.
     """
-    log = tmp_path / "shim.log"
-    bin_dir = _shim_dir(tmp_path, log, uv_exit_code=uv_exit_code)
+    log = git_repo / "shim.log"
+    bin_dir = tmp_path / "bin"
+    _shim_dir(bin_dir, log, uv_exit_code=uv_exit_code)
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "HOME": str(tmp_path),
-        # deploy.sh resolves its own location and cds to the project root; the
-        # git repo under test must be that root, or git's --show-toplevel (via
-        # the real repo's .git) would answer the pre-flight check with the
-        # wrong HEAD.
-        "GIT_DIR": str(git_repo / ".git"),
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_SYSTEM": "/dev/null",
         # What the shim's `gcloud run services describe` reports as the image
         # actually serving — by default the tag under test (the happy path).
         "FAKE_RUNNING_TAG": tag or "unknown-tag",
     }
-    argv = [str(DEPLOY_SH)]
+    argv = ["bash", str(git_repo / "scripts" / "deploy.sh")]
     if tag is not None:
         argv += ["--tag", tag]
     return subprocess.run(
@@ -441,42 +484,44 @@ def _run_deploy(
 
 @pytest.fixture()
 def git_repo(tmp_path: Path) -> Path:
-    """A minimal git repo whose HEAD short SHA is 7-chars, like the real one."""
+    """A minimal git repo that is a complete project root for the deploy script.
+
+    It carries a copy of the real ``scripts/deploy.sh`` (the script resolves
+    its root from its own location, so the probe must own it), a stub
+    ``deploy/gcp/jobs.sh`` for the jobs step, and one committed file so HEAD
+    has a short SHA to deploy and an ancestor to test against.
+    """
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     (repo / "smoke").mkdir()
-    (repo / "deploy").mkdir()
-    env = {
-        # A clean git identity and no inherited config: the fixture's repo
-        # must be reproducible regardless of the developer's ~/.gitconfig.
-        "HOME": str(tmp_path),
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True, env=env)
-    subprocess.run(
-        ["git", "config", "user.email", "t@t"], cwd=repo, check=True, env=env
-    )
-    subprocess.run(
-        ["git", "config", "user.name", "t"], cwd=repo, check=True, env=env
+    (repo / "deploy" / "gcp").mkdir(parents=True)
+
+    deploy_copy = repo / "scripts" / "deploy.sh"
+    shutil.copyfile(DEPLOY_SH, deploy_copy)
+    deploy_copy.chmod(0o755)
+    (repo / "deploy" / "gcp" / "jobs.sh").write_text(
+        '#!/usr/bin/env bash\necho "stub jobs.sh: $*"\n', encoding="utf-8"
     )
     (repo / "f.txt").write_text("x", encoding="utf-8")
-    subprocess.run(["git", "add", "f.txt"], cwd=repo, check=True, env=env)
-    subprocess.run(
-        ["git", "commit", "-qm", "init"], cwd=repo, check=True, env=env
-    )
+
+    env = _git_env(tmp_path)
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", *args], cwd=repo, check=True, env=env, capture_output=True
+        )
+
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    git("add", "-A")
+    git("commit", "-qm", "init")
     return repo
 
 
 def test_deploy_sh_accepts_head_tag(git_repo: Path, tmp_path: Path) -> None:
     """--tag HEAD's short SHA passes pre-flight and reaches the build."""
-    head = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"],
-        cwd=git_repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    head = _head_short_sha(git_repo, tmp_path)
     result = _run_deploy(git_repo, tmp_path, head)
     assert "building and deploying" in result.stdout
     assert "FAIL" not in result.stderr
@@ -489,26 +534,60 @@ def test_deploy_sh_refuses_non_ancestor_tag(git_repo: Path, tmp_path: Path) -> N
     assert result.returncode == 1
     assert "FAIL: pre-flight revision check" in result.stderr
     assert "deadbee" in result.stderr
-    # Nothing may have been built or deployed.
+    # Nothing may have been built or deployed: the pre-flight aborts before the
+    # first gcloud/uv stub is ever reached, so the shim log is never created.
     assert "building and deploying" not in result.stdout
-    log = (git_repo / "shim.log")
-    if log.exists():
-        assert "gcloud" not in log.read_text()
+    assert not (git_repo / "shim.log").exists()
+
+
+def test_deploy_sh_refuses_a_real_commit_that_is_not_an_ancestor(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """A --tag naming a real, existing commit off HEAD's line is still refused.
+
+    ``deadbee`` proves an *unknown* revision is refused; this proves the check
+    is the ancestry relation itself, not merely "does the rev exist": the tag
+    names a commit present in this very repository (on a sibling branch) that
+    is not an ancestor of HEAD.
+    """
+    env = _git_env(tmp_path)
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args],
+            cwd=git_repo,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        )
+
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    git("checkout", "-q", "-b", "side")
+    (git_repo / "f.txt").write_text("side", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "side")
+    side = git("rev-parse", "--short", "HEAD").stdout.strip()
+    git("checkout", "-q", branch)
+
+    result = _run_deploy(git_repo, tmp_path, side)
+    assert result.returncode == 1
+    assert "FAIL: pre-flight revision check" in result.stderr
+    assert side in result.stderr
+    assert "building and deploying" not in result.stdout
+    assert not (git_repo / "shim.log").exists()
 
 
 def test_deploy_sh_surfaces_smoke_failure_exit_code(
     git_repo: Path, tmp_path: Path
 ) -> None:
     """A failing smoke run makes the deploy script itself exit non-zero."""
-    head = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"],
-        cwd=git_repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    head = _head_short_sha(git_repo, tmp_path)
     result = _run_deploy(
-        git_repo, tmp_path, head, uv_exit_code=1  # the smoke run fails
+        git_repo,
+        tmp_path,
+        head,
+        uv_exit_code=1,  # the smoke run fails
     )
     assert result.returncode == 1
     assert "FAIL: smoke/test_deployed.py reported failures" in result.stderr
