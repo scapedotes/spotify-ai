@@ -23,6 +23,7 @@ from spotify_ai.services.period import DEFAULT_PERIOD, PERIODS, resolve_period
 from spotify_ai.web import pages
 
 SOURCE = Path(pages.__file__).read_text()
+TEMPLATES = Path(pages.__file__).resolve().parent / "templates"
 
 
 class PeriodRecorder:
@@ -202,3 +203,104 @@ class TestTheJsonApiSharesTheOneTable:
         assert params, "no endpoint publishes a period parameter"
         for period_param in params:
             assert "7d/30d/90d/1y/all" in period_param["description"]
+
+
+class TestTheOneControl:
+    """C-1's headline: ONE control, five values, and the choice reflected in the URL.
+
+    Before this, the dashboard carried four separate selectors (three widgets x 7/30/90 hardcoded,
+    plus a lazy load pinned to 30) and a ``{% with period = 30 %}`` shadow inside each card, so the
+    active chip was always "30d" no matter what the page had resolved.
+    """
+
+    def page(self, path: str) -> str:
+        client, _ = client_and_recorder()
+        response = client.get(path)
+        assert response.status_code == 200, path
+        return response.text
+
+    def test_the_dashboard_offers_exactly_the_five_values(self) -> None:
+        html = self.page("/dashboard?period=1y")
+        assert html.count('data-period="') == 5
+        for slug in ("7d", "30d", "90d", "1y", "all"):
+            assert f'data-period="{slug}"' in html, slug
+
+    def test_exactly_one_value_is_current(self) -> None:
+        html = self.page("/dashboard?period=1y")
+        assert html.count('aria-selected="true"') == 1
+        assert re.search(r'data-period="1y"[^>]*aria-selected="true"', html)
+
+    def test_the_control_is_a_link_so_the_choice_is_in_the_url(self) -> None:
+        html = self.page("/dashboard?period=90d")
+        for slug in ("7d", "30d", "90d", "1y", "all"):
+            assert f'href="?period={slug}"' in html, slug
+
+    def test_every_lazy_widget_asks_for_the_requested_period(self) -> None:
+        """The old markup pinned each fragment to its own 7/30/90 button or a bare 30."""
+        html = self.page("/dashboard?period=1y")
+        asked = set(re.findall(r'hx-get="[^"]*period=([^&"]+)', html))
+        assert asked == {"1y"}, asked
+
+    def test_no_screen_carries_a_second_control(self) -> None:
+        for name in ("dashboard.html", "explore.html"):
+            source = (TEMPLATES / name).read_text()
+            assert source.count("period-selector") == 0, name  # it lives in the partial now
+            assert '_period_selector.html' in source, name
+
+    def test_the_explorer_shares_the_same_control_and_keeps_its_chart(self) -> None:
+        html = self.page("/explore?period=7d")
+        assert html.count('data-period="') == 5
+        assert re.search(r'data-period="7d"[^>]*aria-selected="true"', html)
+        assert "chart_type=bar&amp;period=30d" in html
+
+    def test_a_bad_period_is_visible_on_the_page_not_just_in_the_context(self) -> None:
+        html = self.page("/dashboard?period=banana")
+        assert 'data-testid="period-fallback"' in html
+        assert "banana" in html
+        assert re.search(r'data-period="30d"[^>]*aria-selected="true"', html)
+
+    def test_a_good_period_has_no_note(self) -> None:
+        assert 'data-testid="period-fallback"' not in self.page("/dashboard?period=90d")
+
+    def test_the_control_comes_from_the_resolver_table(self) -> None:
+        """A sixth value could not appear in the HTML without appearing in the table."""
+        context = pages._period_context("30d")
+        assert [p["slug"] for p in context["periods"]] == ["7d", "30d", "90d", "1y", "all"]
+        assert all(p["label"] for p in context["periods"])
+
+
+class TestACustomRangeIsNotAFifthValue:
+    """The explorer's date-range picker asks for an arbitrary window.
+
+    That is not one of C-1's five values and cannot be written as a slug, so it travels as
+    `period_days`. Without this the picker would silently show the default: it always sent a day
+    count, and the five-value table does not know what to do with 45 - it falls back.
+    """
+
+    def test_a_picked_range_reaches_the_chart(self) -> None:
+        client, recorder = client_and_recorder()
+        response = client.get("/explore/chart?chart_type=bar&period_days=45")
+        assert response.status_code == 200
+        assert window_for(recorder.calls, "top_tracks") == 45
+
+    def test_the_range_wins_over_the_selector(self) -> None:
+        client, recorder = client_and_recorder()
+        client.get("/explore/chart?chart_type=bar&period=1y&period_days=45")
+        assert window_for(recorder.calls, "top_tracks") == 45
+
+    def test_the_selector_still_works_without_a_range(self) -> None:
+        client, recorder = client_and_recorder()
+        client.get("/explore/chart?chart_type=bar&period=90d")
+        assert window_for(recorder.calls, "top_tracks") == 90
+
+    def test_a_range_outside_the_documented_bound_is_refused(self) -> None:
+        """An explicit numeric range has a bound; an unknown *slug* falls back instead. Both are
+        deliberate: a stale link must render, and a nonsensical range must not."""
+        client, _ = client_and_recorder()
+        assert client.get("/explore/chart?chart_type=bar&period_days=99999").status_code == 422
+
+    def test_the_page_tells_its_script_which_window_is_in_force(self) -> None:
+        """`PERIOD_SLUG` is how the script keeps the CSV link and the reset in step with the URL."""
+        client, _ = client_and_recorder()
+        html = client.get("/explore?period=1y").text
+        assert 'var PERIOD_SLUG = "1y"' in html

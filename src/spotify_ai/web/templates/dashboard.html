@@ -16,6 +16,8 @@
   </div>
 </header>
 
+{% include "partials/_period_selector.html" %}
+
 {% if db_offline %}
 <!-- Degraded-mode banner: database is unavailable -->
 <div class="degraded-banner" role="alert">
@@ -82,63 +84,23 @@
 <!-- Top Artists & Top Tracks (two-column) -->
 <section class="dashboard-section dashboard-grid-2">
   <div class="card" id="top-artists-card">
-    {% with artists = data.top_artists, period = 30 %}
+    {% with artists = data.top_artists %}
     <div class="card-header">
       <h2 class="card-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         Top Artists
       </h2>
-      <div class="period-selector" role="tablist" aria-label="Time period">
-        <button class="period-btn {% if period == 7 %}active{% endif %}"
-                hx-get="/dashboard/top-artists?period=7"
-                hx-target="#top-artists-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#top-artists-loading"
-                role="tab">7d</button>
-        <button class="period-btn {% if period == 30 %}active{% endif %}"
-                hx-get="/dashboard/top-artists?period=30"
-                hx-target="#top-artists-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#top-artists-loading"
-                role="tab">30d</button>
-        <button class="period-btn {% if period == 90 %}active{% endif %}"
-                hx-get="/dashboard/top-artists?period=90"
-                hx-target="#top-artists-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#top-artists-loading"
-                role="tab">90d</button>
-      </div>
     </div>
     {% include "partials/_top_artists.html" %}
     {% endwith %}
   </div>
   <div class="card" id="top-tracks-card">
-    {% with tracks = data.top_tracks, period = 30 %}
+    {% with tracks = data.top_tracks %}
     <div class="card-header">
       <h2 class="card-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
         Top Tracks
       </h2>
-      <div class="period-selector" role="tablist" aria-label="Time period">
-        <button class="period-btn {% if period == 7 %}active{% endif %}"
-                hx-get="/dashboard/top-tracks?period=7"
-                hx-target="#top-tracks-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#top-tracks-loading"
-                role="tab">7d</button>
-        <button class="period-btn {% if period == 30 %}active{% endif %}"
-                hx-get="/dashboard/top-tracks?period=30"
-                hx-target="#top-tracks-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#top-tracks-loading"
-                role="tab">30d</button>
-        <button class="period-btn {% if period == 90 %}active{% endif %}"
-                hx-get="/dashboard/top-tracks?period=90"
-                hx-target="#top-tracks-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#top-tracks-loading"
-                role="tab">90d</button>
-      </div>
     </div>
     {% include "partials/_top_tracks.html" %}
     {% endwith %}
@@ -154,26 +116,6 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
         Daily Listening Trend
       </h2>
-      <div class="period-selector" role="tablist" aria-label="Time period">
-        <button class="period-btn {% if days == 7 %}active{% endif %}"
-                hx-get="/dashboard/daily-trend?days=7"
-                hx-target="#daily-trend-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#daily-trend-loading"
-                role="tab">7d</button>
-        <button class="period-btn {% if days == 30 %}active{% endif %}"
-                hx-get="/dashboard/daily-trend?days=30"
-                hx-target="#daily-trend-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#daily-trend-loading"
-                role="tab">30d</button>
-        <button class="period-btn {% if days == 90 %}active{% endif %}"
-                hx-get="/dashboard/daily-trend?days=90"
-                hx-target="#daily-trend-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#daily-trend-loading"
-                role="tab">90d</button>
-      </div>
     </div>
     {% include "partials/_daily_trend.html" %}
     {% endwith %}
@@ -190,28 +132,8 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
         Genre Distribution
       </h2>
-      <div class="period-selector" role="tablist" aria-label="Time period">
-        <button class="period-btn {% if period == 7 %}active{% endif %}"
-                hx-get="/dashboard/genres?period=7"
-                hx-target="#genres-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#genres-loading"
-                role="tab">7d</button>
-        <button class="period-btn active"
-                hx-get="/dashboard/genres?period=30"
-                hx-target="#genres-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#genres-loading"
-                role="tab">30d</button>
-        <button class="period-btn {% if period == 90 %}active{% endif %}"
-                hx-get="/dashboard/genres?period=90"
-                hx-target="#genres-card .card-body"
-                hx-swap="innerHTML"
-                hx-indicator="#genres-loading"
-                role="tab">90d</button>
-      </div>
     </div>
-    <div class="card-body" hx-get="/dashboard/genres?period=30" hx-trigger="load" hx-swap="innerHTML">
+    <div class="card-body" hx-get="/dashboard/genres?period={{ period_slug }}" hx-trigger="load" hx-swap="innerHTML">
       <span id="genres-loading" class="htmx-indicator loading-spinner"></span>
       <div class="loading-placeholder">Loading genre data...</div>
     </div>

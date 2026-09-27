@@ -1,0 +1,38 @@
+{#
+  C-1: THE period control. One control per screen, five values, and the choice lives in the URL -
+  each value is a plain link, so it survives a reload and a back-navigation, and the server renders
+  every widget on the screen from the same resolved period. The vocabulary and the labels come from
+  the resolver's table (context `periods`), never from a second list here.
+
+  `extra_query` lets a screen keep its own state across the choice (the explorer passes chart_type).
+
+  The inline rules below exist because `.period-btn` was written for <button> in static/style.css,
+  which another task owns this wave; they move there when it is free. Every value is a token, so the
+  spacing census sees no new literal.
+#}
+{% with extra_query = extra_query|default("") %}
+<style>
+  a.period-btn { text-decoration: none; }
+  .period-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+  .period-bar-label { font-size: var(--font-size-sm); color: var(--text-secondary); }
+  .period-note { font-size: var(--font-size-sm); color: var(--text-secondary); }
+</style>
+<div class="period-bar" data-testid="period-selector">
+  <span class="period-bar-label">Period</span>
+  <div class="period-selector" role="tablist" aria-label="Time period">
+    {% for p in periods %}
+    <a class="period-btn {% if p.slug == period_slug %}active{% endif %}"
+       href="?{% if extra_query %}{{ extra_query }}&amp;{% endif %}period={{ p.slug }}"
+       data-period="{{ p.slug }}"
+       role="tab"
+       aria-selected="{{ "true" if p.slug == period_slug else "false" }}">{{ p.label }}</a>
+    {% endfor %}
+  </div>
+  {% if period_fell_back %}
+  <p class="period-note" role="status" data-testid="period-fallback">
+    "{{ request.query_params.get("period", "") }}" is not one of the five periods &mdash;
+    showing {{ period_label }}.
+  </p>
+  {% endif %}
+</div>
+{% endwith %}

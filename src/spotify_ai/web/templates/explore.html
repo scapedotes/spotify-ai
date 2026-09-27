@@ -18,7 +18,7 @@
     </p>
   </div>
   <div class="page-header-right">
-    <a href="/api/export?format=csv&amp;period={{ period|default(365) }}&amp;limit=100"
+    <a href="/api/export?format=csv&amp;period={{ period_slug }}&amp;limit=100"
        class="btn btn-primary" id="export-csv-btn"
        download>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -81,38 +81,7 @@
       <div class="explore-period-picker">
         <input type="text" id="explore-date-range" class="explore-date-input" placeholder="Select date range..." data-input>
       </div>
-      <div class="period-selector explore-period-btns" role="tablist" aria-label="Time period">
-        <button class="period-btn {% if period == 7 %}active{% endif %}"
-                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=7"
-                hx-target="#explore-chart-content"
-                hx-include="[name='artist'],[name='genre'],[name='platform']"
-                hx-indicator="#explore-chart-loading"
-                role="tab">7d</button>
-        <button class="period-btn {% if period == 30 %}active{% endif %}"
-                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=30"
-                hx-target="#explore-chart-content"
-                hx-include="[name='artist'],[name='genre'],[name='platform']"
-                hx-indicator="#explore-chart-loading"
-                role="tab">30d</button>
-        <button class="period-btn {% if period == 90 %}active{% endif %}"
-                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=90"
-                hx-target="#explore-chart-content"
-                hx-include="[name='artist'],[name='genre'],[name='platform']"
-                hx-indicator="#explore-chart-loading"
-                role="tab">90d</button>
-        <button class="period-btn {% if period == 365 %}active{% endif %}"
-                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=365"
-                hx-target="#explore-chart-content"
-                hx-include="[name='artist'],[name='genre'],[name='platform']"
-                hx-indicator="#explore-chart-loading"
-                role="tab">1y</button>
-        <button class="period-btn {% if period == 3650 %}active{% endif %}"
-                hx-get="/explore/chart?chart_type={{ chart_type }}&amp;period=3650"
-                hx-target="#explore-chart-content"
-                hx-include="[name='artist'],[name='genre'],[name='platform']"
-                hx-indicator="#explore-chart-loading"
-                role="tab">All</button>
-      </div>
+      {% with extra_query = "chart_type=" ~ chart_type %}{% include "partials/_period_selector.html" %}{% endwith %}
     </div>
 
     <div class="explore-filters-card">
@@ -224,6 +193,9 @@
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
 <script>
 (function() {
+  // The page's window, as the server resolved it (C-1: the URL is the state).
+  var PERIOD_SLUG = "{{ period_slug }}";
+
   // Flatpickr date range picker
   var dateInput = document.getElementById('explore-date-range');
   if (dateInput && typeof flatpickr !== 'undefined') {
@@ -242,43 +214,27 @@
             var ct = chartType ? chartType.dataset.chartType : 'bar';
             var chartContent = document.getElementById('explore-chart-content');
             if (chartContent) {
-              htmx.ajax('GET', '/explore/chart?chart_type=' + ct + '&period=' + diffDays, {
+              htmx.ajax('GET', '/explore/chart?chart_type=' + ct + '&period_days=' + diffDays, {
                 target: '#explore-chart-content',
                 indicator: '#explore-chart-loading',
                 swap: 'innerHTML'
               });
             }
-            // Refresh period selector to update active button
-            var periodBtns = document.querySelectorAll('.explore-period-btns .period-btn');
-            periodBtns.forEach(function(btn) {
-              btn.classList.remove('active');
-              var match = btn.textContent.trim();
-              if ((match === 'All' && diffDays >= 3650) ||
-                  (match === '1y' && diffDays >= 300 && diffDays < 3650) ||
-                  (match === '90d' && diffDays >= 60 && diffDays < 300) ||
-                  (match === '30d' && diffDays >= 20 && diffDays < 60) ||
-                  (match === '7d' && diffDays < 20)) {
-                btn.classList.add('active');
-              }
-            });
+            // The picker is the state: the control is links in the URL now, so there is no
+            // chip to re-mark here. The chart itself reloaded with diffDays just above (C-1).
           }
         }
       }
     });
   }
 
-  // Sync CSV export link with current period
+  // Sync the CSV link with whatever the URL says the window is (the URL is the state).
   document.addEventListener('htmx:afterSwap', function(evt) {
     if (evt.detail && evt.detail.target && evt.detail.target.id === 'explore-chart-content') {
-      // Extract period from the URL of the active period button
-      var activePeriodBtn = document.querySelector('.explore-period-btns .period-btn.active');
-      if (activePeriodBtn) {
-        var url = new URL(activePeriodBtn.getAttribute('hx-get'), window.location.origin);
-        var period = url.searchParams.get('period') || '365';
-        var csvBtn = document.getElementById('export-csv-btn');
-        if (csvBtn) {
-          csvBtn.href = '/api/export?format=csv&period=' + period + '&limit=100';
-        }
+      var csvBtn = document.getElementById('export-csv-btn');
+      if (csvBtn) {
+        var period = new URLSearchParams(window.location.search).get('period') || PERIOD_SLUG;
+        csvBtn.href = '/api/export?format=csv&period=' + period + '&limit=100';
       }
     }
   });
@@ -294,19 +250,14 @@ function resetExploreFilters() {
   var ct = chartType ? chartType.dataset.chartType : 'bar';
   var chartContent = document.getElementById('explore-chart-content');
   if (chartContent) {
-    htmx.ajax('GET', '/explore/chart?chart_type=' + ct + '&period=30', {
+    htmx.ajax('GET', '/explore/chart?chart_type=' + ct + '&period=' + PERIOD_SLUG, {
       target: '#explore-chart-content',
       indicator: '#explore-chart-loading',
       swap: 'innerHTML'
     });
   }
-  // Reset period buttons
-  document.querySelectorAll('.explore-period-btns .period-btn').forEach(function(btn) {
-    btn.classList.remove('active');
-    if (btn.textContent.trim() === '30d') {
-      btn.classList.add('active');
-    }
-  });
+  // Reset the window too: reload with the resolved default and let the URL carry it.
+  window.location.href = window.location.pathname + '?period=' + PERIOD_SLUG;
 }
 </script>
 {% endblock %}

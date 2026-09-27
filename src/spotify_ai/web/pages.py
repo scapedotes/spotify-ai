@@ -32,6 +32,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -47,7 +48,7 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.analytics.service import AnalyticsService
-from spotify_ai.services.period import DEFAULT_PERIOD, parse_period, resolve_period
+from spotify_ai.services.period import DEFAULT_PERIOD, PERIODS, parse_period, resolve_period
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
     ConversationMemory,
@@ -71,7 +72,114 @@ _jinja_env = Environment(
 )
 templates = Jinja2Templates(env=_jinja_env)
 
-router = APIRouter(tags=["pages"])
+
+# ---------------------------------------------------------------------------
+# The theme on the owner's profile (B-7)
+# ---------------------------------------------------------------------------
+#: ``sync_state.source`` under which the owner's theme choice is recorded.
+#:
+#: The choice belongs on the *profile*, not in one browser: B-7 asks that it
+#: follow the owner to a second device, and a cookie cannot.  As with the
+#: first-run dismissal, ``sync_state`` already is the app's server-side flag
+#: store — a ``source`` primary key plus a JSONB ``details`` payload — so the
+#: choice costs no migration and no new table.
+_THEME_SOURCE = "web_theme"
+
+#: The only theme names the template and the token sheet know.  Anything else
+#: (a garbage form value, a stale row) is ignored rather than rendered, exactly
+#: as base.html ignores an unknown name.
+_THEME_NAMES = ("dark", "light")
+
+
+def _safe_next_path(raw: str | None) -> str:
+    """The path a theme POST may send the browser back to — same-origin only.
+
+    A form field is caller-controlled input, and a redirect that follows it
+    verbatim is an open redirect.  Only a rooted, relative path is honoured;
+    absolute URLs (``https://…``), scheme-relative ones (``//host``) and the
+    backslash form a browser normalises into one are all discarded.
+    """
+    if not raw or not raw.startswith("/"):
+        return "/"
+    if raw.startswith("//") or "\\" in raw or raw.startswith("/\t"):
+        return "/"
+    return raw
+
+
+def _with_theme(path: str, theme: str) -> str:
+    """*path* with ``?theme=`` set to *theme*, any earlier value replaced.
+
+    The redirect carries the choice so the switch is immediate even when the
+    row could not be written, and so ``theme.js`` — which reads the query
+    string to remember the choice in the cookie — sees a value it can store.
+    """
+    parts = urlsplit(path)
+    query = [(key, value) for key, value in parse_qsl(parts.query) if key != "theme"]
+    query.append(("theme", theme))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+async def _stored_profile_theme(request: Request, db: AsyncSession) -> str | None:
+    """The theme the owner last chose, or ``None``.
+
+    Degraded mode is the same here as everywhere in this module: an
+    unavailable or unreadable database means "no stored choice", never an
+    error.  A failed read is also rolled back, because the aborted transaction
+    would otherwise refuse every later statement in the same request (KI-026).
+    """
+    if _db_offline(request):
+        return None
+    try:
+        stmt = select(SyncState.details).where(SyncState.source == _THEME_SOURCE)
+        details = (await db.execute(stmt)).scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning(
+            "stored theme unreadable (%s) - the browser's cookie still applies", exc
+        )
+        return None
+    theme = details.get("theme") if isinstance(details, dict) else None
+    return theme if theme in _THEME_NAMES else None
+
+
+async def _record_profile_theme(request: Request, db: AsyncSession, theme: str) -> None:
+    """Persist *theme* on the profile, idempotently.
+
+    One row, keyed by ``source``, exactly like the first-run dismissal; the
+    ``details`` payload carries the name and when it was last set.
+    """
+    if _db_offline(request):
+        return
+    stmt = pg_insert(SyncState).values(
+        source=_THEME_SOURCE,
+        details={"theme": theme, "updated_at": datetime.now(UTC).isoformat()},
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[SyncState.source],
+        set_={"details": stmt.excluded.details},
+    )
+    await db.execute(stmt)
+    await db.commit()
+
+
+async def _profile_theme(request: Request, db: AsyncSession = Depends(get_db)) -> None:
+    """Read the stored choice onto ``request.state`` before the page renders.
+
+    Registered as a router-level dependency so *every* page in the shell
+    honours the profile rather than only the routes that happen to declare a
+    session.  Reading it before the endpoint is what lets ``_render`` put it in
+    the template context, which is how base.html sees it on the first byte.
+
+    Gated the way the first-run screen is gated: an app that was never stamped
+    with the owner session (``_first_run_wired``) has no owner profile to read,
+    so a router mounted into a minimal app keeps behaving exactly as before.
+    """
+    if not _first_run_wired(request):
+        return
+    request.state.profile_theme = await _stored_profile_theme(request, db)
+
+
+router = APIRouter(tags=["pages"], dependencies=[Depends(_profile_theme)])
 
 _settings = Settings()
 
@@ -194,6 +302,20 @@ def _first_run_wired(request: Request) -> bool:
     return getattr(request.app.state, "session_settings", None) is not None
 
 
+def _custom_period_days(period: str | None, period_days: int | None) -> int:
+    """The window the explorer's chart should use.
+
+    Two ways to ask, and neither is a second source of truth: the five-value selector (``period``,
+    resolved by the shared table) or a date range the owner picked on the page (``period_days``),
+    which is deliberately not one of the five and therefore cannot be written as a slug. A custom
+    range wins when present, because it is the more specific request - without this the picker would
+    show 30 days while the input said 45.
+    """
+    if period_days is not None:
+        return period_days
+    return _period_context(period)["period"]
+
+
 def _period_context(raw: str | None) -> dict[str, Any]:
     """Resolve a requested period and describe it for the response.
 
@@ -209,6 +331,9 @@ def _period_context(raw: str | None) -> dict[str, Any]:
         "period": period.days,
         "period_slug": period.slug,
         "period_label": period.label,
+        # The control renders from the same table it resolves with, so a sixth value could never
+        # appear in the HTML without appearing here too (C-1).
+        "periods": [{"slug": entry.slug, "label": entry.label} for entry in PERIODS],
     }
     if fell_back:
         context["period_fell_back"] = True
@@ -661,6 +786,7 @@ async def fragment_explore_chart(
     service: AnalyticsService = ServiceDep,
     chart_type: str = Query("bar", pattern="^(bar|line|heatmap)$"),
     period: str | None = Query(None),
+    period_days: int | None = Query(None, ge=1, le=3650),
     artist: str | None = Query(None),
     genre: str | None = Query(None),
     platform: str | None = Query(None),
@@ -672,7 +798,12 @@ async def fragment_explore_chart(
     so the values are accepted (the UI sends them with ``hx-include``) and
     ignored rather than silently changing the series.
     """
-    chart_data = await _chart_data(request, service, chart_type, _period_context(period)["period"])
+    chart_data = await _chart_data(
+            request,
+            service,
+            chart_type,
+            _custom_period_days(period, period_days),
+        )
     return _render(
         request,
         "partials/_explore_chart.html",
