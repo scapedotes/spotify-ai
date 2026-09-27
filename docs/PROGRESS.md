@@ -6,6 +6,71 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-27 · Phase A slice 1 — the access path: a long-lived session login (`A-1`, `A-2`)
+
+**What changed.** The app has a human access path for the first time — KI-003's whole class. A
+single-owner login page at **`/signin`** (`/login` is already the root Spotify OAuth redirect, so the
+app login deliberately took the other path), one owner password in `SESSION_PASSWORD`, and a
+**stateless signed cookie** (HMAC-SHA256 over base64url JSON claims) that lasts `SESSION_TTL_DAYS`
+(default 90) and is **rolled forward on every authenticated request**. `SessionAuthMiddleware` is
+registered *after* the API-key middleware, so it is the outermost layer: unauthenticated page
+requests redirect to `/signin?next=…`, unauthenticated `/api/*` answers **401 and never data**,
+exactly `/health` and `/static/` are exempt (asserted, so widening the set fails a test), and
+requests carrying a valid `X-API-Key`/bearer keep their old behaviour. Login attempts ride the
+existing limiter as a new **`login`** category (`RATE_LIMIT_LOGIN`, default 5/min) and every attempt
+is logged. `A-2`: because nothing is stored or read server-side, a session survives a deploy, an
+instance restart, scale-to-zero and a DB failover; "sign out everywhere" is a `SESSION_TOKEN_VERSION`
+bump carried in the signed payload, with `SESSION_SECRET` rotation documented as the nuclear option.
+
+**The gate activates only when `SESSION_SECRET` _and_ `SESSION_PASSWORD` are set.** This is not a
+default-value choice: `SESSION_SECRET` is **already exported by this host's shared environment**
+(`~/.config/ai/unified.env:337`) for other tooling, so a lone secret would have closed the door on
+the owner's own local app with a credential that is not theirs — discovered the hard way, when the
+first test run 401'd every unrelated suite. A half-set pair leaves the app exactly as open as before
+and logs a warning naming the missing variable (production boot refusal belongs to `A-8`), and
+`tests/conftest.py` pins both to empty so no suite can inherit a real gate from the shell.
+
+**Measured afterwards.**
+
+- `uv run pytest -q --tb=short -p no:cacheprovider` over the suite minus the browser/e2e modules:
+  **1327 passed, 10 skipped, 0 failed** (176 s). The pre-change baseline on the same selection was
+  1261 passed; the new `tests/test_session_auth.py` contributes exactly **66** tests, so nothing
+  else moved. Re-run after every commit in this entry.
+- Cookie observed on the right credential: `spotify_ai_session=…; HttpOnly; Max-Age=7776000; Path=/;
+  SameSite=Lax; Secure` **plus** `Expires` (one clock reading, so they cannot disagree).
+- Rolling renewal is proven without waiting 89 days: an 89-day-old cookie authenticates, and the
+  re-issued one still verifies at *its* day 89 while the old one no longer does.
+- Attempts: three wrong → 401/401/401 (`Wrong password`), the fourth → **429**
+  (`X-RateLimit-Category: login`), and the log carries `Login failed from <client>`.
+- `ruff format --check` + `ruff check` are clean **repo-wide** (261 files) — that was false at the
+  roadmap commit: `scripts/check_doc_refs.py` failed both, fixed here. The validator now reports
+  `RESULT: PASS`.
+
+**Unverified — the deployed half.** Nothing was deployed (a hard constraint of this slice), and the
+Cloud Run service still has an empty IAM policy with no session secrets, so **`A-1` is implemented,
+not done**: no phone, no deployed URL, no login from outside this machine yet. What closes it:
+`--set-secrets SESSION_SECRET=session-secret:latest,SESSION_PASSWORD=session-password:latest` on the
+service, then the `A-10` smoke run and a real sign-in from the phone.
+
+**Unverified — a copied cookie cannot be recalled.** The cookie is stateless by design (that is what
+buys deploys/restarts/failover), so `/api/session/logout` clears it in *this* browser only; a copy
+kept elsewhere keeps verifying until its expiry unless `SESSION_TOKEN_VERSION` is bumped. Stated here
+rather than papered over.
+
+**Process note — a second agent was working in this tree.** The previous session left its retry
+wrapper (`~/.hermes/cache/scratch/run_phaseA.sh`, 8 attempts) running, which respawned an
+`mcc-claude` attempt at 09:15:49 while this slice was being written in Hermes. That attempt found the
+uncommitted work, committed it (`68dd8e6`), added its own deploy note (`b6d7705`) and then committed
+the revisions plus the test suite (`56655e3`) — reviewed afterwards against this session's edits, and
+it never ran `gcloud` (checked in its transcript). Wrapper and run were killed; the full suite was
+re-run against exactly the committed revision. The lesson: **before working in this repo, look for a
+runner script (`run_*.sh`) and kill the wrapper, not just the run it launched.**
+
+**Commits.** `68dd8e6` (the implementation), `b6d7705` (deploy notes), `56655e3` (gate pair + tests),
+`97aad1b` (deploy-notes correction + repo-wide lint).
+
+---
+
 ## 2026-09-26 · Roadmap v3 → v3.1: an independent review scored it 6.2/10, and every defect was fixed
 
 **What changed.** `ROADMAP.md` was rewritten as **v3** from the 18 reference screenshots
@@ -497,8 +562,8 @@ Commits: `734c30b` → `3a55559`.
 
 | Area | Verified | Unverified |
 |---|---|---|
-| Test suite | 1,225 passed, exit 0, ~2.2 min | CI has never run it (KI-013) |
-| Local app | 13/13 pages clean in Chromium; chat answers with SQL | Quiz/visualizer/cultural *actions* |
+| Test suite | 1,327 passed, 10 skipped, exit 0, ~3 min (2026-09-27) | CI has never run it (KI-013) |
+| Local app | 13/13 pages clean in Chromium; chat answers with SQL; the whole app sits behind `/signin` when the gate is configured | Quiz/visualizer/cultural *actions* |
 | Data | Counts above, measured live | — |
-| Deployment | Ready; analytics + pages work with an identity token | Chat broken; image stale; no browser access (KI-001…KI-003) |
+| Deployment | Ready; analytics + pages work with an identity token | Image stale; no browser access yet — A-1's login is implemented locally but not deployed (KI-002, KI-003) |
 | Memory | Schema + taste model healthy | Coverage and retrieval quality (KI-009, KI-016) |
