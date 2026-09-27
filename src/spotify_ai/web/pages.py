@@ -157,6 +157,18 @@ def _empty_insights() -> InsightsSummary:
 # ---------------------------------------------------------------------------
 
 
+@router.get("/demo/components", response_class=HTMLResponse, include_in_schema=False)
+async def page_components(request: Request, theme: str = "dark") -> HTMLResponse:
+    """Component gallery for the B-1 token/component set.
+
+    Renders every ``ui-*`` component over both themes so a browser (and the
+    design review) can see the whole vocabulary at once.  ``?theme=`` picks
+    the palette; anything other than ``dark``/``light`` falls back to dark.
+    """
+    current = theme if theme in ("dark", "light") else "dark"
+    return _render(request, "components.html", {"theme": current})
+
+
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def page_dashboard(
     request: Request, service: AnalyticsService = ServiceDep
