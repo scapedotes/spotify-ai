@@ -34,3 +34,4 @@ Verification baseline (pre-existing, unchanged by this session): 1407 passed, 10
   installed `chrome-linux64/`). Needs finishing and verifying.
 - **A-8, B-10, I-4, I-11, B-3, B-9, I-7** — dispatched, killed by the power-cut before writing
   anything. Re-dispatched.
+- 2026-09-27 14:29 CEST — crash recovery: config set to deepseek-v4.1 for subagents; A-10/A-12 partial work parked; session log started — HEAD `0ddb5f4` on `feat/personalization-learning-loop`
