@@ -27,6 +27,7 @@ from spotify_ai.analytics.schemas import (
     PeriodRange,
     PlatformUsageItem,
     SearchResult,
+    StatsHome,
     TopArtistResponse,
     TopTrackResponse,
     TotalStats,
@@ -54,6 +55,7 @@ from spotify_ai.db.queries import (
     get_unique_counts_range,
     search_tracks,
 )
+from spotify_ai.services.period import resolve_period
 
 
 _SPOTIFY_TRACK_PREFIX = "spotify:track:"
@@ -117,6 +119,17 @@ class AnalyticsService:
     def _coerce_int(val: Any) -> int:
         """Convert a database value to int, handling ``None``."""
         return int(val) if val is not None else 0
+
+    @staticmethod
+    def _named_window(stmt: Any) -> int:
+        """The window *stmt* names in its own SQL — read off the query itself.
+
+        C-2: the three period-aware leaderboards select ``:period_days AS
+        period_days``, so the payload's window is taken from the query that
+        produced the numbers rather than echoed back from the caller.  A "7d"
+        label therefore cannot sit over a 30-day count.
+        """
+        return int(stmt.compile().params["period_days"])
 
     def _cache_key(self, method: str, **params: Any) -> str:
         """Build a deterministic cache key for an analytics query.
@@ -296,7 +309,10 @@ class AnalyticsService:
             return cached
 
         stmt = get_genre_distribution(period_days=period_days)
-        rows = await self._fetch_all(stmt)
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+        rows = await self._fetch_all(stmt, params or None)
         total = sum(self._coerce_int(r["plays"]) for r in rows) or 1
         results = [
             GenreDistribution(
@@ -308,6 +324,40 @@ class AnalyticsService:
         ]
         global_query_cache.set(key, results)
         return results
+
+    async def stats_home(self, period_days: int = 30, limit: int = 10) -> StatsHome:
+        """C-2 · the three collapsible leaderboards for one named window.
+
+        One window, one payload.  ``period_days`` is the resolved value from the
+        centralised period table (the page resolves it; this layer never
+        re-derives it), and every list is produced by a query that named that
+        same window in its own SQL — so a "7d" heading can never sit over a
+        number counted over 30 days.
+
+        The three lists come from the cached public methods, so a page that asks
+        for the stats home and a widget that asks for one list share a cache
+        entry instead of paying for the same aggregate twice.  ``limit`` bounds
+        the two leaderboards; the genre query applies its own bound.
+        """
+        key = self._cache_key("stats_home", period_days=period_days, limit=limit)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        # The window is read off the query that produces the numbers, not echoed
+        # back from the caller, and every list below names that same window.
+        named_window = self._named_window(
+            get_top_artists(period_days=period_days, limit=limit)
+        )
+        home = StatsHome(
+            period_days=named_window,
+            period_label=resolve_period(named_window).label,
+            top_artists=await self.top_artists(period_days=period_days, limit=limit),
+            top_tracks=await self.top_tracks(period_days=period_days, limit=limit),
+            top_genres=await self.genre_distribution(period_days=period_days),
+        )
+        global_query_cache.set(key, home)
+        return home
 
     async def hourly_patterns(self) -> list[HourlyPattern]:
         """Return listening volume across all hours of the day.

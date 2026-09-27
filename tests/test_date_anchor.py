@@ -30,6 +30,7 @@ from spotify_ai.db.queries import (
     _ANCHOR_TS,
     get_daily_skip_rate,
     get_daily_trend,
+    get_genre_distribution,
     get_listening_streak,
     get_top_artists,
     get_top_tracks,
@@ -54,6 +55,9 @@ class TestQueryAnchorSQL:
             get_daily_trend(days=30),
             get_daily_skip_rate(days=30),
             get_listening_streak(period_days=30),
+            # C-2: the genre leaderboard used NOW(), so its window was the wall
+            # clock while the card beside it was anchored on the data.
+            get_genre_distribution(period_days=30),
         ]
 
     def test_top_artists_has_data_anchor(self) -> None:
@@ -76,14 +80,14 @@ class TestQueryAnchorSQL:
             get_daily_skip_rate(days=30)
         )
 
-    @pytest.mark.parametrize("index", range(5))
+    @pytest.mark.parametrize("index", range(6))
     def test_no_trailing_window_anchors_on_the_wall_clock(self, index: int) -> None:
         """ "Recent" must mean recent data, not today (the dataset ends in the past)."""
         sql = str(self._trailing_window_queries()[index])
         assert "CURRENT_TIMESTAMP" not in sql
         assert "CURRENT_DATE" not in sql
 
-    @pytest.mark.parametrize("index", range(5))
+    @pytest.mark.parametrize("index", range(6))
     def test_fallback_is_an_uncorrelated_subquery(self, index: int) -> None:
         """The fallback carries its own alias, so it is legal in every query."""
         sql = str(self._trailing_window_queries()[index])
@@ -108,6 +112,10 @@ class TestQueryBindParams:
 
     def test_daily_skip_rate_default(self) -> None:
         stmt = get_daily_skip_rate(days=7)
+        _assert_data_anchor_default(stmt)
+
+    def test_genres_default(self) -> None:
+        stmt = get_genre_distribution(period_days=7)
         _assert_data_anchor_default(stmt)
 
 

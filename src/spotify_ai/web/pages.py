@@ -592,11 +592,28 @@ async def favicon() -> RedirectResponse:
 
 
 @router.get("/insights", response_class=HTMLResponse, include_in_schema=False)
-    """Lifetime insights: monthly trend, day-of-week, platforms, skip rate."""
+async def page_insights(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    period: str | None = Query(None),
+) -> HTMLResponse:
+    """Lifetime insights: monthly trend, day-of-week, platforms, skip rate.
+
+    The window is resolved here so the stats home renders with real rows on first paint instead of
+    asking each panel for a fragment (C-2). A failed stats query degrades to ``None`` and the panels
+    fall back to the fragment routes, which is the same discipline the rest of the page follows.
+    """
+    context = _period_context(period)
     data = await _safe(
         request, service.insights_summary, _empty_insights(), what="insights_summary"
     )
-return _render(request, "insights.html", {"data": data, "stats_home": home, **context})
+    home = await _safe(
+        request,
+        lambda: service.stats_home(period_days=context["period"]),
+        None,
+        what="stats_home",
+    )
+    return _render(request, "insights.html", {"data": data, "stats_home": home, **context})
 
 
 @router.get("/recommend", response_class=HTMLResponse, include_in_schema=False)

@@ -1,0 +1,144 @@
+{#
+  C-2 · the stats home: Top artists · Top songs · Top genres, collapsible, over ONE window.
+
+  Every number in here comes from a query that named its window in its own SQL.  When the
+  route supplies `stats_home` (a StatsHome built by `AnalyticsService.stats_home`, whose
+  window is read off that SQL) the three panels render server-side and state the window in
+  the heading and on each list.  When it does not, each panel loads its list from the
+  period-aware fragment route with `hx-trigger="load"`, passing the page's `period_slug`
+  when the page has one — so a panel can never show a different window than the heading
+  above it (the C-1 defect: two surfaces, two windows).
+
+  The collapse choice is remembered in localStorage: a panel the owner closed stays closed
+  after a reload (C-2 acceptance).
+#}
+{% set _slug = period_slug if period_slug is defined else "" %}
+{% set _server = stats_home is defined and stats_home %}
+{% set _window = stats_home.period_days if _server else (period if period is defined else "") %}
+{% set _window_label = stats_home.period_label if _server else (period_label if period_label is defined else "") %}
+{% set _artists_url = "/dashboard/top-artists?limit=10" ~ ("&period=" ~ _slug if _slug else "") %}
+{% set _tracks_url = "/dashboard/top-tracks?limit=10" ~ ("&period=" ~ _slug if _slug else "") %}
+{% set _genres_url = "/dashboard/genres" ~ ("?period=" ~ _slug if _slug else "") %}
+<style>
+  .stats-home-panel > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+    cursor: pointer;
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+    list-style: none;
+  }
+  .stats-home-panel > summary::-webkit-details-marker { display: none; }
+  .stats-home-panel > summary::before {
+    content: "\25B8";
+    color: var(--text-secondary);
+    transition: transform var(--transition-fast);
+  }
+  .stats-home-panel[open] > summary::before { transform: rotate(90deg); }
+  .stats-home-window {
+    margin-left: auto;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-regular);
+    color: var(--text-secondary);
+  }
+</style>
+<span id="stats-home-loading" class="htmx-indicator loading-spinner"></span>
+<section class="dashboard-section" id="stats-home"
+         data-testid="stats-home"
+         {% if _window != "" %}data-period-days="{{ _window }}"{% endif %}>
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Your stats</h2>
+      <span class="stats-home-window" data-testid="stats-home-window">{{ _window_label }}</span>
+    </div>
+
+    <details class="stats-home-panel" data-stats-panel="artists" open>
+      <summary>Top artists<span class="stats-home-window">{% if _server %}{{ stats_home.top_artists | length }} shown{% endif %}</span></summary>
+      {% if _server %}
+        {% with artists = stats_home.top_artists, window_days = stats_home.period_days, window_label = stats_home.period_label %}
+          {% include "partials/_top_artists.html" %}
+        {% endwith %}
+      {% else %}
+        <div class="card-body" hx-get="{{ _artists_url }}" hx-trigger="load" hx-swap="outerHTML">
+          <p class="empty-state">Loading top artists…</p>
+        </div>
+      {% endif %}
+    </details>
+
+    <details class="stats-home-panel" data-stats-panel="tracks" open>
+      <summary>Top songs<span class="stats-home-window">{% if _server %}{{ stats_home.top_tracks | length }} shown{% endif %}</span></summary>
+      {% if _server %}
+        {% with tracks = stats_home.top_tracks, window_days = stats_home.period_days, window_label = stats_home.period_label %}
+          {% include "partials/_top_tracks.html" %}
+        {% endwith %}
+      {% else %}
+        <div class="card-body" hx-get="{{ _tracks_url }}" hx-trigger="load" hx-swap="outerHTML">
+          <p class="empty-state">Loading top songs…</p>
+        </div>
+      {% endif %}
+    </details>
+
+    <details class="stats-home-panel" data-stats-panel="genres" open>
+      <summary>Top genres<span class="stats-home-window">{% if _server %}{{ stats_home.top_genres | length }} shown{% endif %}</span></summary>
+      {% if _server %}
+        {% with genres = stats_home.top_genres, window_days = stats_home.period_days, window_label = stats_home.period_label %}
+          {% include "partials/_genres.html" %}
+        {% endwith %}
+      {% else %}
+        <div class="card-body" hx-get="{{ _genres_url }}" hx-trigger="load" hx-swap="outerHTML">
+          <p class="empty-state">Loading top genres…</p>
+        </div>
+      {% endif %}
+    </details>
+  </div>
+</section>
+<script>
+  (function () {
+    var root = document.getElementById("stats-home");
+    if (!root) return;
+    var panels = Array.prototype.slice.call(root.querySelectorAll("details[data-stats-panel]"));
+
+    // The page may not have resolved the period for this section yet (the insights
+    // route does not pass it).  Forward the raw `?period=` value to the fragment
+    // route unchanged — the route's own resolver decides what it means, so this
+    // never re-derives a period and an unknown value still falls back visibly.
+    var raw = new URLSearchParams(window.location.search).get("period");
+    if (raw) {
+      panels.forEach(function (panel) {
+        var body = panel.querySelector("[hx-get]");
+        if (!body) return;
+        var url = body.getAttribute("hx-get");
+        body.setAttribute("hx-get", url + (url.indexOf("?") === -1 ? "?" : "&") + "period=" + encodeURIComponent(raw));
+      });
+    }
+
+    // The window a number came from is stated by the query that produced it; the
+    // fragment carries it (days and the period table's own label), so the block and
+    // its heading state the same window even when the list arrived as a fragment.
+    var chip = root.querySelector('[data-testid="stats-home-window"]');
+    root.addEventListener("htmx:afterSwap", function (event) {
+      if (!event.target.querySelector) return;
+      var list = event.target.querySelector("[data-period-days]");
+      var days = list && list.getAttribute("data-period-days");
+      if (days) { root.setAttribute("data-period-days", days); }
+      var label = list && list.getAttribute("data-period-label");
+      if (label && chip) { chip.textContent = label; }
+    });
+
+    // The collapse choice is remembered: a panel the owner closed stays closed
+    // after a reload (C-2 acceptance).
+    var KEY = "stats-home:collapsed";
+    var state = {};
+    try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (err) { state = {}; }
+    panels.forEach(function (panel) {
+      var name = panel.getAttribute("data-stats-panel");
+      if (Object.prototype.hasOwnProperty.call(state, name)) { panel.open = !state[name]; }
+      panel.addEventListener("toggle", function () {
+        state[name] = !panel.open;
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (err) { /* storage unavailable */ }
+      });
+    });
+  })();
+</script>

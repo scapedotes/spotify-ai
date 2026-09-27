@@ -28,6 +28,24 @@ _ANCHOR_DATE = (
     "(SELECT MAX(CAST(anchor_play.ts AS DATE)) FROM listening_history anchor_play)"
 )
 
+#: The window a period-aware leaderboard names in its own SQL travels on the row
+#: as well as in the predicate, so a caller can assert which window a number came
+#: from without re-reading the request (C-2's evidence requirement).
+_PERIOD_DAYS_COLUMN = ":period_days AS period_days"
+
+
+def _trailing_window() -> str:
+    """The ``WHERE`` clause naming the window: newest play minus *period_days*.
+
+    The three period-aware leaderboards share this one expression.  A surface
+    rendering "7d" and a surface rendering "1y" therefore get their numbers from
+    *different SQL*, never from one global aggregate with a different label on it.
+    That is the fix for C-2's caveat: ``artist_affinity`` is a global rolling
+    matview with no period dimension, so it cannot answer a window at all and is
+    deliberately not read by these queries.
+    """
+    return f"COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days"
+
 
 # ---------------------------------------------------------------------------
 # Top artists
@@ -57,11 +75,12 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
                     ) AS first_genres
                 ),
                 ''
-            )                                        AS genre_hint
+            )                                        AS genre_hint,
+            {_PERIOD_DAYS_COLUMN}
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id
-        WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
+        WHERE lh.ts >= {_trailing_window()}
         GROUP BY a.id, a.name
         ORDER BY plays DESC
         LIMIT :limit
@@ -89,11 +108,12 @@ def get_top_tracks(period_days: int = 30, limit: int = 20) -> TextClause:
             a.name                AS artist_name,
             t.spotify_uri,
             COUNT(*)              AS plays,
-            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            {_PERIOD_DAYS_COLUMN}
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id
-        WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
+        WHERE lh.ts >= {_trailing_window()}
         GROUP BY t.id, t.name, a.name, t.spotify_uri
         ORDER BY plays DESC
         LIMIT :limit
@@ -152,21 +172,27 @@ def get_genre_distribution(period_days: int = 30) -> TextClause:
     so a play contributes to every genre its artist carries. Only artists with
     synced genres can contribute; the ingest job fills them in by play volume, so
     coverage grows over time rather than blocking the chart.
+
+    The window is named here, the same way the two leaderboards name theirs — it
+    used to be ``NOW()``, which answered a trailing window against the wall clock
+    and so returned nothing at all for this dataset (it stops in the past), or a
+    window that disagreed with the card beside it (KI-006).
     """
     return text(
-        """
+        f"""
         SELECT g.genre AS genre, COUNT(*) AS plays,
-               COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours
+               COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+               {_PERIOD_DAYS_COLUMN}
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         JOIN artists a ON a.id = t.artist_id
         CROSS JOIN LATERAL jsonb_array_elements_text(a.genres) AS g(genre)
-        WHERE lh.ts >= NOW() - INTERVAL '1' DAY * :period_days
+        WHERE lh.ts >= {_trailing_window()}
         GROUP BY g.genre
         ORDER BY plays DESC
         LIMIT 20
         """
-    ).bindparams(period_days=period_days)
+    ).bindparams(period_days=period_days, data_anchor=None)
 
 
 # ---------------------------------------------------------------------------

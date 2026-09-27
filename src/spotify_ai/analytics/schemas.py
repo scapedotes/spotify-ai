@@ -265,6 +265,33 @@ class DashboardSummary(BaseModel):
     )
 
 
+class StatsHome(BaseModel):
+    """C-2 · the period-aware stats home in one payload.
+
+    Three collapsible leaderboards — top artists, top songs, top genres — all
+    counted over **one** window, and every row carries that window (``period_days``)
+    because the query that produced it named it in its own SQL.  ``period_label``
+    is the human name for the window, taken from the period table rather than
+    re-derived here, so the heading and the numbers can never disagree.
+    """
+
+    period_days: int = Field(
+        ge=1, description="The trailing window, in days, every list was counted over"
+    )
+    period_label: str = Field(
+        description="Human label for the window (from the period table)"
+    )
+    top_artists: list[TopArtistResponse] = Field(
+        description="Most-played artists within the window"
+    )
+    top_tracks: list[TopTrackResponse] = Field(
+        description="Most-played songs within the window"
+    )
+    top_genres: list[GenreDistribution] = Field(
+        description="Most-played genres within the window"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Search result
 # ---------------------------------------------------------------------------
