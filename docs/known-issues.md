@@ -331,11 +331,36 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Fix.** Roadmap **E-11**: classify each as *admin API* (document it) or *wire it into the UI*
   (search, top tracks/artists are obviously useful) or *delete*.
 
-### KI-018 · 362 played tracks have no audio features
+### KI-018 · 362 played tracks have no audio features — **consciously retired**
 - **Evidence.** `track_features` covers 79,560 of 84,185 tracks (94.51 %); the gap that matters is
   the **362 distinct played** tracks with no features, since every feature-driven analysis skips
-  them.
-- **Fix.** Roadmap **C-15**: extend the existing `scripts/fill_missing_audio_features.py` pass.
+  them. Measured 2026-09-27 against the live database
+  (`uv run python scripts/measure_audio_feature_gap.py`): of **54,068 distinct played** tracks,
+  53,706 have features and **362** do not — **0.6695 % of the played catalogue**, affecting
+  **848 of 271,618 plays (0.3122 %)**.
+- **Why it cannot be closed from Spotify (the measured reason).** All **362** carry a canonical
+  22-char `spotify:track:` URI (0 local files, 0 malformed), so they are *fetchable in principle* —
+  but the Spotify Web API `GET /v1/audio-features` now answers **HTTP 403 for every id** on this
+  app, including tracks that already have features, while `GET /v1/tracks/{id}` still answers 200.
+  The endpoint is app-restricted, so the reachable part of the gap via the Spotify path is **zero**
+  (`scripts/measure_audio_feature_gap.py --probe` → 20/20 `endpoint_restricted`).
+- **Decision (roadmap C-15).** **Retire**, not impute. The gap-filler is in place —
+  `spotify_ai.enrichment.audio_feature_backfill.AudioFeatureGapJob`, a resumable, idempotent,
+  batch-at-a-time job with per-run accounting in `learning_runs` (`kind="audio_feature.backfill"`)
+  — and it closes the gap automatically if access is ever restored; today it reports the 362 as
+  unreachable rather than writing anything. The existing `AudioFeatureService` tier-1 (LLM) and
+  tier-2 (SHA-256 heuristic) fallbacks are **deliberately not used** here: they would fill the gap
+  with fabricated values, corrupting every feature-driven analysis — strictly worse than the
+  honest 0.31 % hole.
+- **Residual cost.** 362 distinct played tracks / 848 plays = **0.3122 % of plays** carry no
+  audio features and never will from this source. Any feature-driven surface (compatibility, mood,
+  the 12-D `feature_vector` analyses) must **exclude** these tracks and **disclose** the missing
+  fraction rather than silently omitting them: an insight should state "based on 99.69 % of plays;
+  362 tracks (0.31 %) lack audio features" so the number is never mistaken for the whole library.
+  `docs/roadmap-history.md`'s P2-1 target ("zero played tracks without features") is therefore
+  unreachable via Spotify and is superseded by this retirement.
+- **Fix.** Roadmap **C-15** (this retirement) — supersedes the earlier "extend
+  `scripts/fill_missing_audio_features.py`" note, whose CSV sources cannot supply these ids either.
 
 ### KI-019 · Docs claim a dataset end date that is no longer true
 - **Evidence.** `deploy/gcp/README.md` says the data "ends 2024-05-05"; the database ends
