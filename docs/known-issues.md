@@ -423,6 +423,33 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   should compare against a hash recorded from a **rebuild**, not from live, or it can never fail
   for this class of drift.
 
+### KI-024 · One test in the suite can hang the whole run
+- **Evidence.** `tests/test_enrichment_pipeline.py::TestEnrichmentPipeline::test_run_all_with_tracks[asyncio]`
+  does not finish. Reproduced 2026-09-27 while gating an unrelated item:
+  `uv run pytest -v tests/test_enrichment_pipeline.py --timeout=40` prints
+  `test_run_all_no_tracks[asyncio] PASSED` and then hangs — pytest's own 180 s
+  `timeout_method = "thread"` limit fires without a summary, so a full-suite run ends with
+  `+++ Timeout +++` and **no pass/fail count at all**. The stack at the timeout is an anyio event
+  loop parked in `selector.poll`, i.e. awaiting something that never completes.
+- **Cause.** The test constructs `EnrichmentPipeline(lyrics_service=…, cultural_service=…)` and calls
+  `run_all(mode="all")`. But `mode="all"` also enables the vibe, scraper and audio passes
+  (`src/spotify_ai/enrichment/pipeline.py`, `do_vibe = mode in ("all", "vibe")`), and the pipeline
+  builds a **real** producer when one is not injected
+  (`self.vibe_vector_service = vibe_vector_service or VibeVectorService(…)`, line 107). The test's
+  mocked session answers every query, so the vibe pass finds candidates and calls the live LLM rail —
+  a network call with no bounded connect timeout, which in this environment does not answer.
+  So the failure is not "the pipeline is broken": it is **a test that only stubs two of the four
+  passes, and therefore reaches the network**, where it can hang instead of failing.
+- **Why it matters.** A hanging test is worse than a failing one: it takes the suite's verdict with
+  it, and two different gate runs this session produced "no count" instead of a result because of it.
+  It also hides real regressions behind a timeout banner.
+- **Fix.** Roadmap **B-10** owns it (it chose the default 128-dim producer and wired the job
+  dispatch): inject a fake/no-op vibe (and scraper, and audio) producer in that test so `mode="all"`
+  is exercised deterministically and offline, and/or make a pass skip when its service was not
+  supplied. The behaviour of the vibe producer itself is already covered by
+  `tests/test_vibe_vector_service.py` and `tests/test_vibe_backfill.py`, so stubbing it here costs no
+  coverage. Related: **KI-022** is the same missing-timeout class on the database side.
+
 ---
 
 ## N/A — checked, not defects (do not re-report)
