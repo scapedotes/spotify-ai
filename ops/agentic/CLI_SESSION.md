@@ -75,3 +75,14 @@ Verification baseline (pre-existing, unchanged by this session): 1407 passed, 10
 - 2026-09-27 14:29 CEST — crash recovery: config set to deepseek-v4.1 for subagents; A-10/A-12 partial work parked; session log started — HEAD `0ddb5f4` on `feat/personalization-learning-loop`
 - 2026-09-27 14:42 CEST — A-12 committed e8055aa: journey harness verified (51 e2e passed, 12 pages, 4 defects found); I-15+A-12 recorded, 9/98 — HEAD `622f35a` on `feat/personalization-learning-loop`
 - 2026-09-27 14:55 CEST — A-8/I-11/A-10 committed (8cdbdd9, 3ca0c14, 320660e); I-11 adoption guard added — feature `40bff11`, snapshot `6a131a5`
+- 2026-09-27 15:02 CEST — wave 2 verified and committed: B-3/B-9/I-4/B-10; 16/98; B-5/I-5/C-15/I-7 dispatched — feature `11a0744`, snapshot `2a65910`
+- 2026-09-27 15:04 CEST — I-8 landed (evidence trail); 17/98 — feature `d5dc451`, snapshot `d721731`
+- 2026-09-27 15:29 CEST — 20% milestone reported to Telegram (msg 11845); I-5/C-15/I-14/I-8 landed; 20/98 — feature `b56ee3b`, snapshot `18211b0`
+- 2026-09-27 15:36 CEST — KI-023 registered + doc corrections; 21/98 — feature `b784548`, snapshot `afdb0de`
+- 2026-09-27 15:52 CEST — B-5 committed (mobile layout); KI-024 registered; 22/98 — feature `f5cdacc`, snapshot `3b50230`
+- 2026-09-27 15:54 CEST — doc re-measure: database-architecture + deploy README; KI-025; 22/98 — feature `d607d44`, snapshot `9956b5e`
+- 2026-09-27 15:56 CEST — C-1 foundation: one period selector (module + tests + live proof); KI-024 extended — feature `6498dff`, snapshot `5989402`
+- 2026-09-27 15:58 CEST — KI-026 registered (poisoned session read as first run); 22/98 — feature `e42d4a9`, snapshot `b4fffae`
+- 2026-09-27 16:28 CEST — B-2 + B-6 committed; KI-027/028/029 registered; browser file moved out of the plain suite; 24/98 — feature `dcdf298`, snapshot `9deb2b3`
+- 2026-09-27 16:38 CEST — KI-029 fixed: documented-count gate honest again; 1825 passed / 0 failed; 24/98 — feature `7ed0c00`, snapshot `df9d962`
+- 2026-09-27 18:15 CEST — C-1 wiring + KI-026 + KI-029 fixed; 5 agents running — feature `949a889`, snapshot `9ac658d`
