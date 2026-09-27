@@ -148,6 +148,13 @@ def create_app() -> FastAPI:
     from spotify_ai.config.settings import Settings as _Settings
 
     _settings = _Settings()
+    # A-8: a production (or explicitly strict) environment must refuse to boot
+    # when a rail, an endpoint, the data anchor, the storage provider or the
+    # database config is broken — naming the variable, before any route exists
+    # to render the fault as an answer.  A no-op in development and in tests.
+    from spotify_ai.config.validation import validate_startup_config
+
+    validate_startup_config(_settings)
     # The login/logout routes read the same Settings instance the middleware
     # was built with, so one environment is described in one place.
     app.state.session_settings = _settings
