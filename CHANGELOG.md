@@ -1,0 +1,68 @@
+# Changelog
+
+What shipped, per **image tag**.
+
+The tag is not a semver release. `scripts/deploy.sh` and `deploy/gcp/cloudbuild.yaml` tag the image
+with `git rev-parse --short HEAD`, so a tag names the commit the running Cloud Run revision was built
+from — which is also what the deploy script's own assertion and `A-5`'s smoke check compare against
+the live service. `docs/deployment-status.md` records which revision is current and which image tag
+it runs; that file is the authority, and this one follows it.
+
+`tests/test_changelog.py` holds the two documents together: the newest **released** entry here must
+name the tag `docs/deployment-status.md` records as the current revision, and every commit cited
+below must exist in this repository.
+
+Newest first. Work that has landed on the branch but has not been deployed stays in *Unreleased* —
+the deployed half of every roadmap item is open until the owner deploys, and moving an entry up into
+a released section is what marks that it shipped.
+
+## Unreleased — no image tag yet
+
+Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
+revision is still `spotify-ai-00010-2ff`.
+
+- **`A-7` — the data anchor is derived from the newest play** (`3a954d6`, `b2c6f7d`, `c7da7d3`).
+  `DATA_ANCHOR_DATE` when set, otherwise `MAX(listening_history.ts)`, drawn lazily so `Settings()`
+  never opens a connection; `db.session` now builds both engines from the same `dsn_for()`.
+- **`B-1` — design tokens and the component set every page inherits** (`919f562`, `a0d14eb`).
+  A 191-line custom-property file, a 269-line `ui-*` component layer, a `/demo/components` gallery
+  in both themes, and the ad-hoc-CSS ratchet: 273 colour / 925 spacing literals pinned as a ceiling
+  that may only fall.
+- **`A-6` — the chat answer carries its SQL** (`5aba965`). The smoke run asserts the `sql` event
+  behind an answer, and fails on rail-error text anywhere in the stream — the shape the original
+  `boto3` leak took.
+- **`A-4` — local dev a stranger can start** (`1d90e7b`): `scripts/dev_up.sh` plus the committed
+  fixture.
+- **`A-3` — local/remote parity in one command** (`0116180`): `scripts/env_check.py` prints both
+  environments side by side with a data-derived row tolerance.
+- **`A-1`, `A-2` — the access path** (`68dd8e6`): a long-lived signed session cookie and the sign-in
+  page in front of every surface.
+- Tooling that no item owns: the campaign driver and its state files, the doc-reference checker, the
+  Telegram milestone reporter.
+
+## app:24e3d6e — 2026-09-26 · **currently deployed** (revision `spotify-ai-00010-2ff`)
+
+- **`P0-4`** — background work leaves the web process: four Cloud Run Jobs (`ingest`, `enrich`,
+  `taste`, `learning`) plus Cloud Scheduler, and the scheduler flags turned off in the service env
+  (`08de3ab`, `4358be2`).
+- **`P0-5`** — durable exports in GCS with signed, credential-free downloads (`09008f4`).
+- **`P0-7`** — the rate limiter gives each category its own bucket per client (`0056835`).
+- **`P0-9`** — CI that at least runs the suite on every branch and makes the e2e suite runnable
+  (`e5f289e`, `547378a`); the account-level refusal that still blocks a green run is `I-1`.
+- **`chore(deploy)`** — the Cloud Run Jobs are re-pointed after every deploy, so a job never keeps
+  the previous image (`24e3d6e`).
+
+## app:9f2a04e — 2026-09-26
+
+- **`P0-10` (first pass)** — `scripts/deploy.sh` as the one command that builds, deploys, waits for
+  `Ready`, asserts the running image tag and runs `smoke/test_deployed.py` (`9f2a04e`).
+- The Phase 0 correction pass that followed it: what the first pass disproved was written down
+  (`15296a3`).
+
+## app:11dc1f9 — the stale revision *(commit not in this history)*
+
+- The image the service served for ten hours without anyone noticing. Its commit predates this
+  repository's squashed import (`734c30b Import the Spotify app into a clean tree`), so the tag
+  cannot be resolved here; `docs/deployment-status.md` records it as the revision that made `A-5`'s
+  tag assertion necessary. It is listed rather than deleted because a changelog that hides a bad
+  release teaches nothing.
