@@ -1,4 +1,4 @@
-"""Post-deploy smoke test for the Cloud Run service (roadmap P0-10).
+"""Post-deploy smoke test for the Cloud Run service (roadmap A-10).
 
     uv run python smoke/test_deployed.py [--tag <expected-tag>] [--url <service-url>]
 
@@ -7,8 +7,20 @@ served for ten hours, the dashboard rendered fine while the chat could not
 answer anything, and nothing noticed.  Each check therefore prints its own
 PASS/FAIL line and the script exits non-zero if any of them fails.
 
+The checks, verbatim from the roadmap's A-10 acceptance row:
+
+1. ``GET /health`` answers 200.
+2. A page (the dashboard) renders real numbers from the database.
+3. A chat round-trip whose answer carries the number.
+4. The deployed image tag equals HEAD's short SHA.
+5. A response rendered at 380 px with no horizontal scroll (headless
+   Chromium; checks 1-4 exercise the same HTTP surface a phone gets, this one
+   measures layout, which HTML alone cannot).
+
 Authentication is an identity token minted by gcloud for the service URL; the
-service stays behind Cloud Run IAM (anonymous requests get 403).
+service stays behind Cloud Run IAM (anonymous requests get 403).  The browser
+drives the same service URL the HTTP checks use (``--url``), so a deployed
+target is exercised exactly as a phone reaches it.
 """
 
 import argparse
@@ -26,6 +38,11 @@ PROJECT = "project-a6cd5f66-cb83-4cbd-a21"
 REGION = "europe-north2"
 SERVICE = "spotify-ai"
 SERVICE_URL = "https://spotify-ai-rhstl3e6ra-ma.a.run.app"
+
+#: The viewport A-10 mandates, verbatim from the roadmap: "a response rendered
+#: at 380 px with no horizontal scroll".
+MOBILE_VIEWPORT_WIDTH = 380
+MOBILE_VIEWPORT_HEIGHT = 844
 
 #: Text that must never appear in a chat answer — both are what a broken rail
 #: says instead of answering (KI-001).
@@ -155,6 +172,16 @@ class Smoke:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"}
 
+    def _anonymous_client(self) -> httpx.Client:
+        """A client carrying no auth at all, for the refusal check.
+
+        A separate client, because a per-request ``headers={}`` is merged with
+        the client's own headers and would silently keep the token.  (A seam
+        rather than an inline constructor so the offline assertion tests can
+        substitute a transport that reaches a local fake target.)
+        """
+        return httpx.Client(timeout=60.0, follow_redirects=True)
+
     def check(self, name: str, ok: bool, detail: str = "") -> None:
         """Record one check's outcome and print it."""
         print(f"{'PASS' if ok else 'FAIL'}  {name}{' — ' + detail if detail else ''}")
@@ -187,14 +214,21 @@ class Smoke:
         return result.stdout.strip().rsplit(":", 1)[-1]
 
     def check_image_tag(self) -> None:
-        """The revision must be the one just built."""
+        """The revision must be the one just built — HEAD's short SHA.
+
+        A first-class A-10 assertion, not a side effect: the tag comes from
+        ``git rev-parse --short HEAD`` in the caller (scripts/deploy.sh) and is
+        compared against the image Cloud Run is actually serving, so a deploy
+        that silently left the previous revision live fails here with both
+        tags named.
+        """
         if not self.tag:
             return
         running = self.deployed_image_tag()
         self.check(
-            "deployed image tag matches the build",
+            "deployed image tag matches HEAD's short SHA",
             running == self.tag,
-            f"running {running}, expected {self.tag}",
+            f"running tag {running!r}, expected {self.tag!r} (git rev-parse --short HEAD)",
         )
 
     def check_health(self, client: httpx.Client) -> None:
@@ -204,12 +238,8 @@ class Smoke:
         self.check("GET /health", ok, f"HTTP {response.status_code}")
 
     def check_anonymous_is_refused(self) -> None:
-        """Anonymous access still fails closed.
-
-        A separate client, because a per-request ``headers={}`` is merged with
-        the client's own headers and would silently keep the token.
-        """
-        with httpx.Client(timeout=60.0, follow_redirects=True) as anonymous:
+        """Anonymous access still fails closed."""
+        with self._anonymous_client() as anonymous:
             response = anonymous.get(f"{self.url}/health")
         self.check(
             "anonymous access is refused",
@@ -293,6 +323,122 @@ class Smoke:
 
     # ── entry point ────────────────────────────────────────────────────────
 
+    def check_mobile_no_horizontal_scroll(
+        self, transport: httpx.BaseTransport | None = None
+    ) -> None:
+        """A-10's fifth criterion: 380 px rendering with no horizontal scroll.
+
+        Layout is measured, not guessed: a real headless Chromium is opened at
+        the 380 px viewport and ``scrollWidth > clientWidth`` on the document's
+        scrolling element is exactly what a horizontal scrollbar is.  When the
+        browser or the page is unavailable the check fails loudly with the
+        reason — a smoke test that skips quietly is the failure mode this
+        script exists to end.
+
+        *transport* is a testing seam: it carries the Chromium's document
+        requests (which go through the same URL, headers and redirects as the
+        checks above), so the offline assertion tests can point the browser at
+        a local fake target without touching the network path of the real run.
+        """
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as exc:
+            self.check(
+                "dashboard renders at 380px with no horizontal scroll",
+                False,
+                f"Playwright is not installed, layout cannot be measured: {exc}",
+            )
+            return
+
+        pairs: dict[str, int] = {}
+        status = 0
+        error: str | None = None
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(
+                    headless=True,
+                    args=["--no-sandbox", "--disable-dev-shm-usage"],
+                )
+                context = browser.new_context(
+                    viewport={
+                        "width": MOBILE_VIEWPORT_WIDTH,
+                        "height": MOBILE_VIEWPORT_HEIGHT,
+                    },
+                    device_scale_factor=3.0,
+                    is_mobile=True,
+                    has_touch=True,
+                    ignore_https_errors=True,
+                    user_agent=(
+                        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/120.0.0.0 Mobile Safari/604.1"
+                    ),
+                )
+                page = context.new_page()
+                if transport is None:
+                    response = page.goto(
+                        f"{self.url}/dashboard", wait_until="load", timeout=60_000
+                    )
+                    status = response.status if response is not None else 0
+                else:
+                    # Route the document request through the injected
+                    # transport: the browser renders exactly the bytes the
+                    # target serves for /dashboard at the 380 px viewport.
+                    from playwright.sync_api import Route
+
+                    def _fulfil(route: Route) -> None:
+                        try:
+                            up = httpx.Request(
+                                "GET",
+                                route.request.url,
+                                headers=dict(route.request.headers),
+                            )
+                            resp = transport.handle_request(up)
+                        except Exception as exc:  # noqa: BLE001 — any fetch error renders as the failure it is
+                            route.abort("failed")
+                            raise RuntimeError(f"document fetch failed: {exc}") from exc
+                        body = resp.content
+                        route.fulfill(
+                            status=resp.status_code,
+                            content_type=resp.headers.get(
+                                "content-type", "text/html; charset=utf-8"
+                            ),
+                            body=body,
+                        )
+                        nonlocal status
+                        status = resp.status_code
+
+                    page.route("**/dashboard", _fulfil)
+                    page.goto(
+                        f"{self.url}/dashboard", wait_until="load", timeout=60_000
+                    )
+                pairs = page.evaluate(
+                    "() => ({"
+                    "scrollWidth: document.scrollingElement.scrollWidth, "
+                    "clientWidth: document.scrollingElement.clientWidth"
+                    "})"
+                )
+                context.close()
+                browser.close()
+        except Exception as exc:  # noqa: BLE001 — any browser failure is a FAIL
+            error = f"{type(exc).__name__}: {exc}"
+
+        if error is not None:
+            self.check(
+                "dashboard renders at 380px with no horizontal scroll",
+                False,
+                f"browser run failed: {error}",
+            )
+            return
+        overflow_by = pairs.get("scrollWidth", 0) - pairs.get("clientWidth", 0)
+        self.check(
+            "dashboard renders at 380px with no horizontal scroll",
+            status == 200 and overflow_by <= 0,
+            f"HTTP {status}, document {pairs.get('scrollWidth')}px wide in a "
+            f"{pairs.get('clientWidth')}px viewport"
+            + (f" — overflows by {overflow_by}px" if overflow_by > 0 else ""),
+        )
+
     def run(self) -> int:
         """Run every check; return a shell exit code."""
         try:
@@ -309,6 +455,7 @@ class Smoke:
             self.check_anonymous_is_refused()
             self.check_dashboard_has_real_numbers(client)
             self.check_chat_round_trip(client)
+        self.check_mobile_no_horizontal_scroll()
 
         if self.failures:
             print(f"\n{len(self.failures)} check(s) failed: {', '.join(self.failures)}")

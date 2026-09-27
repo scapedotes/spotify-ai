@@ -13,6 +13,7 @@ wheels/
 .pytest_cache/
 .hypothesis/
 .ruff_cache/
+tests/e2e/artifacts/
 
 # Logs
 logs

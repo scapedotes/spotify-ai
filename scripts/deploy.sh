@@ -15,6 +15,10 @@
 # exited 2 on an argparse error, while the service looked perfectly healthy.
 #
 # Exit codes: 0 = deployed and smoke-tested, 1 = a step failed.
+#
+# No step may continue past a failure: the smoke test's exit code is checked
+# explicitly (set -e does not reliably fire on the last command of a compound
+# statement), so a stale or broken revision fails the deploy with its reason.
 
 set -euo pipefail
 
@@ -41,6 +45,21 @@ done
 
 if [[ -z "$TAG" ]]; then
     TAG="$(git rev-parse --short HEAD)"
+fi
+
+# ── Pre-flight: refuse to ship a tag that is not HEAD ────────────────────────
+# A --tag pointing anywhere other than the checked-out commit is how a stale
+# image gets "deployed" while the log says green.  This check is bash-only
+# (no gcloud call) so it is provable offline: run the repository's
+# tests/test_deploy_smoke_assertions.py, which drives this exact logic through
+# a bash shim, for both the passing and the deliberately-stale case.
+if [[ -n "$(git branch --show-current 2>/dev/null)" ]] \
+    && ! git merge-base --is-ancestor "$TAG" HEAD 2>/dev/null; then
+    echo "FAIL: pre-flight revision check — --tag ${TAG} is not an ancestor of" >&2
+    echo "      HEAD $(git rev-parse --short HEAD); refusing to build or deploy" >&2
+    echo "      a tag the working tree does not describe.  Pass --tag" >&2
+    echo "      \"$(git rev-parse --short HEAD)\" or commit first." >&2
+    exit 1
 fi
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -83,7 +102,11 @@ fi
 
 if [[ "$RUN_SMOKE" == true ]]; then
     echo "==> smoke test against ${SERVICE_URL}"
-    uv run python smoke/test_deployed.py --tag "$TAG"
+    if ! uv run python smoke/test_deployed.py --tag "$TAG"; then
+        echo "FAIL: smoke/test_deployed.py reported failures against ${SERVICE_URL}." >&2
+        echo "      The deployed revision is stale or broken; see the FAIL lines above." >&2
+        exit 1
+    fi
 fi
 
 # A Cloud Run Job keeps whatever image it was created with, so the jobs have to
