@@ -61,7 +61,7 @@ KI-001…KI-021 each still name a fixing item, and the mapping is re-checked at 
 
 | Dimension | Today |
 |---|---|
-| Data | 271,618 plays, 2009-02-17 → 2026-09-26, 54,068 distinct tracks, 84,185 tracks, 19,646 artists, 79,560 `track_features`, 1,739 playlists / 636,229 `playlist_tracks`, 304 MB |
+| Data | 271,618 plays, 2009-02-17 → 2026-09-27, 54,068 distinct tracks, 84,185 tracks, 19,646 artists, 79,560 `track_features`, 1,739 playlists / 636,229 `playlist_tracks`, 304 MB |
 | Tests | **1246 passed, 13 skipped** (coverage 71 %) + **46 browser e2e** that now run — re-measured 2026-09-26. CI has still never executed: 7/7 runs refused over the account's Actions billing (KI-013) |
 | Local dev | Working — `uvicorn` on `:8765`, `/health` → **200**, `cloud-sql-proxy` on `:5432`, 13/13 pages clean in Chromium |
 | Deployed | Cloud Run `spotify-ai` (europe-north2) **Ready**, `/health` → **200 with an identity token**. Anonymous → **403** (IAM policy is empty). No human access path (KI-003). Four Cloud Run Jobs + four Cloud Scheduler triggers live, one schedule verified firing (P0-4) |

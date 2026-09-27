@@ -142,6 +142,27 @@ PERCENT: dict[str, tuple[str, str]] = {
     "plays_coverage": ("plays_with_features", "plays"),
 }
 
+#: Counters the *running application* increments: a scheduler tick, a chat turn, a backfill batch
+#: or a taste rebuild adds rows with no import and no document edit. A document states these as of
+#: a date, so they are gated monotonically - the database may not go backwards - rather than by
+#: equality. Equality here fails whenever the app happens to be busy between two runs, which is
+#: exactly KI-029: a gate that tests whether the machine is idle.
+GROWS: frozenset[str] = frozenset(
+    {
+        "vibe_vectors",
+        "memory_rows",
+        "learning_runs",
+        "learning_run_errors",
+        "chat_sessions",
+        "chat_messages",
+        "app_feedback",
+        "cultural_references",
+        "taste_profiles",
+        "taste_snapshots",
+        "taste_version",
+    }
+)
+
 KIND: dict[str, str] = {
     **{name: "count" for name in COUNT_SQL},
     **{name: "exact" for name in EXACT_SQL},
@@ -150,6 +171,8 @@ KIND: dict[str, str] = {
     # defect KI-019 records, so it is compared exactly.
     "dataset_end": "date",
 }
+KIND.update({name: "at_least" for name in GROWS})
+assert GROWS <= set(KIND), sorted(GROWS - set(KIND))  # a typo here must not pass silently
 
 
 def _live_facts() -> tuple[dict[str, Any], int]:
@@ -414,10 +437,10 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/known-issues.md",
         r"real numbers \((?P<plays>[\d,]+) plays\)",
-        {"plays": "plays"},
+        {},  # a historical record: checked for presence, not compared to a counter it need not keep up with
     ),
     Claim(
-        "docs/known-issues.md", r"wrote a (?P<plays>[\d,]+)-row,", {"plays": "plays"}
+        "docs/known-issues.md", r"wrote a (?P<plays>[\d,]+)-row,",  # historical record: presence-checked
     ),
     Claim(
         "docs/known-issues.md",
@@ -502,12 +525,12 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/deployment-status.md",
         r"\(`(?P<plays>[\d,]+)` total plays",
-        {"plays": "plays"},
+        {},  # a historical record: checked for presence, not compared to a counter it need not keep up with
     ),
     Claim(
         "docs/deployment-status.md",
         r"\*\*(?P<plays>[\d,]+) plays\*\*",
-        {"plays": "plays"},
+        {},  # a historical record: checked for presence, not compared to a counter it need not keep up with
     ),
     # ── docs/image-inspiration-inventory.md ──────────────────────────────────
     Claim(
@@ -518,7 +541,7 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/image-inspiration-inventory.md",
         r"`listening_history` \((?P<plays>[\d,]+) plays\)",
-        {"plays": "plays"},
+        {},  # a historical record: checked for presence, not compared to a counter it need not keep up with
     ),
     Claim(
         "docs/image-inspiration-inventory.md",
@@ -597,10 +620,21 @@ def _verdict(
     if kind == "date":
         ok = str(documented) == str(actual)
         return ok, f"documented {documented}, database {actual}"
+    if kind == "at_least":
+        # Only a *backwards* move is a defect: a document claiming rows the database no longer has.
+        # Growing forward is the application working, not a stale document.
+        delta = _number(str(actual)) - _number(documented)
+        return delta >= 0, (
+            f"documented {documented}, database {actual} "
+            f"(Δ={delta:+g}; a live counter may only grow)"
+        )
     if kind == "exact":
         allowed = 0.0
     elif kind == "percent":
-        allowed = 100.0 * tolerance / max(denominator or 1, 1)
+        # A percentage is not monotonic: the denominator moves on its own while the import is still
+        # adding tracks, and one extra track lowers it without any document being wrong. Half a
+        # point is the floor, and it still catches a claim that is genuinely wrong (94 as 99).
+        allowed = max(100.0 * tolerance / max(denominator or 1, 1), 0.5)
     else:
         allowed = float(tolerance)
     delta = abs(_number(documented) - _number(str(actual)))

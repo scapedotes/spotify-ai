@@ -369,7 +369,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ### KI-019 · Docs claim a dataset end date that is no longer true
 - **Evidence.** `deploy/gcp/README.md` says the data "ends 2024-05-05"; the database ends
-  **2026-09-26** (`SELECT max(ts) FROM listening_history`).
+  **2026-09-27** (`SELECT max(ts) FROM listening_history`).
 - **Fix.** Roadmap **I-4** (doc freshness) covers it.
 
 ### KI-020 · Cold starts are unbounded at zero
