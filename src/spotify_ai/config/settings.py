@@ -62,8 +62,10 @@ def derived_data_anchor_date(dsn: str) -> Optional[date]:
     try:
         with engine.connect() as conn:
             value = conn.execute(
-                text("SELECT CAST(MAX(anchor_play.ts) AS DATE) "
-                     "FROM listening_history anchor_play")
+                text(
+                    "SELECT CAST(MAX(anchor_play.ts) AS DATE) "
+                    "FROM listening_history anchor_play"
+                )
             ).scalar()
     except Exception:  # noqa: BLE001 — an unreachable DB must not block Settings()
         return None
