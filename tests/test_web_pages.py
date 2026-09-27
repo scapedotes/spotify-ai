@@ -286,11 +286,18 @@ class TestExploreChart:
         assert response.status_code == 200
         assert "Roof Garden" in response.text
 
-    def test_period_is_bounded(self, client: TestClient) -> None:
-        assert (
-            client.get("/explore/chart?chart_type=bar&period=99999").status_code == 422
-        )
-        assert client.get("/explore/chart?chart_type=bar&period=0").status_code == 422
+    def test_an_out_of_range_period_falls_back_instead_of_erroring(
+        self, client: TestClient
+    ) -> None:
+        """C-1 replaced this contract: an unknown window resolves to the default and says so.
+
+        There used to be a per-endpoint ``Query`` bound, which answered 422. The surfaces now share
+        one table of five values, so a stale or hand-edited link renders a page with the default
+        window (``period_fell_back`` is set in the context) rather than an error page.
+        """
+        for bad in ("99999", "0", "banana"):
+            response = client.get(f"/explore/chart?chart_type=bar&period={bad}")
+            assert response.status_code == 200, bad
 
 
 class TestDegradedMode:

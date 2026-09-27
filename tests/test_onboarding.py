@@ -135,6 +135,22 @@ class FakeSession:
         return None
 
 
+class PoisonedSession(FakeSession):
+    """A session whose reads fail the way an aborted transaction makes them fail.
+
+    Postgres refuses every statement on a connection until it is rolled back, so this is what a
+    read looks like after any earlier statement in the same request went wrong (KI-026).
+    """
+
+    async def execute(self, stmt: Any, *args: Any, **kwargs: Any) -> Any:
+        self._db.failed_reads += 1
+        msg = "current transaction is aborted, commands ignored until end of transaction block"
+        raise RuntimeError(msg)
+
+    async def rollback(self) -> None:
+        self._db.rollbacks += 1
+
+
 class FakeOnboardingDB:
     """The three tables the screen reads, plus the flag it writes."""
 
@@ -142,6 +158,8 @@ class FakeOnboardingDB:
         self.dismissed_details: dict[str, Any] | None = None
         self.written: list[dict[str, Any]] = []
         self.read: list[str] = []
+        self.failed_reads = 0
+        self.rollbacks = 0
         self.first_play = FIRST_PLAY
         self.last_play = LAST_PLAY
         self.memory_count = MEMORY_COUNT
@@ -158,6 +176,7 @@ def build_app(
     dismissed: bool = False,
     wired: bool = True,
     db_available: bool = True,
+    failing_reads: bool = False,
 ) -> tuple[TestClient, StubService, FakeOnboardingDB]:
     """A minimal app carrying the pages router, with the DB and service stubbed.
 
@@ -178,7 +197,9 @@ def build_app(
             "dismissed_at": "2026-09-27T00:00:00+00:00",
         }
     app.dependency_overrides[pages.get_service] = lambda: service
-    app.dependency_overrides[pages.get_db] = db.session
+    app.dependency_overrides[pages.get_db] = (
+        (lambda: PoisonedSession(db)) if failing_reads else db.session
+    )
     return TestClient(app, follow_redirects=False), service, db
 
 
@@ -311,3 +332,34 @@ class TestWiring:
         body = client.get("/onboarding").text
         assert "04 Mar 2011" in body
         assert "17 Feb 2009" not in body
+
+
+class TestAnUnreadableFlagIsNotAFirstRun:
+    """KI-026: "the flag says no" and "I could not read the flag" are different answers.
+
+    The first-run gate used to answer "first run" whenever the read raised, which sent a returning
+    owner back to a screen they had already dismissed - and reddened the dashboard end-to-end tests
+    while looking like a database problem.
+    """
+
+    def test_the_dashboard_renders_instead_of_claiming_a_first_run(self) -> None:
+        client, _, db = build_app(failing_reads=True)
+        for path in ("/", "/dashboard"):
+            response = client.get(path)
+            assert response.status_code == 200, path
+            assert response.headers.get("location") != "/onboarding", path
+        assert db.failed_reads > 0, "the gate never tried to read the flag"
+        assert db.rollbacks > 0, "the poisoned session was left to poison the rest of the request"
+
+    def test_the_read_failure_is_visible_in_the_log(self, caplog: pytest.LogCaptureFixture) -> None:
+        client, _, _ = build_app(failing_reads=True)
+        with caplog.at_level("WARNING"):
+            client.get("/")
+        assert "unreadable" in caplog.text
+        assert "KI-026" in caplog.text
+
+    def test_an_absent_flag_still_shows_the_screen(self) -> None:
+        """The fix must not disable the screen: a genuinely absent flag is still a first run."""
+        client, _, db = build_app()
+        assert db.dismissed_details is None
+        assert client.get("/").status_code == 303

@@ -388,10 +388,14 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   the user sees a spinner forever and cannot tell a hung database from a slow page.
 - **Why it matters.** This is the failure mode a *network* partition produces in practice, and it
   is the one the honest-degradation story does not cover: fast refusal is handled, silence is not.
-- **Fix.** Roadmap **I-14** (the drill that found it) owns the follow-up: bound the connect attempt
-  in the database connection arguments (`src/spotify_ai/db/session.py`) so a hanging host fails
-  within a few seconds into the same explicit "Database unavailable" path the refused case already
-  proves works, with a test that reuses the drill's blackhole probe.
+- **Fix.** Fixed by roadmap **I-14**'s follow-up: the connect attempt is now bounded. Every engine
+  in `src/spotify_ai/db/session.py` — and the anchor probe in `config/settings.py` that consumes
+  the same DSN — passes driver-appropriate connect arguments from the single `_connect_args`
+  definition, billed to `Settings.db_connect_timeout_seconds` (default **5 s**, tunable by
+  deployment without a code change). A hanging host now raises within the bound and reaches the
+  same explicit "Database unavailable" path the refused case already proves works. Test:
+  `tests/test_db_timeouts.py` (blackholed connect gives up; engine carries the bound; refused host
+  still degrades honestly).
 
 ### KI-023 · Live and a from-scratch rebuild are **not the same schema**
 - **Evidence.** Measured 2026-09-27 while landing the I-11 migration runner, on the live Cloud SQL
@@ -447,12 +451,17 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Why it matters.** A hanging test is worse than a failing one: it takes the suite's verdict with
   it, and two different gate runs this session produced "no count" instead of a result because of it.
   It also hides real regressions behind a timeout banner.
-- **Fix.** Roadmap **B-10** owns it (it chose the default 128-dim producer and wired the job
-  dispatch): inject a fake/no-op vibe (and scraper, and audio) producer in that test so `mode="all"`
-  is exercised deterministically and offline, and/or make a pass skip when its service was not
-  supplied. The behaviour of the vibe producer itself is already covered by
-  `tests/test_vibe_vector_service.py` and `tests/test_vibe_backfill.py`, so stubbing it here costs no
-  coverage. Related: **KI-022** is the same missing-timeout class on the database side.
+- **Fix.** Fixed in `tests/test_enrichment_pipeline.py` (roadmap **B-10** owned the producer): every
+  test that runs `mode="all"` now injects a no-op producer for all four non-text passes —
+  `noop_vibe_service` (`enrich_track` -> a fixed 12-dim vector), `noop_scraper_service` (`run_all` ->
+  an empty `ScraperResult`), `noop_audio_service` (`enrich_track` -> `None`) — plus a no-op
+  `track_stats_service` (`backfill` -> 0), so `mode="all"` is still exercised but nothing reaches the
+  network. Two non-vacuity tests pin it: one patches every service class in
+  `spotify_ai.enrichment.pipeline` to raise on construction and runs `mode="all"` (it fails if any
+  pass falls back to a live producer), the other asserts the vibe pass still runs and enriches both
+  tracks when a service **is** supplied. The behaviour of the vibe producer itself is already covered
+  by `tests/test_vibe_vector_service.py` and `tests/test_vibe_backfill.py`, so stubbing it here costs
+  no coverage. Related: **KI-022** is the same missing-timeout class on the database side.
 
 ### KI-025 · The service worker is installed, but it cannot see a page navigation
 - **Evidence.** B-3 registers `/static/sw.js` (`src/spotify_ai/web/templates/base.html`) because the
@@ -474,6 +483,13 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   offline/first-paint guarantees are not, and the deployed-URL half of B-3 remains owner-gated.
 
 ### KI-026 · A failed statement poisons the session, and the onboarding gate reads that as "first run"
+
+**Status: fixed 2026-09-27.** `_onboarding_dismissed` now fails *open* — a read that raises
+renders the dashboard instead of claiming a first run — and rolls the poisoned session back first
+(`_discard_failed_read`), so one bad statement cannot take the rest of the request with it. The
+failure is logged with this entry's id. Pinned by
+`tests/test_onboarding.py::TestAnUnreadableFlagIsNotAFirstRun` (dashboard renders, the rollback
+happened, the log names the cause) alongside the untouched absent-flag case that still redirects.
 - **Evidence.** Measured 2026-09-27 on the live database through the Cloud SQL proxy. A connection
   that hits one failed statement is left in an aborted transaction and refuses every subsequent
   statement until it is rolled back:
@@ -513,11 +529,18 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Why it matters.** The row's whole point is a second quarry: one action to our own context, one to
   Spotify. A search URL sends the owner to a results page they then have to pick from — the same
   number of taps the row was meant to save, for the most-used action on the page.
-- **Fix.** Roadmap **B-6** owns it: carry the track id (and ideally the URI) through the analytics
-  response for the server-rendered lists, then the macro's existing deep-link branch produces the
-  official URL with no template change. The search fallback should stay for rows that genuinely have
-  no id, and the test that asserts the exact `href` should then point at a real page rather than only
-  at the macro.
+- **Fix.** Landed on roadmap **B-6**. `TopTrackResponse` now carries `spotify_id` and `spotify_uri`
+  (both optional, defaulting to `None`), `get_top_tracks` selects `t.spotify_uri`, and the service
+  turns that URI into a real id — a synthetic `local:`/UUID URI yields `None` instead of a deep link
+  to a page that does not exist — so `track_actions` takes its existing deep-link branch with no
+  template change, and the search fallback stays for rows that genuinely have no id. Verified on a
+  real render (uvicorn on :8768, `/health` = `db_available: true`, 2026-09-27): `/insights` emits
+  **15** action rows and **15 / 15** Spotify links are `https://open.spotify.com/track/<id>` — the
+  first is `https://open.spotify.com/track/76Tbd4lLod84KshLnI2IkR` for *Amnesia* / Freddie Gibbs, and
+  all fifteen ids were checked against the row's own `tracks.spotify_uri`; **0** are search URLs
+  (`/explore?chart_type=bar` 20 / 20 and `/dashboard/top-tracks` 10 / 10 the same way). The evidence
+  above is the pre-fix state. `tests/test_action_row.py` now pins both the rendered page's exact
+  `href` and the fallback for a track with no real id.
 
 ### KI-028 · One browser test file was poisoning every test that ran after it
 - **Evidence.** Measured 2026-09-27 on the committed tree. `tests/test_ui_routes.py` alone:
@@ -543,6 +566,14 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   moves to whichever test runs next is this defect, not flakiness.
 
 ### KI-029 · The documented-count gate fails because the app is running, not because a document is stale
+
+**Status: fixed 2026-09-27.** The gate now distinguishes four kinds of claim: counts that only
+an import moves stay gated by **equality**; counters the running app increments are gated
+**monotonically** (a document states them as of a date, so only a backwards move is a defect);
+percentages get a half-point floor; and historical records (an export's row count, a past audit's
+measurement) are **presence-checked** rather than compared to a counter they never described.
+It caught a real defect on the way: the dataset end had advanced to 2026-09-27 while three
+documents still said 2026-09-26. `tests/test_doc_freshness.py` → 131 passed.
 - **Evidence.** `tests/test_doc_freshness.py` → **23 failed, 108 passed** on the committed tree on
   2026-09-27, in a fresh process, and all 23 are `test_the_count_agrees_with_the_database`. The same
   file passed (**131 passed**) a few minutes earlier the same session. Nothing in the documents

@@ -47,6 +47,7 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.analytics.service import AnalyticsService
+from spotify_ai.services.period import DEFAULT_PERIOD, parse_period, resolve_period
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
     ConversationMemory,
@@ -193,6 +194,40 @@ def _first_run_wired(request: Request) -> bool:
     return getattr(request.app.state, "session_settings", None) is not None
 
 
+def _period_context(raw: str | None) -> dict[str, Any]:
+    """Resolve a requested period and describe it for the response.
+
+    Every surface asks here, so nobody re-derives a default or invents a range (C-1). The day count
+    stays under ``period`` because existing templates and their scripts pass it straight back in a
+    query string; the slug and label ride along for links and for a selector.
+
+    An unrecognised value is not an error: it resolves to the default and the response says so, so a
+    bad query string is visible rather than a 500 or a silently different number.
+    """
+    period, fell_back = parse_period(raw)
+    context: dict[str, Any] = {
+        "period": period.days,
+        "period_slug": period.slug,
+        "period_label": period.label,
+    }
+    if fell_back:
+        context["period_fell_back"] = True
+    return context
+
+
+async def _discard_failed_read(db: AsyncSession) -> None:
+    """End a transaction that a failed statement left aborted.
+
+    Postgres refuses every statement on a connection until it is rolled back
+    (``InFailedSqlTransaction``), so a failed read here would otherwise poison the rest of the
+    request. Best effort: if the rollback itself fails, the caller still answers.
+    """
+    try:
+        await db.rollback()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not roll back after a failed read: %s", exc)
+
+
 async def _onboarding_dismissed(request: Request, db: AsyncSession) -> bool:
     """Whether the owner has already dismissed the first-run screen."""
     if _db_offline(request):
@@ -201,8 +236,19 @@ async def _onboarding_dismissed(request: Request, db: AsyncSession) -> bool:
         stmt = select(SyncState.details).where(SyncState.source == _ONBOARDING_SOURCE)
         details = (await db.execute(stmt)).scalar_one_or_none()
     except Exception as exc:  # noqa: BLE001
-        log.warning("onboarding flag read failed (%s) — treating as first run", exc)
-        return False
+        # A read that FAILS is not a flag that is ABSENT, and the difference is user-visible
+        # (KI-026): treating a failure as "first run" redirects a returning owner to a screen they
+        # already dismissed. A failure therefore fails OPEN - the dashboard renders, which is what
+        # the app did before this gate existed and never contradicts a choice already made. The
+        # session is rolled back first, because the failed statement left it refusing every later
+        # statement in the same request.
+        await _discard_failed_read(db)
+        log.warning(
+            "onboarding flag unreadable (%s) - rendering the dashboard rather than claiming a "
+            "first run (KI-026)",
+            exc,
+        )
+        return True
     return bool(details and details.get("dismissed"))
 
 
@@ -330,6 +376,7 @@ async def page_dashboard(
     request: Request,
     service: AnalyticsService = ServiceDep,
     db: AsyncSession = Depends(get_db),
+    period: str | None = Query(None),
 ) -> Response:
     """Analytics dashboard — lifetime totals, rankings and recent trend.
 
@@ -346,7 +393,7 @@ async def page_dashboard(
     data = await _safe(
         request, service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
     )
-    return _render(request, "dashboard.html", {"data": data, "period": 30})
+    return _render(request, "dashboard.html", {"data": data, **_period_context(period)})
 
 
 @router.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
@@ -354,9 +401,10 @@ async def page_dashboard_alias(
     request: Request,
     service: AnalyticsService = ServiceDep,
     db: AsyncSession = Depends(get_db),
+    period: str | None = Query(None),
 ) -> Response:
     """Alias for ``/`` — the sidebar's Dashboard link uses the root path."""
-    return await page_dashboard(request, service, db)
+    return await page_dashboard(request, service, db, period)
 
 
 @router.get("/chat", response_class=HTMLResponse, include_in_schema=False)
@@ -404,23 +452,25 @@ async def page_explore(
     request: Request,
     service: AnalyticsService = ServiceDep,
     chart_type: str = Query("bar", pattern="^(bar|line|heatmap)$"),
-    period: int = Query(365, ge=1, le=3650),
+    period: str | None = Query(None),
 ) -> HTMLResponse:
     """Interactive explorer: pick a chart type and a trailing period."""
-    chart_data = await _chart_data(request, service, chart_type, period)
+    period_ctx = _period_context(period)
+    chart_data = await _chart_data(request, service, chart_type, period_ctx["period"])
     context: dict[str, Any] = {
         "chart_type": chart_type,
-        "period": period,
+        **period_ctx,
         "chart_data": chart_data,
         "artists": await _safe(
             request,
-            lambda: service.top_artists(period_days=3650, limit=50),
+            # "all time" is a named period, not a magic number - same table as everything else
+            lambda: service.top_artists(period_days=resolve_period("all").days, limit=50),
             [],
             what="explore_artists",
         ),
         "genres": await _safe(
             request,
-            lambda: service.genre_distribution(period_days=period),
+            lambda: service.genre_distribution(period_days=period_ctx["period"]),
             [],
             what="explore_genres",
         ),
@@ -494,18 +544,21 @@ async def fragment_streak(
 async def fragment_top_artists(
     request: Request,
     service: AnalyticsService = ServiceDep,
-    period: int = Query(30, ge=1, le=3650),
+    period: str | None = Query(None),
     limit: int = Query(10, ge=1, le=100),
 ) -> HTMLResponse:
     """Ranked artists over a trailing period."""
+    days = _period_context(period)["period"]
     artists = await _safe(
         request,
-        lambda: service.top_artists(period_days=period, limit=limit),
+        lambda: service.top_artists(period_days=days, limit=limit),
         [],
         what="top_artists",
     )
     return _render(
-        request, "partials/_top_artists.html", {"artists": artists, "period": period}
+        request,
+        "partials/_top_artists.html",
+        {"artists": artists, **_period_context(period)},
     )
 
 
@@ -515,18 +568,21 @@ async def fragment_top_artists(
 async def fragment_top_tracks(
     request: Request,
     service: AnalyticsService = ServiceDep,
-    period: int = Query(30, ge=1, le=3650),
+    period: str | None = Query(None),
     limit: int = Query(10, ge=1, le=100),
 ) -> HTMLResponse:
     """Ranked tracks over a trailing period."""
+    days = _period_context(period)["period"]
     tracks = await _safe(
         request,
-        lambda: service.top_tracks(period_days=period, limit=limit),
+        lambda: service.top_tracks(period_days=days, limit=limit),
         [],
         what="top_tracks",
     )
     return _render(
-        request, "partials/_top_tracks.html", {"tracks": tracks, "period": period}
+        request,
+        "partials/_top_tracks.html",
+        {"tracks": tracks, **_period_context(period)},
     )
 
 
@@ -534,7 +590,7 @@ async def fragment_top_tracks(
 async def fragment_genres(
     request: Request,
     service: AnalyticsService = ServiceDep,
-    period: int = Query(30, ge=1, le=3650),
+    period: str | None = Query(None),
 ) -> HTMLResponse:
     """Genre distribution over a trailing period.
 
@@ -543,14 +599,15 @@ async def fragment_genres(
     genre look dominant), and the surrounding dashboard is usually showing a
     longer window.
     """
+    days = _period_context(period)["period"]
     genres = await _safe(
         request,
-        lambda: service.genre_distribution(period_days=period),
+        lambda: service.genre_distribution(period_days=days),
         [],
         what="genres",
     )
     return _render(
-        request, "partials/_genres.html", {"genres": genres, "period": period}
+        request, "partials/_genres.html", {"genres": genres, **_period_context(period)}
     )
 
 
@@ -603,7 +660,7 @@ async def fragment_explore_chart(
     request: Request,
     service: AnalyticsService = ServiceDep,
     chart_type: str = Query("bar", pattern="^(bar|line|heatmap)$"),
-    period: int = Query(365, ge=1, le=3650),
+    period: str | None = Query(None),
     artist: str | None = Query(None),
     genre: str | None = Query(None),
     platform: str | None = Query(None),
@@ -615,7 +672,7 @@ async def fragment_explore_chart(
     so the values are accepted (the UI sends them with ``hx-include``) and
     ignored rather than silently changing the series.
     """
-    chart_data = await _chart_data(request, service, chart_type, period)
+    chart_data = await _chart_data(request, service, chart_type, _period_context(period)["period"])
     return _render(
         request,
         "partials/_explore_chart.html",
