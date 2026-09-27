@@ -397,35 +397,58 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   `tests/test_db_timeouts.py` (blackholed connect gives up; engine carries the bound; refused host
   still degrades honestly).
 
-### KI-023 · Live and a from-scratch rebuild are **not the same schema**
-- **Evidence.** Measured 2026-09-27 while landing the I-11 migration runner, on the live Cloud SQL
-  database (PostgreSQL 17.11, 25 public base tables, 4 matviews). The golden hash recorded from
-  live is `03231a62…b0122d9`; building the same database from scratch (ORM bootstrap plus all 13
-  migrations, in a temporary database that was then dropped) produces a **different** hash,
-  `6cf39e43…`. The differences:
-  - **9 columns are `real` on live but `double precision` from scratch** —
-    `app_feedback.weight`, `taste_profiles.{confidence,diversity_score,energy_preference,novelty_preference,valence_preference}`,
-    `taste_snapshots.{drift_score,hours}`, and `conversation_memory.memory_vector` (position 10 on
-    live, 11 from scratch);
-  - **3 unique constraints/indexes exist only on live** — `uq_listening_history_play`,
+### KI-023 · Live and a from-scratch rebuild are **not the same schema** — **resolved**
+- **Evidence (before).** Measured 2026-09-27 while landing the I-11 migration runner, on the live
+  Cloud SQL database (PostgreSQL 17.11, 25 public base tables, 4 matviews). The golden hash recorded
+  from live is `03231a6210ec…b0122d9`; building the same database from scratch (ORM bootstrap plus
+  all 13 migrations, in a temporary database that was then dropped) produces a **different** hash,
+  `6cf39e43bff7…`. The differences:
+  - **8 columns are `real` on live but `double precision` from scratch** — `app_feedback.weight`,
+    `taste_profiles.{confidence,diversity_score,energy_preference,novelty_preference,valence_preference}`,
+    `taste_snapshots.{drift_score,hours}`;
+  - `conversation_memory.memory_vector` sits at ordinal **11** on live and **10** from scratch — same
+    name, type (`vector`) and nullability: a *position*, not a width;
+  - **3 uniqueness guarantees exist only on live** — `uq_listening_history_play`,
     `uq_playlist_tracks_position`, `taste_snapshots_user_id_period_start_period_end_key`.
-- **Cause.** The migrations add columns with `ADD COLUMN IF NOT EXISTS`, and the ORM bootstrap
-  creates some of those columns first, so which definition wins depends on which ran first. The
-  uniques that exist only on live were evidently created out of band.
-- **Why it matters.** "The migrations are the source of truth" is currently false: a rebuild — the
-  thing a disaster-recovery drill or `A-4`/`H-4`'s database move depends on — yields a schema that
-  differs from production in column widths and in three uniqueness guarantees. Nothing catches it,
-  because the drift guard compares live against a hash *recorded from live*.
-- **Also uncovered by the same work.** The runner's first invocation against live must be
-  `--baseline` (record the 13 files without executing them): live is migrated but was never
-  ledgered, so an unconditional run would re-execute `008`, which drops and recreates
-  `conversation_memory.memory_vector`, and the `001b` data backfill. The I-11 guard added for this
-  refuses the run and points at `--baseline` (`40bff11`).
-- **Fix.** Roadmap **I-11** owns it, as an owner decision with two acceptable answers: align the
-  ORM and the migrations so a rebuild reproduces live (then re-record the golden hash), or keep the
-  divergence deliberately and record *why* in `migrations/README.md`. Either way the drift guard
-  should compare against a hash recorded from a **rebuild**, not from live, or it can never fail
-  for this class of drift.
+- **Cause.** `CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS` race the ORM bootstrap, so the
+  first definition to run wins. On live the migrations ran first, so `010`'s `REAL` columns and its
+  inline `UNIQUE (user_id, period_start, period_end)` won; on a rebuild `create_all` runs first, so
+  `010`'s `CREATE TABLE IF NOT EXISTS taste_snapshots` is a no-op and that unique never appears. The
+  two named uniques were created out of band.
+- **Decision, per difference** (the ORM models are the intent, the live database is the history; for
+  these tables migration `010` is the newer, explicit schema authority and live agrees with it):
+  - the **8 `real` columns** — keep `real` (live + `010`), converge the rebuild; a `Float` in the ORM
+    was never a decision about precision;
+  - the **3 uniqueness guarantees** — intended (each encodes a real ingest invariant), converge the
+    rebuild;
+  - **`memory_vector`'s ordinal** — **not converged**: live carries a ghost column-slot (ordinals 5
+    and 10 are holes) from a column dropped out of band before `008` re-added the vector, so the
+    vector lands at 11; a rebuild has only the one hole. Irreducible without recreating
+    `conversation_memory`, which would destroy its populated vectors.
+- **Fix — convergence.** New `migrations/013_reconcile_schema_divergence.sql` narrows the 8 columns to
+  `real` when they are `double precision` and (re)creates the 3 uniqueness guarantees, each guarded so
+  it is a no-op on live. The one irreducible position is recorded in
+  `migrations/known_schema_differences.json`.
+- **Fix — the first-live-run trap, made impossible to hit by accident.** The runner's first live
+  invocation must be `--baseline`; an unconditional run re-executes `008` (drops and recreates
+  `conversation_memory.memory_vector`) and the `001b` backfill. The guard is now **precise**, not
+  "refuse every populated schema" (which also refused the legitimate `bootstrap_schema.py` first run
+  on an empty database): it refuses only when a pending statement would drop a **populated** column or
+  table, names the file, the object and its row count, and names `--baseline` (`--allow-destructive`
+  is the deliberate override). A crash in `--baseline` itself — the guard's read-only queries
+  autobegan a transaction before the write — was found and fixed in the same change.
+- **Fix — the guard can now see the drift it was blind to.** `--check-drift` compares live against
+  **two** golden hashes: `expected_schema_hash.txt` (recorded from live) **and**
+  `expected_rebuild_hash.txt` (recorded from a from-scratch rebuild, built into a throw-away database
+  on every check). A guard that only compares live to a hash recorded from live can never fail for
+  this class, by construction.
+- **Measured after (2026-09-27).** live `03231a6210ec…b0122d9`; from-scratch rebuild
+  `e28b6e36502b…`. Both: 25 base tables, 4 matviews, 198 columns, 48 constraints, 69 indexes.
+  **Remaining divergence: 1 column, 0 constraints** — only `conversation_memory.memory_vector`'s
+  ordinal position, recorded with its reason. Evidence: a bare run refuses (exit 1) naming `--baseline`
+  and `008`'s drop of `conversation_memory.memory_vector` (43 rows); `--baseline` then a bare run
+  reports `0 pending`; `--check-drift` passes, and fails naming the column the moment the recorded
+  tolerance is removed.
 
 ### KI-024 · One test in the suite can hang the whole run
 - **Evidence.** `tests/test_enrichment_pipeline.py::TestEnrichmentPipeline::test_run_all_with_tracks[asyncio]`

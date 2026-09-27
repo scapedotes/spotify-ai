@@ -115,7 +115,7 @@ def _ledger_names(conn: Any) -> list[str]:
 
 
 class TestOrderingRule:
-    def test_plan_is_exactly_the_thirteen_forward_migrations(self) -> None:
+    def test_plan_is_exactly_the_fourteen_forward_migrations(self) -> None:
         names = [path.name for path in apply_migrations.migration_plan()]
         assert names == [
             "001_schema_expansion.sql",
@@ -131,6 +131,7 @@ class TestOrderingRule:
             "010_personalization.sql",
             "011_feature_vector_norm.sql",
             "012_artist_spotify_id.sql",
+            "013_reconcile_schema_divergence.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:
@@ -183,11 +184,15 @@ class TestRunnerLedger:
         applied = _apply_plan(conn, synthetic)
 
         assert applied == ["001_alpha.sql", "001b_beta.sql", "002_gamma.sql"]
-        assert _ledger_names(conn) == [
-            "001_alpha.sql",
-            "001b_beta.sql",
-            "002_gamma.sql",
+        # The ledger lives in its own ``migrations`` schema (shared, committed),
+        # so assert on the synthetic names rather than on the whole table: a real
+        # deployment may legitimately have baselined its own files already.
+        recorded = [
+            name
+            for name in _ledger_names(conn)
+            if name in {"001_alpha.sql", "001b_beta.sql", "002_gamma.sql"}
         ]
+        assert recorded == ["001_alpha.sql", "001b_beta.sql", "002_gamma.sql"]
         # The DDL really ran: the tables exist in the scratch schema.
         for table in ("alpha_t", "alpha_u", "beta_t", "gamma_t"):
             present = conn.execute(
@@ -334,32 +339,155 @@ class TestDriftGuard:
             )
 
 
-class TestAdoptionGuard:
-    """A populated database with no ledger is adopted, never re-migrated.
+class TestDestructiveRunGuard:
+    """A first live run is refused *precisely* when it would destroy data.
 
-    Adopting the ordered runner on a deployment that predates it must not re-run
-    thirteen migration files against live tables - the accident the ordering work
-    exists to prevent - so a populated schema plus an empty ledger is refused
-    with the one command that fixes it.
+    The trap (KI-023): live is migrated but unledgered, so a first run re-executes
+    ``008`` and drops a populated ``conversation_memory.memory_vector``.  The
+    refusal must name that and ``--baseline``.  But it must stay precise: a
+    *fresh* populated schema (what ``scripts/bootstrap_schema.py`` leaves behind)
+    has the same statements hitting **empty** tables and has to be allowed, or no
+    rebuild is possible.
     """
 
-    def test_empty_schema_is_not_refused(self, scratch: Any) -> None:
-        conn, _schema = scratch
-        assert not apply_migrations.schema_is_populated(conn)
-        assert apply_migrations.adoption_refusal(conn, {}) is None
+    @staticmethod
+    def _pending(tmp_path: Path, sql: str) -> list[Path]:
+        path = tmp_path / "008_destroy.sql"
+        path.write_text(sql)
+        return [path]
 
-    def test_populated_schema_without_a_ledger_is_refused(self, scratch: Any) -> None:
+    def test_populated_column_drop_is_refused_and_names_baseline(
+        self, scratch: Any, tmp_path: Path
+    ) -> None:
         conn, _schema = scratch
-        conn.execute(text("CREATE TABLE preexisting (id integer)"))
-        assert apply_migrations.schema_is_populated(conn)
-        message = apply_migrations.adoption_refusal(conn, {})
-        assert message is not None, "a populated, unledgered schema was not refused"
-        assert "--baseline" in message, message
-
-    def test_a_written_ledger_lifts_the_refusal(self, scratch: Any) -> None:
-        conn, _schema = scratch
-        conn.execute(text("CREATE TABLE preexisting (id integer)"))
-        assert (
-            apply_migrations.adoption_refusal(conn, {"001_alpha.sql": "checksum"})
-            is None
+        conn.execute(text("CREATE TABLE preexisting (id integer, old text)"))
+        conn.execute(text("INSERT INTO preexisting (id, old) VALUES (1, 'x')"))
+        pending = self._pending(
+            tmp_path, "ALTER TABLE preexisting DROP COLUMN IF EXISTS old;"
         )
+
+        message = apply_migrations.adoption_refusal(conn, {}, pending)
+        assert message is not None, "a populated column drop was not refused"
+        assert "--baseline" in message, message
+        assert "preexisting.old" in message, message
+
+    def test_populated_table_drop_or_truncate_is_refused(
+        self, scratch: Any, tmp_path: Path
+    ) -> None:
+        conn, _schema = scratch
+        conn.execute(text("CREATE TABLE preexisting (id integer)"))
+        conn.execute(text("INSERT INTO preexisting (id) VALUES (1)"))
+        for sql in ("DROP TABLE IF EXISTS preexisting;", "TRUNCATE preexisting;"):
+            pending = self._pending(tmp_path, sql)
+            assert (
+                apply_migrations.adoption_refusal(conn, {}, pending) is not None
+            ), sql
+
+    def test_drop_of_an_empty_table_is_allowed(
+        self, scratch: Any, tmp_path: Path
+    ) -> None:
+        """A rebuild runs these same drops on empty tables and must not be refused."""
+        conn, _schema = scratch
+        conn.execute(text("CREATE TABLE preexisting (id integer)"))
+        pending = self._pending(tmp_path, "DROP TABLE IF EXISTS preexisting;")
+        assert apply_migrations.destructive_statements(conn, pending) == []
+        assert apply_migrations.adoption_refusal(conn, {}, pending) is None
+
+    def test_missing_relation_is_allowed(self, scratch: Any, tmp_path: Path) -> None:
+        conn, _schema = scratch
+        pending = self._pending(tmp_path, "DROP TABLE IF EXISTS never_existed;")
+        assert apply_migrations.adoption_refusal(conn, {}, pending) is None
+
+    def test_a_written_ledger_does_not_lift_a_destructive_pending_file(
+        self, scratch: Any, tmp_path: Path
+    ) -> None:
+        """The refusal is about the *statement*, not merely about an empty ledger."""
+        conn, _schema = scratch
+        conn.execute(text("CREATE TABLE preexisting (id integer, old text)"))
+        conn.execute(text("INSERT INTO preexisting (id, old) VALUES (1, 'x')"))
+        pending = self._pending(tmp_path, "ALTER TABLE preexisting DROP COLUMN old;")
+        assert (
+            apply_migrations.adoption_refusal(
+                conn, {"001_alpha.sql": "checksum"}, pending
+            )
+            is not None
+        )
+
+    def test_guarded_do_block_drops_are_not_flagged(
+        self, scratch: Any, tmp_path: Path
+    ) -> None:
+        """004's DO-block cleanup drops empty ``create_all`` tables, not data."""
+        conn, _schema = scratch
+        conn.execute(text("CREATE TABLE preexisting (id integer)"))
+        conn.execute(text("INSERT INTO preexisting (id) VALUES (1)"))
+        pending = self._pending(
+            tmp_path, "DO $$ BEGIN DROP TABLE preexisting; END $$;"
+        )
+        assert apply_migrations.adoption_refusal(conn, {}, pending) is None
+
+    def test_every_real_plan_refuses_because_of_008(
+        self, live_engine: Any
+    ) -> None:
+        """The real plan, read-only: the guard reaches the live ``008`` drop."""
+        with live_engine.connect() as conn:
+            pending = apply_migrations.migration_plan()
+            message = apply_migrations.adoption_refusal(conn, {}, pending)
+        assert message is not None
+        assert "--baseline" in message
+        assert "008_memory_vector_768.sql" in message
+        assert "conversation_memory.memory_vector" in message
+
+
+class TestToleratedDrift:
+    """The accepted-difference filter must tolerate the named field, nothing else."""
+
+    @staticmethod
+    def _portrait(**overrides: Any) -> dict[str, Any]:
+        column = {
+            "table_name": "conversation_memory",
+            "column_name": "memory_vector",
+            "data_type": "USER-DEFINED",
+            "is_nullable": "YES",
+            "ordinal_position": 11,
+        }
+        column.update(overrides)
+        return {
+            "tables": ["conversation_memory"],
+            "matviews": [],
+            "columns": [list(column.values())],
+            "indexes": [],
+            "constraints": [],
+        }
+
+    def test_named_field_difference_is_tolerated(self) -> None:
+        accepted = [
+            {
+                "kind": "column",
+                "table": "conversation_memory",
+                "column": "memory_vector",
+                "fields": ["ordinal_position"],
+            }
+        ]
+        live = self._portrait()
+        rebuild = self._portrait(ordinal_position=10)
+        assert apply_migrations.tolerated_drift(live, rebuild, accepted) == []
+
+    def test_a_different_field_on_an_accepted_column_is_not_hidden(self) -> None:
+        accepted = [
+            {
+                "kind": "column",
+                "table": "conversation_memory",
+                "column": "memory_vector",
+                "fields": ["ordinal_position"],
+            }
+        ]
+        live = self._portrait()
+        rebuild = self._portrait(ordinal_position=10, data_type="text")
+        drift = apply_migrations.tolerated_drift(live, rebuild, accepted)
+        assert any("memory_vector" in line for line in drift), drift
+
+    def test_without_an_accepted_entry_the_difference_surfaces(self) -> None:
+        live = self._portrait()
+        rebuild = self._portrait(ordinal_position=10)
+        drift = apply_migrations.tolerated_drift(live, rebuild, [])
+        assert any("ordinal_position" in line or "memory_vector" in line for line in drift)

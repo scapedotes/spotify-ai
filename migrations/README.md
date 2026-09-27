@@ -61,8 +61,10 @@ uv run python scripts/apply_migrations.py              # apply pending (in order
 uv run python scripts/apply_migrations.py --status     # ledger vs plan
 uv run python scripts/apply_migrations.py --dry-run    # list pending, apply none
 uv run python scripts/apply_migrations.py --baseline   # record as applied, do NOT run
+uv run python scripts/apply_migrations.py --allow-destructive  # run even though it drops populated data
 uv run python scripts/apply_migrations.py --check-drift
-uv run python scripts/apply_migrations.py --record-hash # regenerate the golden files
+uv run python scripts/apply_migrations.py --check-drift --skip-rebuild  # live half only
+uv run python scripts/apply_migrations.py --record-hash # regenerate both golden files
 ```
 
 ### Bootstrapping a database that predates I-11
@@ -78,20 +80,57 @@ uv run python scripts/apply_migrations.py              # now a no-op
 
 `--baseline` is refused unless the ledger is empty.
 
+### The destructive-run guard
+
+Adopting the runner on a populated database is refused **when it would actually
+destroy data**, not merely because the schema is populated: the runner scans the
+pending files for `DROP TABLE`, `DROP COLUMN` and `TRUNCATE` whose target exists
+and holds rows, and stops with the offending file, the object and its row count,
+naming `--baseline`. `bootstrap_schema.py` also leaves a populated schema behind
+on a **fresh** database, where those same statements hit empty tables — that is
+why the check is precise; refusing the whole class would make a rebuild
+impossible. `--allow-destructive` is the explicit override for a loss that is
+actually intended. `DO $$ … $$` blocks are skipped (their intent is procedural).
+
 ## Schema-drift guard
 
 `scripts/env_check.py` computes the SHA-256 schema hash over every base table,
 materialized view, column, index and constraint in `public`. The golden files:
 
-* `expected_schema_hash.txt` — the recorded hash.
-* `expected_schema.json` — the recorded portrait, used to **name** a difference
+* `expected_schema_hash.txt` — the hash recorded **from live**.
+* `expected_schema.json` — the live portrait, used to **name** a difference
   (relation / column / index / constraint) instead of a bare "hashes differ".
+* `expected_rebuild_hash.txt` — the hash recorded **from a from-scratch rebuild**
+  (ORM bootstrap plus every migration, built into a throw-away database).
+* `known_schema_differences.json` — the reviewed live-vs-rebuild differences the
+  guard tolerates, each naming a column *and* the exact fields, each with a reason.
 
-`--check-drift` fails loudly, naming what differs, when the live schema moves away
-from the golden hash. Regenerate the golden files with `--record-hash` **only**
+`--check-drift` fails loudly, naming what differs, on **either** class of drift:
+live moving away from the recorded live hash, *or* a from-scratch rebuild no
+longer reproducing live (beyond `known_schema_differences.json`). The rebuild half
+is why the guard can see the KI-023 divergence at all — a guard that only compares
+live to a hash recorded from live can never fail for it. If the rebuild cannot be
+built (no `CREATEDB`), the check fails with "REBUILD PARITY NOT CHECKED" rather
+than passing silently; `--skip-rebuild` accepts that blindness explicitly.
+Regenerate the golden files with `--record-hash` (live **and** rebuild) **only**
 after an intentional, reviewed schema change.
+
+### Reconciling a rebuild with live (`013`)
+
+`013_reconcile_schema_divergence.sql` is the one deliberate exception to "a new
+migration only ever adds": it converges a from-scratch rebuild onto the live
+schema — narrowing eight `double precision` columns to `real` and (re)creating
+three uniqueness guarantees that the ORM bootstrap shadowed. Every statement is
+guarded, so it is a **no-op on live** (where those definitions already hold) and
+does the work only on a rebuild. The one difference it cannot converge — the
+ordinal position of `conversation_memory.memory_vector`, a ghost slot from a
+column dropped out of band on live — is recorded, with its reason, in
+`known_schema_differences.json`.
 
 `tests/test_migrations.py` drives the runner against a fresh schema and an
 already-applied schema, exercises an interrupted migration and a drifted schema,
 and asserts the golden files are internally consistent — all inside rolled-back
 transactions or scratch schemas, so no real data is written.
+`tests/test_schema_reconciliation.py` proves the KI-023 halves: the first live run
+is refused, and a from-scratch rebuild matches live within the recorded
+difference (it builds the rebuild in a throw-away database that teardown drops).

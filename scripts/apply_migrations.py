@@ -49,10 +49,31 @@ database must *record* the files as applied without executing them::
     uv run python scripts/apply_migrations.py --baseline
     uv run python scripts/apply_migrations.py            # now a no-op
 
-``--baseline`` is refused unless the ledger is empty.  Applying without it to a
-database whose ledger is empty would re-run files such as ``008`` (which drops
-and recreates a column); the operator is expected to baseline a database that
-already carries the migrations.
+``--baseline`` is refused unless the ledger is empty.  Applying *without* it is
+refused whenever a pending file would drop a column or table that currently
+holds rows -- which is exactly what a first live run would do, because ``008``
+drops and recreates ``conversation_memory.memory_vector``.  The refusal names the
+``--baseline`` flag.  The check is precise rather than "refuse every populated
+schema": ``scripts/bootstrap_schema.py`` also leaves a populated schema behind on
+a **fresh** database, where those statements hit empty tables and must be
+allowed.  ``--allow-destructive`` exists for the operator who truly intends the
+data loss.
+
+Schema-drift guard, two halves
+------------------------------
+The guard compares live against **two** golden hashes, because one is not enough:
+
+* ``expected_schema_hash.txt`` -- recorded *from live*, catches live drifting
+  away from the reviewed schema; and
+* ``expected_rebuild_hash.txt`` -- recorded *from a from-scratch rebuild*, which
+  is what makes the guard able to see the other class of drift: the ORM plus the
+  migrations, applied from scratch, no longer reproducing the intended schema.
+  A guard that only ever compares live to a hash recorded from live is blind to
+  that by construction.
+
+``--check-drift`` runs both.  The tiny set of live-vs-rebuild differences that
+are deliberate and irreducible is recorded in ``known_schema_differences.json``;
+anything outside that set fails.
 
 Usage::
 
@@ -60,8 +81,10 @@ Usage::
     uv run python scripts/apply_migrations.py --status     # ledger vs plan
     uv run python scripts/apply_migrations.py --dry-run    # list pending only
     uv run python scripts/apply_migrations.py --baseline   # record, do not run
-    uv run python scripts/apply_migrations.py --check-drift
-    uv run python scripts/apply_migrations.py --record-hash
+    uv run python scripts/apply_migrations.py --allow-destructive  # override the data-loss refusal
+    uv run python scripts/apply_migrations.py --check-drift        # live + rebuild parity
+    uv run python scripts/apply_migrations.py --check-drift --skip-rebuild
+    uv run python scripts/apply_migrations.py --record-hash        # live and rebuild goldens
 """
 
 import argparse
@@ -70,10 +93,11 @@ import importlib.util
 import json
 import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, create_engine, text
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -95,6 +119,18 @@ FORWARD_NAME_RE = re.compile(
 
 EXPECTED_HASH_FILE = MIGRATIONS_DIR / "expected_schema_hash.txt"
 EXPECTED_PORTRAIT_FILE = MIGRATIONS_DIR / "expected_schema.json"
+
+#: Golden hash of a *from-scratch rebuild* (ORM bootstrap + every migration),
+#: recorded separately from the live hash.  The drift guard was blind because it
+#: only ever compared live against a hash recorded from live; this pins the other
+#: half, so the guard fails when a rebuild stops reproducing the intended schema.
+EXPECTED_REBUILD_HASH_FILE = MIGRATIONS_DIR / "expected_rebuild_hash.txt"
+
+#: Reviewed, deliberately-tolerated differences between live and a rebuild (a
+#: golden hash that must diverge for a recorded historical reason).  A guard that
+#: cannot tolerate them would cry wolf forever; a guard that ignores them silently
+#: would be blind again, so each entry names the exact column *and* fields.
+ACCEPTED_DIFFS_FILE = MIGRATIONS_DIR / "known_schema_differences.json"
 
 
 # ── naming: the ordering rule, asserted ─────────────────────────────────────
@@ -484,6 +520,139 @@ def check_drift(conn: Any) -> list[str]:
     return drift_lines(schema_portrait(conn), load_expected_portrait())
 
 
+#: Column fields the portrait records, by index into a ``columns`` row.
+_COLUMN_FIELDS = {"data_type": 2, "is_nullable": 3, "ordinal_position": 4}
+
+
+def load_accepted_differences(
+    path: Path = ACCEPTED_DIFFS_FILE,
+) -> list[dict[str, Any]]:
+    """Reviewed, recorded live-vs-rebuild differences the guard must tolerate."""
+    if not path.exists():
+        return []
+    return json.loads(path.read_text()).get("accepted", [])
+
+
+def expected_rebuild_hash(path: Path = EXPECTED_REBUILD_HASH_FILE) -> str | None:
+    """The recorded from-scratch rebuild hash, or ``None`` when not yet recorded."""
+    if not path.exists():
+        return None
+    return path.read_text().strip()
+
+
+def tolerated_drift(
+    live: dict[str, Any],
+    expected: dict[str, Any],
+    accepted: list[dict[str, Any]],
+) -> list[str]:
+    """:func:`drift_lines` minus the reviewed live-vs-rebuild differences.
+
+    A difference is dropped only when its column is in *accepted* **and** every
+    field that differs is one the entry names.  So an accepted entry can never
+    hide a new, different change on the same column: it tolerates a known
+    historical artifact, not the column.
+    """
+    allowed = {
+        (entry["table"], entry["column"]): set(entry.get("fields", []))
+        for entry in accepted
+        if entry.get("kind") == "column"
+    }
+    live_cols = {(row[0], row[1]): row for row in live["columns"]}
+    expected_cols = {(row[0], row[1]): row for row in expected["columns"]}
+    kept: list[str] = []
+    prefix = "column differs: "
+    for line in drift_lines(live, expected):
+        if allowed and line.startswith(prefix):
+            table, _, column = line[len(prefix) :].split()[0].partition(".")
+            key = (table, column)
+            left, right = live_cols.get(key), expected_cols.get(key)
+            if key in allowed and left is not None and right is not None:
+                fields = {
+                    name
+                    for name, index in _COLUMN_FIELDS.items()
+                    if left[index] != right[index]
+                }
+                if fields <= allowed[key]:
+                    continue
+        kept.append(line)
+    return kept
+
+
+def build_rebuild_portrait(engine: Engine) -> tuple[dict[str, Any], str]:
+    """Build a from-scratch database on the same server; return its portrait + hash.
+
+    This is the half the drift guard was blind to.  Comparing live only against a
+    hash recorded *from live* can never notice that the ORM bootstrap plus every
+    migration produce a different schema when applied from scratch.  So the guard
+    builds that rebuild for real: a throw-away database (ORM bootstrap, then every
+    forward migration in order), the same portrait it hashes, dropped again in
+    ``finally``.  Live data is never touched.
+    """
+    from spotify_ai.db.models import Base  # local import: heavy and optional
+
+    url = engine.url
+    name = f"rebuild_{uuid.uuid4().hex[:12]}"
+    created = False
+    try:
+        with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as admin:
+            admin.exec_driver_sql(f'CREATE DATABASE "{name}"')
+            created = True
+        tmp = create_engine(url.set(database=name))
+        try:
+            with tmp.begin() as conn:
+                conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            Base.metadata.create_all(tmp)
+            with tmp.begin() as conn:
+                ensure_ledger(conn)
+            with tmp.connect() as conn:
+                for path in migration_plan():
+                    apply_migration(conn, path)
+                    conn.commit()
+            with tmp.connect() as conn:
+                portrait = schema_portrait(conn)
+        finally:
+            tmp.dispose()
+        return portrait, portrait_hash(portrait)
+    finally:
+        if created:
+            with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as admin:
+                admin.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def rebuild_drift(
+    engine: Engine,
+    portrait: dict[str, Any] | None = None,
+    digest: str | None = None,
+) -> list[str]:
+    """Drift between live and a *from-scratch rebuild* — the class the old guard missed.
+
+    Two questions, both about the rebuild: does it still match the hash recorded
+    from it, and does live agree with it everywhere except the recorded, reviewed
+    differences?  Either failing is drift.
+    """
+    if portrait is None or digest is None:
+        portrait, digest = build_rebuild_portrait(engine)
+
+    lines: list[str] = []
+    recorded = expected_rebuild_hash()
+    if recorded is not None and digest != recorded:
+        lines.append(
+            "a from-scratch rebuild no longer matches the recorded rebuild hash "
+            f"(recorded {recorded[:12]}..., rebuilt {digest[:12]}...)"
+        )
+    with engine.connect() as conn:
+        live = schema_portrait(conn)
+    lines.extend(tolerated_drift(live, portrait, load_accepted_differences()))
+    return lines
+
+
+def record_rebuild_hash(engine: Engine) -> str:
+    """Build a from-scratch rebuild and write its hash as the rebuild golden."""
+    _portrait, digest = build_rebuild_portrait(engine)
+    EXPECTED_REBUILD_HASH_FILE.write_text(digest + "\n")
+    return digest
+
+
 # ── the run ─────────────────────────────────────────────────────────────────
 
 
@@ -505,22 +674,140 @@ def schema_is_populated(conn: Any) -> bool:
     return bool(count)
 
 
-def adoption_refusal(conn: Any, applied: dict[str, str]) -> str | None:
-    """The message refusing to re-migrate a populated, unledgered database.
+def adoption_refusal(
+    conn: Any, applied: dict[str, str], pending: list[Path]
+) -> str | None:
+    """The message refusing a run that would destroy populated data.
 
-    ``None`` means "safe to apply".  Without this guard, adopting the runner on
-    an existing deployment re-runs every migration file against live tables -
-    the exact accident the ordering work exists to prevent.
+    ``None`` means "safe to apply".  This is the trap the runner exists to close:
+    live is migrated but was never ledgered, so an unconditional first run
+    re-executes ``008`` — which drops and recreates
+    ``conversation_memory.memory_vector`` — and the ``001b`` backfill.
+
+    The check is deliberately *precise*, not "any populated schema is refused".
+    A populated schema is also what ``scripts/bootstrap_schema.py`` leaves behind
+    on a fresh database, where those very statements hit **empty** tables and must
+    be allowed; refusing the whole class would make a legitimate rebuild
+    impossible.  So the refusal fires only when a pending statement would drop a
+    column or table that currently holds rows.  ``applied`` only shapes the
+    wording — a destructive *pending* file is refused whether or not a ledger
+    exists.
     """
-    if applied or not schema_is_populated(conn):
+    hits = destructive_statements(conn, pending)
+    if not hits:
         return None
-    return (
-        "refusing to apply: this database already has tables but no migration "
-        "ledger has ever been written, so every file would re-run against live "
-        "data.  Adopt the ledger once, without executing anything:\n"
-        "    uv run python scripts/apply_migrations.py --baseline\n"
-        "or inspect the plan first with --dry-run / --status."
+    ledger_note = (
+        "its migration ledger is empty"
+        if not applied
+        else f"its ledger records {len(applied)} file(s) and "
+        f"{len(pending)} file(s) are pending"
     )
+    detail = "\n".join(f"  - {hit}" for hit in hits)
+    return (
+        f"refusing to apply: this database already holds data ({ledger_note}), "
+        "and adopting the runner would run these destructive statements against "
+        f"live tables:\n{detail}\n"
+        "Adopt the ledger once, without executing anything:\n"
+        "    uv run python scripts/apply_migrations.py --baseline\n"
+        "or inspect the plan first with --dry-run / --status.  If the data loss "
+        "is intended, pass --allow-destructive."
+    )
+
+
+#: Statements that destroy stored data when their target holds rows.  ``ALTER ...
+#: TYPE`` is deliberately *not* here: the reconciliation migration (013) narrows
+#: ``double precision`` columns to ``real`` on an empty rebuild and is a no-op on
+#: live, so it is safe and must be allowed to run.
+_DROP_TABLE_RE = re.compile(
+    r"^\s*(?:DROP\s+TABLE(?:\s+IF\s+EXISTS)?|TRUNCATE(?:\s+TABLE)?)\s+(?P<targets>.+?)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DROP_COLUMN_RE = re.compile(
+    r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?P<table>[\w\".]+)\s+"
+    r"DROP\s+COLUMN(?:\s+IF\s+EXISTS)?\s+(?P<column>[\w\".]+)",
+    re.IGNORECASE,
+)
+
+
+def _ident(raw: str) -> str:
+    """A bare identifier from a possibly double-quoted, possibly qualified token."""
+    return raw.strip().strip('"').split(".")[-1]
+
+
+def _regular_table_rows(conn: Any, name: str) -> int | None:
+    """Row count of a *regular* table in ``current_schema()``, else ``None``.
+
+    ``None`` for a missing relation and for a materialized view / index — a
+    ``DROP TABLE`` there destroys nothing.
+    """
+    ident = _ident(name)
+    relkind = conn.execute(
+        text(
+            "SELECT c.relkind FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = current_schema() AND c.relname = :name"
+        ),
+        {"name": ident},
+    ).scalar()
+    if relkind != "r":
+        return None
+    return int(conn.execute(text(f'SELECT count(*) FROM "{ident}"')).scalar())
+
+
+def _column_present(conn: Any, table: str, column: str) -> bool:
+    """True when the column exists, so ``DROP COLUMN IF EXISTS`` is a real drop."""
+    return bool(
+        conn.execute(
+            text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = current_schema() "
+                "AND table_name = :table AND column_name = :column"
+            ),
+            {"table": _ident(table), "column": _ident(column)},
+        ).scalar()
+    )
+
+
+def destructive_statements(conn: Any, pending: list[Path]) -> list[str]:
+    """Objects a *pending* migration would destroy even though they hold rows.
+
+    One ``"<file> would destroy <object> (<n> row(s))"`` line per hit, in plan
+    order.  ``DO $$ ... $$`` blocks are skipped: their intent is procedural, and
+    the only one in the tree (``004``'s view-collision cleanup) drops empty tables
+    that SQLAlchemy's ``create_all`` made by mistake, further guarded by
+    ``relkind``.  The statements caught here are the plain ``DROP``\\ s that a
+    rebuild runs harmlessly on empty tables but that would delete live data.
+    """
+    hits: list[str] = []
+    for path in pending:
+        for statement in split_sql(path.read_text()):
+            if statement.lstrip()[:2].upper() == "DO":
+                continue
+            column_match = _DROP_COLUMN_RE.search(statement)
+            if column_match:
+                table = _ident(column_match.group("table"))
+                column = _ident(column_match.group("column"))
+                if _column_present(conn, table, column):
+                    rows = _regular_table_rows(conn, table)
+                    if rows:
+                        hits.append(
+                            f"{path.name} would DROP COLUMN {table}.{column}, "
+                            f"and {table} holds {rows} row(s)"
+                        )
+                continue
+            table_match = _DROP_TABLE_RE.match(statement)
+            if table_match:
+                for target in table_match.group("targets").split(","):
+                    target = _ident(target)
+                    if not target:
+                        continue
+                    rows = _regular_table_rows(conn, target)
+                    if rows:
+                        hits.append(
+                            f"{path.name} would DROP/TRUNCATE {target}, "
+                            f"which holds {rows} row(s)"
+                        )
+    return hits
 
 
 def run(
@@ -529,11 +816,14 @@ def run(
     *,
     baseline: bool = False,
     dry_run: bool = False,
+    allow_destructive: bool = False,
 ) -> dict[str, Any]:
     """Apply every pending migration in order; return a summary of the run.
 
-    Raises ``RuntimeError`` when the ledger is non-empty but ``--baseline`` was
-    requested, or when an already-applied file's checksum no longer matches.
+    Raises ``RuntimeError`` when a pending file would drop a populated column or
+    table (unless ``--baseline``, ``--dry-run`` or ``--allow-destructive``), when
+    the ledger is non-empty but ``--baseline`` was requested, or when an
+    already-applied file's checksum no longer matches.
     """
     plan = migration_plan(migrations_dir)
     summary: dict[str, Any] = {
@@ -560,9 +850,13 @@ def run(
         pending = [path for path in plan if path.name not in applied]
         summary["pending"] = [path.name for path in pending]
 
-        refusal = adoption_refusal(conn, applied)
-        if refusal and not (baseline or dry_run):
+        refusal = adoption_refusal(conn, applied, pending)
+        if refusal and not (baseline or dry_run or allow_destructive):
             raise RuntimeError(refusal)
+
+        # The guard's read-only queries autobegin a transaction on ``conn``; end
+        # it so the write paths below can own their own transaction explicitly.
+        conn.rollback()
 
         if baseline:
             if applied:
@@ -642,14 +936,24 @@ def main(argv: list[str] | None = None) -> int:
         help="record files as applied without running them",
     )
     parser.add_argument(
+        "--allow-destructive",
+        action="store_true",
+        help="apply even when a pending migration would drop populated data",
+    )
+    parser.add_argument(
         "--check-drift",
         action="store_true",
-        help="compare the live schema to the golden hash",
+        help="compare live to the golden hash and to a from-scratch rebuild",
+    )
+    parser.add_argument(
+        "--skip-rebuild",
+        action="store_true",
+        help="--check-drift: skip the rebuild comparison (leaves the guard blind)",
     )
     parser.add_argument(
         "--record-hash",
         action="store_true",
-        help="write the current schema as the golden files",
+        help="write the live schema and a from-scratch rebuild as the golden files",
     )
     args = parser.parse_args(argv)
 
@@ -658,18 +962,44 @@ def main(argv: list[str] | None = None) -> int:
             with conn.begin():
                 digest = record_hash(conn)
         print(f"recorded golden schema hash {digest}")
+        rebuild_digest = record_rebuild_hash(sync_engine)
+        print(f"recorded from-scratch rebuild hash {rebuild_digest}")
         return 0
 
     if args.check_drift:
         with sync_engine.connect() as conn:
             with conn.begin():
-                lines = check_drift(conn)
-        if lines:
+                live_lines = check_drift(conn)
+        if live_lines:
             print("SCHEMA DRIFT — the live schema differs from the golden hash:")
-            for line in lines:
+            for line in live_lines:
                 print(f"  {line}")
             return 1
-        print(f"schema matches the golden hash {expected_hash()}")
+        print(f"live schema matches the golden hash {expected_hash()}")
+        if args.skip_rebuild:
+            print(
+                "WARNING: --skip-rebuild — live-vs-rebuild parity was NOT checked; "
+                "the guard cannot see a rebuild that stopped reproducing live"
+            )
+            return 0
+        try:
+            rebuild_lines = rebuild_drift(sync_engine)
+        except Exception as exc:  # noqa: BLE001 — any failure means "not checked"
+            print(f"REBUILD PARITY NOT CHECKED: {exc}")
+            print(
+                "  the guard cannot see live-vs-rebuild drift — grant CREATEDB, or "
+                "--skip-rebuild to accept that blindness explicitly"
+            )
+            return 1
+        if rebuild_lines:
+            print("REBUILD DRIFT — a from-scratch rebuild does not reproduce live:")
+            for line in rebuild_lines:
+                print(f"  {line}")
+            return 1
+        print(
+            "a from-scratch rebuild matches live (within the recorded accepted "
+            "differences)"
+        )
         return 0
 
     if args.status:
@@ -684,7 +1014,12 @@ def main(argv: list[str] | None = None) -> int:
         print("rollbacks (never applied by the runner): " + ", ".join(rollback_files()))
         return 0
 
-    summary = run(sync_engine, baseline=args.baseline, dry_run=args.dry_run)
+    summary = run(
+        sync_engine,
+        baseline=args.baseline,
+        dry_run=args.dry_run,
+        allow_destructive=args.allow_destructive,
+    )
     _print_summary(summary)
     return 0
 
