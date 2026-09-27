@@ -27,6 +27,10 @@ from spotify_ai.analytics.schemas import (
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.services.period import DEFAULT_PERIOD, parse_period, resolve_period
 
+from spotify_ai.config import Settings
+from spotify_ai.db.session import get_db
+from spotify_ai.api.degrade_policy import degrade
+
 def _days(period: str | int | None) -> int:
     """The window in days, resolved by the one table in :mod:`spotify_ai.services.period`.
 
@@ -36,10 +40,6 @@ def _days(period: str | int | None) -> int:
     """
     return parse_period(period)[0].days
 
-
-from spotify_ai.config import Settings
-from spotify_ai.db.session import get_db
-from spotify_ai.api.degrade_policy import degrade
 
 router = APIRouter(prefix="/api", tags=["analytics"])
 
