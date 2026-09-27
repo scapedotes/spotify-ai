@@ -12,11 +12,13 @@ service stays behind Cloud Run IAM (anonymous requests get 403).
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -40,6 +42,75 @@ MAX_PLAUSIBLE_COUNT = 10_000_000
 MIN_DASHBOARD_BYTES = 20_000
 
 _NUMBER = re.compile(r"\b(\d{1,3}(?:,\d{3})+|\d{6,})\b")
+
+#: An empty ``sql`` event's content — the pipeline erroring instead of naming
+#: its query — must fail the SQL check, not pass vacuously.
+_EMPTY_SQL_MARKERS = ("", "null")
+
+
+def _parse_sse_events(stream_text: str) -> list[dict[str, Any]]:
+    """Every ``data: {…}`` payload of an /api/chat/query SSE stream."""
+    events: list[dict[str, Any]] = []
+    for line in stream_text.splitlines():
+        if not line.startswith("data: "):
+            continue
+        try:
+            events.append(json.loads(line[6:]))
+        except json.JSONDecodeError:
+            events.append({"type": "unparseable", "content": line[6:]})
+    return events
+
+
+def _types_of(events: list[dict[str, Any]]) -> list[str]:
+    return [event.get("type", "") for event in events]
+
+
+def _event_content_of_type(events: list[dict[str, Any]], event_type: str) -> str:
+    """Concatenate the ``content`` of every event of *event_type*."""
+    return " ".join(
+        event.get("content", "") for event in events if event.get("type") == event_type
+    )
+
+
+def _leaked_forbidden_text(events: list[dict[str, Any]]) -> list[str]:
+    """Rail error text hidden anywhere in the stream — any event, not just text.
+
+    A regression can surface inside ``tool_call`` or ``memory`` payloads too
+    (KI-001 originally died inside a JSON payload); scanning every serialised
+    event is what makes this check load-bearing for A-10.
+    """
+    leaked: list[str] = []
+    for event in events:
+        serialized = json.dumps(event)
+        for needle in FORBIDDEN_ANSWER_TEXT:
+            if needle in serialized and needle not in leaked:
+                leaked.append(needle)
+    return leaked
+
+
+def _sql_shape_ok(sql_text: str) -> bool:
+    """Does the ``sql`` event name an executable, read-only query?
+
+    The SQL need not match a canonical string — the deployed model writes its
+    own query every time.  What matters is that it names a source table
+    (``FROM``), and reads rather than writes.
+    """
+    stripped = (sql_text or "").strip()
+    if stripped.lower() in _EMPTY_SQL_MARKERS:
+        return False
+    upper = stripped.upper()
+    return upper.startswith(("SELECT", "WITH")) and " FROM " in upper
+
+
+def _sql_writes(sql_text: str) -> bool:
+    """True when the SQL carries a write verb — the checker must refuse it."""
+    upper = (sql_text or "").upper()
+    return bool(
+        re.search(
+            r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|EXECUTE|CALL)\b",
+            upper,
+        )
+    )
 
 
 def _counts(body: str) -> list[int]:
@@ -162,42 +233,60 @@ class Smoke:
 
     def check_chat_round_trip(self, client: httpx.Client) -> None:
         """The chat answers a question with a number from the database."""
-        events = []
-        with client.stream(
-            "POST",
-            f"{self.url}/api/chat/query",
-            headers={**self._headers(), "X-API-Key": self.api_key},
-            json={
-                "question": "How many plays do I have in total?",
-                "session_id": "smoke-test",
-                "show_sql": True,
-            },
-            timeout=180.0,
-        ) as response:
-            if response.status_code != 200:
-                self.check(
-                    "POST /api/chat/query answers",
-                    False,
-                    f"HTTP {response.status_code}",
-                )
-                return
-            for line in response.iter_lines():
-                if line.startswith("data: "):
-                    events.append(line[6:])
+        status_code = None
+        raw_text = ""
+        try:
+            with client.stream(
+                "POST",
+                f"{self.url}/api/chat/query",
+                headers={**self._headers(), "X-API-Key": self.api_key},
+                json={
+                    "question": "How many plays do I have in total?",
+                    "session_id": "smoke-test",
+                    "show_sql": True,
+                },
+                timeout=180.0,
+            ) as response:
+                status_code = response.status_code
+                raw_text = response.text
+        except httpx.HTTPError as exc:
+            self.check("POST /api/chat/query answers", False, f"transport: {exc}")
+            return
 
-        answer = " ".join(
-            event for event in events if '"type": "text"' in event.replace("'", '"')
-        )
+        events = _parse_sse_events(raw_text)
+        types = _types_of(events)
+
+        if status_code != 200:
+            self.check(
+                "POST /api/chat/query answers",
+                False,
+                f"HTTP {status_code}, events {types}",
+            )
+            return
+
+        # The answer still carries a real number (the original criterion).
+        answer = _event_content_of_type(events, "text")
         numbers = _counts(answer)
         biggest = numbers[-1] if numbers else 0
-        leaked = [needle for needle in FORBIDDEN_ANSWER_TEXT if needle in answer]
         self.check(
             "POST /api/chat/query answers with a real number",
             bool(answer) and biggest >= MIN_PLAYS,
             f"{len(events)} events, largest number in the answer {biggest}",
         )
+
+        # And the stream names the SQL that produced it (A-6's own criterion,
+        # with show_sql=true in the request body).
+        sql_text = _event_content_of_type(events, "sql")
         self.check(
-            "the answer contains no rail error text",
+            "the stream names the SQL that produced the answer",
+            _sql_shape_ok(sql_text) and not _sql_writes(sql_text),
+            f"sql event: {sql_text[:80] + '…' if len(sql_text) > 80 else sql_text!r}",
+        )
+
+        # And no broken-rail text hides anywhere in the stream.
+        leaked = _leaked_forbidden_text(events)
+        self.check(
+            "the stream contains no rail error text",
             not leaked,
             f"found {leaked}" if leaked else "",
         )
