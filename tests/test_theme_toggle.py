@@ -7,6 +7,12 @@ What the roadmap asks this item to prove, and where each proof lives:
 * **the choice persists and the next render reflects it** — the toggle's own
   form is walked here the way a browser walks it, and the value the script
   stores is then replayed as the cookie the server reads;
+* **the choice is stored on the profile, not just in this browser** — the
+  form is a POST that writes a ``sync_state`` row (``source="web_theme"``),
+  and ``_render`` reads that row back into the context: a *cookie-less*
+  request, from a client that has never seen this browser, renders the stored
+  theme.  Degraded mode is asserted too (an offline or refusing database still
+  renders, and a failed write does not 500 the click);
 * **a garbage stored value falls back safely** — an unknown name never
   reaches the DOM (it would match no palette at all);
 * **``prefers-color-scheme`` is honoured when nothing is stored** — the
@@ -25,10 +31,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 
 from spotify_ai.web import pages
 
@@ -58,8 +66,9 @@ APP_PAGES = (
 
 HTML_THEME = re.compile(r'<html lang="en" data-theme="([^"]*)"')
 SIDEBAR_FORM = re.compile(
-    r'<form class="sidebar-theme" method="get" action="([^"]*)"[^>]*>'
+    r'<form class="sidebar-theme" method="post" action="([^"]*)"[^>]*>'
     r'\s*<input type="hidden" name="theme" value="([^"]+)">'
+    r'\s*<input type="hidden" name="next" value="([^"]*)">'
 )
 
 #: Literals tests/test_design_tokens.py counts; theme.js must not raise it.
@@ -78,6 +87,75 @@ def client() -> TestClient:
     app.state.db_available = False
     app.include_router(pages.router)
     return TestClient(app, raise_server_exceptions=False)
+
+
+# ---------------------------------------------------------------------------
+# A stand-in for the ``sync_state`` table, so the profile store can be walked
+# ---------------------------------------------------------------------------
+
+
+class _Rows:
+    """The two halves of ``sync_state`` this item uses: a source and details.
+
+    ``execute`` answers the one read (``sync_state.details`` by ``source``) and
+    records the one write, keyed exactly as the real table is: the ``source``
+    primary key plus the JSONB payload.
+    """
+
+    def __init__(self, rows: dict[str, dict] | None = None) -> None:
+        self.rows: dict[str, dict] = dict(rows or {})
+        self.written: list[dict] = []
+        self.reads: list[str] = []
+        self.fail_writes = False
+
+    async def execute(self, stmt: Any) -> "_Result":
+        params = stmt.compile(dialect=postgresql.dialect()).params
+        if getattr(stmt, "is_insert", False):
+            if self.fail_writes:
+                raise RuntimeError("the write was refused (simulated)")
+            row = {"source": params["source"], "details": params["details"]}
+            self.written.append(row)
+            self.rows[row["source"]] = row["details"]
+            return _Result([])
+        self.reads.append(str(params.get("source_1")))
+        details = self.rows.get(params.get("source_1"))
+        return _Result([details] if details is not None else [])
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+class _Result:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def scalar_one_or_none(self) -> Any:
+        return self._rows[0] if self._rows else None
+
+
+@pytest.fixture()
+def profiled() -> "tuple[TestClient, _Rows, FastAPI]":
+    """An app that carries the owner session, over the stand-in ``sync_state``.
+
+    ``session_settings`` is what marks an instance as owner-facing (the same
+    stamp ``create_app`` applies and ``_first_run_wired`` reads), so this is
+    the fixture that exercises the profile path at all.  The first-run screen
+    is pre-dismissed: this module is about the theme, not about a redirect.
+    """
+    rows = _Rows({pages._ONBOARDING_SOURCE: {"dismissed": True}})
+    app = FastAPI()
+    app.state.db_available = True
+    app.state.session_settings = object()
+    app.include_router(pages.router)
+    app.dependency_overrides[pages.get_db] = lambda: rows
+    return (
+        TestClient(app, raise_server_exceptions=False, follow_redirects=False),
+        rows,
+        app,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -100,10 +178,17 @@ def _theme(client: TestClient, path: str) -> str:
     return match.group(1)
 
 
-def _toggle_form(client: TestClient, path: str = "/") -> tuple[str, str]:
+def _theme_of(html: str) -> str:
+    """The ``data-theme`` of an already-fetched response body."""
+    match = HTML_THEME.search(html)
+    assert match is not None, "no data-theme on <html>"
+    return match.group(1)
+
+
+def _toggle_form(client: TestClient, path: str = "/") -> tuple[str, str, str]:
     match = SIDEBAR_FORM.search(_page(client, path))
     assert match is not None, f"GET {path}: no sidebar theme form"
-    return match.group(1), match.group(2)
+    return match.group(1), match.group(2), match.group(3)
 
 
 # ---------------------------------------------------------------------------
@@ -163,56 +248,205 @@ class TestTheServerRendersTheTheme:
 
 
 class TestTheToggle:
-    def test_the_control_is_a_plain_get_form(self, client: TestClient) -> None:
-        action, value = _toggle_form(client)
-        assert action == "/"
+    def test_the_control_is_a_plain_post_form(self, client: TestClient) -> None:
+        action, value, back = _toggle_form(client)
+        assert action == "/theme"
         assert value == "light"  # dark by default, so offer the other one
+        assert back == "/", "the form must carry the page it was rendered on"
         html = _page(client, "/")
         assert 'data-testid="theme-toggle"' in html
-        assert 'method="post"' not in html.split('data-testid="theme-toggle-form"')[0][-40:]
+        form = html.split('data-testid="theme-toggle-form"')[0][-60:]
+        assert 'method="post"' in form
+        assert 'action="/theme"' in form
 
     def test_the_control_offers_the_other_theme(self, client: TestClient) -> None:
         client.cookies.set(COOKIE, "light")
-        _, value = _toggle_form(client)
+        _, value, _back = _toggle_form(client)
         assert value == "dark", "on the light theme the control must offer dark"
         assert "Switch to the dark theme" in _page(client, "/")
 
     def test_the_control_needs_no_javascript(self, client: TestClient) -> None:
         # TestClient never executes JavaScript: a theme that differs from the
         # stored one in these responses is a server-rendered switch.
-        _action, value = _toggle_form(client)
+        _action, value, _back = _toggle_form(client)
         assert _theme(client, f"/?theme={value}") == value
 
     def test_an_unchosen_theme_offers_light(self, client: TestClient) -> None:
         # "auto" is not light, so the control offers the explicit alternative.
         assert _toggle_form(client)[1] == "light"
 
-    def test_the_choice_persists_and_the_next_render_reflects_it(
+    def test_the_posted_choice_lands_on_the_same_page_in_that_theme(
+        self, client: TestClient
+    ) -> None:
+        """The click itself: no script, no database, and it still switches.
+
+        The client here reports the database offline, so this is also the
+        degraded half of the switch: the row cannot be written, and the
+        redirect still carries the choice.
+        """
+        action, value, back = _toggle_form(client)
+        response = client.post(
+            action, data={"theme": value, "next": back}, follow_redirects=False
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/?theme=light"
+        landed = client.get(response.headers["location"])
+        assert landed.status_code == 200
+        assert _theme_of(landed.text) == value
+
+    def test_the_posted_choice_persists_and_the_next_render_reflects_it(
         self, client: TestClient
     ) -> None:
         """Walk the rendered control the way a browser does, then reload.
 
-        Two steps, because the toggle is one and the memory is the other: the
-        form lands on ``?theme=light`` (no script needed), and theme.js stores
+        Two steps, because the switch is one and the memory is the other: the
+        POST lands on ``?theme=light`` (no script needed), and theme.js stores
         that value in the cookie the server reads.  Both halves are asserted
-        against theme.js's own source so this test cannot drift from it.
+        against the rendered form and theme.js's own source so this test cannot
+        drift from them.
         """
         for requested in ("light", "dark"):
-            action, value = _toggle_form(client)
+            action, value, back = _toggle_form(client)
             assert value == requested
 
-            # The click: a GET form, exactly as rendered.
-            landed = _theme(client, f"{action}?theme={value}")
-            assert landed == requested, "the server ignored its own form"
+            # The click: a POST, exactly as rendered.
+            landed = client.post(
+                action, data={"theme": value, "next": back}, follow_redirects=True
+            )
+            assert landed.status_code == 200
+            assert _theme_of(landed.text) == requested, "the server ignored its form"
 
             # The memory: what theme.js would store for that address.
-            script = _page(client, f"{action}?theme={value}")
-            assert "/static/js/theme.js" in script
+            assert f"theme={value}" in str(landed.url)
+            assert "/static/js/theme.js" in landed.text
             client.cookies.set(COOKIE, value)
 
             # The next page, from any URL, is already the chosen theme.
             assert _theme(client, "/") == requested
             assert _theme(client, "/system-status") == requested
+
+
+# ---------------------------------------------------------------------------
+# The choice on the owner's profile: the row, not the cookie
+# ---------------------------------------------------------------------------
+
+
+class TestTheChoiceOnTheProfile:
+    """B-7: the choice is server state, so it is not this browser's alone."""
+
+    def test_the_post_writes_the_row_and_redirects(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        client, rows, _app = profiled
+        response = client.post(
+            "/theme", data={"theme": "light", "next": "/system-status"}
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/system-status?theme=light"
+        assert rows.written, "the choice was never written to the session"
+        assert rows.written[0]["source"] == pages._THEME_SOURCE
+        assert rows.written[0]["details"]["theme"] == "light"
+
+    def test_a_cookieless_request_renders_the_stored_theme(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        """The proof the row was read: a client that never had the cookie.
+
+        The second client is built *after* the write and shares no cookie jar
+        with the first, so the only way it can know the theme is the row
+        ``_render`` read into the context.
+        """
+        client, rows, app = profiled
+        client.post("/theme", data={"theme": "light", "next": "/system-status"})
+        stranger = TestClient(app, raise_server_exceptions=False)
+        assert stranger.cookies.get(COOKIE) is None, "the stranger must be cookie-less"
+        assert rows.rows[pages._THEME_SOURCE]["theme"] == "light"
+        assert _theme(stranger, "/system-status") == "light"
+        assert _theme(stranger, "/chat") == "light"
+
+    def test_the_profiles_theme_outranks_the_cookie(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        client, _rows, _app = profiled
+        client.post("/theme", data={"theme": "light", "next": "/chat"})
+        client.cookies.set(COOKIE, "dark")
+        assert _theme(client, "/chat") == "light"
+
+    def test_the_query_string_still_outranks_the_profile(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        client, _rows, _app = profiled
+        client.post("/theme", data={"theme": "light", "next": "/chat"})
+        assert _theme(client, "/chat?theme=dark") == "dark"
+
+    def test_a_garbage_row_falls_back_to_the_cookie_then_to_auto(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        client, rows, _app = profiled
+        rows.rows[pages._THEME_SOURCE] = {"theme": "neon"}
+        client.cookies.set(COOKIE, "dark")
+        assert _theme(client, "/chat") == "dark", "an unknown stored name must be ignored"
+        client.cookies.clear()
+        assert _theme(client, "/chat") == "auto"
+
+    def test_the_post_refuses_a_next_that_leaves_the_origin(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        client, _rows, _app = profiled
+        for offsite in ("https://evil.example/x", "//evil.example/x", "\\/evil", ""):
+            response = client.post(
+                "/theme", data={"theme": "dark", "next": offsite}
+            )
+            assert response.status_code == 303
+            assert response.headers["location"].startswith("/"), offsite
+            assert "evil.example" not in response.headers["location"], offsite
+
+    def test_an_unknown_theme_is_not_written_and_not_500(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        client, rows, _app = profiled
+        response = client.post("/theme", data={"theme": "neon", "next": "/insights"})
+        assert response.status_code == 303
+        assert response.headers["location"] == "/insights"
+        assert not rows.written
+
+    def test_a_refused_write_does_not_500_the_click(
+        self, profiled: "tuple[TestClient, _Rows, FastAPI]"
+    ) -> None:
+        """The database says no; the click is still a redirect, not an error."""
+        client, rows, _app = profiled
+        rows.fail_writes = True
+        response = client.post("/theme", data={"theme": "light", "next": "/"})
+        assert response.status_code == 303
+        assert response.headers["location"] == "/?theme=light"
+
+    def test_an_offline_database_still_renders_and_still_switches(self) -> None:
+        """Degraded mode: no row is read or written, and the page still works."""
+        rows = _Rows()
+        app = FastAPI()
+        app.state.db_available = False
+        app.state.session_settings = object()
+        app.include_router(pages.router)
+        app.dependency_overrides[pages.get_db] = lambda: rows
+        client = TestClient(app, raise_server_exceptions=False, follow_redirects=False)
+        client.cookies.set(COOKIE, "light")
+        assert _theme(client, "/chat") == "light"
+        response = client.post("/theme", data={"theme": "dark", "next": "/chat"})
+        assert response.status_code == 303
+        assert response.headers["location"] == "/chat?theme=dark"
+        assert not rows.reads, "an offline app must not query the profile"
+        assert not rows.written, "an offline app must not attempt a write"
+
+    def test_a_page_that_was_never_stamped_reads_no_profile(self) -> None:
+        """A bare app keeps its old behaviour: no owner session, no row read."""
+        rows = _Rows({pages._THEME_SOURCE: {"theme": "light"}})
+        app = FastAPI()
+        app.state.db_available = True
+        app.include_router(pages.router)
+        app.dependency_overrides[pages.get_db] = lambda: rows
+        client = TestClient(app, raise_server_exceptions=False)
+        assert _theme(client, "/chat") == "auto", "the row must not be read"
+        assert not rows.reads, "an unstamped app must not query the profile"
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +621,7 @@ def _value(palette: dict[str, str], name: str) -> str:
 
 
 #: (theme, foreground token, background token) pairs this item claims pass
-#: WCAG AA (4.5:1) for body text.  The last three are the *legacy* names the
+#: WCAG AA (4.5:1) for body text.  The last ones are the *legacy* names the
 #: shell actually paints with, which is why they are asserted: a light theme
 #: whose links and error text are unreadable is not a light theme.
 CLAIMED_AA = (
@@ -407,18 +641,34 @@ CLAIMED_AA = (
     ("dark", "--text-primary", "--bg-primary"),
     ("dark", "--text-secondary", "--bg-primary"),
     ("dark", "--accent", "--bg-primary"),
+    # B-7 remainder: the pairs that used to fail.  The muted ramps and the
+    # light accent were re-pointed (dark muted #555555 -> #878787, light muted
+    # #909090 -> #6b6b6b, light accent -> #0f7a37), so the surfaces the shell
+    # paints them on are claimed now rather than reported as unclaimed.
+    ("light", "--color-text-muted", "--color-surface"),
+    ("light", "--color-text-muted", "--color-surface-card"),
+    ("light", "--color-text-muted", "--color-surface-sidebar"),
+    ("light", "--text-muted", "--bg-primary"),
+    ("dark", "--color-text-muted", "--color-surface"),
+    ("dark", "--color-text-muted", "--color-surface-card"),
+    ("dark", "--color-text-muted", "--color-surface-sidebar"),
+    ("light", "--color-accent", "--color-surface"),
+    ("light", "--color-accent", "--color-surface-card"),
+    ("light", "--color-accent", "--color-surface-sidebar"),
+    ("light", "--color-accent-hover", "--color-surface"),
+    ("dark", "--color-accent", "--color-surface"),
 )
 
-#: Pairs measured here but deliberately not claimed as AA.  The muted text
-#: tokens are de-emphasised metadata in both palettes (B-1 chose the ramps and
-#: B-7 does not restate them), and the light palette leaves the brand green
-#: itself alone, so accent-coloured *components* on light surfaces stay below
-#: AA.  Reported, not asserted.
+#: Pairs measured here but deliberately not claimed as AA.  One pairing is
+#: left, and it is not fixable from this item's files: ``--color-text-muted``
+#: is the *placeholder* colour (``.ui-input::placeholder`` in components.css)
+#: over the dark input tint (#2a2a3e), where it measures 3.90:1.  Clearing AA
+#: there would need either the placeholder rule (components.css, owned
+#: elsewhere) or a muted token near --color-text-secondary, which would flatten
+#: the ramp the palette is built on.  Reported, not asserted - and it is the
+#: light input tint that is fine, not the dark one.
 UNCLAIMED = (
-    ("light", "--color-text-muted", "--color-surface"),
-    ("light", "--text-muted", "--bg-primary"),
-    ("light", "--color-accent", "--color-surface"),
-    ("dark", "--color-text-muted", "--color-surface"),
+    ("dark", "--color-text-muted", "--color-surface-input"),
 )
 
 

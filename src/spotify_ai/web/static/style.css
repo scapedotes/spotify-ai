@@ -22,7 +22,10 @@
   --bg-sidebar-hover: #1a1a2e;
   --text-primary: #eee;
   --text-secondary: #888;
-  --text-muted: #555;
+  /* B-7 contrast.  The dark muted grey used to be a much darker one, which left
+     the metadata style.css paints with it below WCAG AA.  It is kept here in
+     step with B-1's --color-text-muted, which now carries the same value. */
+  --text-muted: #878787;
   --accent: #1DB954;
   --accent-hover: #1ed760;
   --accent-dim: rgba(29, 185, 84, 0.15);

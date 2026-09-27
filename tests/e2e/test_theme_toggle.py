@@ -21,10 +21,16 @@ load, and that is stated as a structural argument, not as a measurement.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import re
+from collections.abc import Iterator
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext
+from sqlalchemy import text
+
+from spotify_ai.db.session import sync_engine
 
 BASE_URL = "http://localhost:8765"
 #: A page the shell renders at its own URL: ``/`` is the first-run dashboard,
@@ -63,6 +69,73 @@ def _colour(page, selector: str, prop: str) -> str:
         "([selector, prop]) => getComputedStyle(document.querySelector(selector))[prop]",
         [selector, prop],
     )
+
+
+# ---------------------------------------------------------------------------
+# Isolation: the choice lives on the profile now, and this module clicks it
+# ---------------------------------------------------------------------------
+#: The ``sync_state.source`` B-7 writes the owner's theme under.
+THEME_SOURCE = "web_theme"
+
+
+def _stored_theme_row() -> dict | None:
+    """The row's ``details``, or ``None`` when there is no row (or no database).
+
+    The synchronous engine on purpose: this suite is sync (Playwright's own
+    API in the main thread), and an async engine shared across several
+    ``asyncio.run`` calls is bound to the first loop and refuses the next.
+    """
+    with contextlib.suppress(Exception):
+        with sync_engine.connect() as connection:
+            return connection.execute(
+                text("select details from sync_state where source = :source"),
+                {"source": THEME_SOURCE},
+            ).scalar_one_or_none()
+    return None
+
+
+def _replace_theme_row(details: dict | None) -> None:
+    """Set the owner's stored choice to *details*, or remove the row for ``None``."""
+    with sync_engine.begin() as connection:
+        connection.execute(
+            text("delete from sync_state where source = :source"),
+            {"source": THEME_SOURCE},
+        )
+        if details is not None:
+            connection.execute(
+                text(
+                    "insert into sync_state (source, details)"
+                    " values (:source, cast(:details as jsonb))"
+                ),
+                {"source": THEME_SOURCE, "details": json.dumps(details)},
+            )
+
+
+@pytest.fixture(autouse=True)
+def _the_profile_has_no_stored_theme(server: None) -> Iterator[None]:
+    """Clear the stored choice around every test in this module, then put it back.
+
+    B-7 moved the choice onto the profile, which is server state shared by
+    every browser — and ``TestTheControl`` clicks the toggle, which *writes*
+    it.  Two consequences this fixture pays for, because the assertions below
+    are about the shell and about a profile that has never chosen:
+
+    * before each test the row is cleared, so "nothing is stored" (the
+      ``auto`` baselines and the ``prefers-color-scheme`` tests) is true
+      however the previous run left the database;
+    * after each test the row that was there before is put back, so this
+      module does not quietly change the owner's profile — or the baseline
+      of a later module.
+
+    A database that cannot be reached is not an error here: the app renders
+    ``auto`` without reading anything, which is what these tests want anyway.
+    """
+    prior = _stored_theme_row()
+    with contextlib.suppress(Exception):
+        _replace_theme_row(None)
+    yield
+    with contextlib.suppress(Exception):
+        _replace_theme_row(prior)
 
 
 # ---------------------------------------------------------------------------
@@ -247,3 +320,18 @@ class TestTheControl:
             assert box["width"] >= 44 and box["height"] >= 44, box
         finally:
             context.close()
+
+
+# ---------------------------------------------------------------------------
+# Why the profile store has no test here
+# ---------------------------------------------------------------------------
+# The choice on the profile is asserted in tests/test_theme_toggle.py, whose
+# app carries a stub ``sync_state``: there the store can be written and read
+# from a client that shares no cookie jar, which is the whole claim.  It is not
+# asserted here because this module drives the *real* server against the
+# *owner's real* database, and there is no way back: the row is one per owner
+# (``source`` is the primary key), the control has no "clear" state to write,
+# so a test that sets it would leave the owner's profile changed - and would
+# make the "nothing is stored" baseline in the tests above false for every
+# later run.  A browser-level version of this claim needs a disposable
+# database, not a disposable cookie.

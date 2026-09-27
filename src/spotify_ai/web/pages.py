@@ -48,7 +48,7 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.analytics.service import AnalyticsService
-from spotify_ai.services.period import DEFAULT_PERIOD, PERIODS, parse_period, resolve_period
+from spotify_ai.services.period import PERIODS, parse_period, resolve_period
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
     ConversationMemory,
@@ -220,6 +220,13 @@ def _render(
 ) -> HTMLResponse:
     ctx = dict(context or {})
     ctx.setdefault("db_offline", _db_offline(request))
+    # B-7 · the owner's stored choice, when this request read one (the
+    # ``_profile_theme`` dependency above).  It is ``setdefault`` on purpose: a
+    # route that passes its own ``theme`` (the B-1 component gallery) keeps it,
+    # and base.html still lets an explicit ``?theme=`` outrank both.
+    stored_theme = getattr(request.state, "profile_theme", None)
+    if stored_theme is not None:
+        ctx.setdefault("theme", stored_theme)
     return templates.TemplateResponse(request, template, ctx, status_code=status_code)
 
 
@@ -538,6 +545,41 @@ async def page_chat(request: Request) -> HTMLResponse:
     return _render(request, "chat.html")
 
 
+@router.post("/theme", include_in_schema=False)
+async def choose_theme(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> RedirectResponse:
+    """Store the theme choice on the profile, then return to the same page.
+
+    A plain form POST — no JavaScript is involved, so this is also the whole
+    mechanism with scripting off.  The write is best effort: a database that
+    refuses the row must not turn a click into a 500, and the redirect carries
+    the choice in the query string either way, so the switch is immediate and
+    ``theme.js`` can remember it in the cookie as well.
+
+    The page to come back to is a form field, so it is validated before it is
+    handed to a redirect: only a rooted, same-origin path is honoured.
+    """
+    try:
+        form = await request.form()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("theme form unreadable (%s)", exc)
+        return RedirectResponse("/", status_code=303)
+    theme = str(form.get("theme") or "")
+    target = _safe_next_path(str(form.get("next") or ""))
+    if theme not in _THEME_NAMES:
+        return RedirectResponse(target, status_code=303)
+    try:
+        await _record_profile_theme(request, db, theme)
+    except Exception as exc:  # noqa: BLE001
+        # As with the dismissal: the click is not lost, the choice is simply
+        # remembered by this browser only.  The session is rolled back so a
+        # half-failed transaction cannot poison the redirect (KI-026).
+        log.warning("theme choice could not be persisted (%s)", exc)
+        await _discard_failed_read(db)
+    return RedirectResponse(_with_theme(target, theme), status_code=303)
+
+
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon() -> RedirectResponse:
     """Browsers ask for this even when the page declares an SVG icon.
@@ -550,14 +592,11 @@ async def favicon() -> RedirectResponse:
 
 
 @router.get("/insights", response_class=HTMLResponse, include_in_schema=False)
-async def page_insights(
-    request: Request, service: AnalyticsService = ServiceDep
-) -> HTMLResponse:
     """Lifetime insights: monthly trend, day-of-week, platforms, skip rate."""
     data = await _safe(
         request, service.insights_summary, _empty_insights(), what="insights_summary"
     )
-    return _render(request, "insights.html", {"data": data})
+return _render(request, "insights.html", {"data": data, "stats_home": home, **context})
 
 
 @router.get("/recommend", response_class=HTMLResponse, include_in_schema=False)
