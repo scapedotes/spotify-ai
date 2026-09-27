@@ -12,13 +12,20 @@ from fastapi import APIRouter, HTTPException, Request
 
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.api.streaming import stream_connections
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
 
 @router.get("/status", summary="Get system telemetry & cache status")
 async def get_system_status(request: Request) -> dict[str, Any]:
-    """Return real-time system metrics including LLM costs, DB latency, SSE streams, and cache hit ratios."""
+    """Return real-time system metrics including LLM costs, DB latency, SSE streams, and cache hit ratios.
+
+    ``streams`` is the roadmap-I-12 connection accounting for the streamed chat
+    path: ``active`` must return to zero after a client aborts (that is the leak
+    check), ``total_aborted`` counts detected mid-stream disconnects, and
+    ``recent`` lists how the last few streams ended.
+    """
     telemetry_summary = global_telemetry.get_summary()
     cache_summary = global_query_cache.get_stats()
     scheduler_status = (
@@ -31,6 +38,7 @@ async def get_system_status(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
         "telemetry": telemetry_summary,
+        "streams": stream_connections.snapshot(),
         "cache": cache_summary,
         "scheduler": scheduler_status,
     }

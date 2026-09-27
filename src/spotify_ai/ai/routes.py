@@ -23,6 +23,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+import anyio
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
@@ -35,6 +36,14 @@ from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
 from spotify_ai.ai.sql_engine import NaturalLanguageQueryEngine
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.api.streaming import (
+    CLOUD_RUN_MAX_REQUEST_SECONDS,
+    REASON_CLIENT_ABORT,
+    REASON_COMPLETE,
+    REASON_DEADLINE,
+    REASON_ERROR,
+    StreamLifecycle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,92 +238,169 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
     - ``{"type": "text", "content": "..."}`` — a chunk of the answer
     - ``{"type": "memory", "content": "..."}`` — memory stored/recalled
     - ``{"type": "done"}`` — stream complete
+
+    Streaming lifecycle (roadmap **I-12**, see ``spotify_ai.api.streaming``):
+
+    - **Heartbeat** — while the stream is idle an SSE comment frame
+      (``: hb <ts>``) is written every ``STREAM_HEARTBEAT_SECONDS`` (default
+      15 s).  Comment frames are ignored by ``EventSource`` clients; they exist
+      so proxies keep the connection open and a stalled stream is
+      distinguishable from a dead one.
+    - **Client abort** — when the client goes away mid-stream the ASGI
+      ``http.disconnect`` is detected, the response generator is cancelled so
+      upstream work stops, and the connection's accounting record is closed with
+      ``reason=client_abort`` (see ``GET /api/system/status`` →
+      ``streams``).
+    - **3600 s Cloud Run ceiling** — Cloud Run kills a request at 3600 s with no
+      terminal bytes, so this stream never gets there: it self-terminates at
+      ``STREAM_MAX_SECONDS`` (default 3300 s) and its last frame is
+      ``{"type": "done", "content": "stream deadline reached at <N>s ..."}``,
+      followed by a normal end-of-response.  The client sees an ordinary,
+      well-formed ``done`` event and should POST again to continue; it never
+      sees a truncated frame or a reset.
     """
     svc = _services(request)
     router_inst = svc.router
     conversation = svc.conversation
 
+    # Per-response streaming policy: heartbeat interval, the deadline that keeps
+    # us inside the Cloud Run request ceiling, and the accounting record.
+    lifecycle = StreamLifecycle(session_id=body.session_id)
+
     async def _event_stream() -> Any:
-        context = conversation.get_context(body.session_id, n_last=5)
-
-        # Inject relevant memories into context before routing
-        injector = svc.memory_injector
-        context = await injector.inject(body.session_id, body.question, context)
-
+        lifecycle.open_connection()
         global_telemetry.track_sse_connect()
+        close_reason = REASON_COMPLETE
+
         try:
-            # Step 1: Classify and dispatch
-            intent_result, handler_result = await router_inst.route(
-                body.question,
-                context=context,
-                session_id=body.session_id,
-            )
-
-            # Emit intent event (always, regardless of show_sql)
-            global_telemetry.track_sse_message()
-            yield _sse_event("intent", intent_result.intent.value)
-
-            # Emit tool_call if present
-            if handler_result.tool_calls:
-                global_telemetry.track_sse_message()
-                yield _sse_event("tool_call", json.dumps(handler_result.tool_calls))
-
-            # Emit SQL if present and requested
-            if body.show_sql and handler_result.sql:
-                global_telemetry.track_sse_message()
-                yield _sse_event("sql", handler_result.sql)
-
-            # Emit memory events
-            if handler_result.memory_entries:
-                for entry in handler_result.memory_entries:
-                    global_telemetry.track_sse_message()
-                    yield _sse_event("memory", json.dumps(entry))
-
-            # Step 2: Generate natural language response.
-            # Some handlers (e.g. SQLQueryHandler) already produce a final
-            # NL answer during router.route() — use it directly to avoid a
-            # redundant LLM call.
-            if handler_result.answer is not None:
-                answer = handler_result.answer
-            else:
-                answer = await router_inst.generate_response(handler_result)
-            global_telemetry.track_sse_message()
-            yield _sse_event("text", answer)
-
-            # Record the turn in memory (prompt context) and durably (history UI)
-            conversation.add_turn(body.session_id, body.question, answer)
-            try:
-                from spotify_ai.services.chat_store import ChatStore
-
-                active_provider = getattr(svc.llm, "_active_provider", None)
-                active_model = getattr(svc.llm, "_active_model", None)
-                await ChatStore.ensure_session(body.session_id)
-                await ChatStore.append_turn(
+            # A client that vanished before the body started never gets upstream
+            # work: nothing is generated for a connection that is already gone.
+            if await lifecycle.client_disconnected(request):
+                logger.warning(
+                    "stream.abort.detected session=%s (disconnected before body start)",
                     body.session_id,
-                    body.question,
-                    answer,
-                    intent=intent_result.intent.value,
-                    provider=active_provider,
-                    model=active_model,
-                    tool_calls=handler_result.tool_calls or [],
-                    sources=handler_result.memory_entries or [],
                 )
-            except Exception:  # noqa: BLE001 — persistence must never break a reply
-                logger.warning("Failed to persist chat turn for %s", body.session_id)
+                close_reason = REASON_CLIENT_ABORT
+                return
 
-            # Extract and persist memories from this turn
-            extractor = svc.memory_extractor
-            await extractor.extract(body.session_id, body.question, answer)
+            with anyio.fail_after(lifecycle.seconds_remaining()):
+                context = conversation.get_context(body.session_id, n_last=5)
 
-        except Exception as exc:
-            logger.exception("Unhandled error in chat query stream")
-            yield _sse_event("error", f"Internal error: {exc}")
+                # Inject relevant memories into context before routing
+                injector = svc.memory_injector
+                context = await injector.inject(body.session_id, body.question, context)
 
-        finally:
-            global_telemetry.track_sse_disconnect()
+                # Step 1: Classify and dispatch
+                intent_result, handler_result = await router_inst.route(
+                    body.question,
+                    context=context,
+                    session_id=body.session_id,
+                )
+
+                # Emit intent event (always, regardless of show_sql)
+                lifecycle.record_message()
+                global_telemetry.track_sse_message()
+                yield _sse_event("intent", intent_result.intent.value)
+
+                # Emit tool_call if present
+                if handler_result.tool_calls:
+                    lifecycle.record_message()
+                    global_telemetry.track_sse_message()
+                    yield _sse_event("tool_call", json.dumps(handler_result.tool_calls))
+
+                # Emit SQL if present and requested
+                if body.show_sql and handler_result.sql:
+                    lifecycle.record_message()
+                    global_telemetry.track_sse_message()
+                    yield _sse_event("sql", handler_result.sql)
+
+                # Emit memory events
+                if handler_result.memory_entries:
+                    for entry in handler_result.memory_entries:
+                        lifecycle.record_message()
+                        global_telemetry.track_sse_message()
+                        yield _sse_event("memory", json.dumps(entry))
+
+                # Step 2: Generate natural language response.
+                # Some handlers (e.g. SQLQueryHandler) already produce a final
+                # NL answer during router.route() — use it directly to avoid a
+                # redundant LLM call.
+                if handler_result.answer is not None:
+                    answer = handler_result.answer
+                else:
+                    answer = await router_inst.generate_response(handler_result)
+                lifecycle.record_message()
+                global_telemetry.track_sse_message()
+                yield _sse_event("text", answer)
+
+                # Record the turn in memory (prompt context) and durably (history UI)
+                conversation.add_turn(body.session_id, body.question, answer)
+                try:
+                    from spotify_ai.services.chat_store import ChatStore
+
+                    active_provider = getattr(svc.llm, "_active_provider", None)
+                    active_model = getattr(svc.llm, "_active_model", None)
+                    await ChatStore.ensure_session(body.session_id)
+                    await ChatStore.append_turn(
+                        body.session_id,
+                        body.question,
+                        answer,
+                        intent=intent_result.intent.value,
+                        provider=active_provider,
+                        model=active_model,
+                        tool_calls=handler_result.tool_calls or [],
+                        sources=handler_result.memory_entries or [],
+                    )
+                except Exception:  # noqa: BLE001 — persistence must never break a reply
+                    logger.warning("Failed to persist chat turn for %s", body.session_id)
+
+                # Extract and persist memories from this turn
+                extractor = svc.memory_extractor
+                await extractor.extract(body.session_id, body.question, answer)
+
+            # Normal completion: terminal event, then a clean end-of-response.
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
             yield _sse_event("done")
 
-    return EventSourceResponse(_event_stream())
+        except TimeoutError:
+            # The deadline, not the platform, ends the stream — and the client is
+            # told so in a well-formed terminal event (see the docstring above).
+            close_reason = REASON_DEADLINE
+            logger.warning(
+                "stream.deadline.reached session=%s max_seconds=%g ceiling_seconds=%g",
+                body.session_id,
+                lifecycle.max_seconds,
+                CLOUD_RUN_MAX_REQUEST_SECONDS,
+            )
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
+            yield _sse_event("done", lifecycle.deadline_content())
+
+        except Exception as exc:
+            close_reason = REASON_ERROR
+            logger.exception("Unhandled error in chat query stream")
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
+            yield _sse_event("error", f"Internal error: {exc}")
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
+            yield _sse_event("done")
+
+        finally:
+            # Runs on the normal path, on error, on the deadline, and on a client
+            # abort (the generator is cancelled) — always exactly once, so the
+            # active-connection count cannot leak.  Nothing is yielded here: a
+            # cancelled generator cannot write to a client that is gone.
+            lifecycle.close(close_reason)
+            global_telemetry.track_sse_disconnect()
+
+    return EventSourceResponse(
+        _event_stream(),
+        ping=lifecycle.heartbeat_seconds,
+        ping_message_factory=lifecycle.ping,
+        client_close_handler_callable=lifecycle.on_client_close,
+    )
 
 
 # ---------------------------------------------------------------------------
