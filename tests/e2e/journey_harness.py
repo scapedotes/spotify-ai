@@ -28,7 +28,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from playwright.sync_api import ConsoleMessage, Page, Request, Response, sync_playwright
+from playwright.sync_api import (
+    ConsoleMessage,
+    Page,
+    Request,
+    Response,
+    TimeoutError as PlaywrightTimeoutError,
+    sync_playwright,
+)
 
 from tests.e2e.conftest import chromium_executable
 
@@ -75,6 +82,11 @@ CHAT_TIMEOUT_S = 120.0
 #: Chromium launch / navigation budgets.
 LAUNCH_TIMEOUT_MS = 90_000
 NAV_TIMEOUT_MS = 45_000
+
+#: How long a page is given to settle before the next one is loaded.  Pages
+#: here poll (the dashboard's streak, the mood journey), so waiting is bounded
+#: and a timeout is not a failure: it only means the page keeps polling.
+SETTLE_TIMEOUT_MS = 4_000
 
 # ---- -- Fixture pages for the self-test ----------------------------------
 
@@ -139,6 +151,14 @@ class PageVisit:
     horizontal_overflow: bool
     overflow_width: int
     viewport_width: int
+    #: Requests the *harness* cancelled by navigating away - recorded so the
+    #: artifact still shows them, but not failures: the app never answered
+    #: wrongly, the browser simply dropped an in-flight fetch.
+    cancelled_requests: list[str] = field(default_factory=list)
+    #: Console errors whose source URL names a *different* page: they belong to
+    #: a page loaded earlier (the app's inline scripts resolve late), so they
+    #: must not be blamed on the page being visited.
+    foreign_console_errors: list[str] = field(default_factory=list)
 
     def failures(self) -> list[str]:
         """The A-12 acceptance failures this page committed, if any."""
@@ -156,6 +176,21 @@ class PageVisit:
                 f"{self.viewport_width} px viewport"
             )
         return found
+
+    def advisories(self) -> list[str]:
+        """Noteworthy-but-not-failing observations about this page."""
+        noted: list[str] = []
+        if self.cancelled_requests:
+            noted.append(
+                f"{self.path}: {len(self.cancelled_requests)} request(s) cancelled "
+                f"by navigation: {self.cancelled_requests}"
+            )
+        if self.foreign_console_errors:
+            noted.append(
+                f"{self.path}: {len(self.foreign_console_errors)} console error(s) "
+                f"raised by another page's script: {self.foreign_console_errors}"
+            )
+        return noted
 
 
 @dataclass
@@ -225,6 +260,7 @@ class _VisitProbe:
         self.page = page
         self.console_errors: list[str] = []
         self.failed_requests: list[str] = []
+        self.cancelled_requests: list[str] = []
         page.on("console", self._on_console)
         page.on("requestfailed", self._on_request_failed)
         page.on("response", self._on_response)
@@ -236,7 +272,15 @@ class _VisitProbe:
 
     def _on_request_failed(self, request: Request) -> None:
         failure = request.failure or "unknown"
-        self.failed_requests.append(f"{request.method} {request.url} -> {failure}")
+        entry = f"{request.method} {request.url} -> {failure}"
+        if "ERR_ABORTED" in failure:
+            # Navigation cancelled an in-flight fetch (the dashboard polls; the
+            # harness then loads the next page).  Chromium reports the dropped
+            # request as a failure, but the app never answered wrongly - so it
+            # is recorded as an advisory and cannot mask a real broken page.
+            self.cancelled_requests.append(entry)
+            return
+        self.failed_requests.append(entry)
 
     def _on_response(self, response: Response) -> None:
         if not response.url.startswith("http"):
@@ -273,11 +317,27 @@ def _horizontal_overflow(page: Page) -> tuple[bool, int]:
     return overflow_by > 0, overflow_by
 
 
+def _console_source_path(text: str, base_url: str) -> str | None:
+    """The app path a console error names as its source, if it names one.
+
+    Chromium compiles an inline script with the document's URL as its source,
+    so a late error from the page loaded *before* this one says which page it
+    really came from: ``... at http://host/insights:5997:5``.
+    """
+    marker = f"{base_url}/"
+    index = text.rfind(marker)
+    if index == -1:
+        return None
+    return text[index + len(base_url) :].split(":", 1)[0] or "/"
+
+
 def visit(page: Page, base_url: str, path: str) -> PageVisit:
     """Visit one page of the journey and return what it did.
 
     Waits for ``load`` so subresource failures (a broken ``<script src>``, a
-    404'd stylesheet) have actually been attempted before the checks run.
+    404'd stylesheet) have actually been attempted before the checks run, then
+    gives the page a bounded moment to stop fetching, so a request the *next*
+    navigation cancels is not mistaken for a failure of that next page.
     """
     probe = _VisitProbe(page)
     try:
@@ -285,21 +345,37 @@ def visit(page: Page, base_url: str, path: str) -> PageVisit:
             f"{base_url}{path}", wait_until="load", timeout=NAV_TIMEOUT_MS
         )
         page.wait_for_load_state("load")
+        try:
+            page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
+        except PlaywrightTimeoutError:
+            # A page that keeps polling never goes idle; that is the app's
+            # design, not a failure of this visit.
+            pass
         status = response.status if response is not None else 0
         if status >= 400:
             probe.failed_requests.append(
                 f"GET {base_url}{path} -> HTTP {status} (document)"
             )
         overflow, overflow_by = _horizontal_overflow(page)
+        own_console_errors: list[str] = []
+        foreign_console_errors: list[str] = []
+        for message in probe.console_errors:
+            source = _console_source_path(message, base_url)
+            if source is not None and source != path:
+                foreign_console_errors.append(f"from {source}: {message}")
+            else:
+                own_console_errors.append(message)
         return PageVisit(
             path=path,
             title=page.title(),
             status=status,
-            console_errors=list(probe.console_errors),
+            console_errors=own_console_errors,
             failed_requests=list(probe.failed_requests),
             horizontal_overflow=overflow,
             overflow_width=overflow_by,
             viewport_width=MOBILE_VIEWPORT["width"],
+            cancelled_requests=list(probe.cancelled_requests),
+            foreign_console_errors=foreign_console_errors,
         )
     finally:
         probe.detach()
@@ -430,16 +506,14 @@ def run_journey(
                     "chat round-trip skipped (session gate off)"
                 )
 
-            # 2. Every page.  Fail fast on the first broken page so the
-            #    report points at one culprit, and record every page visited
-            #    so far in the artifact either way.
-            if not failures:
-                for app_path in paths:
-                    record = visit(page, base_url, app_path)
-                    page_visits.append(record)
-                    failures.extend(record.failures())
-                    if failures:
-                        break
+            # 2. Every page.  A broken page must not hide the state of the
+            #    others, so the whole tour runs and every page is named in the
+            #    artifact; the report lists all failures found.
+            for app_path in paths:
+                record = visit(page, base_url, app_path)
+                page_visits.append(record)
+                failures.extend(record.failures())
+                advisories.extend(record.advisories())
 
             # 3. The chat round-trip, on a freshly-visited /chat so the
             #    streaming interaction happens under listeners too.
@@ -496,6 +570,14 @@ class _FixtureHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - http.server's naming
         path = self.path.split("?", 1)[0]
+        if path == "/favicon.ico":
+            # Chromium asks for this automatically on any page without a
+            # <link rel="icon">, and a 404 here would be recorded as a failed
+            # subresource, so every fixture page - including the clean control -
+            # would look broken.  Serve an empty icon: the fault under test is
+            # the only failure in the run.
+            self._send(200, b"", "image/x-icon")
+            return
         if path == "/boom.js":
             # An uncaught ReferenceError: the page's own console error.
             self._send(200, b"window.nonExistentFn();\n", "application/javascript")

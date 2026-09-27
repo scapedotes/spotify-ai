@@ -53,7 +53,7 @@ def chromium_executable() -> Path | None:
         Path("/root/.cache/ms-playwright"),
     )
     for root in cache_roots:
-        candidates = sorted(root.glob("chromium-*/chrome-linux/chrome"), reverse=True)
+        candidates = sorted(root.glob("chromium-*/chrome-linux*/chrome"), reverse=True)
         for candidate in candidates:
             if candidate.exists():
                 return candidate
