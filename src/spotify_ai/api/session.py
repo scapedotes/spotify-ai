@@ -28,11 +28,15 @@ Design decisions, and what they buy
   looks: it invalidates all sessions *and* every in-flight login, and being the
   HMAC key it makes existing cookies undecodable as well as unverifiable.
   Prefer the version bump.
-* **The gate is off until it is configured.**  With no ``SESSION_SECRET`` every
-  request passes, exactly as before this module existed — the gate is opt-in
-  per environment, so local dev and the test suite are unaffected.  A secret
-  with no ``SESSION_PASSWORD`` fails *closed* and says so in the log: nobody
-  can log in, and nothing is silently open.
+* **The gate is off until it is configured.**  With no ``SESSION_SECRET`` and
+  ``SESSION_PASSWORD`` every request passes, exactly as before this module
+  existed — the gate is opt-in per environment, so local dev and the test suite
+  are unaffected.  **Both** variables are required to enable it, because
+  ``SESSION_SECRET`` is a name other tools on this host already set (see
+  :func:`session_gate_enabled`): a lone secret must not be able to slam the door
+  on the owner's own local app.  A half-set pair logs a warning naming the
+  missing variable, and ``A-8``'s startup validation is where a production
+  environment should refuse to boot with one.
 
 The login path is ``/signin``, not ``/login``: ``/login`` is already the root
 Spotify OAuth redirect (``api/spotify_routes.py``) and the two must not collide.
@@ -46,6 +50,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -222,13 +227,19 @@ def set_session_cookie(
     ``secure=True`` unconditionally: every real environment terminates TLS
     (Cloud Run) and modern browsers treat ``http://localhost`` as a secure
     context.  There is deliberately no knob to turn it off.
+
+    ``Max-Age`` and ``Expires`` are both sent and say the same thing: the first
+    is what every current browser obeys, the second is the legacy form.  They
+    are computed from one clock reading, so they can never disagree.
     """
+    issued_at = time.time() if now is None else now
     response.set_cookie(
         SESSION_COOKIE_NAME,
         issue_session_token(
-            secret, ttl_days=ttl_days, token_version=token_version, now=now
+            secret, ttl_days=ttl_days, token_version=token_version, now=issued_at
         ),
         max_age=ttl_days * _SECONDS_PER_DAY,
+        expires=datetime.fromtimestamp(issued_at, UTC) + timedelta(days=ttl_days),
         httponly=True,
         secure=True,
         samesite="lax",
@@ -252,6 +263,35 @@ def active_claims(request: Request, settings: Settings) -> SessionClaims | None:
     )
 
 
+def session_gate_enabled(settings: Settings) -> bool:
+    """Whether the session gate is active: a signing secret **and** a password.
+
+    Both halves are required on purpose.  ``SESSION_SECRET`` is a name other
+    tools on this host already use (it is set in ``~/.config/ai/unified.env``),
+    so a secret alone must never close the app: it would lock the owner out of
+    their own local app with a credential that is not theirs.  A half-set pair
+    therefore leaves the app exactly as open as it was before this feature, logs
+    a warning naming the missing variable, and is the first thing ``A-8``'s
+    startup validation should refuse to boot with in production.
+    """
+    return bool(settings.session_secret) and bool(settings.session_password)
+
+
+def gate_misconfiguration(settings: Settings) -> str | None:
+    """A description of a half-configured gate, or ``None`` when it is fine."""
+    if settings.session_secret and not settings.session_password:
+        return (
+            "SESSION_SECRET is set but SESSION_PASSWORD is not — the session "
+            "gate stays OFF and every request is served as before. Set both."
+        )
+    if settings.session_password and not settings.session_secret:
+        return (
+            "SESSION_PASSWORD is set but SESSION_SECRET is not — the session "
+            "gate stays OFF and every request is served as before. Set both."
+        )
+    return None
+
+
 class SessionAuthMiddleware(BaseHTTPMiddleware):
     """Close the app behind a valid session cookie.
 
@@ -261,7 +301,7 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
 
     A request is let through when any of these holds:
 
-    * the gate is disabled (no ``SESSION_SECRET`` in this environment),
+    * the gate is disabled (see :func:`session_gate_enabled`),
     * its path is exempt (:func:`is_session_exempt`) or is the login machinery,
     * its cookie verifies — and then its expiry is rolled forward, or
     * it carries a valid ``X-API-Key``/bearer token, whose behaviour is
@@ -274,14 +314,11 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: ASGIApp, settings: Settings | None = None) -> None:
         super().__init__(app)
         self._settings = settings or Settings()
-        self._enabled = bool(self._settings.session_secret)
+        self._enabled = session_gate_enabled(self._settings)
         self._api_key = self._settings.api_key
-        if self._enabled and not self._settings.session_password:
-            log.warning(
-                "SESSION_SECRET is set but SESSION_PASSWORD is not: nobody can "
-                "log in, and every request without a valid cookie is refused. "
-                "Reusing an existing session cookie still works.",
-            )
+        misconfiguration = gate_misconfiguration(self._settings)
+        if misconfiguration:
+            log.warning("%s", misconfiguration)
 
     @property
     def enabled(self) -> bool:
@@ -398,20 +435,10 @@ async def session_login(
     target = sanitize_next(next)
     client = client_key(request, settings.rate_limit_trust_forwarded_headers)
 
-    if not settings.session_secret:
+    if not session_gate_enabled(settings):
+        # No gate in this environment, so there is nothing to sign in to.  A
+        # half-configured pair warns about itself in the middleware.
         return RedirectResponse("/", status_code=303)
-
-    if not settings.session_password:
-        log.error(
-            "Login attempt from %s refused: SESSION_PASSWORD is not configured.",
-            client,
-        )
-        return _render_login(
-            request,
-            target,
-            error="Login is not configured on the server yet.",
-            status_code=503,
-        )
 
     if not hmac.compare_digest(
         password.encode("utf-8"), settings.session_password.encode("utf-8")

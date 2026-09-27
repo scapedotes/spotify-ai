@@ -25,6 +25,13 @@ os.environ["API_KEY"] = ""
 # against that instead of their fixture.  Broker behaviour has its own tests,
 # which configure it explicitly.
 os.environ["SPOTIFY_BROKER_URL"] = ""
+# The session gate is enabled by a *pair* of variables (SESSION_SECRET +
+# SESSION_PASSWORD — see api/session.py).  ``SESSION_SECRET`` is also set by
+# this host's shared environment (~/.config/ai/unified.env), so pin both here:
+# tests/test_session_auth.py configures them per fixture, and no other suite
+# should inherit either one from the developer's shell.
+os.environ["SESSION_SECRET"] = ""
+os.environ["SESSION_PASSWORD"] = ""
 
 import pytest  # noqa: E402  (must follow the environment pin)
 from unittest.mock import AsyncMock  # noqa: E402

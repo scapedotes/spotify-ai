@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from spotify_ai.api.main import create_app
 from spotify_ai.api.security import (
     PUBLIC_API_PATHS,
+    UNKEYED_API_PATHS,
     AuthRateLimitMiddleware,
     TokenBucket,
     is_page_surface,
@@ -360,10 +361,15 @@ class TestEveryPageCallIsAllowed:
         assert "/api/system/cache/flush" in paths
 
     def test_no_page_calls_a_key_protected_endpoint(self) -> None:
+        # ``UNKEYED_API_PATHS`` is the second, narrower allowlist: endpoints a
+        # browser must reach with no key but which are still rate-limited (the
+        # login form has no way to carry a key; its password is the credential).
         offenders = [
             f"{method} {url}  ({source})"
             for url, method, source in _page_api_calls()
-            if url not in PUBLIC_API_PATHS and not is_page_surface(url, method)
+            if url not in PUBLIC_API_PATHS
+            and url not in UNKEYED_API_PATHS
+            and not is_page_surface(url, method)
         ]
         assert not offenders, (
             "these calls would 401 in a browser — add each surface to "
