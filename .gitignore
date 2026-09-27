@@ -41,6 +41,8 @@ node_modules/
 # Large data files — never commit
 *.zip
 *.csv
+# …except the tiny committed dev fixture A-4 ships for scripts/dev_up.sh:
+!tests/fixtures/dev_fixture.csv
 /merged_full_spotify_extended.json
 data_to_import/
 screenshots/

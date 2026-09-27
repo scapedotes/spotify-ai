@@ -1,0 +1,17 @@
+ts,platform,ms_played,conn_country,spotify_uri,master_metadata_track_name,master_metadata_album_artist_name,master_metadata_album_album_name,duration_ms,reason_end,shuffle,skipped,data_source
+2026-03-31T19:05:23+00:00,Partner Spotify Web Player;;1.0.0,216000,SE,local:track:4661839539bd2ab9c73ad2c0e8f9d3ff,Nightshift,tenant_province,quiet hours,216000,trackdone,False,False,fixture
+2026-03-31T21:12:40+00:00,Partner Spotify Web Player;;1.0.0,198000,SE,local:track:0918cbc2a57d418499329c409a4ce8bd,Sidewalk Letters,tenant_province,quiet hours,198000,trackdone,False,False,fixture
+2026-03-30T08:22:11+00:00,Partner Android Auto;Android Auto;4.2,24000,SE,local:track:4661839539bd2ab9c73ad2c0e8f9d3ff,Nightshift,tenant_province,quiet hours,216000,fwdbtn,False,True,fixture
+2026-03-30T08:25:02+00:00,Partner Android Auto;Android Auto;4.2,187000,SE,local:track:6abdf698076c296c92eed78454ded1c8,Static Coast,tenant_province,quiet hours,201000,trackdone,True,False,fixture
+2026-03-21T13:40:56+00:00,Spotify Free iOS;;3.6,99000,SE,local:track:f287fe11864c4a06944a29e524792354,Brass Lanes,Mara Sundqvist,Mitt i stan,145000,fwdbtn,False,True,fixture
+2026-03-21T13:43:19+00:00,Spotify Free iOS;;3.6,145000,SE,local:track:d33af93d997a41629b6ce15c9f9b8735,Mitt i stan,Mara Sundqvist,Mitt i stan,145000,trackdone,False,False,fixture
+2026-03-18T16:31:44+00:00,Partner Chromecast Audio;;1.4,203000,SE,local:track:90a3ab21d8b94a74ab0fde71c1c2f890,Glass Houses,Phyllis and the Almanacs,Glass Houses,203000,trackdone,False,False,fixture
+2026-03-18T16:35:07+00:00,Partner Chromecast Audio;;1.4,178000,SE,local:track:59c7b3a2435e4346b0399e638be7c931,Harbour Lights,Phyllis and the Almanacs,Glass Houses,178000,trackdone,False,False,fixture
+2026-03-18T16:38:52+00:00,Partner Chromecast Audio;;1.4,119000,SE,local:track:ef1eb08a25ac470c95eb1ccdf64ab4c6,Glass Houses,Phyllis and the Almanacs,Glass Houses,203000,fwdbtn,False,True,fixture
+2026-03-11T18:10:31+00:00,Partner Spotify Web Player;;1.0.0,217000,SE,local:track:4661839539bd2ab9c73ad2c0e8f9d3ff,Nightshift,tenant_province,quiet hours,216000,trackdone,False,False,fixture
+2026-03-11T18:14:03+00:00,Partner Spotify Web Player;;1.0.0,205000,SE,local:track:2f4e4d45a3944aa28c91bb26c199b43e,Marrow Fiction,Aurora Bellamy,Paper Beacon,205000,trackdone,False,False,fixture
+2026-03-04T14:55:17+00:00,Windows;;1.5,162000,SE,local:track:a22f8e5e94f146a19a94ba5a34da42b1,Glass Bells,Aurora Bellamy,Paper Beacon,162000,trackdone,True,False,fixture
+2026-02-19T22:04:45+00:00,Spotify Android;;3.8,141000,SE,local:track:74c310bf9c5a42b19dc7860a48c05d17,Smoke Season,Aurora Bellamy,Paper Beacon,168000,trackdone,False,False,fixture
+2026-02-19T22:07:30+00:00,Spotify Android;;3.8,199000,SE,local:track:d33af93d997a41629b9f8735cce1e4,Mitt i stan,Mara Sundqvist,Mitt i stan,145000,trackdone,False,False,fixture
+2026-01-29T07:34:10+00:00,Partner Spotify Web Player;;1.0.0,18000,SE,local:track:90a3ab21d8b94a26ab0fde71c1c2f891,Paper Beacon (Intro),Aurora Bellamy,Paper Beacon,132000,fwdbtn,False,True,fixture
+2026-01-12T09:47:58+00:00,Partner Google cast_tv;Nest Hub;;2.0,189000,SE,local:track:c03d61b2d5f14a689e4b06ef8b4bc70c,Radar Palms,Phyllis and the Almanacs,Glass Houses,189000,trackdone,False,False,fixture

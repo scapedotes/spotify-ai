@@ -161,7 +161,54 @@ uv run uvicorn spotify_ai.api.main:create_app --factory --host 127.0.0.1 --port 
 
 The dev server does **not** use `--reload`: template, static and Python edits need a restart.
 
-Local database access goes through Cloud SQL Proxy:
+### Local dev from a clean checkout (A-4)
+
+One command brings up a throwaway database **and** serves the app — no `.env`, no cloud
+project, no `cloud-sql-proxy`:
+
+```bash
+uv sync                    # install the Python deps
+bash scripts/dev_up.sh     # docker compose db → bootstrap → migrations → fixture → serve
+```
+
+What it does, in order:
+
+1. Starts **PostgreSQL 17 + pgvector** in Docker (`pgvector/pgvector:pg17`, service `db` in
+   `docker-compose.yml`). The host port defaults to **5433** (`DEV_DB_PORT` overrides it) — never
+   5432, so the stack cannot reach a real database that happens to occupy the default port.
+   Credentials are fixed dev values (`devuser` / `devpassword` / db `spotify`), committed on
+   purpose: this database holds only the fixture.
+2. Creates the base schema (`scripts/bootstrap_schema.py`) and applies every file in
+   `migrations/` in order (`scripts/apply_migrations.py`). Both are idempotent — re-running the
+   script never destroys or duplicates data.
+3. Loads the **committed dev fixture** `tests/fixtures/dev_fixture.csv`
+   (`scripts/seed_dev_fixture.py`), so the app immediately has something to show: 16 plays,
+   14 tracks, 4 artists, between 2026-01-12 and 2026-03-31. The fixture exists so a clean
+   checkout renders real pages and real numbers; it is deliberately tiny and can be swapped by
+   passing `--fixture <path>` to the seed script or `DEV_DB_PORT` to `dev_up.sh`.
+4. Serves the app at **http://127.0.0.1:8765**. `/health` should answer
+   `{"status":"ok","db_available":true,"ai_available":…}` — `200` (the LLM rail stays
+   unconfigured locally, which `/health` reports as degraded AI availability but the data pages
+   all work). A data endpoint proves the fixture loaded:
+
+   ```bash
+   curl -s "http://127.0.0.1:8765/api/stats?from_date=2026-01-01&to_date=2026-12-31"
+   # → total_plays: 16, unique_artists: 4, unique_tracks: 14
+   curl -s "http://127.0.0.1:8765/api/top-artists?period=3650&limit=5"
+   ```
+
+   Open http://127.0.0.1:8765/ in a browser for the dashboard — the same fixture plays power
+   every page.
+
+`--no-serve` stops before the uvicorn step (useful in CI or when the Playwright suites will
+point their own server at the database). `docker compose -f docker-compose.yml down -v` is the
+off-switch. The AI/chat features need an LLM endpoint and are intentionally not part of this
+local stack — the fixture is what `scripts/bench_db.py` (H-2) seeds from, and
+`scripts/env_check.py --local` (A-3) reports for the local side when run with the same six
+`RDS_*` variables `dev_up.sh` exports.
+
+Local database access goes through Cloud SQL Proxy (the owner's flow against the *real* database;
+A-4's `scripts/dev_up.sh` above needs none of this):
 
 ```bash
 cloud-sql-proxy --credentials-file ~/.gcp/hermes-vertex.json --port 5432 \

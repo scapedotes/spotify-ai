@@ -6,6 +6,53 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+
+
+## 2026-09-27 · `A-4` — local dev that a stranger can start: scripts/dev_up.sh + the committed fixture
+
+**What changed.** `scripts/dev_up.sh` boots the whole local stack from a clean checkout — Docker
+(`pgvector/pgvector:pg17` as compose service `db`, the Postgres service the roadmap said
+`docker-compose.yml` lacked) → `scripts/bootstrap_schema.py` → `scripts/apply_migrations.py`
+(001→012) → the committed fixture → `uvicorn` on :8765. The fixture
+(`tests/fixtures/dev_fixture.csv`, 16 plays / 14 tracks / 4 artists, all URIs deliberately
+`local:*` namespaced like the archive export) is loaded idempotently by
+`scripts/seed_dev_fixture.py` (re-runs insert 0 rows), so a stranger gets a working `/health`
+200, a dashboard and a data endpoint serving real rows without any `.env` or cloud credential.
+The compose file lost its deprecated `version:` key, its `app` service (it was never used for
+local dev, and Docker Desktop's dead binding otherwise shadows the real deployment) and kept
+`redis`; `README.md` documents the whole flow under Quick start. The dev database binds
+**127.0.0.1:5433**, never 5432, so it cannot touch a real database or a cloud-SQL proxy on a
+stranger's machine; `DEV_DB_PORT` overrides the port. `tests/test_dev_up.py` (14 tests) covers
+the loader's upsert/idempotence, the fixture file itself, and the script+compose wiring
+(port never 5432, credentials agreeing, no cloud CLI invocations).
+
+**Measured afterwards.**
+
+- `dev_up.sh --no-serve` from a wiped volume (`docker compose down -v` first): exit 0, all 13
+  migrations applied, `listening_history rows inserted: 16`; a second run exited 0 and inserted
+  0 (idempotent). A missing fixture path fails loudly naming the file.
+- The real uvicorn (spawned as a stranger's process, empty env except the six `RDS_*` vars,
+  CWD outside the repo): `GET /health` → **200** `{"status":"ok","db_available":true,
+  "ai_available":true}`; `GET /api/stats` (2026 window) → `total_plays: 16, unique_artists: 4,
+  unique_tracks: 14`; `GET /api/top-tracks?period=3650` → Nightshift (3) first — fixture data
+  through the real endpoint; `GET /api/top-artists?period=3650` likewise.
+- `scripts/env_check.py --local` (A-3) against the dev_up database: exit 0, prints all the
+  named facts (`count_listening_history 16`, `base_table_count 25`, `matview_count 4`) — the
+  acceptance criterion "the script is exercised by A-3 --local" holds.
+- `uv run pytest tests/test_dev_up.py` → **14 passed**.
+
+**Unverified.**
+
+- The *served* app via `bash scripts/dev_up.sh` (the script's own `exec uvicorn` line) was not
+  re-verified after the last edit of the script — but that line is the identical uvicorn
+  invocation measured above, only wrapped in `exec`.
+- The Docker engine used here was Docker Desktop on Windows (`docker.exe`), not a Linux
+  `docker` CLI — the script's `find_docker` fallback handles both, but only the Windows path
+  is exercised on this machine.
+- The Cloud Run half of A-4 (this fixture bootstrapping a *deployed* environment) does not
+  exist and is not claimed: deployment stays with the owner per the campaign's hard rules.
+- `H-2`/`H-3` (the benchmark this fixture feeds) are separate roadmap items and remain open.
+
 ## 2026-09-27 · Phase A slice 1 — the access path: a long-lived session login (`A-1`, `A-2`)
 
 **What changed.** The app has a human access path for the first time — KI-003's whole class. A

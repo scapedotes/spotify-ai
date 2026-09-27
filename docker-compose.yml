@@ -1,27 +1,33 @@
-version: "3.9"
-
 services:
+  # ── A-4: the local dev database, so `scripts/dev_up.sh` has something to start ──
+  # DEV_DB_PORT defaults to 5433 — NOT 5432, so nothing here can ever touch a real
+  # database (or a cloud-SQL proxy) that occupies the default port.  The
+  # pgvector/pgvector image runs initdb as POSTGRES_USER, so `devuser` is the
+  # bootstrap superuser who owns the vector extension (no separate postgres role
+  # exists in this image — see the probe log in docs / the item's progress entry).
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: spotify-ai-dev-db
+    environment:
+      POSTGRES_DB: spotify
+      POSTGRES_USER: devuser
+      POSTGRES_PASSWORD: devpassword
+    ports:
+      - "127.0.0.1:${DEV_DB_PORT:-5433}:5432"
+    volumes:
+      - devdb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devuser -d spotify"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   redis:
     image: redis:7-alpine
     container_name: spotify-ai-redis
     ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    restart: unless-stopped
-
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: spotify-ai-app
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    depends_on:
-      - redis
+      - "127.0.0.1:6379:6379"
     restart: unless-stopped
 
 volumes:
-  redis_data:
+  devdb_data:
