@@ -245,7 +245,7 @@ one-day-of-plays tolerance.
 |---|---|---|
 | `listening_history` | 271,618 | 2009-02-17 → 2026-09-27 (17.6 years); the live sync appends new plays |
 | `tracks` | 84,185 | 54,068 of them played at least once |
-| `artists` | 19,646 | 3,231 with genres |
+| `artists` | 19,646 | 3,266 with genres |
 | `albums` | 44,570 | |
 | `track_features` | 79,560 | 94.51 % of the catalog; 362 *played* tracks still lack features |
 | `user_playlists` | 1,739 | |

@@ -194,13 +194,17 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   page and the table honestly.
 
 ### KI-011 · Played artists with no genres, and the Spotify ceiling behind it
-- **Evidence.** `artists`: 19,646 total, 5,075 attempted (`genre_synced_at`), **3,231 with genres**.
-  Of artists with ≥5 plays, **1,620** still have no genres after the backfill drained its queue —
-  they were attempted and Spotify returned an empty genre list.
+- **Evidence.** `artists`: 19,646 total, 5,075 attempted (`genre_synced_at`), **3,266 with genres**
+  (3,231 before F-13's second source; as of 2026-09-28). Of artists with ≥5 plays, **1,587** still
+  have no genres (1,620 before the first second-source passes; 1,572 left in the queue) — they were
+  attempted and Spotify returned an empty genre list.
 - **Impact.** Genre-driven pages (genres dashboard, taste genre affinity, mood/vibe framing) are
   correct but thin for exactly the niche artists that make the listening history interesting.
-- **Fix.** Roadmap **F-13**: a second source (MusicBrainz / Last.fm / Discogs) behind a cache, plus a
-  provenance column so a genre's origin is auditable.
+- **Fix.** Roadmap **F-13** ships the second source (MusicBrainz key-less, Last.fm/Discogs behind the
+  same interface and a key) with a `genre.genre_source_cache` that is rate-limit aware and resumable,
+  and `genre.artist_genre_source` — one provenance row per (artist, genre), so every genre row says
+  where it came from. Still open: drain the queue to the target, which is a bounded pass
+  (`spotify-ai second-genres --limit N`, ~1 request/second) rather than a code change.
 
 ### KI-012 · Documentation has drifted from the database
 - **Evidence.** `docs/database-architecture.md` states `listening_history` = 294,095 rows,
