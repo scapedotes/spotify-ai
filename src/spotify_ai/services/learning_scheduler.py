@@ -167,7 +167,6 @@ class LearningScheduler:
             "snapshots": self._job_snapshots,
             "vibe-backfill": self._job_vibe_backfill,
             "digest": self._job_digest,
-
             "cost": self._job_cost,
         }
         handler = handlers.get(name)

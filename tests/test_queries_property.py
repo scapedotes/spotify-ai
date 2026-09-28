@@ -927,7 +927,9 @@ class TestLibraryGrid:
 
     @given(sort=sampled_from(LIBRARY_SORTS), ownership=sampled_from(LIBRARY_FILTERS))
     @settings(max_examples=20)
-    def test_every_sort_and_filter_pair_is_pure(self, sort: str, ownership: str) -> None:
+    def test_every_sort_and_filter_pair_is_pure(
+        self, sort: str, ownership: str
+    ) -> None:
         first = str(queries.library_grid(sort=sort, ownership=ownership))
         assert str(queries.library_grid(sort=sort, ownership=ownership)) == first
 
@@ -1116,8 +1118,12 @@ class TestRelatedMemories:
     def test_both_patterns_are_escaped_and_wrapped(self) -> None:
         stmt = queries.get_related_memories("50%", "A_B")
         assert set(stmt._bindparams) == {"track_pattern", "artist_pattern", "limit"}
-        assert stmt._bindparams["track_pattern"].value == f"%{queries._like_term('50%')}%"
-        assert stmt._bindparams["artist_pattern"].value == f"%{queries._like_term('A_B')}%"
+        assert (
+            stmt._bindparams["track_pattern"].value == f"%{queries._like_term('50%')}%"
+        )
+        assert (
+            stmt._bindparams["artist_pattern"].value == f"%{queries._like_term('A_B')}%"
+        )
 
     def test_a_missing_name_is_safe(self) -> None:
         """Empty and absent names both degrade to "matches anything"."""
