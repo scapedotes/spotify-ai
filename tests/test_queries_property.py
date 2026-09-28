@@ -2231,6 +2231,10 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # similar *to*, so neither has a meaningful no-argument call.
         "similar_seed",
         "similar_tracks",
+        # E-4's two genre-shaped builders: the tag is the whole subject of each,
+        # and a genre playlist with no genre is not a thing this file can build.
+        "genre_affinity_artists",
+        "genre_playlist_candidates",
     }
 )
 
@@ -2344,6 +2348,65 @@ class TestSimilarSongsBuilders:
         for builder in (queries.most_played_seed_tracks, queries.vibe_vector_coverage):
             first = str(builder())
             assert str(builder()) == first, builder.__name__
+
+
+class TestGenreExploreBuilders:
+    """E-4's builders: the genre list, one genre's affinity, its pool, KI-011.
+
+    The behaviour lives in ``tests/test_genre_explore.py``; what this class adds
+    is the *property* half every builder here must carry — a ``TextClause``, a
+    bound parameter rather than an interpolated one, and purity under repetition
+    — so the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        for stmt in (
+            queries.genre_play_counts(),
+            queries.genre_affinity_artists("hip hop"),
+            queries.genre_playlist_candidates("hip hop"),
+            queries.genreless_played_artists(),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_tag_is_always_a_bound_parameter(self) -> None:
+        stmt = queries.genre_affinity_artists("hip hop")
+        assert ":genre" in str(stmt)
+        assert stmt._bindparams["genre"].value == "hip hop"
+        pool = queries.genre_playlist_candidates("hip hop")
+        assert pool._bindparams["genre"].value == "hip hop"
+        assert pool._bindparams["artist_limit"].value == queries.GENRE_ARTIST_LIMIT
+        assert (
+            pool._bindparams["tracks_per_artist"].value
+            == queries.GENRE_TRACKS_PER_ARTIST
+        )
+
+    def test_a_tag_that_carries_sql_cannot_reach_the_sql(self) -> None:
+        hostile = "x'; DROP TABLE artists; --"
+        for builder in (
+            queries.genre_affinity_artists,
+            queries.genre_playlist_candidates,
+        ):
+            assert "DROP TABLE" not in str(builder(hostile))
+
+    def test_the_limits_are_clamped_and_bound(self) -> None:
+        assert (
+            queries.genre_play_counts(999)._bindparams["limit"].value
+            == queries.GENRE_LIST_LIMIT
+        )
+        assert queries.genreless_played_artists(0)._bindparams["min_plays"].value == 1
+
+    @given(
+        genre=text(max_size=24),
+        limit=integers(min_value=-5, max_value=500),
+    )
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_tag(self, genre: str, limit: int) -> None:
+        first = str(queries.genre_affinity_artists(genre, limit))
+        assert str(queries.genre_affinity_artists(genre, limit)) == first
+        first = str(queries.genre_play_counts(limit))
+        assert str(queries.genre_play_counts(limit)) == first
+        first = str(queries.genreless_played_artists(limit))
+        assert str(queries.genreless_played_artists(limit)) == first
 
 
 class TestPlaylistStudioBuilders:

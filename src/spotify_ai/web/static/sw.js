@@ -93,7 +93,7 @@ const CACHEABLE_ASSET_EXTENSIONS = [
 const SHELL_DESTINATIONS = [
   { href: '/', label: 'Home' },
   { href: '/library', label: 'Library' },
-  { href: '/recommend', label: 'Discover' },
+  { href: '/discover', label: 'Discover' },
   { href: '/chat', label: 'Chat' },
   { href: '/memory', label: 'You' },
 ];
@@ -118,6 +118,7 @@ const OFFLINE_SURFACES = [
   { name: 'history', label: 'Playback history' },
   { name: 'ingest-health', label: 'Ingest health' },
   { name: 'similar-songs', label: 'Similar songs' },
+  { name: 'genre-explore', label: 'Genre playlist' },
 ];
 
 function isNeverCached(pathname) {

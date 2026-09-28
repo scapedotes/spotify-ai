@@ -179,6 +179,17 @@ SURFACES: tuple[Surface, ...] = (
         "Similar songs",
         "No similar tracks to show for this seed.",
     ),
+    # E-4 · one genre's generated playlist.  Registered for the same reason
+    # E-2's list is: it is server-rendered HTML that can come back empty for
+    # several different reasons (a genre with no plays, an artist pool whose
+    # tracks are not held locally, a read that failed), so the offline shell has
+    # to be able to name it and the four-state contract has to hold on it.
+    Surface(
+        "genre-explore",
+        "partials/_genre_playlist.html",
+        "Genre playlist",
+        "No playlist for this genre yet.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

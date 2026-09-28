@@ -4014,7 +4014,7 @@ def genre_play_counts(limit: int = GENRE_LIST_LIMIT) -> TextClause:
     and return nothing for a dataset that stops in the past (KI-006).
     """
     return text(
-        f"""
+        """
         SELECT
             g.genre                                 AS genre,
             count(*)                                AS plays,
@@ -4034,9 +4034,7 @@ def genre_play_counts(limit: int = GENRE_LIST_LIMIT) -> TextClause:
     ).bindparams(limit=_clamped(limit, GENRE_LIST_LIMIT))
 
 
-def genre_affinity_artists(
-    genre: str, limit: int = GENRE_ARTIST_LIMIT
-) -> TextClause:
+def genre_affinity_artists(genre: str, limit: int = GENRE_ARTIST_LIMIT) -> TextClause:
     """The owner's top artists in one genre, by the owner's own plays (E-4).
 
     ``plays`` is *plays in this genre*, not the artist's lifetime plays: an

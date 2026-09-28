@@ -101,6 +101,9 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     "history": {"history": _history([])},
     "ingest-health": {"health": []},
     "similar-songs": {"similar": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
+    "genre-explore": {
+        "explore": SimpleNamespace(playlist=[], empty_reason=None, limit=25)
+    },
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -278,6 +281,28 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
                     spotify_uri=None,
                     score=1.25,
                     why="12-d feature cosine 0.97 to the seed.",
+                )
+            ],
+            empty_reason=None,
+            limit=25,
+        )
+    },
+    "genre-explore": {
+        "explore": SimpleNamespace(
+            playlist=[
+                SimpleNamespace(
+                    track_id=11,
+                    name="SUNNY",
+                    artist_name="BROCKHAMPTON",
+                    artist_id=3,
+                    spotify_id=None,
+                    spotify_uri=None,
+                    artist_plays=2796,
+                    track_plays=41,
+                    why=(
+                        "BROCKHAMPTON is one of your top artists in this genre "
+                        "with 2,796 plays in it; you have played it 41 times."
+                    ),
                 )
             ],
             empty_reason=None,
@@ -686,10 +711,14 @@ class TestTheOfflineShell:
             {"name": surface.name, "label": surface.label} for surface in SURFACES
         ]
         destinations = _js_objects(source, "SHELL_DESTINATIONS")
+        # The Discover tab has landed on ``/discover`` since E-1 moved it off
+        # ``/recommend`` (``base.html``); the shell's own copy of the five
+        # destinations had been left behind, which is exactly the divergence this
+        # pin exists to catch.
         assert [entry["href"] for entry in destinations] == [
             "/",
             "/library",
-            "/recommend",
+            "/discover",
             "/chat",
             "/memory",
         ]

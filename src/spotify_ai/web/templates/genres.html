@@ -1,0 +1,135 @@
+{#
+  E-4 · Explore genres — the surface E-1's *Explore genres* card opens.
+
+  Two stages on one route, because picking a genre and getting its playlist are
+  one flow (E-2's shape):
+
+  * **no ``?genre=``** — the picker: every tag with the owner's own play count
+    in it, each row a link that names the same tag, plus the KI-011 exclusion
+    count the third acceptance criterion requires to be *shown*;
+  * **``?genre=<tag>``** — the picked genre's affinity ranking (the owner's top
+    artists *in it*, by their plays *in it*) and the generated playlist, whose
+    rows say their own numbers.
+
+  Every number this page prints is a row's own or a live count: the play counts
+  come from ``genre_play_counts``, the exclusion from ``genreless_played_artists``
+  (read live, not transcribed from KI-011), and the allocation sentence is
+  written from the finished rows.  The only constants are the roadmap item's name
+  and the copy ``services/genre_explore`` owns.
+#}
+{% extends "base.html" %}
+{% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ entry.label }}</h1>
+    <p class="page-subtitle">{{ entry.summary }}</p>
+  </div>
+</header>
+
+<section class="ui-card" aria-labelledby="genre-picker-heading" data-testid="genres-picker">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="genre-picker-heading">Your genres, by your own plays</h2>
+    {% if menu %}<span class="ui-text-muted" data-testid="genre-menu-count">{{ menu|length }} genres with plays</span>{% endif %}
+  </div>
+  {% if db_offline %}
+  <p class="ui-text-muted" data-testid="genre-menu-unavailable">
+    The genre list cannot be read while the database is unavailable. Every count
+    on this page is read live, so none of it is shown rather than shown stale.
+  </p>
+  {% elif not menu %}
+  <p class="ui-text-muted" data-testid="genre-menu-empty">{{ no_genres_line }}</p>
+  {% else %}
+  <ul class="ranked-list" data-genre-menu>
+    {% for row in menu %}
+    <li class="ranked-item genre-choice" data-genre="{{ row.genre.genre }}" data-genre-plays="{{ row.genre.plays }}">
+      <div class="ranked-info">
+        <a class="ranked-name" data-genre-link href="{{ row.href }}">{{ row.genre.genre }}</a>
+        <span class="ranked-sub">{{ row.line }}</span>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="ui-text-muted" data-testid="genre-menu-bound">
+    The fifty tags with the most plays in this library, most first. A play counts
+    once for every tag its artist carries, so these counts overlap by design and
+    no row states a share of a total.
+  </p>
+  {% endif %}
+</section>
+
+{% if explore and explore.genre %}
+<section class="ui-card" aria-labelledby="genre-affinity-heading" data-testid="genre-affinity">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="genre-affinity-heading">Your top artists in {{ explore.genre }}</h2>
+    <a class="ui-btn ui-btn-secondary" href="{{ surface_path }}" data-change-genre>Pick another genre</a>
+  </div>
+  {% if explore.top_artists %}
+  <ol class="ranked-list" data-affinity-list>
+    {% for artist in explore.top_artists %}
+    <li class="ranked-item" data-affinity-artist="{{ artist.artist_id }}" data-artist-plays="{{ artist.plays }}">
+      <div class="ranked-info">
+        <span class="ranked-name">{{ artist.name }}</span>
+        <span class="ranked-sub">{{ top_artist_sentence(artist, rank=loop.index) }}</span>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  <p class="ui-text-muted" data-testid="genre-affinity-note">
+    These are the artists the playlist is weighted by, in the order their plays
+    in {{ explore.genre }} put them. The ranking is your affinity, not popularity.
+  </p>
+  {% endif %}
+  {% if missing_genre_line %}
+  <p class="ui-text-muted" data-testid="genre-missing">{{ missing_genre_line }}</p>
+  {% endif %}
+</section>
+{% elif query and not db_offline %}
+<section class="ui-card" data-testid="genres-picker-return">
+  <p class="ui-text-muted">
+    No genre named &ldquo;{{ query }}&rdquo; could be read. Pick one of the tags above.
+  </p>
+</section>
+{% endif %}
+
+<section class="ui-card" aria-labelledby="genre-playlist-heading">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="genre-playlist-heading">
+      {% if explore and explore.genre %}Playlist for {{ explore.genre }}{% else %}Your genre playlist{% endif %}
+    </h2>
+    {% if explore and explore.playlist %}<span class="ui-text-muted" data-testid="genre-playlist-count">{{ explore.playlist|length }} tracks</span>{% endif %}
+    {% if explore and explore.genre %}<span class="ui-text-muted" data-testid="genre-playlist-size" data-genre-limit="{{ explore.limit }}">asked for {{ explore.limit }}</span>{% endif %}
+  </div>
+  {% if allocation_line and explore and explore.playlist %}
+  <p class="ui-text-muted" data-testid="genre-allocation">{{ allocation_line }}</p>
+  {% endif %}
+  <ol class="ranked-list" data-ranked-list="genre-playlist">
+    {% include "partials/_genre_playlist.html" %}
+  </ol>
+  {% if explore and explore.playlist %}
+  <p class="ui-text-muted" data-testid="genre-playlist-query">
+    Read from <code>{{ explore.query }}</code>: the pool is every track this
+    library holds for the genre's top artists, so a row the owner has not played
+    yet can still earn its place by the artist's affinity.
+  </p>
+  {% endif %}
+</section>
+
+<section class="ui-card" aria-labelledby="genre-exclusion-heading" data-testid="genre-exclusion">
+  <h2 class="ui-card-title" id="genre-exclusion-heading">What a genre playlist cannot reach</h2>
+  {% if exclusion_line %}
+  <p class="ui-text-muted" data-testid="genre-exclusion-line" data-genreless-artists="{{ explore.exclusion.genreless_artists }}" data-played-artists="{{ explore.exclusion.played_artists }}">{{ exclusion_line }}</p>
+  {% else %}
+  <p class="ui-text-muted" data-testid="genre-exclusion-unavailable">
+    The exclusion count is a live read of the artists you have played, so it is
+    unavailable while the database cannot be read.
+  </p>
+  {% endif %}
+</section>
+
+<p class="ui-text-muted" data-testid="genre-roadmap-item">
+  Genre exploration is roadmap item <strong>{{ entry.item }}</strong>; the exclusion
+  count above is <strong>KI-011</strong>, and F-13's second genre source is what shrinks it.
+</p>
+{% endblock %}

@@ -14,6 +14,7 @@ Layout::
     GET /cultural|/compatibility|/quiz|/system-status
     GET /discover                   the discovery hub: five entry points (E-1)
     GET /discover/<slug>            a surface's entry screen (E-1)
+    GET /discover/genres?genre=<tag>  explore genres: the picker, then the playlist (E-4)
     GET /jobs                      the last runs of every job (G-6)
     GET /history                   playback history, newest first (C-5)
     GET /time-machine              "this week in 2013" + the rediscovery queue (C-11)
@@ -125,6 +126,17 @@ from spotify_ai.services.insight_service import (
     configured_gap_minutes,
 )
 from spotify_ai.web import discography as discography_copy
+from spotify_ai.services.genre_explore import (
+    DEFAULT_PLAYLIST_SIZE,
+    SURFACE_SLUG as GENRE_SURFACE_SLUG,
+    allocation_sentence,
+    exclusion_sentence,
+    genre_menu_share,
+    missing_genre_reason,
+    no_genres_reason,
+    playlist_size,
+    top_artist_sentence,
+)
 from spotify_ai.services.similar_songs import (
     MOODS,
     SURFACE_SLUG,
@@ -1724,6 +1736,109 @@ async def _similar_result_context(
         "handoff": handoff,
         "db_offline": _db_offline(request) or read_failed,
     }
+
+
+# ── E-4 · Explore genres — the surface E-1's third card opens ─────────────────
+# Registered *above* ``HUB_PATH + "/{slug}"`` for the same reason E-2's and E-3's
+# routes are: Starlette resolves in registration order, so the generic "results
+# are not built yet" entry screen would otherwise answer for this exact path.
+# ``tests/test_discovery_hub.py`` asserts the card's href answers with the
+# picker rather than the placeholder.
+#
+# One route, two stages (E-2's shape): no ``?genre=`` is the menu — every tag
+# with the owner's play count in it, and KI-011's exclusion count — and
+# ``?genre=<tag>`` is that genre's affinity ranking plus the playlist weighted
+# toward it.  The tag travels as a *query* parameter rather than a path segment
+# because a real tag can contain ``/`` (``r&b/hip hop``) and would then not be
+# addressable as one segment.
+#
+# Every sentence this page prints comes from ``services/genre_explore`` — the
+# play count's own line, the allocation's, the exclusion's and each row's
+# ``why`` — so the screen and the tests read one wording instead of two.
+
+GENRE_EXPLORE_PATH = f"{HUB_PATH}/{GENRE_SURFACE_SLUG}"
+
+#: The sentinel ``_safe`` returns when the *read* failed, as distinct from a
+#: genre with nothing behind it (the service answers that with ``empty_reason``).
+#: Only a failed read renders the degraded state, and it must not be reported as
+#: "this genre has no plays" (E-3's rule, at the same kind of boundary).
+_GENRE_READ_FAILED = object()
+
+
+@router.get(GENRE_EXPLORE_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_genre_explore(
+    request: Request,
+    genre: str | None = Query(None, max_length=120),
+    limit: int = Query(DEFAULT_PLAYLIST_SIZE, ge=1),
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """E-4: pick a genre, get a playlist weighted to your top artists in it.
+
+    All three of the item's criteria are on this one page: every genre row
+    carries the owner's play count in it (``genre_menu_share``), the playlist is
+    apportioned across the genre's top artists by the owner's plays *in that
+    genre* (``allocation_sentence``, and each row's own ``why``), and the
+    artists no genre can reach are excluded **and counted** (``exclusion_sentence``,
+    KI-011's number, read live).
+
+    A genre this library does not carry is not a 404: it renders the menu with
+    the service's own ``empty_reason``, the distinction E-2 draws between a
+    missing seed and a list that came back empty.  A read that failed is neither
+    — ``db_offline`` is widened to cover it, so the surface says it could not
+    look rather than that the genre is empty.
+    """
+    entry = entry_point(GENRE_SURFACE_SLUG)
+    term = (genre or "").strip()
+    explore: Any = None
+    read_failed = False
+    if not _db_offline(request):
+        explore = await _safe(
+            request,
+            lambda: service.genre_explore(term or None, limit=limit),
+            _GENRE_READ_FAILED,
+            what="genre_explore",
+        )
+        read_failed = explore is _GENRE_READ_FAILED
+        if read_failed:
+            explore = None
+    menu = (
+        [
+            {
+                "genre": row,
+                "line": genre_menu_share(row),
+                "href": f"{GENRE_EXPLORE_PATH}?{urlencode({'genre': row.genre})}",
+            }
+            for row in explore.genres
+        ]
+        if explore
+        else []
+    )
+    return _render(
+        request,
+        "genres.html",
+        {
+            "entry": entry,
+            "surface_path": GENRE_EXPLORE_PATH,
+            "stage": "result" if term else "pick",
+            "query": term,
+            "explore": explore,
+            "menu": menu,
+            "read_failed": read_failed,
+            "limit": playlist_size(limit),
+            "allocation_line": (
+                allocation_sentence(explore.playlist) if explore else None
+            ),
+            "exclusion_line": (
+                exclusion_sentence(explore.exclusion) if explore else None
+            ),
+            "no_genres_line": no_genres_reason(),
+            "missing_genre_line": (
+                missing_genre_reason(term) if (term and explore) else None
+            ),
+            "top_artist_sentence": top_artist_sentence,
+            "db_offline": _db_offline(request) or read_failed,
+        },
+    )
 
 
 @router.get(HUB_PATH + "/{slug}", response_class=HTMLResponse, include_in_schema=False)

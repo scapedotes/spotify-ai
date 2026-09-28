@@ -146,7 +146,9 @@ def affine_artists(rows: Sequence[Any]) -> list[AffinityArtist]:
         AffinityArtist(
             artist_id=_as_int(row["artist_id"]),
             name=row["artist_name"] or "",
-            plays=_as_int(row["artist_plays"] if "artist_plays" in row else row["plays"]),
+            plays=_as_int(
+                row["artist_plays"] if "artist_plays" in row else row["plays"]
+            ),
         )
         for row in rows
     ]
@@ -196,7 +198,11 @@ def allocate_slots(weights: Sequence[int], slots: int) -> tuple[int, ...]:
     remaining = slots - sum(apportioned)
     order = sorted(
         range(len(weights)),
-        key=lambda index: (-(quotas[index] - apportioned[index]), -weights[index], index),
+        key=lambda index: (
+            -(quotas[index] - apportioned[index]),
+            -weights[index],
+            index,
+        ),
     )
     for index in order[: max(0, remaining)]:
         apportioned[index] += 1
@@ -226,7 +232,9 @@ def build_playlist(
     """
     size = playlist_size(limit)
     ranking = list(artists)
-    pools: dict[int, list[PlaylistCandidate]] = {artist.artist_id: [] for artist in ranking}
+    pools: dict[int, list[PlaylistCandidate]] = {
+        artist.artist_id: [] for artist in ranking
+    }
     for candidate in candidates:
         pool = pools.get(candidate.artist_id)
         if pool is not None:
