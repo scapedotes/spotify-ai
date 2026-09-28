@@ -611,6 +611,49 @@ button {
   transition: width 0.3s ease;
 }
 
+/* ── C-6 · the top-artists bar states its own count ────────────────────────
+   The thin hover line above is the shared indicator every ranked list uses.
+   The artists leaderboard's acceptance is stronger: the number *on* the bar has
+   to equal the number in the label, so this list's bar is always visible and
+   tall enough to carry its count, with a floor width so a one-play row still
+   shows a legible number.  Scoped to ``data-ranked-list="artists"`` so no other
+   list's geometry moves; every value is a token, so the ad-hoc-CSS census sees
+   no new literal. */
+[data-ranked-list="artists"] .ranked-bar-wrapper {
+  display: block;
+  position: relative;
+  height: var(--space-md);
+  background: var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+[data-ranked-list="artists"] .ranked-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: var(--space-3xl);
+  height: 100%;
+  border-radius: var(--radius-sm);
+}
+
+[data-ranked-list="artists"] .ranked-bar-count {
+  padding: 0 var(--space-2xs);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-inverse);
+  white-space: nowrap;
+}
+
+[data-ranked-list="artists"] .ranked-name {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+[data-ranked-list="artists"] .ranked-name:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 /* ── Genre Distribution ────────────────────────────────────────────────── */
 
 .genre-list {

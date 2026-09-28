@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+
+{% block title %}{{ artist.name if artist else "Artist" }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# C-6 · The page a *Top artists* row opens (``IMG-15``).  The row on the
+   leaderboard is a number counted over a window; this page states which window
+   it is showing (the selector writes it into the URL, the server renders every
+   number from the resolved value) and splits the two questions a listener asks:
+   "how much have I played this artist" (all time) and "how much lately" (the
+   selected window, counted by a query that names that window in its own SQL).
+
+   Two absences are different answers and are stated separately: an artist the
+   catalogue does not have is a 404, while an artist nobody has played yet is a
+   page that says so — never a page of zeroes pretending to be data. #}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ artist.name if artist else "Artist not found" }}</h1>
+    {% if artist %}
+    <p class="page-subtitle">
+      {% if artist.genres %}
+      {% for genre in artist.genres[:6] %}<span class="ui-badge" data-artist-genre>{{ genre }}</span>{% endfor %}
+      {% if artist.genres | length > 6 %}
+      <span class="ui-text-muted" data-artist-genre-overflow>+{{ artist.genres | length - 6 }} more</span>
+      {% endif %}
+      {% else %}
+      <span class="ui-text-muted" data-artist-genres-missing>No genre tags synced for this artist.</span>
+      {% endif %}
+      {% if artist.spotify_id %}
+      <a class="ui-text-muted" data-artist-spotify
+         href="https://open.spotify.com/artist/{{ artist.spotify_id }}"
+         target="_blank" rel="noopener">Open on Spotify</a>
+      {% endif %}
+    </p>
+    {% endif %}
+  </div>
+</header>
+
+{% include "partials/_period_selector.html" %}
+
+{% if not artist %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>{% if db_offline %}Database unavailable{% else %}No such artist{% endif %}</strong>
+    <p>
+      {% if db_offline %}The artist could not be read. Reload when the database is back.
+      {% else %}Nothing in the catalogue carries this artist id.{% endif %}
+    </p>
+  </div>
+</div>
+{% else %}
+
+<section class="dashboard-section" id="artist-summary"
+         aria-labelledby="artist-summary-heading"
+         data-artist-id="{{ artist.artist_id }}"
+         data-period-days="{{ artist.period_days }}"
+         data-period-label="{{ artist.period_label }}">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="artist-summary-heading">This artist</h2>
+      <span class="ui-text-muted" data-artist-window>{{ artist.period_label }}</span>
+    </div>
+    <div class="card-body">
+      <ul class="ranked-list" data-artist-summary>
+        <li class="ranked-item">
+          <span class="ranked-name">Plays, all time</span>
+          <span class="ranked-metrics" data-artist-total-plays>{{ artist.total_plays }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Plays, {{ artist.period_label }}</span>
+          <span class="ranked-metrics" data-artist-period-plays>{{ artist.period_plays }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Hours, {{ artist.period_label }}</span>
+          <span class="ranked-metrics" data-artist-period-hours>{{ artist.period_hours }}h</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Tracks, {{ artist.period_label }}</span>
+          <span class="ranked-metrics" data-artist-period-tracks>{{ artist.period_tracks }}</span>
+        </li>
+        {% if artist.first_played_at %}
+        <li class="ranked-item">
+          <span class="ranked-name">First played</span>
+          <span class="ranked-metrics" data-artist-first-played>{{ artist.first_played_at.strftime("%Y-%m-%d") }}</span>
+        </li>
+        {% endif %}
+        {% if artist.last_played_at %}
+        <li class="ranked-item">
+          <span class="ranked-name">Last played</span>
+          <span class="ranked-metrics" data-artist-last-played>{{ artist.last_played_at.strftime("%Y-%m-%d") }}</span>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="artist-tracks" aria-labelledby="artist-tracks-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="artist-tracks-heading">Top tracks, {{ artist.period_label }}</h2>
+      <span class="ui-text-muted">{{ artist.top_tracks | length }} shown</span>
+    </div>
+    <div class="card-body">
+      {% if artist.period_plays == 0 %}
+      <p class="ui-empty" data-artist-no-plays>
+        <span class="ui-empty-title">Nothing played in {{ artist.period_label | lower }}</span>
+        <span class="ui-text-muted">Every one of this artist's {{ artist.total_plays }} plays is outside the selected window — pick a wider period to see them.</span>
+      </p>
+      {% elif artist.top_tracks %}
+      {% set peak = artist.top_tracks | map(attribute="plays") | max %}
+      <ol class="ranked-list" data-ranked-list="artist-tracks"
+          data-period-days="{{ artist.period_days }}"
+          data-period-label="{{ artist.period_label }}">
+        {% for track in artist.top_tracks %}
+        <li class="ranked-item" data-artist-track-row>
+          <span class="rank-number">{{ loop.index }}</span>
+          <div class="ranked-info">
+            {% if track.track_id %}
+            <a class="ranked-name" href="/track/{{ track.track_id }}" data-track-link>{{ track.name }}</a>
+            {% else %}
+            <span class="ranked-name">{{ track.name }}</span>
+            {% endif %}
+          </div>
+          <div class="ranked-metrics">
+            <span class="ranked-plays" data-plays="{{ track.plays }}">{{ track.plays }} plays</span>
+            <span class="ranked-hours">{{ track.hours }}h</span>
+          </div>
+          <div class="ranked-bar-wrapper">
+            <div class="ranked-bar" data-plays="{{ track.plays }}" style="width: {{ ((track.plays / peak * 100) if peak else 0) | round(1) }}%"><span class="ranked-bar-count">{{ track.plays }}</span></div>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="empty-state" data-artist-no-tracks>No tracks of this artist were played in {{ artist.period_label | lower }}.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% endif %}
+{% endblock %}

@@ -58,7 +58,7 @@
     <details class="stats-home-panel" data-stats-panel="artists" open>
       <summary>Top artists<span class="stats-home-window">{% if _server %}{{ stats_home.top_artists | length }} shown{% endif %}</span></summary>
       {% if _server %}
-        {% with artists = stats_home.top_artists, window_days = stats_home.period_days, window_label = stats_home.period_label %}
+        {% with artists = stats_home.top_artists, window_days = stats_home.period_days, window_label = stats_home.period_label, window_slug = _slug %}
           {% include "partials/_top_artists.html" %}
         {% endwith %}
       {% else %}

@@ -1301,6 +1301,42 @@ async def page_track(
     )
 
 
+@router.get("/artist/{artist_id}", response_class=HTMLResponse, include_in_schema=False)
+async def page_artist(
+    request: Request,
+    artist_id: int,
+    service: AnalyticsService = ServiceDep,
+    period: str | None = Query(None),
+) -> HTMLResponse:
+    """The page a *Top artists* row opens (C-6, ``IMG-15``): one artist, period-aware.
+
+    The row arrived with the window it was counted over (``?period=``), so the
+    page resolves the same value and renders every number from it — the selector
+    writes the choice back into the URL, and nothing here re-derives a default
+    of its own (C-1).
+
+    An artist the catalogue does not have is a 404; a *database* that could not
+    be read is not — it renders the degraded banner, because "we could not look"
+    and "it is not there" are different answers.
+    """
+    context = _period_context(period)
+    offline = _db_offline(request)
+    artist = None
+    if not offline:
+        artist = await _safe(
+            request,
+            lambda: service.artist_context(artist_id, period_days=context["period"]),
+            None,
+            what="artist_context",
+        )
+    return _render(
+        request,
+        "artist.html",
+        {"artist": artist, "artist_id": artist_id, **context},
+        status_code=404 if (artist is None and not offline) else 200,
+    )
+
+
 # ---------------------------------------------------------------------------
 # HTMX fragments (dashboard)
 # ---------------------------------------------------------------------------
