@@ -335,6 +335,46 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   documentation-worthy admin API or it is dead weight.
 - **Fix.** Roadmap **E-11**: classify each as *admin API* (document it) or *wire it into the UI*
   (search, top tracks/artists are obviously useful) or *delete*.
+- **Disposition (E-11), decided 2026-09-28.** Every one of the fifteen paths carries one of the
+  three verdicts below — **fourteen stay as the documented admin read API**, **one
+  (`/api/search`) is wired into the UI** by **E-9** (the library header on `insights.html`), and
+  **none was deleted**. The programmatic API is a product surface in its own right
+  (`docs/architecture.md`), each path has either a page that renders the same data server-side or an
+  in-repo caller, and deleting a working read endpoint to satisfy a count would have removed that
+  surface. The documentation half of the verdict is [`api.md`](api.md), which gives every path its
+  auth model, its page twin and its consumer. One correction to the sweep above: "no caller
+  anywhere in the repo" is no longer literally true — since **I-9** converted it to the generated
+  client, `scripts/validate_api.py` probes five of these paths (`top-artists`, `top-tracks`,
+  `stats`, `genres`, `platforms`) with typed methods, and the client itself is generated from this
+  app's OpenAPI document.
+
+  | path | method-paths | verdict | evidence |
+  |---|---|---|---|
+  | `/api/genres` | `GET` | documented admin API | JSON twin of the `GET /dashboard/genres` fragment and the explore bar chart; probed by `scripts/validate_api.py` |
+  | `/api/search` | `GET` | wired into the UI | E-9: the library header on `insights.html` fetches it (`static/js/search.js`); a page surface in `api/security.py` |
+  | `/api/platforms` | `GET` | documented admin API | twin of the platform split the explore and insights pages render server-side; probed by `scripts/validate_api.py` |
+  | `/api/patterns/hourly` | `GET` | documented admin API | twin of `GET /explore/chart?chart_type=heatmap` and the insights page's hour-of-day table |
+  | `/api/summary` | `GET` | documented admin API | the dashboard's whole payload in one response, instead of six calls for a key-holding client |
+  | `/api/top-artists` | `GET` | documented admin API | JSON twin of the `GET /dashboard/top-artists` fragment; probed through the generated client |
+  | `/api/top-tracks` | `GET` | documented admin API | twin of `GET /dashboard/top-tracks` and the explore bar chart; probed through the generated client |
+  | `/api/trends/daily` | `GET` | documented admin API | twin of the `GET /dashboard/daily-trend` fragment and the explore line chart; the only surface taking a day count |
+  | `/api/stats` | `GET` | documented admin API | arbitrary `from_date`/`to_date` totals, which no fragment takes; the deploy runbook's own curl example uses it |
+  | `/api/gdpr/data` | `GET`, `DELETE` | documented admin API | the export and the erasure of the owner's data right; key-only on purpose — the export is the whole dataset and the erasure is irreversible |
+  | `/api/spotify/me` | `GET` | documented admin API | named in `README.md`; the token sanity check against Spotify `/v1/me` |
+  | `/api/spotify/connect` | `GET` | documented admin API | named in `README.md` and `docs/deployment-status.md`; 302 to the broker's login page, a navigation that cannot carry a key |
+  | `/api/spotify/refresh` | `GET`, `POST` | documented admin API | token rotation for an operator or a job; the UI sync button uses `/api/spotify/playlists/trigger-sync` instead |
+  | `/api/spotify/sync-status` | `GET` | documented admin API | the sync engine's state, same handler as the page-wired `/api/spotify/playlists/sync-status` |
+  | `/api/spotify/broker-status` | `GET` | documented admin API | named in `README.md` and `docs/deployment-status.md`; broker state plus the granted/missing scope table **A-11** needs |
+
+  The machine-readable record is `scripts/endpoint_verdicts.json` (same fifteen paths, same
+  verdicts, same 17 method-paths). Check 7 of `scripts/check_doc_refs.py` asserts this table and
+  that record agree and that each verdict names a file which really carries the path;
+  `tests/test_endpoint_dispositions.py` asserts every verdict against the live route table — a
+  *deleted* verdict must be absent from the app, a *wired* one must be a page surface a page really
+  calls — and fails when a key-protected `/api/` path appears with no verdict here. That is the
+  mechanism this issue asked for: the next dead endpoint arrives as a red test, not as a 401 nobody
+  notices. The deployed half stays open with the rest of the campaign — nothing here was checked
+  against the deployed revision.
 
 ### KI-018 · 362 played tracks have no audio features — **consciously retired**
 - **Evidence.** `track_features` covers 79,560 of 84,185 tracks (94.51 %); the gap that matters is

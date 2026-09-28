@@ -448,6 +448,7 @@ shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 | [`docs/architecture.md`](docs/architecture.md) | Components, request flow, where the data lives, the two environments, the invariants |
 | [`docs/running-locally.md`](docs/running-locally.md) | The exact local sequence: database, migrations, app, e2e journey, tests |
 | [`docs/known-issues.md`](docs/known-issues.md) | Numbered defect register (21 issues) with repro evidence and severities |
+| [`docs/api.md`](docs/api.md) | Every key-only `/api/` path and the verdict E-11 recorded for it — documented admin API, wired into the UI or deleted |
 | [`docs/deployment-status.md`](docs/deployment-status.md) | Live Google Cloud state, cost posture, redeploy procedure |
 | [`docs/memory-strategy.md`](docs/memory-strategy.md) | Memory decision record (in-app pgvector vs Hindsight vs hybrid; the VM question) |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Running progress log, with an explicit "unverified" list per entry |

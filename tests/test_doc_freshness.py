@@ -47,6 +47,7 @@ freshness check that cannot read the source has nothing to say about staleness.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -685,9 +686,83 @@ _CLEAN_KI = """\
 - **Fix.** Roadmap **A-1**.
 """
 
+#: A roadmap that cites KI-017, which the disposition fixtures below need: check 4
+#: requires every register entry to be owned by an item.
+_KI017_ROADMAP = _CLEAN_ROADMAP.replace(
+    "| **A-1** | the only item | first |",
+    "| **A-1** | the only item | first; owns KI-001 and KI-017 |",
+)
+
+#: The E-11 fixtures.  A register block with the disposition table, the machine
+#: record beside it, and the document a *documented admin API* verdict points at —
+#: small enough to reason about, shaped exactly like the real ones.
+_KI017_TITLE = "### KI-017 · key-only endpoint paths (E-11)"
+
+
+def _api_doc_fixture(paths: list[str]) -> str:
+    return "# The API\n\n" + "\n".join(f"- `{p}`" for p in paths) + "\n"
+
+
+def _verdict_record(
+    paths: list[str],
+    *,
+    verdict: str = "documented-admin-api",
+    claimed: int | None = None,
+) -> str:
+    """The machine record, with the sweep header a caller can deliberately skew."""
+    return json.dumps(
+        {
+            "issue": "KI-017",
+            "item": "E-11",
+            "sweep": {
+                "recorded": "2026-09-26",
+                "decided": "2026-09-26",
+                "paths": claimed if claimed is not None else len(paths),
+                "method_paths": claimed if claimed is not None else len(paths),
+                "evidence": "docs/known-issues.md#ki-017",
+            },
+            "verdicts": [
+                {
+                    "path": path,
+                    "methods": ["GET"],
+                    "verdict": verdict,
+                    "document": "docs/api.md",
+                    "evidence": "the fixture's reason",
+                }
+                for path in paths
+            ],
+            "key_protected_out_of_sweep": [],
+        },
+        indent=2,
+    )
+
+
+def _disposition_block(
+    paths: list[str],
+    *,
+    verdict: str = "documented admin API",
+    title: str = _KI017_TITLE,
+) -> str:
+    rows = "\n".join(
+        f"  | `{path}` | `GET` | {verdict} | the fixture's reason |" for path in paths
+    )
+    return (
+        f"{title}\n"
+        "- **Evidence.** a fixture.\n"
+        "- **Disposition (E-11), decided 2026-09-26.** a fixture table.\n\n"
+        "  | path | method-paths | verdict | evidence |\n"
+        "  |---|---|---|---|\n"
+        f"{rows}\n"
+    )
+
 
 def _write_fixture_tree(
-    root: Path, *, roadmap: str = _CLEAN_ROADMAP, ki: str = _CLEAN_KI
+    root: Path,
+    *,
+    roadmap: str = _CLEAN_ROADMAP,
+    ki: str = _CLEAN_KI,
+    verdicts: str | None = None,
+    api_doc: str | None = None,
 ) -> None:
     (root / "docs").mkdir(parents=True, exist_ok=True)
     (root / "ROADMAP.md").write_text(roadmap)
@@ -697,6 +772,11 @@ def _write_fixture_tree(
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             path.write_text(f"# {rel}\n")
+    if verdicts is not None:
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts" / "endpoint_verdicts.json").write_text(verdicts)
+    if api_doc is not None:
+        (root / "docs" / "api.md").write_text(api_doc)
 
 
 def _run_doc_refs(root: Path) -> subprocess.CompletedProcess[str]:
@@ -762,6 +842,87 @@ class TestCheckDocRefsArtifact:
         assert "roadmap-history.md" in source
         assert "ARCHIVE" in source
         assert "deliberately not live references" in source
+
+    # ── check 7: the E-11 dispositions by KI-017 ─────────────────────────────
+
+    def test_it_passes_on_a_consistent_disposition_record(self, tmp_path: Path) -> None:
+        """The positive control: check 7 accepts a record that agrees with itself."""
+        paths = ["/api/genres", "/api/search"]
+        _write_fixture_tree(
+            tmp_path,
+            roadmap=_KI017_ROADMAP,
+            ki=_CLEAN_KI + _disposition_block(paths),
+            verdicts=_verdict_record(paths),
+            api_doc=_api_doc_fixture(paths),
+        )
+        done = _run_doc_refs(tmp_path)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert "KI-017 dispositions: 2 paths / 2 method-paths" in done.stdout
+
+    def test_it_fails_when_a_decided_path_is_missing_from_the_table(
+        self, tmp_path: Path
+    ) -> None:
+        """A path in the record but not next to KI-017 is an undecided endpoint."""
+        _write_fixture_tree(
+            tmp_path,
+            roadmap=_KI017_ROADMAP,
+            ki=_CLEAN_KI + _disposition_block(["/api/genres"]),
+            verdicts=_verdict_record(["/api/genres", "/api/search"]),
+            api_doc=_api_doc_fixture(["/api/genres", "/api/search"]),
+        )
+        done = _run_doc_refs(tmp_path)
+        assert done.returncode == 1, done.stdout
+        assert "the KI-017 table and the E-11 record disagree" in done.stdout
+        assert "/api/search" in done.stdout
+
+    def test_it_fails_on_a_verdict_outside_the_closed_set(self, tmp_path: Path) -> None:
+        """Four verdicts are not three: E-11 allows exactly admin / wired / deleted."""
+        _write_fixture_tree(
+            tmp_path,
+            roadmap=_KI017_ROADMAP,
+            ki=_CLEAN_KI + _disposition_block(["/api/genres"], verdict="kept anyway"),
+            verdicts=_verdict_record(["/api/genres"], verdict="kept anyway"),
+            api_doc=_api_doc_fixture(["/api/genres"]),
+        )
+        done = _run_doc_refs(tmp_path)
+        assert done.returncode == 1, done.stdout
+        assert "unknown verdict" in done.stdout
+
+    def test_it_fails_when_a_documented_path_is_not_in_its_document(
+        self, tmp_path: Path
+    ) -> None:
+        """*Documented admin API* has to mean documented, not asserted."""
+        _write_fixture_tree(
+            tmp_path,
+            roadmap=_KI017_ROADMAP,
+            ki=_CLEAN_KI + _disposition_block(["/api/genres"]),
+            verdicts=_verdict_record(["/api/genres"]),
+            api_doc="# The API\n\nnothing about that path here\n",
+        )
+        done = _run_doc_refs(tmp_path)
+        assert done.returncode == 1, done.stdout
+        assert "does not carry the path" in done.stdout
+
+    def test_it_fails_when_the_title_count_and_the_record_disagree(
+        self, tmp_path: Path
+    ) -> None:
+        """With no route sweep to hand, the count in the title is checked against
+        the disposition record — the source the sweep's number became."""
+        paths = ["/api/genres", "/api/search", "/api/stats"]
+        _write_fixture_tree(
+            tmp_path,
+            roadmap=_KI017_ROADMAP,
+            ki=_CLEAN_KI
+            + _disposition_block(
+                paths,
+                title="### KI-017 · Fifteen API paths are decided (E-11)",
+            ),
+            verdicts=_verdict_record(paths),
+            api_doc=_api_doc_fixture(paths),
+        )
+        done = _run_doc_refs(tmp_path)
+        assert done.returncode == 1, done.stdout
+        assert "the E-11 disposition record lists 3" in done.stdout
 
 
 # ── 2. every documented count, against the database ──────────────────────────

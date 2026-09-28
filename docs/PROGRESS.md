@@ -60,6 +60,73 @@ returns the month's line in that section's shape, and attaching it is a one-line
 stays open, and `GET /api/system/cost` was exercised by its unit test rather than over the wire.
 
 
+## 2026-09-28 · `E-11` — the disposition sweep: KI-017's fifteen key-only paths decided
+
+**What changed.** Every one of the fifteen paths a route sweep found reachable only with
+`X-API-Key` and called by no page now carries one of the three verdicts the item names, recorded
+next to `KI-017` in `docs/known-issues.md`: **fourteen stay as the documented admin read API**,
+**`/api/search` is wired into the UI** (`E-9`, the library header on `insights.html`), and **none
+was deleted** — each had a page twin that renders the same numbers server-side or a checked-in
+caller, so removing a working read path would have deleted the app's programmatic surface to
+satisfy a count.
+
+* `docs/api.md` (new) is the documentation half: per path its method-paths, what it returns, the
+  page that renders the same data, the in-repo consumer (the generated client, `I-9`, and the five
+  paths `scripts/validate_api.py` drives through it), the auth model, and the rule a new endpoint
+  must follow.
+* `scripts/endpoint_verdicts.json` (new) is the machine record — the same fifteen paths, same
+  verdicts, 17 method-paths — plus the five `/api/` paths that became key-only *after* the sweep
+  (`A-11`'s `capabilities`/`scope-probe`, `I-13`'s traces, the learning job trigger), each with its
+  stated reason.
+* `scripts/check_doc_refs.py` gained **check 7**: the register's table and that record must carry
+  the same paths, methods and verdicts from the closed set; every verdict must name a file that
+  exists and really carries the path; a post-sweep key-only path must be named in `docs/api.md`.
+  Check 6's count assertion now falls back to that record when the sweep's own
+  `scripts/routes.json` is absent, so the register's "*Fifteen* API paths" is verified rather than
+  printed as unverified.
+* `tests/test_endpoint_dispositions.py` (new) asserts every verdict against the live route table —
+  a *documented* path must be in the app's OpenAPI document and not a page surface, a *wired* one
+  must be a page surface that a page really calls, a *deleted* one must be gone from the app **and**
+  from the generated client — and fails when a key-only `/api/` method-path appears with no
+  disposition.
+* `tests/test_doc_freshness.py` gained six check-7 cases: a positive control and five defects that
+  must fail (an undecided path, a verdict outside the closed set, a documented path its document
+  never names, a title count that disagrees with the record).
+
+**Measured afterwards.**
+
+* Mutating the record — `/api/genres` called *deleted* while the app still serves it →
+  `tests/test_endpoint_dispositions.py` **1 failed**
+  (`test_deleted_paths_are_gone_from_the_app_and_the_client[/api/genres-GET]`); reverted →
+  **23 passed, 2 skipped**.
+* Dropping one entry from the record → **4 failed** in that file, and
+  `scripts/check_doc_refs.py` → `RESULT: FAIL — … only in the register:
+  [('/api/patterns/hourly', 'GET', 'documented admin API')]`.
+* Adding a throwaway `GET /api/orphan-fixture` route to `analytics_routes.py` → the guard fails
+  naming the path (`GET /api/orphan-fixture`); route reverted, tree clean.
+* `PYTHONPATH=$PWD/src uv run --no-sync pytest -q -p no:cacheprovider
+  tests/test_endpoint_dispositions.py tests/test_doc_freshness.py tests/test_api_security.py
+  tests/test_search.py tests/test_api_client.py` → **254 passed, 2 skipped, 1 xfailed in 63 s**;
+  `ruff check --fix .` → All checks passed.
+* `PYTHONPATH=$PWD/src uv run --no-sync python scripts/check_doc_refs.py` → **RESULT: PASS** —
+  `KI-017 dispositions: 15 paths / 17 method-paths; documented-admin-api 14, wired-into-ui 1,
+  deleted 0`, `register table rows: 15`, `key-protected after the sweep: 5`.
+* The page-call guard (`tests/test_api_security.py::TestEveryPageCallIsAllowed`) is untouched and
+  green — nothing was deleted, so nothing had to be re-allowlisted.
+
+**Unverified.**
+
+* Nothing here was checked against the **deployed** revision: the roadmap's deployed-URL half stays
+  with the owner, and `scripts/validate_api.py` against the deployed URL is what would close it.
+* Whether the owner wants the analytics JSON surface at all. This sweep decided *keep and document*
+  for the fourteen; deciding *delete* instead is one edit to the record plus
+  `scripts/generate_api_client.py`, and the same tests then hold them gone.
+* The five post-sweep key-only paths are *keyed by design* as read from their code (the job
+  trigger's POST sits outside the GET/HEAD page exemption; `A-11`'s probes are owner
+  instrumentation). That is a reading of intent, not a measurement.
+
+---
+
 ## 2026-09-28 · `H-2` — the Phase H benchmark: `scripts/bench_db.py`
 
 **What changed.** The artefact the cost ladder rests on, and the regression gate for it:

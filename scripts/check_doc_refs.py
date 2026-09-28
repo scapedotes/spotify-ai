@@ -18,7 +18,18 @@ Checks, in order:
 4. Every defect in ``docs/known-issues.md`` is cited by at least one roadmap item
    (roadmap item I-4).
 5. The brief-coverage table in ``ROADMAP.md`` parses into real rows.
-6. A count asserted in a register title matches the source it describes.
+6. A count asserted in a register title matches the source it describes — the route
+   sweep's ``scripts/routes.json`` when it is present, the E-11 disposition record
+   (item E-11) when it is not.
+7. **The key-only API paths' dispositions (item E-11).** Under KI-017 sit the
+   verdicts for the fifteen paths that a route sweep found reachable only with the
+   API key and called by no page. Check 7 asserts that the register's table and the
+   machine-readable record (``scripts/endpoint_verdicts.json``) carry the same
+   15 paths and 17 method-paths with the same verdict from the closed set, that
+   every entry states its evidence, and that each verdict names a file which really
+   exists and really carries that path — the document for a *documented admin API*
+   verdict, the calling script for a *wired into the UI* one.  A key-protected path
+   added after the sweep has to be listed with a reason in ``docs/api.md``.
 
 **Archives are excluded from check 1.** ``docs/roadmap-history.md`` preserves v1
 and v2 verbatim; its ids are historical and are deliberately not live references,
@@ -33,6 +44,7 @@ import json
 import pathlib
 import re
 import sys
+from typing import Any
 
 _parser = argparse.ArgumentParser(description=__doc__)
 _parser.add_argument(
@@ -177,12 +189,135 @@ for block in re.split(r"^### ", ki, flags=re.M)[1:]:
                     f"{title[:52]}: title says {claimed}, sweep recorded {actual}"
                 )
         else:
-            print(f"  note: {title[:40]}: no scripts/routes.json, count unverified")
+            record = ROOT / "scripts" / "endpoint_verdicts.json"
+            if record.exists():
+                listed = len(json.loads(record.read_text())["verdicts"])
+                if listed != claimed:
+                    mismatches.append(
+                        f"{title[:52]}: title says {claimed}, the E-11 "
+                        f"disposition record lists {listed}"
+                    )
+            else:
+                print(
+                    f"  note: {title[:40]}: no scripts/routes.json and no E-11 "
+                    "record, count unverified"
+                )
 print("register title vs source count mismatches:", len(mismatches))
 for mm in mismatches:
     print("  " + mm)
 if mismatches:
     failures.append(f"{len(mismatches)} register count mismatches")
+
+# --- 7. the key-only API paths' dispositions (roadmap item E-11) -------------
+# The closed set of verdicts E-11 allows, and the phrase each one is written as
+# in the register's table.
+VERDICT_PHRASES = {
+    "documented-admin-api": "documented admin API",
+    "wired-into-ui": "wired into the UI",
+    "deleted": "deleted",
+}
+ki_017 = re.search(r"^### KI-017 .*?(?=^### |\Z)", ki, re.M | re.S)
+if ki_017 is None:
+    print("KI-017 dispositions: no KI-017 in the register, nothing to check")
+else:
+    block = ki_017.group(0)
+    if "**Disposition (E-11)" not in block:
+        failures.append("KI-017 carries no E-11 disposition block")
+    rows: list[dict[str, Any]] = []
+    for raw in block.splitlines():
+        line = raw.strip()
+        if not line.startswith("| `"):
+            continue
+        cells = [c.strip() for c in line.split("|")[1:-1]]
+        if len(cells) < 4:
+            failures.append(
+                f"KI-017 disposition row has {len(cells)} cells: {line[:70]}"
+            )
+            continue
+        rows.append(
+            {
+                "path": cells[0].strip("`"),
+                "methods": frozenset(re.findall(r"`([A-Z]+)`", cells[1])),
+                "verdict": cells[2],
+                "evidence": cells[3],
+            }
+        )
+    record_path = ROOT / "scripts" / "endpoint_verdicts.json"
+    if not record_path.exists():
+        failures.append("scripts/endpoint_verdicts.json (the E-11 record) is missing")
+    else:
+        record = json.loads(record_path.read_text())
+        entries = record["verdicts"]
+        unknown = sorted({e["verdict"] for e in entries} - set(VERDICT_PHRASES))
+        if unknown:
+            failures.append(f"unknown verdict(s) in the E-11 record: {unknown}")
+        method_paths = sum(len(e["methods"]) for e in entries)
+        if (
+            len(entries) != record["sweep"]["paths"]
+            or method_paths != record["sweep"]["method_paths"]
+        ):
+            failures.append(
+                "the E-11 record contradicts its own sweep header: "
+                f"{len(entries)} paths / {method_paths} method-paths vs "
+                f"{record['sweep']['paths']} / {record['sweep']['method_paths']}"
+            )
+        record_pairs = {
+            (e["path"], m, VERDICT_PHRASES.get(e["verdict"], e["verdict"]))
+            for e in entries
+            for m in e["methods"]
+        }
+        register_pairs = {
+            (r["path"], m, r["verdict"]) for r in rows for m in r["methods"]
+        }
+        if register_pairs != record_pairs:
+            only_record = sorted(record_pairs - register_pairs)
+            only_register = sorted(register_pairs - record_pairs)
+            failures.append(
+                "the KI-017 table and the E-11 record disagree"
+                + (f"; only in the record: {only_record}" if only_record else "")
+                + (f"; only in the register: {only_register}" if only_register else "")
+            )
+        for r in rows:
+            if not r["evidence"]:
+                failures.append(f"KI-017 disposition row has no evidence: {r['path']}")
+        for e in entries:
+            target = (
+                e.get("document") if e["verdict"] == "documented-admin-api" else None
+            )
+            if e["verdict"] == "wired-into-ui":
+                target = e.get("called_from")
+            if e["verdict"] == "deleted" or not target:
+                continue
+            holder = ROOT / target
+            if not holder.exists():
+                failures.append(f"{e['path']}: {target} does not exist")
+            elif e["path"] not in holder.read_text():
+                failures.append(f"{e['path']}: {target} does not carry the path")
+        api_doc = ROOT / "docs" / "api.md"
+        api_text = api_doc.read_text() if api_doc.exists() else ""
+        for later in record.get("key_protected_out_of_sweep", []):
+            if not later.get("reason"):
+                failures.append(f"{later.get('path')}: key-only path with no reason")
+            if later["path"] not in api_text:
+                failures.append(
+                    f"{later['path']}: key-protected after the sweep but not in docs/api.md"
+                )
+        counts_by_verdict = {
+            slug: sum(1 for e in entries if e["verdict"] == slug)
+            for slug in VERDICT_PHRASES
+        }
+        print(
+            f"KI-017 dispositions: {len(entries)} paths / {method_paths} method-paths; "
+            + ", ".join(f"{k} {v}" for k, v in counts_by_verdict.items())
+        )
+        print(
+            f"  register table rows: {len(rows)}; key-protected after the sweep: "
+            f"{len(record.get('key_protected_out_of_sweep', []))}"
+        )
+        if api_doc.exists():
+            print("  docs/api.md: present")
+        else:
+            failures.append("docs/api.md (the E-11 disposition document) is missing")
 
 print()
 if failures:
