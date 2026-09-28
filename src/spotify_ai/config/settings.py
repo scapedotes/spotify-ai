@@ -89,9 +89,7 @@ def derived_data_anchor_date(dsn: Optional[str]) -> Optional[date]:
 
     engine: Any = None
     try:
-        engine = create_engine(
-            dsn, pool_pre_ping=True, connect_args=_connect_args(dsn)
-        )
+        engine = create_engine(dsn, pool_pre_ping=True, connect_args=_connect_args(dsn))
 
         with engine.connect() as conn:
             value = conn.execute(

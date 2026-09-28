@@ -58,7 +58,9 @@ PROBE_BUDGET_S = 60
 class TestTheBoundReachesTheEngine:
     """A refactor must not be able to silently drop the connect bound."""
 
-    def test_the_async_engine_is_built_with_the_connect_bound(self, monkeypatch: Any) -> None:
+    def test_the_async_engine_is_built_with_the_connect_bound(
+        self, monkeypatch: Any
+    ) -> None:
         from spotify_ai.db import session as session_module
 
         captured: dict[str, Any] = {}
@@ -68,16 +70,22 @@ class TestTheBoundReachesTheEngine:
             captured.update(kwargs)
             return "engine"
 
-        monkeypatch.setattr(session_module, "create_async_engine", fake_create_async_engine)
+        monkeypatch.setattr(
+            session_module, "create_async_engine", fake_create_async_engine
+        )
         monkeypatch.setattr(session_module._settings, "db_connect_timeout_seconds", 7)
 
         session_module._build_async_engine()
 
         assert captured["dsn"].startswith("postgresql+asyncpg://"), captured["dsn"]
         # asyncpg names the connect bound ``timeout`` (float seconds).
-        assert captured["connect_args"] == {"timeout": 7.0}, captured.get("connect_args")
+        assert captured["connect_args"] == {"timeout": 7.0}, captured.get(
+            "connect_args"
+        )
 
-    def test_the_sync_engine_is_built_with_the_connect_bound(self, monkeypatch: Any) -> None:
+    def test_the_sync_engine_is_built_with_the_connect_bound(
+        self, monkeypatch: Any
+    ) -> None:
         from spotify_ai.db import session as session_module
 
         captured: dict[str, Any] = {}
@@ -94,13 +102,19 @@ class TestTheBoundReachesTheEngine:
 
         assert captured["dsn"].startswith("postgresql://"), captured["dsn"]
         # psycopg2/libpq names the connect bound ``connect_timeout`` (int seconds).
-        assert captured["connect_args"] == {"connect_timeout": 7}, captured.get("connect_args")
+        assert captured["connect_args"] == {"connect_timeout": 7}, captured.get(
+            "connect_args"
+        )
 
     def test_both_engines_share_one_definition(self) -> None:
         from spotify_ai.db import session as session_module
 
-        assert session_module._connect_args("postgresql+asyncpg://u:p@h/db") == {"timeout": 5.0}
-        assert session_module._connect_args("postgresql://u:p@h/db") == {"connect_timeout": 5}
+        assert session_module._connect_args("postgresql+asyncpg://u:p@h/db") == {
+            "timeout": 5.0
+        }
+        assert session_module._connect_args("postgresql://u:p@h/db") == {
+            "connect_timeout": 5
+        }
 
     def test_the_default_is_small_and_configurable(self) -> None:
         from spotify_ai.config.settings import Settings

@@ -23,11 +23,15 @@ from spotify_ai.web import pages
 
 
 class StubAnalyticsService:
-    def __init__(self, distributions: dict[int, list[GenreDistribution]] | None = None) -> None:
+    def __init__(
+        self, distributions: dict[int, list[GenreDistribution]] | None = None
+    ) -> None:
         self.distributions = distributions or {}
         self.recorded_periods: list[int] = []
 
-    async def genre_distribution(self, period_days: int = 30) -> list[GenreDistribution]:
+    async def genre_distribution(
+        self, period_days: int = 30
+    ) -> list[GenreDistribution]:
         self.recorded_periods.append(period_days)
         return self.distributions.get(
             period_days,
@@ -44,7 +48,9 @@ def build_app(service: Any = None, db_available: bool = True) -> TestClient:
     app.state.db_available = db_available
     app.state.session_settings = object()
     app.include_router(pages.router)
-    app.dependency_overrides[pages.get_service] = lambda: service or StubAnalyticsService()
+    app.dependency_overrides[pages.get_service] = lambda: (
+        service or StubAnalyticsService()
+    )
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -103,7 +109,9 @@ class TestGenreRankingChangesWithPeriodUnit:
 
         assert names_30 == ["emo", "pop punk", "darkwave"]
         assert names_365 == ["darkwave", "post-punk", "emo"]
-        assert names_30 != names_365, "Rankings must differ when the underlying data differs"
+        assert names_30 != names_365, (
+            "Rankings must differ when the underlying data differs"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +137,9 @@ class TestGenreBarsRendering:
 
         import re
 
-        fills = re.findall(r'class="genre-bar-fill"[^>]*style="width:\s*([^%]+)%"', resp.text)
+        fills = re.findall(
+            r'class="genre-bar-fill"[^>]*style="width:\s*([^%]+)%"', resp.text
+        )
         assert len(fills) == 3
         assert float(fills[0]) == 100.0, "Top genre bar width must be 100%"
         assert float(fills[1]) == 50.0, "100 plays / 200 peak = 50%"
@@ -179,13 +189,19 @@ class TestGenreBarsRendering:
 class TestLiveDatabaseGenreRanking:
     """Verify on real data that changing period alters the actual genre ranking."""
 
-    def _query_top_genres(self, engine: Any, period_days: int, limit: int = 5) -> list[str]:
+    def _query_top_genres(
+        self, engine: Any, period_days: int, limit: int = 5
+    ) -> list[str]:
         stmt = get_genre_distribution(period_days=period_days)
         with engine.connect() as conn:
-            rows = conn.execute(stmt, {"period_days": period_days}).mappings().fetchall()
+            rows = (
+                conn.execute(stmt, {"period_days": period_days}).mappings().fetchall()
+            )
         return [r["genre"] for r in rows[:limit]]
 
-    def test_live_data_produces_different_rankings_between_periods(self, live_engine: Any) -> None:
+    def test_live_data_produces_different_rankings_between_periods(
+        self, live_engine: Any
+    ) -> None:
         """30d vs 365d vs all-time have distinct genre preferences."""
         top_30d = self._query_top_genres(live_engine, 30)
         top_1y = self._query_top_genres(live_engine, 365)
@@ -200,9 +216,15 @@ class TestLiveDatabaseGenreRanking:
         # 1y leads with darkwave / cold wave
         # all-time leads with underground hip hop / cloud rap
         assert top_30d != top_1y, f"30d ({top_30d}) must differ from 1y ({top_1y})"
-        assert top_30d != top_all, f"30d ({top_30d}) must differ from all-time ({top_all})"
+        assert top_30d != top_all, (
+            f"30d ({top_30d}) must differ from all-time ({top_all})"
+        )
         assert top_1y != top_all, f"1y ({top_1y}) must differ from all-time ({top_all})"
 
         # Verify #1 genres specifically differ
-        assert top_30d[0] != top_1y[0], f"Top genre 30d ({top_30d[0]}) vs 1y ({top_1y[0]})"
-        assert top_1y[0] != top_all[0], f"Top genre 1y ({top_1y[0]}) vs all ({top_all[0]})"
+        assert top_30d[0] != top_1y[0], (
+            f"Top genre 30d ({top_30d[0]}) vs 1y ({top_1y[0]})"
+        )
+        assert top_1y[0] != top_all[0], (
+            f"Top genre 1y ({top_1y[0]}) vs all ({top_all[0]})"
+        )

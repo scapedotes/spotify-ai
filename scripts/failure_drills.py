@@ -226,7 +226,9 @@ def drill_database_unreachable() -> Observation:
             if row.get("served_data"):
                 lies.append(f"{label} {path}: served real data with no database")
             if row.get("status") == 200 and row.get("admits_degradation") is False:
-                lies.append(f"{label} {path}: 200 that does not admit the database is down")
+                lies.append(
+                    f"{label} {path}: 200 that does not admit the database is down"
+                )
     return Observation(
         drill="database unreachable",
         broke=(
@@ -319,7 +321,9 @@ def drill_scope_revoked() -> Observation:
     httpx.Client = _Client  # type: ignore[assignment]
     try:
         try:
-            spotify_sync.SpotifySyncService._fetch_recently_played_api("token-without-scope")
+            spotify_sync.SpotifySyncService._fetch_recently_played_api(
+                "token-without-scope"
+            )
             observed = "no error was raised against a 403 — that alone is a lie"
             honest = False
         except Exception as exc:  # noqa: BLE001 - the drill records the error

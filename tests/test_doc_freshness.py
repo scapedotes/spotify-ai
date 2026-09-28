@@ -172,7 +172,9 @@ KIND: dict[str, str] = {
     "dataset_end": "date",
 }
 KIND.update({name: "at_least" for name in GROWS})
-assert GROWS <= set(KIND), sorted(GROWS - set(KIND))  # a typo here must not pass silently
+assert GROWS <= set(KIND), sorted(
+    GROWS - set(KIND)
+)  # a typo here must not pass silently
 
 
 def _live_facts() -> tuple[dict[str, Any], int]:
@@ -440,7 +442,8 @@ CLAIMS: tuple[Claim, ...] = (
         {},  # a historical record: checked for presence, not compared to a counter it need not keep up with
     ),
     Claim(
-        "docs/known-issues.md", r"wrote a (?P<plays>[\d,]+)-row,",  # historical record: presence-checked
+        "docs/known-issues.md",
+        r"wrote a (?P<plays>[\d,]+)-row,",  # historical record: presence-checked
     ),
     Claim(
         "docs/known-issues.md",

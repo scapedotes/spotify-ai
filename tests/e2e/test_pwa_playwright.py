@@ -105,7 +105,9 @@ class TestTheNavigationPathIsLive:
             assert "You are offline" not in online
 
             context.set_offline(True)
-            response = page.goto(f"{BASE_URL}{PAGE_PATH}", wait_until="domcontentloaded")
+            response = page.goto(
+                f"{BASE_URL}{PAGE_PATH}", wait_until="domcontentloaded"
+            )
 
             assert response is not None
             assert response.status == 503, response.status

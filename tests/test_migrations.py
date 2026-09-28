@@ -379,9 +379,7 @@ class TestDestructiveRunGuard:
         conn.execute(text("INSERT INTO preexisting (id) VALUES (1)"))
         for sql in ("DROP TABLE IF EXISTS preexisting;", "TRUNCATE preexisting;"):
             pending = self._pending(tmp_path, sql)
-            assert (
-                apply_migrations.adoption_refusal(conn, {}, pending) is not None
-            ), sql
+            assert apply_migrations.adoption_refusal(conn, {}, pending) is not None, sql
 
     def test_drop_of_an_empty_table_is_allowed(
         self, scratch: Any, tmp_path: Path
@@ -420,14 +418,10 @@ class TestDestructiveRunGuard:
         conn, _schema = scratch
         conn.execute(text("CREATE TABLE preexisting (id integer)"))
         conn.execute(text("INSERT INTO preexisting (id) VALUES (1)"))
-        pending = self._pending(
-            tmp_path, "DO $$ BEGIN DROP TABLE preexisting; END $$;"
-        )
+        pending = self._pending(tmp_path, "DO $$ BEGIN DROP TABLE preexisting; END $$;")
         assert apply_migrations.adoption_refusal(conn, {}, pending) is None
 
-    def test_every_real_plan_refuses_because_of_008(
-        self, live_engine: Any
-    ) -> None:
+    def test_every_real_plan_refuses_because_of_008(self, live_engine: Any) -> None:
         """The real plan, read-only: the guard reaches the live ``008`` drop."""
         with live_engine.connect() as conn:
             pending = apply_migrations.migration_plan()
@@ -490,4 +484,6 @@ class TestToleratedDrift:
         live = self._portrait()
         rebuild = self._portrait(ordinal_position=10)
         drift = apply_migrations.tolerated_drift(live, rebuild, [])
-        assert any("ordinal_position" in line or "memory_vector" in line for line in drift)
+        assert any(
+            "ordinal_position" in line or "memory_vector" in line for line in drift
+        )

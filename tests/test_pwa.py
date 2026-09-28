@@ -241,14 +241,10 @@ class TestServiceWorkerCachePolicy:
         assert _mirror_policy(
             sw_source, "/static/icons/icon-192.png", accept="image/png"
         )
-        assert _mirror_policy(
-            sw_source, "/static/manifest.webmanifest", accept="*/*"
-        )
+        assert _mirror_policy(sw_source, "/static/manifest.webmanifest", accept="*/*")
         # An HTML file that happens to live under /static/ is still not cached,
         # and a navigation is never answered from it.
-        assert not _mirror_policy(
-            sw_source, "/static/index.html", accept="text/html"
-        )
+        assert not _mirror_policy(sw_source, "/static/index.html", accept="text/html")
         assert not _mirror_policy(
             sw_source, "/static/index.html", mode="navigate", accept="text/html"
         )
@@ -274,9 +270,9 @@ class TestManifest:
     ) -> None:
         hex_colour = re.compile(r"^#[0-9a-fA-F]{6}$")
         assert hex_colour.match(manifest["theme_color"]), manifest["theme_color"]
-        assert hex_colour.match(manifest["background_color"]), (
-            manifest["background_color"]
-        )
+        assert hex_colour.match(manifest["background_color"]), manifest[
+            "background_color"
+        ]
 
     def test_theme_colour_is_the_b1_surface_token(self, manifest: dict) -> None:
         token = re.search(
@@ -387,9 +383,7 @@ class TestTheWorkerIsServedFromTheRoot:
 
     def test_the_response_states_the_root_scope(self, client: TestClient) -> None:
         response = client.get("/sw.js")
-        assert response.headers["service-worker-allowed"] == "/", dict(
-            response.headers
-        )
+        assert response.headers["service-worker-allowed"] == "/", dict(response.headers)
 
     def test_the_worker_is_never_served_from_a_stale_http_cache(
         self, client: TestClient
@@ -398,7 +392,9 @@ class TestTheWorkerIsServedFromTheRoot:
         response = client.get("/sw.js")
         assert "no-cache" in response.headers["cache-control"]
 
-    def test_the_served_body_is_the_file_and_no_rendered_page(self, client: TestClient) -> None:
+    def test_the_served_body_is_the_file_and_no_rendered_page(
+        self, client: TestClient
+    ) -> None:
         response = client.get("/sw.js")
         assert response.text == SW.read_text(encoding="utf-8")
         # Nothing user-specific: a page navigation renders the shell, this does not.

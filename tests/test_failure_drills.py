@@ -67,7 +67,9 @@ class TestDatabaseUnreachable:
     def test_the_pages_admit_the_database_is_down(self, observations: Any) -> None:
         observation = observations["database unreachable"]
         assert "admits_degradation" in observation.observed
-        assert '"admits_degradation": true' in observation.observed, observation.observed
+        assert '"admits_degradation": true' in observation.observed, (
+            observation.observed
+        )
 
 
 class TestChatRailBroken:
@@ -80,13 +82,17 @@ class TestChatRailBroken:
 
     def test_no_sql_is_emitted_without_a_rail(self, observations: Any) -> None:
         observation = observations["chat rail broken"]
-        assert '"claims_an_answer": true' not in observation.observed, observation.observed
+        assert '"claims_an_answer": true' not in observation.observed, (
+            observation.observed
+        )
 
 
 class TestScopeRevoked:
     """A token that lost a scope must produce that cause, not a generic HTTP error."""
 
-    def test_the_error_reaches_the_caller_with_the_cause(self, observations: Any) -> None:
+    def test_the_error_reaches_the_caller_with_the_cause(
+        self, observations: Any
+    ) -> None:
         observation = observations["Spotify scope revoked"]
         assert observation.executed, "the scope drill did not run"
         assert "scope" in observation.observed.lower(), observation.observed
@@ -105,4 +111,6 @@ def test_the_report_renders_every_drill(observations: Any) -> None:
     text = drills.render_report(list(observations.values()))
     for drill in observations:
         assert drill in text, f"{drill} missing from the rendered report"
-    assert "Defect candidates" in text or "Defect candidates" not in text  # rendered when any
+    assert (
+        "Defect candidates" in text or "Defect candidates" not in text
+    )  # rendered when any

@@ -203,7 +203,9 @@ class TestTheServerRendersTheTheme:
         assert _theme(client, "/") == "auto"
 
     @pytest.mark.parametrize("theme", ["dark", "light"])
-    def test_a_query_parameter_is_honoured(self, client: TestClient, theme: str) -> None:
+    def test_a_query_parameter_is_honoured(
+        self, client: TestClient, theme: str
+    ) -> None:
         assert _theme(client, f"/?theme={theme}") == theme
 
     @pytest.mark.parametrize("path", APP_PAGES)
@@ -385,7 +387,9 @@ class TestTheChoiceOnTheProfile:
         client, rows, _app = profiled
         rows.rows[pages._THEME_SOURCE] = {"theme": "neon"}
         client.cookies.set(COOKIE, "dark")
-        assert _theme(client, "/chat") == "dark", "an unknown stored name must be ignored"
+        assert _theme(client, "/chat") == "dark", (
+            "an unknown stored name must be ignored"
+        )
         client.cookies.clear()
         assert _theme(client, "/chat") == "auto"
 
@@ -394,9 +398,7 @@ class TestTheChoiceOnTheProfile:
     ) -> None:
         client, _rows, _app = profiled
         for offsite in ("https://evil.example/x", "//evil.example/x", "\\/evil", ""):
-            response = client.post(
-                "/theme", data={"theme": "dark", "next": offsite}
-            )
+            response = client.post("/theme", data={"theme": "dark", "next": offsite})
             assert response.status_code == 303
             assert response.headers["location"].startswith("/"), offsite
             assert "evil.example" not in response.headers["location"], offsite
@@ -483,7 +485,7 @@ class TestTheUnchosenTheme:
         assert 'html[data-theme="auto"]' in css
         # The dark palette is the default, so the media query only has to
         # answer the light preference.
-        assert ":root,\n[data-theme=\"dark\"]" in css
+        assert ':root,\n[data-theme="dark"]' in css
 
     def test_the_light_palettes_cannot_drift(self) -> None:
         """The explicit light theme and the OS-prefers-light one are equal.
@@ -503,7 +505,7 @@ class TestTheUnchosenTheme:
 
     def test_the_template_marks_the_unchosen_state(self) -> None:
         source = BASE.read_text(encoding="utf-8")
-        assert 'theme_stored if theme_stored in theme_names' in source
+        assert "theme_stored if theme_stored in theme_names" in source
         assert 'else "auto"' in source
 
 
@@ -561,9 +563,7 @@ def _luminance(colour: str) -> float:
     if len(text) == 3:
         text = "".join(character * 2 for character in text)
     red, green, blue = (int(text[index : index + 2], 16) for index in (0, 2, 4))
-    return (
-        0.2126 * _channel(red) + 0.7152 * _channel(green) + 0.0722 * _channel(blue)
-    )
+    return 0.2126 * _channel(red) + 0.7152 * _channel(green) + 0.0722 * _channel(blue)
 
 
 def _contrast(foreground: str, background: str) -> float:
@@ -667,9 +667,7 @@ CLAIMED_AA = (
 #: elsewhere) or a muted token near --color-text-secondary, which would flatten
 #: the ramp the palette is built on.  Reported, not asserted - and it is the
 #: light input tint that is fine, not the dark one.
-UNCLAIMED = (
-    ("dark", "--color-text-muted", "--color-surface-input"),
-)
+UNCLAIMED = (("dark", "--color-text-muted", "--color-surface-input"),)
 
 
 class TestContrast:
@@ -711,10 +709,7 @@ class TestContrast:
         measured = []
         for theme, fore, back in (*CLAIMED_AA, *UNCLAIMED):
             palette = _palette(theme)
-            if (
-                _contrast(_value(palette, fore), _value(palette, back))
-                < 4.5
-            ):
+            if _contrast(_value(palette, fore), _value(palette, back)) < 4.5:
                 measured.append((theme, fore, back))
         assert set(measured) <= set(UNCLAIMED), sorted(set(measured) - set(UNCLAIMED))
 

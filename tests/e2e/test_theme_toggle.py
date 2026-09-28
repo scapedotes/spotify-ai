@@ -187,7 +187,9 @@ class TestTheThemeIsServerRendered:
 
 
 class TestTheRenderedColours:
-    def test_the_stored_light_theme_paints_light(self, browser: Browser, server: None) -> None:
+    def test_the_stored_light_theme_paints_light(
+        self, browser: Browser, server: None
+    ) -> None:
         context = _context(browser)
         try:
             _stored(context, "light")
@@ -207,7 +209,9 @@ class TestTheRenderedColours:
         finally:
             context.close()
 
-    def test_the_stored_dark_theme_paints_dark(self, browser: Browser, server: None) -> None:
+    def test_the_stored_dark_theme_paints_dark(
+        self, browser: Browser, server: None
+    ) -> None:
         context = _context(browser)
         try:
             _stored(context, "dark")
@@ -309,7 +313,9 @@ class TestTheControl:
         finally:
             context.close()
 
-    def test_the_control_is_a_real_tap_target(self, browser: Browser, server: None) -> None:
+    def test_the_control_is_a_real_tap_target(
+        self, browser: Browser, server: None
+    ) -> None:
         """B-5's 44 px floor applies to this control too."""
         context = _context(browser)
         try:

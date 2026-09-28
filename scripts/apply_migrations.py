@@ -615,7 +615,9 @@ def build_rebuild_portrait(engine: Engine) -> tuple[dict[str, Any], str]:
         return portrait, portrait_hash(portrait)
     finally:
         if created:
-            with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as admin:
+            with engine.execution_options(
+                isolation_level="AUTOCOMMIT"
+            ).connect() as admin:
                 admin.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 

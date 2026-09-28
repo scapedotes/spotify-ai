@@ -151,7 +151,7 @@ class TestListeningClockRendering:
         # Check for peak bar highlight
         assert 'data-hour="17"' in html
         assert 'data-is-peak="true"' in html
-        assert 'listening-clock-peak' in html
+        assert "listening-clock-peak" in html
 
         # Other bars are not marked peak
         assert 'data-hour="16"' in html
@@ -178,7 +178,9 @@ class TestListeningClockWebSurfaces:
         app.include_router(pages.router)
 
         mock_service = MagicMock()
-        mock_service.dashboard_summary = AsyncMock(return_value=pages._empty_dashboard())
+        mock_service.dashboard_summary = AsyncMock(
+            return_value=pages._empty_dashboard()
+        )
         mock_service.insights_summary = AsyncMock(return_value=pages._empty_insights())
         mock_service.stats_home = AsyncMock(return_value=None)
         mock_service.mood_map = AsyncMock(return_value=None)
@@ -191,7 +193,10 @@ class TestListeningClockWebSurfaces:
 
     def test_dashboard_renders_listening_clock(self) -> None:
         clock = ListeningClock(
-            hours=[HourlyPattern(hour=h, plays=(1000 if h == 18 else 20)) for h in range(24)],
+            hours=[
+                HourlyPattern(hour=h, plays=(1000 if h == 18 else 20))
+                for h in range(24)
+            ],
             peak_hour=18,
             peak_plays=1000,
             headline_sentence="You press play most at 18:00",
@@ -207,7 +212,10 @@ class TestListeningClockWebSurfaces:
 
     def test_insights_renders_listening_clock(self) -> None:
         clock = ListeningClock(
-            hours=[HourlyPattern(hour=h, plays=(2500 if h == 20 else 40)) for h in range(24)],
+            hours=[
+                HourlyPattern(hour=h, plays=(2500 if h == 20 else 40))
+                for h in range(24)
+            ],
             peak_hour=20,
             peak_plays=2500,
             headline_sentence="You press play most at 20:00",
@@ -255,5 +263,8 @@ class TestListeningClockLiveDatabase:
             tallest = max(clock.hours, key=lambda p: p.plays)
             assert clock.peak_hour == tallest.hour
             assert clock.peak_plays == tallest.plays
-            assert clock.headline_sentence == f"You press play most at {tallest.hour:02d}:00"
+            assert (
+                clock.headline_sentence
+                == f"You press play most at {tallest.hour:02d}:00"
+            )
             assert clock.peak_plays > 0

@@ -242,24 +242,30 @@ class TestRunGateEndToEnd:
         assert "t.c" in str(refused.value)
         # Refused: the column is still there.
         with engine.connect() as conn:
-            assert conn.execute(
-                text(
-                    "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_name = 't' AND column_name = 'c'"
-                )
-            ).scalar() == 1
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_name = 't' AND column_name = 'c'"
+                    )
+                ).scalar()
+                == 1
+            )
 
         summary = apply_migrations.run(
             engine, migrations_dir=destructive_plan, allow_destructive=True
         )
         assert summary["applied"] == ["002_drop.sql"]
         with engine.connect() as conn:
-            assert conn.execute(
-                text(
-                    "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_name = 't' AND column_name = 'c'"
-                )
-            ).scalar() == 0
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_name = 't' AND column_name = 'c'"
+                    )
+                ).scalar()
+                == 0
+            )
 
     def test_an_empty_database_runs_the_same_destructive_file(
         self, temp_database: Any, destructive_plan: Path
