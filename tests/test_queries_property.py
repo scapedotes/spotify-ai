@@ -1125,6 +1125,82 @@ class TestPlaylistFeatureAverages:
 
 
 # ---------------------------------------------------------------------------
+# Playlist insights (D-6)
+# ---------------------------------------------------------------------------
+
+
+class TestPlaylistInsightBuilders:
+    """The six D-6 builders: playlist_tracks ⋈ listening_history on track_id."""
+
+    #: Every builder this class property-tests.
+    BUILDERS = (
+        "playlist_play_coverage",
+        "playlist_track_plays",
+        "playlist_never_played",
+        "playlist_tempo_distribution",
+        "playlist_mood_distribution",
+        "playlist_artist_concentration",
+    )
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        """The ratchet reads this module's source, so each builder is *called*.
+
+        A name reached only through ``getattr`` would not count as exercised:
+        the ratchet scans the file for ``<builder>(`` to prove a new query
+        cannot ship behind an indirection.
+        """
+        for stmt in (
+            queries.playlist_play_coverage(7),
+            queries.playlist_track_plays(7),
+            queries.playlist_never_played(7),
+            queries.playlist_tempo_distribution(7),
+            queries.playlist_mood_distribution(7),
+            queries.playlist_artist_concentration(7),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_playlist_id_is_always_a_bound_parameter(self) -> None:
+        for name in self.BUILDERS:
+            stmt = getattr(queries, name)(7)
+            assert ":playlist_id" in str(stmt), name
+            assert stmt._bindparams["playlist_id"].value == 7, name
+
+    def test_the_history_is_joined_on_track_id_through_the_member_set(self) -> None:
+        """One member set, one played set — reused, not rewritten per builder."""
+        member = re.sub(r"\s+", " ", queries._PLAYLIST_MEMBER_CTE)
+        plays = re.sub(r"\s+", " ", queries._PLAYLIST_PLAYS_CTE)
+        for name in self.BUILDERS:
+            sql = re.sub(r"\s+", " ", str(getattr(queries, name)(7)))
+            assert member in sql, name
+        for name in ("playlist_play_coverage", "playlist_track_plays"):
+            sql = re.sub(r"\s+", " ", str(getattr(queries, name)(7)))
+            assert plays in sql, name
+
+    def test_the_neglected_list_is_the_complement_of_the_played_set(self) -> None:
+        sql = re.sub(r"\s+", " ", str(queries.playlist_never_played(7)))
+        assert "LEFT JOIN playlist_plays p ON p.track_id = m.track_id" in sql
+        assert "WHERE p.track_id IS NULL" in sql
+
+    def test_the_limit_builders_bind_the_limit(self) -> None:
+        for name in (
+            "playlist_track_plays",
+            "playlist_never_played",
+            "playlist_artist_concentration",
+        ):
+            stmt = getattr(queries, name)(7, limit=25)
+            assert stmt._bindparams["limit"].value == 25, name
+            assert "LIMIT :limit" in str(stmt), name
+
+    @given(playlist_id=integers(min_value=1, max_value=2**31 - 1))
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_playlist_id(self, playlist_id: int) -> None:
+        for name in self.BUILDERS:
+            builder = getattr(queries, name)
+            first = str(builder(playlist_id))
+            assert str(builder(playlist_id)) == first, name
+
+
+# ---------------------------------------------------------------------------
 # The playback history and the track-context builders (C-5)
 # ---------------------------------------------------------------------------
 
@@ -1455,6 +1531,12 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "playlist_header",
         "playlist_tracks_page",
         "playlist_feature_averages",
+        "playlist_play_coverage",
+        "playlist_track_plays",
+        "playlist_never_played",
+        "playlist_tempo_distribution",
+        "playlist_mood_distribution",
+        "playlist_artist_concentration",
     }
 )
 
