@@ -15,9 +15,11 @@ from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
-from hypothesis.strategies import integers, text
+from hypothesis.strategies import integers, sampled_from, text
 from spotify_ai.db import queries
 from spotify_ai.db.queries import (
+    LIBRARY_FILTERS,
+    LIBRARY_SORTS,
     MOOD_QUADRANTS,
     SEARCH_KINDS,
     TEMPO_BUCKETS,
@@ -744,6 +746,13 @@ def _unescaped_wildcards(pattern: str) -> int:
     return count
 
 
+def _bound_str(stmt: TextClause, name: str) -> str:
+    """The string value *stmt* binds to *name*, asserted to be a string."""
+    value = stmt._bindparams[name].value
+    assert isinstance(value, str), f"{name} is bound to {value!r}"
+    return value
+
+
 class TestLikeTermEscaping:
     """``_like_term`` — the user's wildcards mean themselves, losslessly."""
 
@@ -872,14 +881,280 @@ class TestTempoEdgesAreValidated:
 
 
 # ---------------------------------------------------------------------------
+# The library grid and its counts (D-1)
+# ---------------------------------------------------------------------------
+
+
+class TestLibraryGrid:
+    """``library_grid`` — one scan, and never a bound ``None`` for asyncpg.
+
+    The statement builds its predicates instead of binding nullable parameters,
+    because a bound ``None`` reaches asyncpg without a type.  That is a property
+    of the *generated SQL* and can be checked here without a database: with no
+    search and no filter the statement must carry no bind parameters at all.
+    """
+
+    def test_returns_textclause_with_the_three_counts(self) -> None:
+        stmt = queries.library_grid()
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).upper()
+        assert "MATCHED_TOTAL" in sql
+        assert "MATCHED_OWNED" in sql
+        assert "MATCHED_FOLLOWED" in sql
+        # The classification is the shared CTE text, so the grid and the counts
+        # query cannot disagree about what "owned" means.
+        assert queries._OWNERSHIP_CTES in str(stmt)
+
+    def test_no_search_and_no_filter_bind_nothing(self) -> None:
+        assert set(queries.library_grid()._bindparams) == set()
+        assert set(queries.library_grid(query="   ")._bindparams) == set()
+
+    def test_a_filter_binds_only_the_ownership(self) -> None:
+        stmt = queries.library_grid(ownership="owned")
+        assert set(stmt._bindparams) == {"ownership"}
+        assert stmt._bindparams["ownership"].value == "owned"
+
+    def test_a_term_binds_one_escaped_pattern(self) -> None:
+        stmt = queries.library_grid(query="50% off")
+        assert set(stmt._bindparams) == {"pattern"}
+        assert stmt._bindparams["pattern"].value == f"%{queries._like_term('50% off')}%"
+
+    def test_an_unknown_sort_or_filter_is_refused(self) -> None:
+        with pytest.raises(ValueError):
+            queries.library_grid(sort="bogus")
+        with pytest.raises(ValueError):
+            queries.library_grid(ownership="bogus")
+
+    @given(sort=sampled_from(LIBRARY_SORTS), ownership=sampled_from(LIBRARY_FILTERS))
+    @settings(max_examples=20)
+    def test_every_sort_and_filter_pair_is_pure(self, sort: str, ownership: str) -> None:
+        first = str(queries.library_grid(sort=sort, ownership=ownership))
+        assert str(queries.library_grid(sort=sort, ownership=ownership)) == first
+
+    def test_every_sort_orders_by_its_own_clause(self) -> None:
+        for sort in LIBRARY_SORTS:
+            assert queries._LIBRARY_ORDERS[sort] in str(queries.library_grid(sort=sort))
+
+    @given(term=wildcard_text)
+    @settings(max_examples=50)
+    def test_a_search_term_cannot_widen_the_match(self, term: str) -> None:
+        stmt = queries.library_grid(query=term)
+        if "pattern" not in stmt._bindparams:
+            assert not term.strip(), "a term that is not blank must bind a pattern"
+            return
+        # the grid's own two wildcards, and nothing the term contributed
+        assert _unescaped_wildcards(_bound_str(stmt, "pattern")) == 2
+
+
+class TestLibraryCounts:
+    """``library_counts`` — the grid's classification, counts only."""
+
+    def test_returns_textclause_with_the_three_counts(self) -> None:
+        stmt = queries.library_counts()
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).upper()
+        assert " AS TOTAL" in sql
+        assert " AS OWNED" in sql
+        assert " AS FOLLOWED" in sql
+        assert queries._OWNERSHIP_CTES in str(stmt)
+
+    def test_no_term_binds_nothing(self) -> None:
+        assert set(queries.library_counts()._bindparams) == set()
+        assert set(queries.library_counts(query="   ")._bindparams) == set()
+
+    def test_a_term_binds_one_escaped_pattern(self) -> None:
+        stmt = queries.library_counts(query="50%")
+        assert set(stmt._bindparams) == {"pattern"}
+        assert stmt._bindparams["pattern"].value == f"%{queries._like_term('50%')}%"
+
+    @given(term=wildcard_text)
+    @settings(max_examples=50)
+    def test_a_search_term_cannot_widen_the_match(self, term: str) -> None:
+        stmt = queries.library_counts(query=term)
+        if "pattern" not in stmt._bindparams:
+            assert not term.strip(), "a term that is not blank must bind a pattern"
+            return
+        assert _unescaped_wildcards(_bound_str(stmt, "pattern")) == 2
+
+    def test_it_is_pure(self) -> None:
+        first = str(queries.library_counts(query="emo"))
+        assert str(queries.library_counts(query="emo")) == first
+
+
+# ---------------------------------------------------------------------------
+# The playback history and the track-context builders (C-5)
+# ---------------------------------------------------------------------------
+
+
+class TestRecentPlays:
+    """``get_recent_plays`` — keyset paging over ``(ts, id)``."""
+
+    def test_returns_textclause_ordered_newest_first(self) -> None:
+        stmt = queries.get_recent_plays()
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).upper()
+        assert "ORDER BY LH.TS DESC, LH.ID DESC" in sql
+        # the pair is the cursor: ts is not unique, so the id is part of the order
+        assert "(LH.TS, LH.ID) <" in sql
+        # a row with no track has no name to render
+        assert "LH.TRACK_ID IS NOT NULL" in sql
+
+    def test_the_first_page_carries_no_cursor(self) -> None:
+        stmt = queries.get_recent_plays()
+        assert set(stmt._bindparams) == {"limit", "before_ts", "before_id"}
+        assert stmt._bindparams["limit"].value == queries.PLAYBACK_HISTORY_LIMIT_DEFAULT
+        assert stmt._bindparams["before_ts"].value is None
+        assert stmt._bindparams["before_id"].value is None
+        # NULL is handled by the guard, not by the comparison's NULL semantics
+        assert "IS NULL" in str(stmt).upper()
+
+    @given(limit=small_ints)
+    @settings(max_examples=20)
+    def test_the_limit_is_bound_not_interpolated(self, limit: int) -> None:
+        stmt = queries.get_recent_plays(limit=limit)
+        assert stmt._bindparams["limit"].value == limit
+        assert "LIMIT :LIMIT" in str(stmt).upper()
+
+    def test_the_cursor_is_the_last_row_already_delivered(self) -> None:
+        stmt = queries.get_recent_plays(
+            before_ts="2026-09-28T10:00:00+02:00", before_id=4711
+        )
+        assert stmt._bindparams["before_ts"].value == "2026-09-28T10:00:00+02:00"
+        assert stmt._bindparams["before_id"].value == 4711
+
+    def test_it_is_pure(self) -> None:
+        first = str(queries.get_recent_plays(limit=7))
+        assert str(queries.get_recent_plays(limit=7)) == first
+
+
+class TestTrackContextBuilders:
+    """``get_track_header`` / ``get_track_audio_features`` / ``get_track_play_history``."""
+
+    def test_the_header_counts_every_play_all_time(self) -> None:
+        stmt = queries.get_track_header(track_id=26)
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).upper()
+        # "how much have I played this" is not a window: the total_plays
+        # subquery must carry no period predicate of any kind.
+        total_plays = sql.split("AS TOTAL_PLAYS", 1)[0].rsplit("SELECT COUNT(*)", 1)[-1]
+        assert "INTERVAL" not in total_plays
+        assert "WHERE LH.TS" not in total_plays
+        assert "COALESCE(A.NAME, '(UNKNOWN)')" in sql
+        assert stmt._bindparams["track_id"].value == 26
+
+    @given(track_id=positive_ints)
+    @settings(max_examples=20)
+    def test_a_track_id_is_bound_as_an_int(self, track_id: int) -> None:
+        # a query string arrives as text; the builder is the boundary
+        for builder in (
+            lambda value: queries.get_track_header(track_id=value),
+            lambda value: queries.get_track_audio_features(track_id=value),
+            lambda value: queries.get_track_play_history(track_id=value),
+        ):
+            stmt = builder(str(track_id))  # type: ignore[arg-type]
+            assert stmt._bindparams["track_id"].value == track_id
+
+    def test_the_audio_features_project_the_twelve_columns(self) -> None:
+        stmt = queries.get_track_audio_features(track_id=26)
+        _assert_textclause(stmt, "FROM TRACK_FEATURES")
+        sql = str(stmt).lower()
+        for column in (
+            "danceability",
+            "energy",
+            "loudness",
+            "speechiness",
+            "acousticness",
+            "instrumentalness",
+            "liveness",
+            "valence",
+            "tempo",
+            "key",
+            "mode",
+            "time_signature",
+        ):
+            assert column in sql, column
+
+    def test_the_play_history_is_the_history_narrowed_to_one_track(self) -> None:
+        """The two surfaces render the same rows in the same order."""
+        history = str(queries.get_track_play_history(track_id=26))
+        recent = str(queries.get_recent_plays())
+        assert queries._PLAY_ROW_COLUMNS in history
+        assert queries._PLAY_ROW_COLUMNS in recent
+        assert "ORDER BY lh.ts DESC, lh.id DESC" in history
+        assert "ORDER BY lh.ts DESC, lh.id DESC" in recent
+        assert "lh.track_id = :track_id" in history
+
+    @given(track_id=positive_ints, limit=small_ints)
+    @settings(max_examples=20)
+    def test_both_arguments_are_bound(self, track_id: int, limit: int) -> None:
+        stmt = queries.get_track_play_history(track_id=track_id, limit=limit)
+        assert stmt._bindparams["track_id"].value == track_id
+        assert stmt._bindparams["limit"].value == limit
+
+    def test_the_default_limits_are_the_pages_own_constants(self) -> None:
+        assert (
+            queries.get_track_play_history(track_id=26)._bindparams["limit"].value
+            == queries.TRACK_CONTEXT_HISTORY_LIMIT
+        )
+        assert (
+            queries.get_related_memories("a", "b")._bindparams["limit"].value
+            == queries.TRACK_CONTEXT_MEMORY_LIMIT
+        )
+
+
+class TestRelatedMemories:
+    """``get_related_memories`` — a best-effort text match, escaped."""
+
+    def test_returns_textclause_matching_name_or_artist(self) -> None:
+        stmt = queries.get_related_memories("Song", "Artist")
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).upper()
+        assert sql.count("ILIKE") == 2
+        assert sql.count("ESCAPE") == 2
+        assert "ORDER BY CREATED_AT DESC, ID DESC" in sql
+
+    def test_both_patterns_are_escaped_and_wrapped(self) -> None:
+        stmt = queries.get_related_memories("50%", "A_B")
+        assert set(stmt._bindparams) == {"track_pattern", "artist_pattern", "limit"}
+        assert stmt._bindparams["track_pattern"].value == f"%{queries._like_term('50%')}%"
+        assert stmt._bindparams["artist_pattern"].value == f"%{queries._like_term('A_B')}%"
+
+    def test_a_missing_name_is_safe(self) -> None:
+        """Empty and absent names both degrade to "matches anything"."""
+        for empty in ("", None):
+            stmt = queries.get_related_memories(empty, empty)  # type: ignore[arg-type]
+            assert stmt._bindparams["track_pattern"].value == "%%"
+            assert stmt._bindparams["artist_pattern"].value == "%%"
+
+    @given(term=wildcard_text)
+    @settings(max_examples=50)
+    def test_a_name_cannot_widen_the_match(self, term: str) -> None:
+        stmt = queries.get_related_memories(term, term)
+        assert _unescaped_wildcards(_bound_str(stmt, "track_pattern")) == 2
+        assert _unescaped_wildcards(_bound_str(stmt, "artist_pattern")) == 2
+
+    def test_it_is_pure(self) -> None:
+        first = str(queries.get_related_memories("a", "b"))
+        assert str(queries.get_related_memories("a", "b")) == first
+
+
+# ---------------------------------------------------------------------------
 # Completeness ratchet (I-3): no builder ships without property tests
 # ---------------------------------------------------------------------------
 
 #: Builders whose signature *requires* an argument, so the zero-argument sweep
-#: below cannot call them.  Both have explicit tests above — ``search_catalog``
-#: besides ``upsert_track_audio_features_stmt``.
+#: below cannot call them.  Each has explicit tests above —
+#: ``search_catalog`` and ``upsert_track_audio_features_stmt`` besides the
+#: track-context three and ``get_related_memories``.
 BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
-    {"search_catalog", "upsert_track_audio_features_stmt"}
+    {
+        "search_catalog",
+        "upsert_track_audio_features_stmt",
+        "get_related_memories",
+        "get_track_audio_features",
+        "get_track_header",
+        "get_track_play_history",
+    }
 )
 
 #: Names the introspection must always find.  Without this the ratchet could go

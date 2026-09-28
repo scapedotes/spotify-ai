@@ -132,6 +132,7 @@ complete: a key-only path that is neither in the disposition record nor here fai
 | `POST` `/api/system/learning/run/{job}` | the learning loop's job trigger — the same-origin exemption covers GET/HEAD only, so no page can fire a job |
 | `GET` `/api/system/traces` | `I-13` observability: the in-process request-trace ring, an operator read |
 | `GET` `/api/system/trace/{correlation_id}` | `I-13` observability: one trace by correlation id |
+| `GET` `/api/system/cost` | `H-8` cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged — an operator/alerting read; the weekly digest renders its own cost line |
 
 ## Adding an endpoint: the rule E-11 leaves behind
 

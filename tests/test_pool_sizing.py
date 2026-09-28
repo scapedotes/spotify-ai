@@ -54,9 +54,18 @@ POOL_ENV_VARS = (
 
 
 @pytest.fixture
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pytest.MonkeyPatch:
+    """An environment that says nothing about pooling, derived or explicit.
+
+    Clearing the exported variables is not enough on its own: `Settings` also
+    reads `.env` (a path relative to the working directory) and the checkout's
+    own `.env` carries the pinned pair, so the CLI saw 5/5 and the derivation
+    looked broken.  Running from an empty directory leaves no env file to read,
+    which is the environment this test is about.
+    """
     for name in POOL_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
     return monkeypatch
 
 

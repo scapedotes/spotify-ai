@@ -142,6 +142,11 @@
       "path": "/api/system/trace/{correlation_id}",
       "methods": ["GET"],
       "reason": "I-13 observability: one trace by correlation id, the follow-up to GET /api/system/traces."
+    },
+    {
+      "path": "/api/system/cost",
+      "methods": ["GET"],
+      "reason": "H-8 cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged. An operator or alerting read, not a page — the weekly digest renders its own cost line."
     }
   ]
 }
