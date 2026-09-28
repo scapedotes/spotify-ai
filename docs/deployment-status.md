@@ -185,6 +185,77 @@ A small VM is *not* in this table because nothing in the plan needs one — see
 `docs/memory-strategy.md` for the one case where a VM would be justified (hosting the LLM proxy)
 and why Vertex-native is the cheaper answer.
 
+### What is free-tier, and when that ends (roadmap H-8)
+
+The same table as code, in `spotify_ai.services.cost_guardrails.FREE_TIER_LEDGER`, and
+`tests/test_cost_guardrails.py` asserts this section and that constant agree — a document that drifts
+from the ledger is how a resource is remembered as free after it stopped being free.
+
+| Resource | Free tier? | When it ends |
+|---|---|---|
+| Cloud SQL for PostgreSQL | no | no free tier — billed from the moment the instance exists |
+| Cloud Run | yes | never ends — the free allowance renews monthly, permanently |
+| Cloud Build | yes | never ends — 120 build-minutes per day |
+| Artifact Registry | no | no free tier — ≈$0.15/month at this image size |
+| GCS, Secret Manager, Cloud Scheduler, Logging | yes | never ends — trivial volumes stay inside the free allowances |
+| $300 welcome trial credit | yes | 90 days after the billing account was activated, or when the credit is exhausted — whichever comes first |
+
+The row that matters is the last one. **The credit's expiry date is not recorded in this repository**
+— writing a date nobody read would be worse than saying so — and the credit is what has been paying
+the first row. Reading it is the owner's step (this item runs no cloud CLI on purpose): the billing
+account is `01C4AA-F0AA64-279BD6`, `gcloud billing accounts describe 01C4AA-F0AA64-279BD6` shows the
+account, and the balance and expiry are on the console's Credits page. Paste the date into that row
+when you read it.
+
+Note what happens when it expires: the month does **not** go to zero. Cloud SQL has no permanent
+always-free tier, so the floor is the ≈$30–40/month instance line — which is the whole reason the
+alerts below exist before the credit, not after the first invoice.
+
+### Cost guardrails: alerts at 50/80/100 %, and the spend brake (roadmap H-8)
+
+```bash
+uv run spotify-ai cost                    # the month's number, read-only
+uv run spotify-ai cost --check            # fire the thresholds the month has crossed
+uv run spotify-ai cost --check --dry-run  # say what would fire, record nothing
+uv run spotify-ai job cost                # the same check as a Cloud Run Job
+```
+
+`deploy/gcp/jobs.sh` schedules `spotify-ai job cost` daily at 06:00 Europe/Stockholm, so the check
+runs whether or not anyone opens the app.
+
+* **The month's cost** is the list prices above (each range's midpoint: **$36.20** for the table as
+  written) plus the month's *measured* LLM spend (`learning_runs.details->>'cost_usd'`). It is an
+  estimate with named parts, not an invoice: nothing in the app calls a billing API, so the report
+  says which half is a list price and which half was measured. On 2026-09-28 the measured half was
+  **$0.00 across 441 background runs** — `vibe-backfill` is the only job that writes a `cost_usd`, and
+  its work was already done — so the line reads "no costed run this month (0 of 441 run(s) carried a
+  cost_usd)" instead of a confident zero. The infrastructure line is where the money is; that is the
+  point of measuring it.
+* **Fired on purpose, once each, on 2026-09-28.** `spotify-ai cost --check` fired the 50 % threshold
+  at the $50 budget (`COST_ALERT 50% of the 2026-09 budget reached — $36.20 of $50.00 spent`) and,
+  with the budget temporarily tightened to $36, 80 % and 100 % — three `learning_runs` rows
+  (`kind='cost.alert'`), each recording the `budget_usd` in force when it tripped, and each with its
+  log line. Re-running fired nothing. Those three rows are in the ledger now, so a report today lists
+  `fired [50, 80, 100]`; that is the record of the check having been exercised, not a claim about the
+  $50 budget.
+* **A firing leaves two artefacts, and both are checkable after the fact.** One `learning_runs` row
+  per (month, threshold) with `kind='cost.alert'` — the audit table the digest and the UI already
+  read, so this needed no migration — and one `COST_ALERT` warning line in the service log. Because
+  the dedupe read is that table, re-running the check is free and a fresh CLI run cannot re-fire last
+  week's alert.
+* **Turning the line into a message is the owner's step (one command).** Create a log-based alert
+  policy on the filter `jsonPayload.message=~"COST_ALERT"` (the jobs' output is JSON; use
+  `textPayload=~"COST_ALERT"` for a plain-text sink) and point it at your email. The app side is
+  done and the filter is stable; creating the policy is a deployment action, so it is not done here.
+* **The brake.** At 100 % the scheduled jobs that buy LLM tokens (`enrich`, `vibe-backfill`, and the
+  in-process enrichment timer) return `status="skipped"` *before* spending rather than failing: the
+  CLI exits 0 and prints the reason, so Cloud Run's failure alert is not tripped by the guardrail
+  working. Interactive requests are deliberately not braked — a person asking one question is not a
+  loop. The brake fails **open** if the ledger cannot be read, and says so in its reason: stopping
+  the work it protects on a database hiccup would be worse than the bill.
+* `GET /api/system/cost` serves the same report live (read-only, `?budget=` to ask "what if"), and
+  the digest's `cost` section carries the month's line.
+
 ## Redeploy procedure (what Phase 0 will automate)
 
 ```bash

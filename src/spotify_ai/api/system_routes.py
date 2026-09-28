@@ -2,17 +2,21 @@
 
 Endpoints:
 - `GET /api/system/status` — Return full telemetry metrics & cache health status.
+- `GET /api/system/cost` — The month's cost, the budget alerts and the spend brake.
 - `POST /api/system/cache/flush` — Manually flush the analytical query cache.
 - `GET /api/system/scheduler` — Background enrichment scheduler status.
 """
 
+import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.api.streaming import stream_connections
+from spotify_ai.db.session import sync_session_factory
+from spotify_ai.services.cost_guardrails import CostGuardrails
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -42,6 +46,29 @@ async def get_system_status(request: Request) -> dict[str, Any]:
         "cache": cache_summary,
         "scheduler": scheduler_status,
     }
+
+
+@router.get("/cost", summary="The month's cost, the budget alerts and the spend brake")
+async def get_cost_report(
+    budget: float | None = Query(
+        None, gt=0, description="Monthly budget in USD (default: MONTHLY_BUDGET_USD)"
+    ),
+) -> dict[str, Any]:
+    """Return the cost guardrails report (roadmap H-8).
+
+    Read-only: the numbers are the list prices stated in
+    ``docs/deployment-status.md`` plus ``learning_runs.details->>'cost_usd'``,
+    the month's measured LLM spend.  Firing an alert is deliberately *not* this
+    endpoint's job — a ``GET`` that writes is a scrape away from a false alarm;
+    the scheduled ``spotify-ai job cost`` fires them, and the CLI does it on
+    purpose.
+    """
+
+    def _run() -> dict[str, Any]:
+        with sync_session_factory() as db:
+            return CostGuardrails(budget_usd=budget).report(db)
+
+    return {"status": "ok", **await asyncio.to_thread(_run)}
 
 
 @router.post("/cache/flush", summary="Flush analytical query cache")

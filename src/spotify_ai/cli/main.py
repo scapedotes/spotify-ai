@@ -184,7 +184,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     j.add_argument(
         "name",
-        choices=["ingest", "enrich", "taste", "snapshots", "vibe-backfill", "digest"],
+        choices=[
+            "ingest",
+            "enrich",
+            "taste",
+            "snapshots",
+            "vibe-backfill",
+            "digest",
+            "cost",
+        ],
         help="Which learning job to run once",
     )
 
@@ -195,6 +203,34 @@ def build_parser() -> argparse.ArgumentParser:
         "and the database's max_connections",
     )
     pp.add_argument("--json", action="store_true", help="Print the numbers as JSON")
+
+    # -- cost -- the month's number, the alerts and the spend brake (H-8)
+    c = sub.add_parser(
+        "cost",
+        help="Show the month's cost, fire the budget alerts, report the brake (H-8)",
+    )
+    c.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare the month's spend to the budget and fire the alerts it has crossed",
+    )
+    c.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --check: say what would fire without recording it",
+    )
+    c.add_argument(
+        "--force",
+        action="store_true",
+        help="With --check: re-fire thresholds already recorded this month",
+    )
+    c.add_argument(
+        "--budget",
+        type=float,
+        default=None,
+        help="Monthly budget in USD (default: MONTHLY_BUDGET_USD, else 50)",
+    )
+    c.add_argument("--json", action="store_true", help="Print the report as JSON")
 
     return parser
 
@@ -355,9 +391,99 @@ def _handle_job(args: argparse.Namespace) -> int:
     status = (
         str(result.get("status", "success")) if isinstance(result, dict) else "success"
     )
-    if status != "success":
+    #: ``skipped`` is a job the cost brake refused to start (roadmap H-8): the
+    #: guardrail working is not a failed execution, and exiting non-zero here
+    #: would fire the *failure* alert in place of the cost one.
+    if status not in {"success", "skipped"}:
         print(f"job {args.name} reported status={status}", file=sys.stderr)
         return 1
+    if status == "skipped":
+        print(
+            f"job {args.name} skipped: {result.get('reason', 'see report')}",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _handle_cost(args: argparse.Namespace) -> int:
+    """Print the month's cost; ``--check`` fires the 50/80/100 % alerts (H-8).
+
+    Read-only unless asked: a *report* must never write, and firing an alert is
+    the one thing this command does on purpose.  The budget comes from
+    ``--budget`` when given, otherwise from ``MONTHLY_BUDGET_USD`` — the same
+    number the scheduled ``spotify-ai job cost`` uses, so a manual run and the
+    cron cannot disagree about what "80 %" means.
+    """
+    import json
+
+    from spotify_ai.services.cost_guardrails import CostGuardrails
+
+    guardrails = CostGuardrails(budget_usd=args.budget)
+    if args.check:
+        report = guardrails.check(dry_run=args.dry_run, force=args.force)
+    else:
+        report = guardrails.report()
+
+    if args.json:
+        print(json.dumps(report, indent=2, default=str))
+        return 0
+
+    print(f"Cost — {report['label']}")
+    print(
+        f"  budget        ${report['budget_usd']:.2f}"
+        f"  (thresholds {'/'.join(str(t) for t in report['alerts']['thresholds'])} %)"
+    )
+    print(
+        f"  spent         ${report['spent_usd']:.2f}"
+        f"  ({report['percent']:.1f} % of budget;"
+        f" ${report['spent_low_usd']:.2f}–${report['spent_high_usd']:.2f} across the priced range)"
+    )
+    print(
+        f"  infrastructure ${report['infra']['usd']:.2f} at list price"
+        f" (${report['infra']['low_usd']:.2f}–${report['infra']['high_usd']:.2f})"
+    )
+    _print_table(
+        [
+            {
+                "resource": item["resource"],
+                "usd": f"${item['mid_usd']:.2f}",
+                "range": f"${item['low_usd']:.2f}–${item['high_usd']:.2f}",
+                "read": item["read_on"],
+            }
+            for item in report["infra"]["items"]
+        ],
+        ["resource", "usd", "range", "read"],
+    )
+    llm = report["llm"]
+    print(
+        f"  llm usage     ${llm['usd']:.4f} measured"
+        f" ({llm['costed_runs']} of {llm['runs']} run(s) carried a cost_usd)"
+    )
+    alerts = report["alerts"]
+    print(
+        f"  alerts        reached {alerts['reached'] or 'none'},"
+        f" fired {alerts['fired'] or 'none'},"
+        f" next {alerts['next'] if alerts['next'] is not None else 'none — budget spent'}"
+    )
+    if args.check:
+        fired = [item["threshold"] for item in report["fired"]]
+        print(
+            f"  this run      {'would fire ' if args.dry_run else 'fired '}"
+            f"{fired or 'nothing'}"
+            + (" (dry run, nothing recorded)" if args.dry_run else "")
+        )
+    brake = report["brake"]
+    print(
+        f"  brake         {'engaged' if brake['engaged'] else 'open'}"
+        f" at {brake['at_percent']} %"
+        + ("" if brake["enabled"] else " (disabled by COST_BRAKE_ENABLED=false)")
+        + f" — gates {', '.join(brake['jobs'])}"
+    )
+    print(f"  digest line   {report['digest_line']}")
+    print("  free tier")
+    for item in report["free_tier"]:
+        mark = "free " if item["free_tier"] else "billed"
+        print(f"    {mark} {item['resource']}: {item['ends']}")
     return 0
 
 
@@ -622,6 +748,11 @@ def main(argv: list[str] | None = None) -> None:
         fn(args)
     elif args.command == "enrich":
         _enrich_handler()(args)
+    elif args.command == "cost":
+        # Same contract as ``job``: the report is the whole output, so ``--json``
+        # pipes into jq without a "Completed in" line landing in the JSON.
+        _handle_cost(args)
+        return
     elif args.command == "job":
         # No trailing "Completed in" line: the exit code is the whole contract,
         # and the Cloud Run Jobs log should carry only the job's own JSON.

@@ -532,6 +532,19 @@ class Settings(BaseSettings):
     #: Seconds one delivery attempt may take before it is recorded as failed.
     digest_delivery_timeout_seconds: float = 10.0
 
+    # ── Cost guardrails (roadmap H-8) ───────────────────────────────────────
+    # The monthly budget the 50/80/100 % alerts measure against, and the point
+    # the spend brake closes at.  The app's floor is the Cloud SQL line
+    # (~$30-40/month at list price) and the trial credit is what has been
+    # paying it, so a budget of $50 makes the first alert fire in a *normal*
+    # month instead of only after a disaster.  Read-only: nothing here contacts
+    # a billing API — the numbers are list prices plus what ``learning_runs``
+    # recorded, and ``docs/deployment-status.md`` states both.
+    monthly_budget_usd: float = 50.0
+    #: Whether the scheduled LLM jobs refuse to start once the budget is spent.
+    #: Off is a deliberate choice somebody makes, not a silent default.
+    cost_brake_enabled: bool = True
+
     # ── Scraper / RSS Configuration ───────────────────────────────────────────────
     # Pitchfork retired /rss/reviews/albums/ (404); the news feed is live.
     scraper_pitchfork_feed_url: str = "https://pitchfork.com/feed/feed-news/rss"

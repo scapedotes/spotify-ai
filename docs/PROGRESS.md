@@ -6,6 +6,60 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-28 · `H-8` — cost guardrails: alerts at 50/80/100 %, and the spend brake
+
+**What changed.** `src/spotify_ai/services/cost_guardrails.py` (new) owns the month's cost, the
+alerts and the brake. The month is two named halves: the **priced** infrastructure run-rate (list
+prices from `docs/deployment-status.md`, midpoint **$36.20**, each range kept beside it) and the
+**measured** LLM spend (`learning_runs.details->>'cost_usd'`). Nothing calls a billing API — that is
+the owner's read — so every line says which half is a price and which half was measured. Firing at
+50/80/100 % is recorded once per `(month, threshold)` as a `learning_runs` row
+(`kind='cost.alert'` — the audit table the digest already reads, so **no migration**) *and* as a
+`COST_ALERT` warning line, which is what a log-based alert policy matches. The dedupe read is that
+table, so re-running is free and a fresh process cannot re-fire last week's alert. At 100 % the brake
+stops the two jobs that buy tokens (`enrich`, `vibe-backfill`, plus the in-process enrichment timer)
+with `status="skipped"` rather than a failure — the CLI exits 0, so Cloud Run's *failure* alert is not
+tripped by the guardrail working. Surfaces: `spotify-ai cost [--check] [--dry-run] [--force] [--json]`,
+`spotify-ai job cost` (scheduled daily by `deploy/gcp/jobs.sh`), `GET /api/system/cost`, and the
+digest's `cost` section. `docs/deployment-status.md` gains **what is free-tier and when that ends** —
+including the honest "the $300 credit's expiry date is not recorded in this repository; the owner
+reads it" row, and the note that the month does **not** go to zero when the credit does (Cloud SQL has
+no always-free tier). `tests/test_cost_guardrails.py` (new, 56 tests) asserts the alert arithmetic, the
+dedupe, the log marker, the brake (including that it fails **open** when the ledger cannot be read),
+the digest line, and that the deployment doc states every row of the ledger.
+
+**Measured** (live, against the shared Cloud SQL through the read-only proxy; every command below was
+run from the worktree with `PYTHONPATH=$PWD/src`):
+
+* `spotify-ai cost` → `budget $50.00`, `spent $36.20 (72.4 % of budget; $30.15–$42.25 across the
+  priced range)`, infrastructure `$36.20`, `llm usage $0.0000 measured (0 of 441 run(s) carried a
+  cost_usd)`, brake `open at 100 %`, and the free-tier table printed row by row.
+* `spotify-ai cost --check` fired the 50 % threshold **for real**:
+  `COST_ALERT 50% of the 2026-09 budget reached — $36.20 of $50.00 spent`, recorded as
+  `learning_runs` id 442 (`kind='cost.alert'`, `items_processed=50`, details carry month/threshold/
+  percent/spent/budget/line). A second run fired **nothing**.
+* A deliberately tightened budget (`MONTHLY_BUDGET_USD=36 spotify-ai cost --check`) fired 80 % and
+  100 % with their own lines (rows 445, 446, each recording `budget_usd=36`), and the brake then
+  reported `engaged at 100 %`. Re-running fired nothing.
+* The brake end to end through the Cloud Run Jobs entrypoint:
+  `MONTHLY_BUDGET_USD=36 spotify-ai job enrich` → exit **0**, stdout
+  `{"status": "skipped", "job": "enrich", "items_processed": 0, "reason": "the 2026-09 budget is
+  spent — $36.20 of $36.00 (100.6%) …"}`, and stderr `COST_BRAKE engaged — enrich will not start …`.
+  Nothing ran: `max(learning_runs.id)` stayed at the alert row and no `learning.enrich` row appeared.
+* `spotify-ai job cost` (the scheduled entrypoint) → exit 0, the report as JSON, `job: cost`,
+  `fired: []` (all three thresholds already recorded this month), `brake: open`.
+
+**Unverified.** (1) The alert reaching a human is a deployment step this item must not take: the
+log-based alert policy on `jsonPayload.message=~"COST_ALERT"` is documented in
+`docs/deployment-status.md` and **not created** — Cloud Run + Cloud Logging would prove it end to end
+(fire with `--force`, wait for the email). (2) The $300 credit's expiry date is not in the repository,
+so the ledger states the rule and marks the date as the owner's read. (3) The digest's `cost` section
+comes from the weekly digest job (roadmap `G-4`), which is not on this branch: `digest_cost_section()`
+returns the month's line in that section's shape, and attaching it is a one-line change over there.
+(4) No cloud CLI was run and nothing was deployed: the "verified on the deployed URL" half of Phase H
+stays open, and `GET /api/system/cost` was exercised by its unit test rather than over the wire.
+
+
 ## 2026-09-28 · `H-2` — the Phase H benchmark: `scripts/bench_db.py`
 
 **What changed.** The artefact the cost ladder rests on, and the regression gate for it:

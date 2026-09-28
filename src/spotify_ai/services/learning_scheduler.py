@@ -9,10 +9,15 @@ when:
 * ``taste``       — recompute the taste model from all evidence streams
 * ``snapshots``   — roll the current period into a snapshot and score drift
 * ``insights``    — refresh the proactive digest (new artists, drift, milestones)
+* ``cost``        — check the month's spend and fire the budget alerts (roadmap H-8)
 
 Design notes: every job runs in a worker thread against a sync session, so a slow
 Spotify page or a big aggregate never blocks the event loop; a failing job is
 recorded as an error and retried on its next tick rather than killing the loop.
+``cost`` is the exception that proves the rule about rows: it records one
+``learning_runs`` row per threshold it fires (``kind='cost.alert'``) rather than
+one row per execution, and it is the only job whose *absence* of work is the
+desired outcome.
 """
 
 import asyncio
@@ -21,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
 from spotify_ai.config.settings import Settings
+from spotify_ai.services.cost_guardrails import SPENDING_JOBS
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +151,15 @@ class LearningScheduler:
         }
 
     async def run_job(self, name: str) -> dict[str, Any]:
-        """Run one job now, regardless of its timer."""
+        """Run one job now, regardless of its timer.
+
+        The two jobs that buy LLM tokens (``enrich``, ``vibe-backfill``) are
+        gated by the cost brake first (roadmap H-8): once the month's spend has
+        reached the budget they return ``status="skipped"`` instead of starting,
+        which the CLI reports without failing the execution — a brake is not an
+        error, and a Cloud Run Job that exits non-zero here would fire the
+        failure alert instead of the cost one.
+        """
         handlers: dict[str, Callable[[], Any]] = {
             "ingest": self._job_ingest,
             "enrich": self._job_enrich,
@@ -153,11 +167,29 @@ class LearningScheduler:
             "snapshots": self._job_snapshots,
             "vibe-backfill": self._job_vibe_backfill,
             "digest": self._job_digest,
+
+            "cost": self._job_cost,
         }
         handler = handlers.get(name)
         if handler is None:
             raise ValueError(f"Unknown learning job: {name!r}")
+        if name in SPENDING_JOBS:
+            decision = await asyncio.to_thread(self._brake_decision, name)
+            if not decision["allowed"]:
+                return {
+                    "status": "skipped",
+                    "job": name,
+                    "items_processed": 0,
+                    "reason": decision["reason"],
+                    "brake": decision,
+                }
         return await handler()
+
+    def _brake_decision(self, job: str) -> dict[str, Any]:
+        """Ask the cost guardrail whether *job* may spend this month (H-8)."""
+        from spotify_ai.services.cost_guardrails import CostGuardrails
+
+        return CostGuardrails(settings=self._settings).guard(job)
 
     # ── Loop ────────────────────────────────────────────────────────────────
 
@@ -381,3 +413,22 @@ class LearningScheduler:
                 return await WeeklyDigestJob(settings=self._settings).run(session)
 
         return await _run()
+
+    async def _job_cost(self) -> dict[str, Any]:
+        """Check the month's spend and fire the 50/80/100 % alerts (roadmap H-8).
+
+        Deliberately **not** routed through ``_run_recorded``: this job *is* the
+        cost report, and it already writes its own ``learning_runs`` row
+        (``kind='cost.alert'``) per threshold it fires.  A second row saying
+        "the alert job ran" would be the noise the alerts are supposed to cut
+        through.
+        """
+
+        def _run() -> dict[str, Any]:
+            from spotify_ai.services.cost_guardrails import CostGuardrails
+
+            return CostGuardrails(settings=self._settings).check()
+
+        result = await asyncio.to_thread(_run)
+        result["job"] = "cost"
+        return result

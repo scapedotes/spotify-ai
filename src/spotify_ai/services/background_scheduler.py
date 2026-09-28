@@ -54,6 +54,7 @@ class BackgroundScheduler:
         self._last_run: datetime | None = None
         self._last_result: EnrichmentResult | None = None
         self._last_error: str | None = None
+        self._last_brake: str | None = None
         self._run_count: int = 0
         self._next_run: datetime | None = None
 
@@ -111,6 +112,10 @@ class BackgroundScheduler:
             "last_run": self._last_run.isoformat() if self._last_run else None,
             "next_run": self._next_run.isoformat() if self._next_run else None,
             "last_error": self._last_error,
+            #: Set when the cost brake (roadmap H-8) skipped the last tick: the
+            #: run did not happen, and the operator has to be able to see why
+            #: without reading the log.
+            "last_brake": self._last_brake,
             "last_result": {
                 "tracks_processed": self._last_result.tracks_processed
                 if self._last_result
@@ -141,11 +146,32 @@ class BackgroundScheduler:
                 break
             await self._run_once()
 
+    def _brake_decision(self) -> dict[str, object]:
+        """Ask the cost guardrail whether this tick may spend (roadmap H-8)."""
+        from spotify_ai.services.cost_guardrails import CostGuardrails
+
+        return CostGuardrails(settings=self._settings).guard("enrich")
+
     async def _run_once(self) -> None:
         """Execute a single enrichment pipeline run."""
         self._last_run = datetime.now(UTC)
         self._run_count += 1
         self._last_error = None
+
+        decision = await asyncio.to_thread(self._brake_decision)
+        if not decision["allowed"]:
+            # The cost brake has closed the month (roadmap H-8).  The pipeline
+            # buys LLM tokens per track, so this loop is exactly the spend to
+            # stop; a skip is not an error, so ``_last_error`` stays None and
+            # the reason goes to the log and to ``last_brake``.
+            self._last_brake = str(decision["reason"])
+            logger.warning(
+                "Scheduled enrichment run #%d skipped by the cost brake: %s",
+                self._run_count,
+                decision["reason"],
+            )
+            return
+        self._last_brake = None
 
         try:
             async with async_session_factory() as session:
