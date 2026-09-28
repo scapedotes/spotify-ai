@@ -39,6 +39,15 @@ from spotify_ai.analytics.streak import (
     local_today,
     streak_sentence,
 )
+from spotify_ai.analytics.year_review import (
+    empty_sentence,
+    headline_sentence,
+    is_promised,
+    months as year_months,
+    offered_years,
+    requested_year,
+    window_label,
+)
 from spotify_ai.analytics.schemas import (
     AnniversaryYear,
     ArtistContext,
@@ -77,6 +86,9 @@ from spotify_ai.analytics.schemas import (
     PlaylistInsights,
     PlaylistMoodShare,
     PlaylistNeglectedTrack,
+    YearInReview,
+    YearReviewMonth,
+    YearReviewYear,
     PlaylistPlayCoverage,
     PlaylistTempoShare,
     PlaylistTrackPlay,
@@ -121,6 +133,12 @@ from spotify_ai.db.queries import (
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
     REDISCOVERY_LIMIT_DEFAULT,
+    get_year_review_index,
+    get_year_review_months,
+    get_year_review_top_artists,
+    get_year_review_top_genres,
+    get_year_review_top_tracks,
+    get_year_review_totals,
     REDISCOVERY_LIMIT_MAX,
     REDISCOVERY_YEARS_DEFAULT,
     SEED_PICK_LIMIT,
@@ -1306,6 +1324,219 @@ class AnalyticsService:
         )
         global_query_cache.set(key, calendar)
         return calendar
+
+    # ------------------------------------------------------------------
+    # Year in review (C-12)
+    # ------------------------------------------------------------------
+
+    async def _year_index(self, tz: str) -> list[YearReviewYear]:
+        """The years the data holds, newest first — C-12's picker source.
+
+        One grouped read of ``listening_history`` (the same local-calendar rule
+        the review itself applies, so the two cannot disagree about a play either
+        side of a New Year's midnight).  Cached with the other page-level reads.
+        """
+        key = self._cache_key("year_review_index", tz=tz)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        rows = await self._fetch_all(get_year_review_index(tz=tz))
+        index = [
+            YearReviewYear(
+                year=self._coerce_int(row["year"]),
+                plays=self._coerce_int(row["plays"]),
+                hours=round(self._coerce_float(row["hours"]), 2),
+                active_days=self._coerce_int(row["active_days"]),
+                has_data=self._coerce_int(row["plays"]) > 0,
+                promised=is_promised(self._coerce_int(row["year"])),
+            )
+            for row in rows
+        ]
+        global_query_cache.set(key, index)
+        return index
+
+    @staticmethod
+    def _picker_years(index: list[YearReviewYear]) -> list[YearReviewYear]:
+        """The offered years, each with what the index holds for it.
+
+        The list is :func:`spotify_ai.analytics.year_review.offered_years` — the
+        promised range unioned with the data — and a promised year the index has
+        no row for is offered with zeroes and ``has_data=False``, which is what
+        the picker marks and what the review's own empty state then explains.
+        """
+        known = {row.year: row for row in index}
+        return [
+            known.get(
+                year,
+                YearReviewYear(
+                    year=year,
+                    plays=0,
+                    hours=0.0,
+                    active_days=0,
+                    has_data=False,
+                    promised=is_promised(year),
+                ),
+            )
+            for year in offered_years(row.year for row in index)
+        ]
+
+    async def year_in_review(
+        self,
+        year: int | None = None,
+        limit: int = 10,
+        tz: str | None = None,
+    ) -> YearInReview:
+        """C-12 · one calendar year of listening, with its real top items.
+
+        The year is resolved against the data, not against the wall clock: the
+        request's own year when it names one (even a year this app holds nothing
+        for — that renders the honest empty state), otherwise the newest year the
+        index has a play in.
+
+        A year with data costs five reads — the totals, the twelve months, and
+        the three leaderboards — all of them on the year's own window
+        (``make_timestamptz`` bounds in the display timezone; see
+        :func:`spotify_ai.db.queries.get_year_review_totals`).  A year *without*
+        data costs none of them: there is nothing to count, so the payload is
+        built from the empty state rather than from five empty queries.
+
+        ``empty_message`` and ``headline_sentence`` are the same sentence when
+        there is nothing to show, and both come from
+        :func:`spotify_ai.analytics.year_review.empty_sentence` — one sentence
+        with one source, so the page and the export cannot say different things
+        about the same empty year.
+
+        ``percentage`` on a genre is its share of the year's *plays*, the same
+        denominator :meth:`genre_distribution` uses, and can therefore sum past
+        100 across genres: a play counts once per genre its artist carries.
+        """
+        effective_tz = tz or _display_timezone()
+        key = self._cache_key("year_in_review", year=year, limit=limit, tz=effective_tz)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        index = await self._year_index(effective_tz)
+        picker = self._picker_years(index)
+        chosen = requested_year(year, (row.year for row in index if row.has_data))
+        entry = next((row for row in index if row.year == chosen), None)
+
+        if entry is None or not entry.has_data:
+            review = YearInReview(
+                year=chosen,
+                window_label=window_label(chosen),
+                timezone=effective_tz,
+                promised=is_promised(chosen),
+                has_data=False,
+                empty_message=empty_sentence(chosen),
+                headline_sentence=empty_sentence(chosen),
+                years=picker,
+                first_year=picker[-1].year,
+                last_year=picker[0].year,
+            )
+            global_query_cache.set(key, review)
+            return review
+
+        totals = await self._fetch_one(get_year_review_totals(chosen, effective_tz))
+        month_rows = await self._fetch_all(get_year_review_months(chosen, effective_tz))
+        artist_rows = await self._fetch_all(
+            get_year_review_top_artists(chosen, effective_tz, limit=limit)
+        )
+        track_rows = await self._fetch_all(
+            get_year_review_top_tracks(chosen, effective_tz, limit=limit)
+        )
+        genre_rows = await self._fetch_all(
+            get_year_review_top_genres(chosen, effective_tz, limit=limit)
+        )
+
+        plays = self._coerce_int((totals or {}).get("plays")) or entry.plays
+        hours = round(self._coerce_float((totals or {}).get("hours")), 2)
+        active_days = self._coerce_int((totals or {}).get("active_days"))
+        skipped = self._coerce_int((totals or {}).get("skipped_plays"))
+        genre_total = plays or 1
+
+        top_artists = [
+            TopArtistResponse(
+                name=row["name"],
+                plays=self._coerce_int(row["plays"]),
+                hours=round(self._coerce_float(row["hours"]), 2),
+                genre_hint=row.get("genre_hint"),
+                artist_id=self._coerce_int(row["artist_id"]) or None,
+            )
+            for row in artist_rows
+        ]
+        top_tracks = [
+            TopTrackResponse(
+                name=row["name"],
+                artist_name=row["artist_name"],
+                plays=self._coerce_int(row["plays"]),
+                hours=round(self._coerce_float(row["hours"]), 2),
+                track_id=self._coerce_int(row["track_id"]) or None,
+                spotify_id=spotify_track_id(row.get("spotify_uri")),
+                spotify_uri=row.get("spotify_uri"),
+            )
+            for row in track_rows
+        ]
+        top_genres = [
+            GenreDistribution(
+                genre=row["genre"],
+                plays=self._coerce_int(row["plays"]),
+                percentage=round(self._coerce_int(row["plays"]) / genre_total * 100, 1),
+            )
+            for row in genre_rows
+        ]
+
+        review = YearInReview(
+            year=chosen,
+            window_label=window_label(chosen),
+            timezone=effective_tz,
+            promised=is_promised(chosen),
+            has_data=plays > 0,
+            empty_message="" if plays > 0 else empty_sentence(chosen),
+            headline_sentence=headline_sentence(
+                year=chosen,
+                plays=plays,
+                hours=hours,
+                active_days=active_days,
+                top_artist=top_artists[0].name if top_artists else None,
+                top_artist_plays=top_artists[0].plays if top_artists else 0,
+            ),
+            total_plays=plays,
+            total_hours=hours,
+            active_days=active_days,
+            unique_artists=self._coerce_int((totals or {}).get("unique_artists")),
+            unique_tracks=self._coerce_int((totals or {}).get("unique_tracks")),
+            skipped_plays=skipped,
+            skip_rate=round(skipped / plays, 4) if plays else 0.0,
+            months=[
+                YearReviewMonth(
+                    month=month.month,
+                    label=month.label,
+                    plays=month.plays,
+                    hours=month.hours,
+                    share=month.share,
+                )
+                for month in year_months(
+                    chosen,
+                    {
+                        self._coerce_int(row["month"]): (
+                            self._coerce_int(row["plays"]),
+                            self._coerce_float(row["hours"]),
+                        )
+                        for row in month_rows
+                    },
+                )
+            ],
+            top_artists=top_artists,
+            top_tracks=top_tracks,
+            top_genres=top_genres,
+            years=picker,
+            first_year=picker[-1].year,
+            last_year=picker[0].year,
+        )
+        global_query_cache.set(key, review)
+        return review
 
     async def search_catalog(self, query: str, limit: int = 20) -> list[SearchResult]:
         """One ranked search across tracks, artists, albums and playlists (E-9).

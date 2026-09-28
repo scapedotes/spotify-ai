@@ -998,6 +998,202 @@ def get_streak_calendar(days: int = 365) -> TextClause:
     ).bindparams(days=days, data_anchor=None)
 
 
+# ---------------------------------------------------------------------------
+# Year in review (C-12) — one calendar year, asked for by number, not by width
+# ---------------------------------------------------------------------------
+
+#: The calendar-year predicate, written once.  A review is not a trailing
+#: window: ``2024`` begins on 1 January *local* and ends on 1 January local, so
+#: the boundary is built from the wall clock of ``:tz`` and converted to a
+#: ``timestamptz`` by ``make_timestamptz``.  That keeps the predicate a plain
+#: range on ``lh.ts`` — an index scan, not a function of every row — while still
+#: answering the local year the surface and its export both name.
+#: ``:year + 1`` is the upper bound and is *exclusive*, so no play can fall in
+#: two years and a leap year needs no special case.
+_YEAR_WINDOW = (
+    "lh.ts >= make_timestamptz(:year, 1, 1, 0, 0, 0, :tz) "
+    "AND lh.ts < make_timestamptz(:year + 1, 1, 1, 0, 0, 0, :tz)"
+)
+
+#: The year a year-scoped row was counted for travels on the row, exactly as
+#: ``_PERIOD_DAYS_COLUMN`` does for a period (C-2): a caller can assert which
+#: year a number came from without re-reading the request that asked for it.
+_YEAR_COLUMN = ":year AS year"
+
+
+def get_year_review_index(tz: str = "UTC") -> TextClause:
+    """One row per year of listening: the years a review can be drawn for.
+
+    The year is taken from ``lh.ts`` in ``:tz`` — the same calendar rule
+    :data:`_YEAR_WINDOW` applies — so the picker's play count for a year and the
+    review's own total for that year cannot disagree about a play that happened
+    either side of a New Year's midnight.  ``active_days`` is counted on the
+    local date for the same reason.
+
+    Ordered newest first: the newest year is the one the surface opens on.
+    """
+    return text(
+        """
+        SELECT
+            EXTRACT(YEAR FROM lh.ts AT TIME ZONE :tz)::int   AS year,
+            COUNT(*)                                         AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0       AS hours,
+            COUNT(DISTINCT CAST(lh.ts AT TIME ZONE :tz AS DATE)) AS active_days
+        FROM listening_history lh
+        GROUP BY 1
+        ORDER BY 1 DESC
+        """
+    ).bindparams(tz=tz)
+
+
+def get_year_review_totals(year: int, tz: str = "UTC") -> TextClause:
+    """The reviewed year's headline numbers.
+
+    One row: plays, hours, days with listening, distinct artists and tracks, and
+    how many plays were skipped.  The unique counts are counted the same way as
+    every other total in this file (``COUNT(DISTINCT)`` over the played rows
+    rather than a stored column), and ``skipped_plays`` is the ``skipped``
+    boolean the ingest writes, not a re-derivation from ``reason_end``.
+    """
+    return text(
+        f"""
+        SELECT
+            COUNT(*)                                     AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0   AS hours,
+            COUNT(DISTINCT CAST(lh.ts AT TIME ZONE :tz AS DATE)) AS active_days,
+            COUNT(DISTINCT t.artist_id)                  AS unique_artists,
+            COUNT(DISTINCT lh.track_id)                  AS unique_tracks,
+            COUNT(*) FILTER (WHERE lh.skipped)           AS skipped_plays,
+            MIN(lh.ts)                                   AS first_play,
+            MAX(lh.ts)                                   AS last_play,
+            {_YEAR_COLUMN}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        WHERE {_YEAR_WINDOW}
+        """
+    ).bindparams(year=year, tz=tz)
+
+
+def get_year_review_months(year: int, tz: str = "UTC") -> TextClause:
+    """Plays and hours per month of the reviewed year.
+
+    Only months with plays come back; the service lays them over all twelve
+    (:func:`spotify_ai.analytics.year_review.months`), so a quiet month is a
+    zero-height bar rather than a missing column.
+    """
+    return text(
+        f"""
+        SELECT
+            EXTRACT(MONTH FROM lh.ts AT TIME ZONE :tz)::int AS month,
+            COUNT(*)                                         AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0       AS hours
+        FROM listening_history lh
+        WHERE {_YEAR_WINDOW}
+        GROUP BY 1
+        ORDER BY 1
+        """
+    ).bindparams(year=year, tz=tz)
+
+
+def get_year_review_top_artists(
+    year: int, tz: str = "UTC", limit: int = 10
+) -> TextClause:
+    """The reviewed year's most-played artists.
+
+    The same projection as :func:`get_top_artists` — id, name, plays, hours and
+    the first few genre tags — over a calendar year instead of a trailing
+    window.  A twin rather than an extra parameter on that query, for the reason
+    the ``*_excluded`` pairs already exist: a calendar year is a different
+    window, and the SQL that answers it should say so itself.
+    """
+    return text(
+        f"""
+        SELECT
+            a.id                                     AS artist_id,
+            a.name,
+            COUNT(DISTINCT lh.id)                    AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            NULLIF(
+                (
+                    SELECT string_agg(g, ', ')
+                    FROM (
+                        SELECT jsonb_array_elements_text(a.genres) AS g
+                        LIMIT 3
+                    ) AS first_genres
+                ),
+                ''
+            )                                        AS genre_hint,
+            {_YEAR_COLUMN}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        WHERE {_YEAR_WINDOW}
+        GROUP BY a.id, a.name
+        ORDER BY plays DESC
+        LIMIT :limit
+        """
+    ).bindparams(year=year, tz=tz, limit=limit)
+
+
+def get_year_review_top_tracks(
+    year: int, tz: str = "UTC", limit: int = 10
+) -> TextClause:
+    """The reviewed year's most-played tracks.
+
+    Carries ``t.id`` and ``t.spotify_uri`` so a row can link to the track's own
+    context page (C-5) and to the official deep link (KI-027) — both need the id
+    the aggregate groups by, not the name it prints.
+    """
+    return text(
+        f"""
+        SELECT
+            t.id                                     AS track_id,
+            t.name,
+            a.name                                   AS artist_name,
+            t.spotify_uri,
+            COUNT(*)                                 AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            {_YEAR_COLUMN}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        WHERE {_YEAR_WINDOW}
+        GROUP BY t.id, t.name, a.name, t.spotify_uri
+        ORDER BY plays DESC
+        LIMIT :limit
+        """
+    ).bindparams(year=year, tz=tz, limit=limit)
+
+
+def get_year_review_top_genres(
+    year: int, tz: str = "UTC", limit: int = 10
+) -> TextClause:
+    """The reviewed year's most-played genres, off ``artists.genres``.
+
+    Same rule as :func:`get_genre_distribution`: a play counts once per genre its
+    artist carries, and only artists with synced genres contribute.  The row
+    carries the year's total play count as well, so the page can state the share
+    without a second read.
+    """
+    return text(
+        f"""
+        SELECT
+            g.genre                                  AS genre,
+            COUNT(*)                                 AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            {_YEAR_COLUMN}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(a.genres) AS g(genre)
+        WHERE {_YEAR_WINDOW}
+        GROUP BY g.genre
+        ORDER BY plays DESC
+        LIMIT :limit
+        """
+    ).bindparams(year=year, tz=tz, limit=limit)
+
+
 def get_tracks_needing_stats(limit: int = 100) -> TextClause:
     """Return tracks where ``album_completion_rate`` or ``historical_skip_ratio`` is NULL.
 

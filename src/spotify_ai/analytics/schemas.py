@@ -976,6 +976,112 @@ class LibraryPlaylist(BaseModel):
     than a second one.
     """
 
+
+
+# ---------------------------------------------------------------------------
+# Year in review (C-12)
+# ---------------------------------------------------------------------------
+
+
+class YearReviewMonth(BaseModel):
+    """One month of a reviewed year, with the bar width its plays earn.
+
+    ``share`` is ``plays / max(plays)`` over the year's own months — C-2's
+    proportional-bar rule, computed once in
+    :mod:`spotify_ai.analytics.year_review` so the page and the exported image
+    draw the same widths.  A month with no plays is present with zeroes: the
+    chart shows the quiet months rather than renumbering itself.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    month: int = Field(ge=1, le=12, description="Month number, 1 = January")
+    label: str = Field(description="Short month label, e.g. ``Jan``")
+    plays: int = Field(ge=0, description="Plays in this month of the year")
+    hours: float = Field(ge=0, description="Hours listened in this month")
+    share: float = Field(
+        ge=0, le=1, description="``plays / max(plays)`` over the year's months"
+    )
+
+
+class YearReviewYear(BaseModel):
+    """One year the picker can offer, with what it holds.
+
+    ``has_data`` is read from the database, not inferred from the year: the
+    offered list always includes the years C-12 promises, and a year in it with
+    no plays is shown as such rather than being hidden or rendered with a
+    placeholder.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    year: int = Field(description="Calendar year")
+    plays: int = Field(ge=0, description="Plays in this year")
+    hours: float = Field(ge=0, description="Hours listened in this year")
+    active_days: int = Field(ge=0, description="Days with at least one play")
+    has_data: bool = Field(description="Whether the database holds any play")
+    promised: bool = Field(
+        description="Whether C-12 promises a review for this year (2009–2026)"
+    )
+
+
+class YearInReview(BaseModel):
+    """C-12 · one calendar year, everything the page and the export render.
+
+    The payload is the single source for both renderers: the page draws it as
+    HTML, the export draws the *same object* as an image or a PDF, so the two can
+    never disagree about a number.  ``has_data`` is what the empty state keys on,
+    and ``empty_message`` is the honest sentence that state shows
+    (:func:`spotify_ai.analytics.year_review.empty_sentence`) — a year this app
+    holds nothing for renders that sentence, never a fabricated row.
+
+    ``top_artists`` / ``top_tracks`` / ``top_genres`` are always the *year's own*
+    rows (a calendar-year window, not a trailing one), and each carries the id
+    its row links to.  ``years`` is the picker, newest first, and
+    ``first_year``/``last_year`` are its bounds.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    year: int = Field(description="The year being reviewed")
+    window_label: str = Field(
+        description="The window in words, e.g. ``1 Jan – 31 Dec 2024``"
+    )
+    timezone: str = Field(description="Display timezone the year was counted in")
+    promised: bool = Field(description="Whether C-12 promises this year (2009–2026)")
+    has_data: bool = Field(description="Whether the year holds any play at all")
+    empty_message: str = Field(
+        description="The honest sentence an empty year shows (empty when it has data)"
+    )
+    headline_sentence: str = Field(
+        description="The year in one sentence, from the numbers below"
+    )
+    total_plays: int = Field(default=0, ge=0, description="Plays in the year")
+    total_hours: float = Field(default=0, ge=0, description="Hours listened")
+    active_days: int = Field(default=0, ge=0, description="Days with a play")
+    unique_artists: int = Field(default=0, ge=0, description="Distinct artists played")
+    unique_tracks: int = Field(default=0, ge=0, description="Distinct tracks played")
+    skipped_plays: int = Field(default=0, ge=0, description="Plays marked skipped")
+    skip_rate: float = Field(
+        default=0.0, ge=0, le=1, description="``skipped_plays / total_plays``"
+    )
+    months: list[YearReviewMonth] = Field(
+        default_factory=list, description="All twelve months, gaps included"
+    )
+    top_artists: list[TopArtistResponse] = Field(
+        default_factory=list, description="The year's most-played artists"
+    )
+    top_tracks: list[TopTrackResponse] = Field(
+        default_factory=list, description="The year's most-played tracks"
+    )
+    top_genres: list[GenreDistribution] = Field(
+        default_factory=list, description="The year's most-played genres"
+    )
+    years: list[YearReviewYear] = Field(
+        default_factory=list, description="The picker's years, newest first"
+    )
+    first_year: int = Field(description="Oldest year the picker offers")
+    last_year: int = Field(description="Newest year the picker offers")
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(description="``user_playlists.id`` — also the cover's seed")

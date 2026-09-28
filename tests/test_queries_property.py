@@ -2044,6 +2044,138 @@ class TestDiscographyBuilders:
 
 
 # ---------------------------------------------------------------------------
+# C-12 · Year in review — one calendar year, named in the SQL that answers
+# ---------------------------------------------------------------------------
+
+#: Real zones, plus strings that would be dangerous if interpolated: a timezone
+#: is a *value*, so the SQL must be identical whatever it says.
+YEAR_TIMEZONES = sampled_from(
+    [
+        "UTC",
+        "Europe/Stockholm",
+        "America/New_York",
+        "Australia/Sydney",
+        "UTC'; DROP TABLE listening_history; --",
+        "",
+    ]
+)
+
+#: Years a review can be asked for (1900–2100: everything a four-digit request
+#: can plausibly mean).  Nothing here is promised by the app — the *data* decides
+#: which years hold listening.
+_YEARS = integers(min_value=1900, max_value=2100)
+
+
+class TestTheYearReviewBuilders:
+    """C-12: every statement for a reviewed year carries that year's own name."""
+
+    @given(year=_YEARS, tz=YEAR_TIMEZONES)
+    @settings(max_examples=25)
+    def test_the_totals_name_their_own_year(self, year: int, tz: str) -> None:
+        stmt = queries.get_year_review_totals(year, tz)
+        assert isinstance(stmt, TextClause)
+        assert stmt._bindparams["year"].value == year
+        assert stmt._bindparams["tz"].value == tz
+        # The year travels on the row, so a caller can check which year a
+        # number came from without re-reading the request.
+        assert ":year AS year" in str(stmt)
+
+    @given(year=_YEARS, tz=YEAR_TIMEZONES)
+    @settings(max_examples=25)
+    def test_the_window_is_the_local_half_open_year(self, year: int, tz: str) -> None:
+        for stmt in (
+            queries.get_year_review_totals(year, tz),
+            queries.get_year_review_months(year, tz),
+            queries.get_year_review_top_artists(year, tz),
+            queries.get_year_review_top_tracks(year, tz),
+            queries.get_year_review_top_genres(year, tz),
+        ):
+            sql = str(stmt)
+            assert "lh.ts >= make_timestamptz(:year, 1, 1, 0, 0, 0, :tz)" in sql
+            assert "lh.ts < make_timestamptz(:year + 1, 1, 1, 0, 0, 0, :tz)" in sql
+            # A closed upper bound would double-count a play at New Year's
+            # midnight; the exclusion is ``,<`` and never ``<=``.
+            assert "<= make_timestamptz" not in sql
+
+    @given(year=_YEARS, tz=YEAR_TIMEZONES, limit=integers(min_value=1, max_value=100))
+    @settings(max_examples=25)
+    def test_every_leaderboard_binds_the_year_and_its_limit(
+        self, year: int, tz: str, limit: int
+    ) -> None:
+        for name in (
+            "get_year_review_top_artists",
+            "get_year_review_top_tracks",
+            "get_year_review_top_genres",
+        ):
+            stmt = getattr(queries, name)(year, tz, limit)
+            assert stmt._bindparams["year"].value == year
+            assert stmt._bindparams["tz"].value == tz
+            assert stmt._bindparams["limit"].value == limit
+
+    @given(year=_YEARS, tz=YEAR_TIMEZONES)
+    @settings(max_examples=25)
+    def test_no_year_query_reads_the_wall_clock(self, year: int, tz: str) -> None:
+        """A review is of a named year: nothing here can mean "so far"."""
+        for stmt in (
+            queries.get_year_review_index(tz),
+            queries.get_year_review_totals(year, tz),
+            queries.get_year_review_months(year, tz),
+            queries.get_year_review_top_artists(year, tz),
+            queries.get_year_review_top_tracks(year, tz),
+            queries.get_year_review_top_genres(year, tz),
+        ):
+            sql = str(stmt).upper()
+            for wall_clock in ("NOW()", "CURRENT_DATE", "CURRENT_TIMESTAMP"):
+                assert wall_clock not in sql, wall_clock
+
+    @given(year=_YEARS, tz=YEAR_TIMEZONES)
+    @settings(max_examples=25)
+    def test_the_timezone_stays_a_bind_parameter(self, year: int, tz: str) -> None:
+        for stmt in (
+            queries.get_year_review_index(tz),
+            queries.get_year_review_totals(year, tz),
+            queries.get_year_review_months(year, tz),
+        ):
+            sql = str(stmt)
+            assert tz not in sql or tz == ""
+            assert ":tz" in sql
+
+    @given(year=_YEARS, tz=YEAR_TIMEZONES)
+    @settings(max_examples=20)
+    def test_each_builder_is_pure(self, year: int, tz: str) -> None:
+        for builder, args in (
+            (queries.get_year_review_index, (tz,)),
+            (queries.get_year_review_totals, (year, tz)),
+            (queries.get_year_review_months, (year, tz)),
+            (queries.get_year_review_top_artists, (year, tz)),
+            (queries.get_year_review_top_tracks, (year, tz)),
+            (queries.get_year_review_top_genres, (year, tz)),
+        ):
+            first = str(builder(*args))
+            assert str(builder(*args)) == first
+
+    def test_the_index_is_one_row_per_year_of_the_plays_table(self) -> None:
+        sql = str(queries.get_year_review_index("Europe/Stockholm"))
+        assert "FROM listening_history lh" in sql
+        assert "EXTRACT(YEAR FROM lh.ts AT TIME ZONE :tz)" in sql
+        assert "GROUP BY 1" in sql
+        assert "ORDER BY 1 DESC" in sql
+        # The index answers for *every* year, so it has no year window at all.
+        assert "make_timestamptz" not in sql
+
+    def test_the_leaderboards_order_by_plays_and_then_stably(self) -> None:
+        for name in (
+            "get_year_review_top_artists",
+            "get_year_review_top_tracks",
+            "get_year_review_top_genres",
+        ):
+            sql = str(getattr(queries, name)(2024, "UTC"))
+            assert "GROUP BY" in sql
+            assert "ORDER BY" in sql
+            assert "LIMIT :limit" in sql
+
+
+# ---------------------------------------------------------------------------
 # Completeness ratchet (I-3): no builder ships without property tests
 # ---------------------------------------------------------------------------
 
@@ -2066,6 +2198,13 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_track_play_history",
         "get_artist_header",
         "get_artist_top_tracks",
+        # C-12's year-scoped five: the *year* is the whole subject of each, and
+        # a review of no particular year is not a thing this file can build.
+        "get_year_review_totals",
+        "get_year_review_months",
+        "get_year_review_top_artists",
+        "get_year_review_top_tracks",
+        "get_year_review_top_genres",
         "get_artist_window",
         "playlist_header",
         "playlist_tracks_page",
