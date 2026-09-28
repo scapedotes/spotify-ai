@@ -163,7 +163,7 @@ PAGES = [
     ("/chat", "Chat — Spotify AI Analytics"),
     ("/insights", "Insights — Spotify AI Analytics"),
     ("/recommend", "Recommendations — Spotify AI Analytics"),
-    ("/memory", "Memory Browser — Spotify AI Analytics"),
+    ("/memory", "Memory & Learning Journal — Spotify AI Analytics"),
     ("/explore", "Explore — Spotify AI Analytics"),
     ("/visualizer", "Audio Visualizer — Spotify AI Analytics"),
     ("/cultural", "Cultural Discovery & Charts — Spotify AI Analytics"),
