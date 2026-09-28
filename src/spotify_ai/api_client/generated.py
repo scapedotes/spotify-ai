@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 71 paths · 73 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 75 paths · 77 operations
 """
 
 from dataclasses import dataclass
@@ -229,13 +229,16 @@ class RecommendResponse(TypedDict):
 
 
 class SearchResult(TypedDict):
-    """A single track returned from a search query."""
+    """One hit from the catalogue search — a track, artist, album or playlist. E-9 widened the old track-only result: ``kind`` says which catalogue the row came from, ``subtitle`` carries the second line where the row has one (a track's artist), and ``spotify_id`` is the bare Spotify id when the row's ``spotify_uri`` holds a real one — a ``local:`` URI (KI-027) yields ``None`` and the surface falls back to Spotify's search URL."""
 
-    artist_name: Required[str]
+    artist_name: NotRequired[str]
     display: Required[str]
     duration_ms: NotRequired[int | None]
     id: Required[int]
+    kind: NotRequired[Literal["artist", "track", "album", "playlist"]]
     name: Required[str]
+    spotify_id: NotRequired[str | None]
+    subtitle: NotRequired[str]
 
 
 class StoredTurn(TypedDict):
@@ -403,6 +406,12 @@ class GetApiSearchQuery(TypedDict):
     q: Required[str]
 
 
+class GetApiSpotifyBrokerStatusQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/broker-status``."""
+
+    probe: NotRequired[bool]
+
+
 class GetApiSpotifyCallbackQuery(TypedDict):
     """Query parameters for ``GET /api/spotify/callback``."""
 
@@ -418,11 +427,23 @@ class PostApiSpotifyPlaylistsTriggerSyncQuery(TypedDict):
     vibe_query: NotRequired[str]
 
 
+class GetApiSpotifyScopeProbeQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/scope-probe``."""
+
+    refresh: NotRequired[bool]
+
+
 class GetApiStatsQuery(TypedDict):
     """Query parameters for ``GET /api/stats``."""
 
     from_date: NotRequired[str | None]
     to_date: NotRequired[str | None]
+
+
+class GetApiSystemTracesQuery(TypedDict):
+    """Query parameters for ``GET /api/system/traces``."""
+
+    limit: NotRequired[int]
 
 
 class GetApiTasteCandidatesQuery(TypedDict):
@@ -825,15 +846,15 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "/api/search",
         "get_api_search",
         "analytics",
-        "Search tracks by name",
-        "search_tracks_api_search_get",
+        "Search tracks, artists, albums and playlists",
+        "search_catalog_api_search_get",
     ),
     ApiOperation(
         "GET",
         "/api/spotify/broker-status",
         "get_api_spotify_broker_status",
         "spotify",
-        "Report Appwrite Spotify broker status",
+        "Report Appwrite Spotify broker status and A-11 scopes",
         "spotify_broker_status_api_spotify_broker_status_get",
     ),
     ApiOperation(
@@ -843,6 +864,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "spotify",
         "Handle Spotify OAuth callback",
         "spotify_callback_api_spotify_callback_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/capabilities",
+        "get_api_spotify_capabilities",
+        "spotify",
+        "Which affordances the measured scopes enable, and why not (A-11)",
+        "spotify_capabilities_api_spotify_capabilities_get",
     ),
     ApiOperation(
         "GET",
@@ -865,7 +894,7 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "/api/spotify/me",
         "get_api_spotify_me",
         "spotify",
-        "Call Spotify /v1/me with stored token",
+        "Call Spotify /v1/me with the owner's token",
         "spotify_me_api_spotify_me_get",
     ),
     ApiOperation(
@@ -907,6 +936,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "spotify",
         "Refresh the Spotify access token",
         "",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/scope-probe",
+        "get_api_spotify_scope_probe",
+        "spotify",
+        "Probe the owner's token: refresh, /v1/me, granted scopes (A-11)",
+        "spotify_scope_probe_api_spotify_scope_probe_get",
     ),
     ApiOperation(
         "GET",
@@ -971,6 +1008,22 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "system",
         "Get system telemetry & cache status",
         "get_system_status_api_system_status_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/trace/{correlation_id}",
+        "get_api_system_trace_correlation_id",
+        "observability",
+        "Every span recorded for one correlation id",
+        "trace_api_system_trace__correlation_id__get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/traces",
+        "get_api_system_traces",
+        "observability",
+        "Correlation ids of recent requests",
+        "recent_traces_api_system_traces_get",
     ),
     ApiOperation(
         "GET",
@@ -1151,6 +1204,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/search": ("get",),
     "/api/spotify/broker-status": ("get",),
     "/api/spotify/callback": ("get",),
+    "/api/spotify/capabilities": ("get",),
     "/api/spotify/connect": ("get",),
     "/api/spotify/login": ("get",),
     "/api/spotify/me": ("get",),
@@ -1158,6 +1212,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/spotify/playlists/sync-status": ("get",),
     "/api/spotify/playlists/trigger-sync": ("post",),
     "/api/spotify/refresh": ("get", "post"),
+    "/api/spotify/scope-probe": ("get",),
     "/api/spotify/sync-status": ("get",),
     "/api/stats": ("get",),
     "/api/summary": ("get",),
@@ -1166,6 +1221,8 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/system/learning/run/{job}": ("post",),
     "/api/system/scheduler": ("get",),
     "/api/system/status": ("get",),
+    "/api/system/trace/{correlation_id}": ("get",),
+    "/api/system/traces": ("get",),
     "/api/taste/candidates": ("get",),
     "/api/taste/ingest": ("post",),
     "/api/taste/profile": ("get",),
@@ -1454,18 +1511,24 @@ class Client:
         return self.request("GET", "/api/recommend/loop-state")
 
     def get_api_search(self, *, params: GetApiSearchQuery) -> httpx.Response:
-        """``GET /api/search`` — Search tracks by name"""
+        """``GET /api/search`` — Search tracks, artists, albums and playlists"""
         return self.request("GET", "/api/search", params=params)
 
-    def get_api_spotify_broker_status(self) -> httpx.Response:
-        """``GET /api/spotify/broker-status`` — Report Appwrite Spotify broker status"""
-        return self.request("GET", "/api/spotify/broker-status")
+    def get_api_spotify_broker_status(
+        self, *, params: GetApiSpotifyBrokerStatusQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/broker-status`` — Report Appwrite Spotify broker status and A-11 scopes"""
+        return self.request("GET", "/api/spotify/broker-status", params=params)
 
     def get_api_spotify_callback(
         self, *, params: GetApiSpotifyCallbackQuery
     ) -> httpx.Response:
         """``GET /api/spotify/callback`` — Handle Spotify OAuth callback"""
         return self.request("GET", "/api/spotify/callback", params=params)
+
+    def get_api_spotify_capabilities(self) -> httpx.Response:
+        """``GET /api/spotify/capabilities`` — Which affordances the measured scopes enable, and why not (A-11)"""
+        return self.request("GET", "/api/spotify/capabilities")
 
     def get_api_spotify_connect(self) -> httpx.Response:
         """``GET /api/spotify/connect`` — Connect Spotify via the Appwrite broker"""
@@ -1476,7 +1539,7 @@ class Client:
         return self.request("GET", "/api/spotify/login")
 
     def get_api_spotify_me(self) -> httpx.Response:
-        """``GET /api/spotify/me`` — Call Spotify /v1/me with stored token"""
+        """``GET /api/spotify/me`` — Call Spotify /v1/me with the owner's token"""
         return self.request("GET", "/api/spotify/me")
 
     def post_api_spotify_playlists_export(
@@ -1504,6 +1567,12 @@ class Client:
     def post_api_spotify_refresh(self) -> httpx.Response:
         """``POST /api/spotify/refresh`` — Refresh the Spotify access token"""
         return self.request("POST", "/api/spotify/refresh")
+
+    def get_api_spotify_scope_probe(
+        self, *, params: GetApiSpotifyScopeProbeQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/scope-probe`` — Probe the owner's token: refresh, /v1/me, granted scopes (A-11)"""
+        return self.request("GET", "/api/spotify/scope-probe", params=params)
 
     def get_api_spotify_sync_status(self) -> httpx.Response:
         """``GET /api/spotify/sync-status`` — Get Spotify sync status"""
@@ -1540,6 +1609,22 @@ class Client:
     def get_api_system_status(self) -> httpx.Response:
         """``GET /api/system/status`` — Get system telemetry & cache status"""
         return self.request("GET", "/api/system/status")
+
+    def get_api_system_trace_correlation_id(
+        self, correlation_id: str
+    ) -> httpx.Response:
+        """``GET /api/system/trace/{correlation_id}`` — Every span recorded for one correlation id"""
+        return self.request(
+            "GET",
+            "/api/system/trace/{correlation_id}",
+            path_params={"correlation_id": correlation_id},
+        )
+
+    def get_api_system_traces(
+        self, *, params: GetApiSystemTracesQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/system/traces`` — Correlation ids of recent requests"""
+        return self.request("GET", "/api/system/traces", params=params)
 
     def get_api_taste_candidates(
         self, *, params: GetApiTasteCandidatesQuery | None = None
@@ -1694,9 +1779,12 @@ __all__ = [
     "GetApiMemoryQuery",
     "GetApiRecommendForYouQuery",
     "GetApiSearchQuery",
+    "GetApiSpotifyBrokerStatusQuery",
     "GetApiSpotifyCallbackQuery",
     "PostApiSpotifyPlaylistsTriggerSyncQuery",
+    "GetApiSpotifyScopeProbeQuery",
     "GetApiStatsQuery",
+    "GetApiSystemTracesQuery",
     "GetApiTasteCandidatesQuery",
     "GetApiTasteProfileQuery",
     "PostApiTasteRecomputeQuery",
