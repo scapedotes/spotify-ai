@@ -9,24 +9,7 @@
 stages: [lint, test]
 
 variables:
-  # ── Test-shape values ────────────────────────────────────────────────
-  # Job variables outrank project CI/CD variables, so the real SPOTIFY_* /
-  # APPWRITE_* / GCP_* credentials stored on this project never leak into a
-  # test run.  The suite talks to the Postgres service defined below through
-  # the AWS-shaped variables the app already understands (tests/conftest.py).
-  CLOUD_PROVIDER: aws
-  RDS_HOST: postgres
-  RDS_PORT: "5432"
-  RDS_USER: spotify_admin
-  RDS_PASSWORD: test_password
-  RDS_DB: spotify
-  SPOTIFY_CLIENT_ID: test_client_id
-  SPOTIFY_CLIENT_SECRET: test_client_secret
-  SPOTIFY_REDIRECT_URI: http://localhost:8765/api/spotify/callback
-  PROXY_ENDPOINT: http://localhost:4000/v1
-  PROXY_TOKEN: test_token
-  PROXY_MODEL: test-model
-  # ── Service container credentials ────────────────────────────────────
+  # ── Service container + checkout ─────────────────────────────────────
   POSTGRES_USER: spotify_admin
   POSTGRES_PASSWORD: test_password
   POSTGRES_DB: spotify
@@ -89,6 +72,11 @@ pytest:
   stage: test
   timeout: 30m
   script:
+    # The test environment, pinned at runtime — see scripts/ci_test_env.sh for
+    # why a job-level `variables:` block cannot do this on GitLab (project
+    # variables outrank it) and for the pipeline that measured it.  Sourcing it
+    # also applies the repository's migrations to the empty service database.
+    - source scripts/ci_test_env.sh
     # tests/e2e has its own job: it needs a browser and a live server.
     # The --cov-fail-under floor is the same number as the GitHub job's, which
     # scripts/ci.sh also enforces locally.  Without it the two runners would
@@ -113,6 +101,7 @@ e2e:
   stage: test
   timeout: 30m
   script:
+    - source scripts/ci_test_env.sh
     - uv run playwright install --with-deps chromium
     # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a
     # reason) when no browser can be found, so this job is honest either way.

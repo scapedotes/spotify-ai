@@ -96,6 +96,12 @@ jobs:
       # scripts/ imports and which drags the CUDA torch stack (several GB) into
       # every job.
       - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+      # The service database starts empty and the selection's DB-backed tests
+      # assert against the *schema*.  This is the same step the GitLab job gets
+      # from `source scripts/ci_test_env.sh`, which is also where the pinned
+      # test-shape values (and the reason they cannot live in `variables:` on
+      # GitLab) are written down.
+      - run: uv run python scripts/apply_migrations.py
       # tests/e2e has its own job: it needs a browser and a live server.
       # I-3 added the coverage floor: it is a floor, not a target, and sits under
       # the last recorded repo-wide reading (71 %, docs/PROGRESS.md — carried, not
