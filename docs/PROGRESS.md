@@ -106,8 +106,10 @@ satisfy a count.
   naming the path (`GET /api/orphan-fixture`); route reverted, tree clean.
 * `PYTHONPATH=$PWD/src uv run --no-sync pytest -q -p no:cacheprovider
   tests/test_endpoint_dispositions.py tests/test_doc_freshness.py tests/test_api_security.py
-  tests/test_search.py tests/test_api_client.py` → **254 passed, 2 skipped, 1 xfailed in 63 s**;
-  `ruff check --fix .` → All checks passed.
+  tests/test_search.py tests/test_api_client.py` → **255 passed, 2 skipped, 1 xfailed in 58.57 s**
+  (24 of them `tests/test_endpoint_dispositions.py`, and 6 of the 136 in
+  `tests/test_doc_freshness.py` are the new check-7 cases); `ruff check --fix .` → All checks
+  passed.
 * `PYTHONPATH=$PWD/src uv run --no-sync python scripts/check_doc_refs.py` → **RESULT: PASS** —
   `KI-017 dispositions: 15 paths / 17 method-paths; documented-admin-api 14, wired-into-ui 1,
   deleted 0`, `register table rows: 15`, `key-protected after the sweep: 5`.
