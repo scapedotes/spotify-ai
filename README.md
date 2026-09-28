@@ -458,6 +458,7 @@ shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 | [`docs/data-import-status.md`](docs/data-import-status.md) | Import ledger, source exports, coverage gaps |
 | [`docs/gcp-deployment-plan.md`](docs/gcp-deployment-plan.md) | Google Cloud plan and runbook |
 | [`docs/personalization-learning-loop.md`](docs/personalization-learning-loop.md) | The learning loop: rails, ingest, taste model, recommendations, insights, enrichment |
+| [`docs/sessions.md`](docs/sessions.md) | What a listening session is: the gap rule and its boundary, the knob that changes it, and the page that lists one (roadmap C-10) |
 | [`docs/image-inspiration-inventory.md`](docs/image-inspiration-inventory.md) | Visual inspirations the UI work draws on |
 | [`docs/image-and-pool-hygiene.md`](docs/image-and-pool-hygiene.md) | Pinned base images, the image-hygiene scan and its policy, and the derived connection pool (roadmap I-6) |
 | [`docs/ci.md`](docs/ci.md) | Where the four gates run and what a green run means: GitLab CI is the runner of record, GitHub Actions is blocked by the account's $0 budget (KI-013), `scripts/ci.sh` is the local fallback (roadmap I-1) |
