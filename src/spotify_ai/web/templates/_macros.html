@@ -31,32 +31,38 @@
 
    A track carries its Spotify identity on the analytics responses the
    server-rendered lists receive (``TopTrackResponse.spotify_id`` /
-   ``.spotify_uri``, KI-027).  Where the id is known the Spotify action is the
-   official track URL; otherwise it falls back to Spotify's search URL for
-   ``"<name> <artist>"`` (roadmap E-10 owns the URI-scheme side of that
-   fallback), because a row whose Spotify action goes nowhere would be worse
-   than no row.
+   ``.spotify_uri``, KI-027).  The action's two addresses are built by
+   ``web/deep_links.py`` — never here — and every surface keeps this contract
+   (roadmap ``E-10``):
+
+     ``href``               the web URL.  Always the half a client with no
+                            script, or a device with no URI handler, lands on.
+     ``data-spotify-uri``   ``spotify:track:<id>``, handed to the native app
+                            first by ``static/js/deep-link.js``.
+
+   A track with no genuine id has neither half: the action becomes Spotify's
+   search URL for ``"<name> <artist>"`` and carries no URI, because a row whose
+   Spotify action goes nowhere would be worse than no row.
    ========================================================================= #}
 
 {#: A-11's ``user-modify-playback-state`` re-consent.  ``false`` until the
     scope is granted: the primary action is then OPEN ON SPOTIFY. #}
 {%- set QUEUE_PLAYBACK_SCOPE_GRANTED = false -%}
 
-{#: The official web URL for a Spotify track id (E-10 adds the URI scheme). #}
-{%- macro spotify_track_url(track_id) -%}
-https://open.spotify.com/track/{{ track_id }}
-{%- endmacro -%}
-
 {% macro track_actions(track, spotify_id=None, spotify_uri=None, context_url=None, context_label="Open context", queue_enabled=None) -%}
 {%- set _name = track.name if (track is not none and track.name is defined) else "" -%}
 {%- set _artist = track.artist_name if (track is not none and track.artist_name is defined) else "" -%}
-{%- set _uri = spotify_uri or track.spotify_uri or track.uri or track.track_uri -%}
-{%- set _id = spotify_id or track.spotify_id or (_uri.split(":")[-1] if (_uri and _uri.startswith("spotify:track:")) else none) -%}
-{%- if _id -%}
-{%- set _spotify_href = spotify_track_url(_id) -%}
-{%- else -%}
-{%- set _spotify_href = "https://open.spotify.com/search/" ~ ((_name ~ " " ~ _artist) | trim | urlencode) -%}
-{%- endif -%}
+{%- set _id = spotify_id or (track.spotify_id if (track is not none and track.spotify_id is defined) else none) -%}
+{%- set _uri = spotify_uri
+    or (track.spotify_uri if (track is not none and track.spotify_uri is defined) else none)
+    or (track.uri if (track is not none and track.uri is defined) else none)
+    or (track.track_uri if (track is not none and track.track_uri is defined) else none) -%}
+{#- E-10 · both addresses of this action, built by web/deep_links.py: ``href``
+    is always the web URL (the half a client without script, or a device with no
+    URI handler, lands on) and ``data-spotify-uri`` is the URI scheme the native
+    app answers.  A track with no genuine id collapses to a search URL with no
+    URI at all. -#}
+{%- set _link = spotify_link(track_id=_id, spotify_uri=_uri, name=_name, artist=_artist) -%}
 {%- set _context_href = context_url or ("/explore?track=" ~ (_name | urlencode) ~ "&artist=" ~ (_artist | urlencode)) -%}
 {%- if queue_enabled is not none -%}
 {%- set _queue_enabled = queue_enabled -%}
@@ -73,8 +79,8 @@ https://open.spotify.com/track/{{ track_id }}
 {%- set _spotify_class = "ui-btn ui-btn-primary ui-track-action-spotify" -%}
 {%- endif -%}
 <div class="ui-track-actions" data-track-actions role="group" aria-label="Track actions for {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}">
-  {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _id or '' }}">Add to queue</button>
-  {% endif %}<a class="{{ _spotify_class }}" data-track-action="spotify" href="{{ _spotify_href }}" target="_blank" rel="noopener">Open on Spotify</a>
+  {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _link.track_id or '' }}">Add to queue</button>
+  {% endif %}<a class="{{ _spotify_class }}" data-track-action="spotify" href="{{ _link.web_url }}"{% if _link.uri %} data-spotify-uri="{{ _link.uri }}"{% endif %} target="_blank" rel="noopener">Open on Spotify</a>
   <a class="ui-btn ui-btn-secondary ui-track-action-context" data-track-action="context" href="{{ _context_href }}">{{ context_label }}</a>
 </div>
 {%- endmacro -%}

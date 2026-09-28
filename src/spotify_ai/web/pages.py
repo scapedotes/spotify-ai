@@ -57,6 +57,7 @@ from spotify_ai.db.models import (
     TasteProfile,
 )
 from spotify_ai.db.session import get_db
+from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,11 @@ _jinja_env = Environment(
     extensions=["jinja2.ext.do"],
     autoescape=True,
 )
+# E-10 · the Spotify link shapes are built by ``web/deep_links.py`` and handed to
+# the environment, so no template spells a scheme or an origin itself.  The bare
+# ``Environment`` in ``tests/test_action_row.py`` registers the same dict, which
+# is what keeps both render paths on the same markup.
+_jinja_env.globals.update(TEMPLATE_GLOBALS)
 templates = Jinja2Templates(env=_jinja_env)
 
 

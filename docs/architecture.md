@@ -105,6 +105,30 @@ Each layer is opt-in-by-configuration, and each says so in its own module:
    that `sql` event exists and that no rail-error text appears anywhere in the stream — that is the
    shape the original `boto3` leak took (KI-001).
 
+### The deep-link round trip
+
+Every external Spotify action is one anchor carrying **two** addresses, and `web/deep_links.py` is
+the only place either shape is written down:
+
+| On the anchor | Shape | What it is for |
+|---|---|---|
+| `href` | `https://open.spotify.com/track/<id>` | the **fallback**: the half a client with no script, and a device with no URI handler, actually follows |
+| `data-spotify-uri` | `spotify:track:<id>` | the native app — on a phone the whole point of the action |
+
+`templates/_macros.html` renders the pair on the shared row (`**B-6**`), and `web/pages.py` hands the
+builder to the Jinja environment as `spotify_link(...)`, so no template spells a scheme or an origin
+itself. `static/js/deep-link.js`, loaded by `base.html` on every page, takes the click to the URI
+first and falls back to the `href` when the handoff was not taken: no window blur and no hidden
+document after its timeout means this device has no handler for the scheme. The binding is delegated
+on the document, so rows that arrive later (an HTMX fragment, the search field's list, a for-you
+card) are covered by marking the anchor — nothing else. A track with no genuine Spotify id (the
+synthetic `local:`/UUID identities the import left behind, KI-027) has neither half: the action
+collapses to `https://open.spotify.com/search/<name artist>` and carries no URI at all.
+
+`tests/test_deep_links.py` holds the two halves together: it executes the browser rule under node,
+reads the pair back out of rendered pages, and asserts the ids agree — the URI and the web link must
+name the same track.
+
 ## 3. Where the data lives
 
 | Store | Holds | Notes |
@@ -231,6 +255,7 @@ script fails; if you need to change the rule, change the enforcement point with 
 | The schema | a new `migrations/NNN_*.sql` forward file | run the runner, then `--record-hash`; never edit an applied file (the checksum guard refuses) |
 | The AI rail, intent or memory | `ai/` (handlers, router, memory), `enrichment/` for the passes | the smoke test's `sql`-event and rail-error assertions |
 | Styling | design tokens first, `web/static/` second | the literal ceiling |
+| A Spotify link | `web/deep_links.py`, then the anchor it is rendered on | `uv run pytest -q tests/test_deep_links.py` (the pair, both ways round) |
 | A documented number | the document | `uv run pytest -q tests/test_doc_freshness.py` |
 | Anything that ships | `CHANGELOG.md` under *Unreleased* | `uv run pytest -q tests/test_changelog.py` |
 

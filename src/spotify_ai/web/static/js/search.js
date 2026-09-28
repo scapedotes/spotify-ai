@@ -67,6 +67,17 @@
     return SPOTIFY_WEB + "search/" + encodeURIComponent(term);
   }
 
+  /* E-10 · the same action in Spotify's own URI scheme, so a phone opens the
+   * app on the hit instead of a browser tab.  The shape and the id check come
+   * from deep-link.js (the one place they are written down), which is loaded
+   * before this file; without it the row keeps the web href above, which is
+   * the documented fallback anyway. */
+  function spotifyUri(hit) {
+    var api = window.SpotifyDeepLink;
+    if (!api || !hit.spotify_id) return null;
+    return api.uriFor(hit.kind, hit.spotify_id);
+  }
+
   function close() {
     list.classList.remove("visible");
     input.setAttribute("aria-expanded", "false");
@@ -113,6 +124,10 @@
 
       var link = node("a", "catalog-search-link");
       link.href = spotifyHref(hit);
+      /* E-10 · the URI rides the same anchor: deep-link.js hands the click to
+       * the app first and falls back to this href. */
+      var uri = spotifyUri(hit);
+      if (uri) link.setAttribute("data-spotify-uri", uri);
       link.target = "_blank";
       link.rel = "noopener";
 

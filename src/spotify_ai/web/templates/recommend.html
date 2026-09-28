@@ -696,6 +696,17 @@
     return "https://open.spotify.com/track/" + uri.slice("spotify:track:".length);
   }
 
+  /* E-10 · the URI half of the same pick.  The shape and the id check come from
+   * deep-link.js, which base.html loads on every page; where it is absent (or
+   * the uri is not a real id) the anchor keeps the web href above, which is the
+   * documented fallback either way. */
+  function spotifyDeepUri(uri) {
+    var api = window.SpotifyDeepLink;
+    var prefix = "spotify:track:";
+    if (!api || !uri || uri.indexOf(prefix) !== 0) return null;
+    return api.uriFor("track", uri.slice(prefix.length));
+  }
+
   function renderForYou(data) {
     var list = document.getElementById("for-you-list");
     var empty = document.getElementById("for-you-empty");
@@ -749,7 +760,8 @@
         "<div class='fy-actions'>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 1, this)\">More like this</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 0, this)\">Not for me</button>" +
-        (url ? "<a class='btn btn-secondary' href='" + url + "' target='_blank' rel='noopener'>Open</a>" : "") +
+        (url ? "<a class='btn btn-secondary' href='" + url + "' data-spotify-uri='" +
+          escAttr(spotifyDeepUri(item.spotify_uri)) + "' target='_blank' rel='noopener'>Open</a>" : "") +
         "</div></div>";
     }).join("");
 

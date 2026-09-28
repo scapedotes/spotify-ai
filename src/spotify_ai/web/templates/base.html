@@ -81,6 +81,12 @@
        just made.  Without it the toggle still switches the theme for the page
        it lands on. #}
   <script src="/static/js/theme.js" defer></script>
+  {# E-10 · every external Spotify action on the page carries the URI scheme as
+       ``data-spotify-uri`` beside its web ``href``; this is the one script that
+       hands the click to the app and falls back to the ``href`` when the device
+       has no handler for the scheme.  Deferred, and delegated on the document,
+       so it also covers rows an HTMX fragment or a script adds later. #}
+  <script src="/static/js/deep-link.js" defer></script>
   <script>
     /* B-3 · PWA glue.  Both halves stay conservative: the theme colour is
        copied out of the B-1 token sheet (one source of truth, and no hex
