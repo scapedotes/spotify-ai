@@ -41,6 +41,7 @@ __all__ = [
     "cover_path",
     "cover_stops",
     "cover_svg",
+    "token_value",
 ]
 
 #: The single home of the palette on the web side (B-1).  Parsed rather than
@@ -124,6 +125,20 @@ def cover_ink() -> str:
     """The colour the monogram is drawn in."""
     ink = _tokens().get(INK_TOKEN, "")
     return ink if _HEX.fullmatch(ink) else FALLBACK_INK
+
+
+def token_value(name: str, fallback: str) -> str:
+    """One design token's value from the stylesheet, or *fallback*.
+
+    The public reader behind :func:`cover_ink`, for the other generated images
+    this app serves (C-12's year-in-review poster).  One parser, two consumers:
+    a second module with its own regex over ``design-tokens.css`` would be two
+    answers to "what is ``--color-text``", which is the drift the token file
+    exists to prevent.  A token that is not a plain hex — ``--color-accent-dim``
+    is ``rgba(...)`` — is not rejected here: the caller decides whether it can
+    use it, and a missing file yields *fallback* rather than an exception.
+    """
+    return _tokens().get(name) or fallback
 
 
 def cover_monogram(name: str) -> str:

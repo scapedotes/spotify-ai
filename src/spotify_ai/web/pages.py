@@ -126,6 +126,11 @@ from spotify_ai.services.similar_songs import (
 )
 from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
+from spotify_ai.web.year_review_export import (
+    export_etag,
+    render_year_export,
+    unavailable_review,
+)
 from spotify_ai.web.discovery import (
     ENTRY_POINTS,
     HUB_PATH,
@@ -1120,6 +1125,124 @@ async def page_session(
         },
         status_code=404 if detail is None else 200,
     )
+
+
+#: The bounds a year request is validated against.  Deliberately wide: a year
+#: outside C-12's promised range is not a client error, it is a year this app
+#: holds nothing for, and the page says so (C-12's honest empty state).  These
+#: bounds only keep a nonsense value (``?year=-5``, ``?year=99999``) from
+#: reaching the SQL, where it would be a 500 instead of an explanation.
+YEAR_QUERY_MIN = 1000
+YEAR_QUERY_MAX = 2999
+
+#: How long a browser may keep a rendered export.  ``private`` because the file
+#: is one account's listening; the ``ETag`` is what actually decides, so an hour
+#: is only the fallback for a client that ignores validators.
+_YEAR_EXPORT_CACHE_CONTROL = "private, max-age=3600"
+
+#: Why an export can be drawn while the numbers could not be read.  Named once so
+#: the SVG and the PDF say the same sentence about the same failure.
+_EXPORT_UNREADABLE_REASON = (
+    "The listening database could not be read, so nothing here was measured."
+)
+
+
+def _export_timezone() -> str:
+    """The display timezone for an export of a year whose read failed."""
+    try:
+        return Settings().display_timezone or "UTC"
+    except Exception:  # noqa: BLE001 — a broken setting is not a failed export
+        return "UTC"
+
+
+def _year_export_response(
+    request: Request, suffix: str, review_payload: Any
+) -> Response:
+    """One rendered export as a download, with a validator (C-12).
+
+    ``Content-Disposition: attachment`` because this *is* a file the owner asked
+    to keep; the page links to it with ``download`` for the same reason.
+    """
+    export = render_year_export(review_payload, suffix)
+    etag = export_etag(export.content)
+    headers = {
+        "ETag": etag,
+        "Cache-Control": _YEAR_EXPORT_CACHE_CONTROL,
+        "Content-Disposition": f'attachment; filename="{export.filename}"',
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(
+        content=export.content, media_type=export.media_type, headers=headers
+    )
+
+
+@router.get("/year-in-review", response_class=HTMLResponse, include_in_schema=False)
+async def page_year_in_review(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    year: int | None = Query(None, ge=YEAR_QUERY_MIN, le=YEAR_QUERY_MAX),
+) -> HTMLResponse:
+    """C-12 · one calendar year of listening, on demand, with its export.
+
+    The year is resolved in the service against the *data* (the newest year it
+    holds when nothing is asked for).  A failed read degrades to ``None``, which
+    the page reports as a degraded region rather than a 500 — the same discipline
+    every other surface here follows.  A year with no listening is not a failure:
+    the payload carries ``has_data=False`` and the honest sentence, and the page
+    renders that empty state.
+    """
+    review = await _safe(
+        request,
+        lambda: service.year_in_review(year),
+        None,
+        what="year_in_review",
+    )
+    return _render(
+        request,
+        "year_review.html",
+        {"review": review, "requested_year": year},
+    )
+
+
+@router.get("/year-in-review/export.svg", include_in_schema=False)
+async def year_in_review_export_svg(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    year: int | None = Query(None, ge=YEAR_QUERY_MIN, le=YEAR_QUERY_MAX),
+) -> Response:
+    """C-12 · the year-in-review poster as a real, downloadable SVG image.
+
+    The drawing is Python, not a screenshot: this app's deployed image has no
+    browser in it (see :mod:`spotify_ai.web.year_review_export`).  An unreadable
+    database still answers with a real image — the honest empty state — because a
+    download that 500s is not a file at all.
+    """
+    review = await _safe(
+        request, lambda: service.year_in_review(year), None, what="year_in_review"
+    )
+    if review is None:
+        review = unavailable_review(year, _export_timezone(), _EXPORT_UNREADABLE_REASON)
+    return _year_export_response(request, "svg", review)
+
+
+@router.get("/year-in-review/export.pdf", include_in_schema=False)
+async def year_in_review_export_pdf(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    year: int | None = Query(None, ge=YEAR_QUERY_MIN, le=YEAR_QUERY_MAX),
+) -> Response:
+    """C-12 · the same review as a real, one-page, printable PDF.
+
+    Same payload, same rules, different medium: the two exports cannot disagree
+    about a number because they are handed the same object.
+    """
+    review = await _safe(
+        request, lambda: service.year_in_review(year), None, what="year_in_review"
+    )
+    if review is None:
+        review = unavailable_review(year, _export_timezone(), _EXPORT_UNREADABLE_REASON)
+    return _year_export_response(request, "pdf", review)
 
 
 @router.get("/library", response_class=HTMLResponse, include_in_schema=False)

@@ -62,6 +62,9 @@ PAGE_SECTION: dict[str, str] = {
     "/onboarding": "home",
     "/library": "library",
     "/insights": "library",
+    # C-12's year in review is an insight surface, so it lives beside Insights
+    # in the Library tab rather than behind a sixth destination.
+    "/year-in-review": "library",
     "/explore": "library",
     "/visualizer": "library",
     "/history": "library",
@@ -93,6 +96,7 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "library": (
         "/library",
         "/insights",
+        "/year-in-review",
         "/explore",
         "/visualizer",
         "/history",
@@ -295,8 +299,10 @@ class TestTheMapping:
         # added the discovery hub (the five entry screens behind it are
         # two-segment pages, reached from the hub like /track/<id>); 18 with
         # G-6's /jobs; 19 with C-11's /time-machine — the dated view belongs to
-        # the Library tab, beside the history it walks back through.
-        assert len(served) == 19, sorted(served)
+        # the Library tab, beside the history it walks back through; 20 with
+        # C-12's /year-in-review (the export routes are two-segment downloads,
+        # so they are not pages here).
+        assert len(served) == 20, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

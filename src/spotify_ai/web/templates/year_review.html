@@ -1,0 +1,270 @@
+{#
+  C-12 · Year in review: one calendar year of listening, on demand, with an
+  export.
+
+  Everything on this page comes from the one payload the service built for the
+  chosen year — the headline sentence, the month bars, and the three
+  leaderboards.  Nothing here is computed in the template (no date arithmetic,
+  no share arithmetic): ``share``, ``label`` and the sentence travel on the
+  payload, which is the same object the SVG and PDF exports are drawn from, so
+  the page and a downloaded file cannot disagree about a number.
+
+  Two states are first-class rather than absences:
+
+    * a year with no listening renders ``review.empty_message`` — the honest
+      sentence, which names the offered range when the year is outside it — and
+      no rows at all, so nothing on the page looks like a measurement;
+    * an unreadable database renders the degraded region below.
+
+  Every value in the style block is a design token: the ad-hoc-CSS ratchet in
+  tests/test_design_tokens.py must not move for one new page.
+#}
+{% extends "base.html" %}
+
+{% block title %}{% if review %}{{ review.year }} in review — Spotify AI Analytics{% else %}Year in review — Spotify AI Analytics{% endif %}{% endblock %}
+
+{% block content %}
+<style>
+  .yr-picker { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-sm); }
+  .yr-year {
+    display: inline-block;
+    padding: var(--space-2xs) var(--space-sm);
+    border: var(--hairline) solid var(--border-color);
+    border-radius: var(--radius-full);
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    text-decoration: none;
+  }
+  .yr-year.is-current { border-color: var(--color-accent); color: var(--color-accent); }
+  .yr-year[data-has-data="false"] { opacity: 0.6; }
+  .yr-note { font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0 0 var(--space-md) 0; }
+  .yr-headline {
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    color: var(--text-primary);
+    margin: 0 0 var(--space-sm) 0;
+  }
+  .yr-window { font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0 0 var(--space-md) 0; }
+  .yr-stats { display: flex; flex-wrap: wrap; gap: var(--space-lg); margin-bottom: var(--space-lg); }
+  .yr-stat { display: flex; flex-direction: column; gap: var(--space-3xs); }
+  .yr-stat-value { font-size: var(--font-size-2xl); font-weight: var(--font-weight-bold); color: var(--text-primary); }
+  .yr-stat-label { font-size: var(--font-size-xs); color: var(--text-secondary); }
+  .yr-months {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(var(--space-sm), 1fr));
+    gap: var(--space-2xs);
+    margin-bottom: var(--space-lg);
+  }
+  .yr-month { display: flex; flex-direction: column; gap: var(--space-2xs); }
+  .yr-month-track {
+    display: flex;
+    align-items: flex-end;
+    height: var(--space-3xl);
+    background: var(--bg-input);
+    border-radius: var(--radius-sm);
+  }
+  .yr-month-bar { width: 100%; background: var(--color-accent); border-radius: var(--radius-sm); min-height: var(--space-3xs); }
+  .yr-month-label { font-size: var(--font-size-2xs); color: var(--text-secondary); text-align: center; }
+  .yr-band { margin-bottom: var(--space-lg); }
+  .yr-band-title {
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: var(--space-3xs);
+    margin: 0 0 var(--space-xs) 0;
+  }
+  .yr-row { display: flex; flex-direction: column; gap: var(--space-2xs); margin-bottom: var(--space-xs); }
+  .yr-row-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-sm); }
+  .yr-row-name { font-size: var(--font-size-md); color: var(--text-primary); text-decoration: none; }
+  .yr-row-count { font-size: var(--font-size-xs); color: var(--text-secondary); }
+  .yr-row-track { background: var(--bg-input); border-radius: var(--radius-full); overflow: hidden; }
+  .yr-row-fill { background: var(--color-accent); height: var(--space-2xs); }
+</style>
+
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Year in review</h1>
+    <p class="page-subtitle">One calendar year, counted from its own plays — top artists, tracks and genres, and an export you can keep.</p>
+  </div>
+  <div class="page-header-right">
+    {% if review %}
+    <a class="ui-btn ui-btn-primary"
+       data-testid="export-svg"
+       href="/year-in-review/export.svg?year={{ review.year }}"
+       download="{{ review.year }}-year-in-review.svg">Download image</a>
+    <a class="ui-btn ui-btn-secondary"
+       data-testid="export-pdf"
+       href="/year-in-review/export.pdf?year={{ review.year }}"
+       download="{{ review.year }}-year-in-review.pdf">Download PDF</a>
+    {% endif %}
+  </div>
+</header>
+
+{% if review %}
+<div class="yr-picker" data-testid="year-picker" aria-label="Year to review">
+  {% for option in review.years %}
+  <a class="yr-year{% if option.year == review.year %} is-current{% endif %}"
+     href="/year-in-review?year={{ option.year }}"
+     data-year="{{ option.year }}"
+     data-has-data="{{ 'true' if option.has_data else 'false' }}"
+     {% if option.year == review.year %}aria-current="page"{% endif %}>{{ option.year }}</a>
+  {% endfor %}
+</div>
+<p class="yr-note" data-testid="year-range">
+  {{ review.first_year }}–{{ review.last_year }}, newest first.
+  {{ review.years|selectattr("has_data")|list|length }} of {{ review.years|length }} years hold
+  listening; a year that does not opens on its own honest empty state rather than on borrowed numbers.
+</p>
+{% endif %}
+
+{% if review is none %}
+<div class="card" data-testid="year-review" data-surface-state="error">
+  <div class="card-body">
+    {% from "_macros.html" import surface_state_block with context %}
+    {{ surface_state_block("error", "The review could not be read — nothing on this page is a stand-in for a number that was not measured.") }}
+  </div>
+</div>
+{% elif not review.has_data %}
+<div class="card" data-testid="year-review" data-year="{{ review.year }}" data-surface-state="empty">
+  <div class="card-body">
+    <h2 class="yr-headline" data-testid="year-empty-sentence">{{ review.empty_message }}</h2>
+    <p class="yr-window">{{ review.window_label }} · counted in {{ review.timezone }}</p>
+    {% if not review.promised %}
+    <p class="yr-note" data-testid="year-outside-range">
+      C-12 promises a review for 2009–2026. This request is outside that range, so the
+      page states what the database holds instead of answering with another year's numbers.
+    </p>
+    {% endif %}
+    <div class="empty-state">
+      <p>There are no top items to draw for {{ review.year }}: an honest blank beats a placeholder.</p>
+    </div>
+  </div>
+</div>
+{% else %}
+<div data-testid="year-review"
+     data-year="{{ review.year }}"
+     data-has-data="true"
+     data-total-plays="{{ review.total_plays }}"
+     data-active-days="{{ review.active_days }}"
+     data-surface-state="ready">
+
+  <div class="card">
+    <div class="card-body">
+      <h2 class="yr-headline" data-testid="year-headline">{{ review.headline_sentence }}</h2>
+      <p class="yr-window" data-testid="year-window">{{ review.window_label }} · counted in {{ review.timezone }}</p>
+      <div class="yr-stats">
+        <div class="yr-stat">
+          <span class="yr-stat-value" data-testid="year-plays">{{ '{:,}'.format(review.total_plays) }}</span>
+          <span class="yr-stat-label">plays</span>
+        </div>
+        <div class="yr-stat">
+          <span class="yr-stat-value" data-testid="year-hours">{{ '{:,.1f}'.format(review.total_hours) }}</span>
+          <span class="yr-stat-label">hours listened</span>
+        </div>
+        <div class="yr-stat">
+          <span class="yr-stat-value" data-testid="year-days">{{ '{:,}'.format(review.active_days) }}</span>
+          <span class="yr-stat-label">days with listening</span>
+        </div>
+        <div class="yr-stat">
+          <span class="yr-stat-value" data-testid="year-artists">{{ '{:,}'.format(review.unique_artists) }}</span>
+          <span class="yr-stat-label">artists</span>
+        </div>
+        <div class="yr-stat">
+          <span class="yr-stat-value" data-testid="year-tracks">{{ '{:,}'.format(review.unique_tracks) }}</span>
+          <span class="yr-stat-label">tracks</span>
+        </div>
+        <div class="yr-stat">
+          <span class="yr-stat-value" data-testid="year-skip-rate">{{ '{:.1f}'.format(review.skip_rate * 100) }}%</span>
+          <span class="yr-stat-label">of plays skipped</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-body">
+      <h3 class="yr-band-title">By month</h3>
+      <div class="yr-months" data-testid="year-months" role="img"
+           aria-label="Plays per month in {{ review.year }}">
+        {% for month in review.months %}
+        <div class="yr-month" data-month="{{ month.month }}" data-plays="{{ month.plays }}">
+          <div class="yr-month-track">
+            <span class="yr-month-bar"
+                  style="height: {{ (month.share * 100)|round(1) }}%"
+                  data-share="{{ (month.share * 100)|round(1) }}"
+                  title="{{ month.label }}: {{ '{:,}'.format(month.plays) }} play{{ '' if month.plays == 1 else 's' }}{% if month.hours > 0 %}, {{ '{:,.1f}'.format(month.hours) }} hours{% endif %}"></span>
+          </div>
+          <span class="yr-month-label">{{ month.label }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-body">
+      <div class="yr-band">
+        <h3 class="yr-band-title">Top artists</h3>
+        {% set artist_peak = review.top_artists[0].plays if review.top_artists else 1 %}
+        {% for artist in review.top_artists %}
+        <div class="yr-row" data-testid="year-artist-row" data-name="{{ artist.name }}">
+          <div class="yr-row-head">
+            {% if artist.artist_id %}
+            <a class="yr-row-name" href="/artist/{{ artist.artist_id }}">{{ artist.name }}</a>
+            {% else %}
+            <span class="yr-row-name">{{ artist.name }}</span>
+            {% endif %}
+            <span class="yr-row-count">{{ '{:,}'.format(artist.plays) }} plays{% if artist.genre_hint %} · {{ artist.genre_hint }}{% endif %}</span>
+          </div>
+          <div class="yr-row-track">
+            <div class="yr-row-fill" style="width: {{ ((artist.plays / artist_peak) * 100)|round(1) }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="yr-band">
+        <h3 class="yr-band-title">Top tracks</h3>
+        {% set track_peak = review.top_tracks[0].plays if review.top_tracks else 1 %}
+        {% for track in review.top_tracks %}
+        <div class="yr-row" data-testid="year-track-row" data-name="{{ track.name }}">
+          <div class="yr-row-head">
+            {% if track.track_id %}
+            <a class="yr-row-name" href="/track/{{ track.track_id }}">{{ track.name }}</a>
+            {% else %}
+            <span class="yr-row-name">{{ track.name }}</span>
+            {% endif %}
+            <span class="yr-row-count">{{ track.artist_name }} · {{ '{:,}'.format(track.plays) }} plays{% if track.spotify_id %} ·
+              <a href="https://open.spotify.com/track/{{ track.spotify_id }}" rel="noopener" target="_blank">Spotify</a>{% endif %}</span>
+          </div>
+          <div class="yr-row-track">
+            <div class="yr-row-fill" style="width: {{ ((track.plays / track_peak) * 100)|round(1) }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="yr-band">
+        <h3 class="yr-band-title">Top genres</h3>
+        {% set genre_peak = review.top_genres[0].plays if review.top_genres else 1 %}
+        {% for genre in review.top_genres %}
+        <div class="yr-row" data-testid="year-genre-row" data-name="{{ genre.genre }}">
+          <div class="yr-row-head">
+            <span class="yr-row-name">{{ genre.genre }}</span>
+            <span class="yr-row-count">{{ '{:,}'.format(genre.plays) }} plays · {{ '{:.1f}'.format(genre.percentage) }}%</span>
+          </div>
+          <div class="yr-row-track">
+            <div class="yr-row-fill" style="width: {{ ((genre.plays / genre_peak) * 100)|round(1) }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+        {% if not review.top_genres %}
+        <p class="yr-note" data-testid="year-genres-empty">No artist played this year carries a synced genre tag yet, so there is no genre mix to show.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
