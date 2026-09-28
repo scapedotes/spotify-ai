@@ -45,6 +45,15 @@ names every surface it cannot reach, and ``tests/test_offline_states.py`` render
 each partial and asserts its empty state — including that no template renders a
 ``data-surface`` this registry does not know, because a surface the shell has
 never heard of is exactly the unexplained blank B-4 exists to remove.
+
+What is *not* in this registry, and why: three pages draw a data region of their
+own rather than through a partial — the library grid (``library.html``), the
+memory list (``memory.html``) and the weekly digest (``digest.html``).  Each
+already states its own degraded reason on the page (the ``degraded-banner``
+block) and its own empty state, and two of them are drawn or re-drawn in the
+browser, so folding them in here would mean rebuilding their empty behaviour
+rather than stating it.  They are named here so the omission is a decision
+somebody can revisit, not a surface the sweep quietly missed.
 """
 
 from dataclasses import dataclass
