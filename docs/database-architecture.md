@@ -347,8 +347,14 @@ Scraped cultural context from Pitchfork, podcasts, etc.
 | `extracted_at` | `timestamptz` | When scraped |
 | `active` | `boolean` | Whether still relevant |
 
-### `enrichment_jobs` — 0 rows
-Track enrichment pipeline job status.
+### `enrichment_jobs` — the enrichment pass ledger (0 rows until a pass runs)
+Written by every enrichment pass, from every trigger (roadmap **G-6**:
+``src/spotify_ai/enrichment/pass_ledger.py``).  Each row carries ``status``
+(``completed`` / ``partial`` / ``failed``) and, in ``result``, the pass's own
+accounting — ``rows_in``, ``rows_out``, ``cost_usd`` (with ``cost_source``),
+``duration_seconds`` and ``verdict`` — so an errored pass is readable without a
+log.  ``/jobs`` reads this table and ``learning_runs`` back.  The table is
+repurposed rather than dropped: KI-010 records that verdict.
 
 | Column | Type | Description |
 |--------|------|-------------|
