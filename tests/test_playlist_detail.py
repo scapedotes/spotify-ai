@@ -327,10 +327,18 @@ class StubPlaylist:
         playlist_id: int,
         limit: int = PLAYLIST_TRACKS_LIMIT_DEFAULT,
         cursor: str | None = None,
+        filters: Any = None,
     ) -> PlaylistDetail | None:
-        self.calls.append(
-            {"playlist_id": playlist_id, "limit": limit, "cursor": cursor}
-        )
+        # ``filters`` is D-4's set; D-2's page is asserted here without one, and
+        # the filtered playlist page has its own module (``test_track_filters``).
+        call: dict[str, Any] = {
+            "playlist_id": playlist_id,
+            "limit": limit,
+            "cursor": cursor,
+        }
+        if filters is not None:
+            call["filters"] = filters
+        self.calls.append(call)
         if self.error is not None:
             raise self.error
         return self.detail

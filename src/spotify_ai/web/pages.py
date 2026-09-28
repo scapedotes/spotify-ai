@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -64,6 +64,12 @@ from spotify_ai.analytics.schemas import (
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.analytics.cursor import InvalidCursor, decode_session_address
+from spotify_ai.analytics.filters import (
+    FILTER_LABELS,
+    ResolvedFilters,
+    option_groups,
+    resolve_track_filters,
+)
 from spotify_ai.analytics.service import (
     AnalyticsService,
     anniversary_window,
@@ -535,18 +541,116 @@ def _library_state(raw_sort: str | None, raw_filter: str | None) -> dict[str, An
     return state
 
 
-def library_href(*, sort: str, filter: str, query: str = "") -> str:
-    """The URL for one state of the library sheet (D-1).
+def library_href(
+    *,
+    sort: str,
+    filter: str,
+    query: str = "",
+    filters: Mapping[str, str] | None = None,
+) -> str:
+    """The URL for one state of the library sheet (D-1, **D-4**).
 
     Built with ``urlencode`` rather than string-joined in the template, so a
     playlist search for ``rock & roll`` round-trips as ``q=rock+%26+roll`` and the
     link is a URL a browser, a share sheet and the back button all agree on.  The
     parameter is spelled ``filter`` because that is the name the page reads.
+
+    *filters* is the applied D-4 set (:meth:`filters.TrackFilters.params`), and it
+    rides on every href for the same reason the search term does: choosing a sort
+    must not silently drop the six filters the reader just set.  It is a mapping
+    rather than a resolved object so the one place that formats a filter value is
+    :mod:`spotify_ai.analytics.filters`.
     """
     params: dict[str, str] = {"sort": sort, "filter": filter}
     if query:
         params["q"] = query
+    if filters:
+        params.update(filters)
     return f"/library?{urlencode(params)}"
+
+
+def filter_kwargs(resolved: ResolvedFilters) -> dict[str, Any]:
+    """The service's ``filters`` keyword — or nothing, when no filter applies (D-4).
+
+    A request that carries no *usable* filter is passed on exactly as it was
+    before this item: the calls the two pages make stay identical to D-1's and
+    D-2's, which keeps their own tests (and their stubs) a regression net for the
+    unfiltered surfaces instead of something D-4 rewrote.  A request that does
+    carry one passes the applicable set, so every filtered read is explicit in the
+    call and in the statement it builds.
+
+    A requested-but-unavailable filter (a release year, today) is *not* usable and
+    is not in the set — the page states that rather than pretending to have
+    filtered on it (see :mod:`spotify_ai.analytics.filters`).
+    """
+    applied = resolved.applied
+    return {"filters": applied} if applied.is_active else {}
+
+
+def track_filter_context(
+    resolved: ResolvedFilters,
+    *,
+    path: str,
+    base_params: Mapping[str, str] | None = None,
+    genre_tags: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Everything the D-4 filter sheet renders, from one resolved filter set.
+
+    The chips come from :func:`spotify_ai.analytics.filters.option_groups` — the
+    group's own keys are cleared and every *other* filter is kept — and each chip's
+    ``href`` is built by ``urlencode`` over the base's own state (``sort``,
+    ``filter`` and ``q`` on the library; nothing on a playlist, whose id is in the
+    path) merged with that chip's filter state.  That is how a tap composes: the
+    URL it lands on carries the whole state, and the back button undoes exactly
+    one choice.
+
+    *base_params* is what the surface already has in the query string; *path* is
+    the form's action, so the sheet's own text fields (a BPM pair, a genre, a
+    year) submit to the same surface with the same base.
+    """
+    base = dict(base_params or {})
+
+    def href(filter_params: Mapping[str, str]) -> str:
+        params: dict[str, str] = dict(base)
+        params.update(filter_params)
+        return f"{path}?{urlencode(params)}" if params else path
+
+    groups: list[dict[str, Any]] = [
+        {
+            "name": group.name,
+            "legend": group.legend,
+            "unavailable": group.unavailable,
+            "options": [
+                {
+                    "label": option.label,
+                    "href": href(option.params),
+                    "params": option.params,
+                    "active": option.active,
+                    "unavailable": option.unavailable,
+                }
+                for option in group.options
+            ],
+        }
+        for group in option_groups(resolved, genre_tags=genre_tags)
+    ]
+    applied = resolved.params()
+    return {
+        "track_filters": resolved,
+        "filters_groups": groups,
+        "filters_labels": list(resolved.labels()),
+        "filters_active": resolved.is_active,
+        "filters_params": applied,
+        "filters_query": urlencode(applied),
+        # The form is prefilled from what the URL *asked for*, not from what could
+        # be applied: a value that fell back, or a release year this schema cannot
+        # use, still appears in its box with the page saying why — a blank field
+        # would read as "you never asked".
+        "filters_values": dict(resolved.requested),
+        "filters_labels_by_param": FILTER_LABELS,
+        "filters_clear_href": href({}),
+        "filters_action": path,
+        "filters_hidden": sorted(base.items()),
+    }
 
 
 def library_duration(milliseconds: int | None) -> str:
@@ -1028,33 +1132,60 @@ async def page_library(
 ) -> HTMLResponse:
     """The library: every playlist as a cover card, with the sort/filter sheet (D-1).
 
-    **State lives in the URL.**  ``?q=``, ``?sort=`` and ``?filter=`` are the
-    page's whole state: the sheet renders plain ``<a href>`` links built by
-    :func:`library_href` (``urlencode``-escaped, so a search for ``rock & roll``
-    survives), the search box is an ordinary GET form, and nothing here needs
-    JavaScript.  A back tap therefore restores the previous sort, filter and
-    search, and a copied link reproduces the screen — the two halves of D-1's
-    "shareable and back-navigable" criterion.
+    **State lives in the URL.**  ``?q=``, ``?sort=``, ``?filter=`` and the six
+    D-4 filters (``?bpm_min=&bpm_max=&genre=&mood=&popularity_min=&decade=&
+    year=``) are the page's whole state: the sheets render plain ``<a href>``
+    links built by :func:`library_href` and :func:`track_filter_context` (both
+    ``urlencode``-escaped, so a search for ``rock & roll`` survives), the search
+    box is an ordinary GET form, and nothing here needs JavaScript.  A back tap
+    therefore restores the previous sort, filter, search and filter set, and a
+    copied link reproduces the screen — the two halves of D-1's "shareable and
+    back-navigable" criterion, now covering D-4's filters too.
 
     **Both halves are resolved server-side.**  An unknown ``sort``/``filter``
     resolves to the canonical default and the response says it fell back, and the
     grid itself is filtered and ordered by the database
-    (:func:`spotify_ai.db.queries.library_grid`), not by the client.
+    (:func:`spotify_ai.db.queries.library_grid`), not by the client.  A D-4 filter
+    narrows the shelf to the playlists that *contain* a matching track, and the
+    counts in the sheet narrow with it.
 
     A failed read degrades to an empty grid with the chips still rendered — the
     same discipline every other page here follows.
     """
     state = _library_state(sort, library_filter)
     term = (q or "").strip()
+    filters = resolve_track_filters(request.query_params)
     grid = await _safe(
         request,
         lambda: service.library_grid(
-            sort=state["sort"], ownership=state["filter"], query=term
+            sort=state["sort"],
+            ownership=state["filter"],
+            query=term,
+            **filter_kwargs(filters),
         ),
         LibraryGrid(query=term, sort=state["sort"], filter=state["filter"]),
         what="library_grid",
     )
-    return _render(request, "library.html", {"grid": grid, **state})
+    # The genre chips name tags the library actually carries, so a tap cannot ask
+    # for a tag nothing has; the read is cached (see ``AnalyticsService.genre_tags``).
+    tags = await _safe(request, lambda: service.genre_tags(), [], what="genre_tags")
+    base_params: dict[str, str] = {"sort": state["sort"], "filter": state["filter"]}
+    if term:
+        base_params["q"] = term
+    return _render(
+        request,
+        "library.html",
+        {
+            "grid": grid,
+            **state,
+            **track_filter_context(
+                filters,
+                path="/library",
+                base_params=base_params,
+                genre_tags=tags or [],
+            ),
+        },
+    )
 
 
 @router.get("/library/cover/{playlist_id}", include_in_schema=False)
@@ -1926,8 +2057,9 @@ async def _playlist_detail(
     playlist_id: int,
     cursor: str | None,
     limit: int,
+    filters: Any = None,
 ) -> Any:
-    """One page of a playlist's detail, degrading rather than 500-ing (D-2).
+    """One page of a playlist's detail, degrading rather than 500-ing (D-2, **D-4**).
 
     A malformed or stale cursor is already ignored by the service (it renders
     the first page); this is the layer for a *database* failure, and it keeps the
@@ -1938,7 +2070,9 @@ async def _playlist_detail(
         return _PLAYLIST_READ_FAILED
     return await _safe(
         request,
-        lambda: service.playlist_detail(playlist_id, limit=limit, cursor=cursor),
+        lambda: service.playlist_detail(
+            playlist_id, limit=limit, cursor=cursor, **filter_kwargs(filters)
+        ),
         _PLAYLIST_READ_FAILED,
         what="playlist_detail",
     )
@@ -1972,8 +2106,17 @@ async def page_playlist(
     A playlist the catalogue does not have is a 404; a *database* that could not
     be read is not — it renders the degraded banner, because "we could not look"
     and "it is not there" are different answers.
+
+    **D-4's filters narrow the track list**, and the header states the count that
+    follows from them ("N of M tracks match").  The cursor is a position in the
+    playlist's own order, so it keeps meaning that under a filter and paging stays
+    stable; the filter is carried on the "load more" request by
+    ``partials/_playlist_rows.html``, built from the same resolved set.
     """
-    detail = await _playlist_detail(request, service, playlist_id, cursor, limit)
+    filters = resolve_track_filters(request.query_params)
+    detail = await _playlist_detail(
+        request, service, playlist_id, cursor, limit, filters
+    )
     status = 404 if detail is None else 200
     return _render(
         request,
@@ -1982,6 +2125,11 @@ async def page_playlist(
             "playlist": detail if detail is not _PLAYLIST_READ_FAILED else None,
             "playlist_id": playlist_id,
             "playlist_read_failed": detail is _PLAYLIST_READ_FAILED,
+            **track_filter_context(
+                filters,
+                path=f"/playlist/{playlist_id}",
+                base_params={},
+            ),
         },
         status_code=status,
     )
@@ -2007,8 +2155,17 @@ async def fragment_playlist_rows(
     requests carries a position at or after the cursor, so it sorts *after*
     everything already delivered: it cannot duplicate a row on the page being
     read, and it cannot push one past the page boundary either.
+
+    A D-4 filter set arrives with the request and is carried forward into the
+    *next* page's link, so "load more" pages the filtered list rather than
+    silently switching back to the whole playlist — the row partial reads the
+    query string it was built with, which is why this route resolves it again
+    instead of trusting the previous response.
     """
-    detail = await _playlist_detail(request, service, playlist_id, cursor, limit)
+    filters = resolve_track_filters(request.query_params)
+    detail = await _playlist_detail(
+        request, service, playlist_id, cursor, limit, filters
+    )
     return _render(
         request,
         "partials/_playlist_rows.html",
@@ -2016,6 +2173,8 @@ async def fragment_playlist_rows(
             "playlist": detail if detail is not _PLAYLIST_READ_FAILED else None,
             "playlist_id": playlist_id,
             "playlist_read_failed": detail is _PLAYLIST_READ_FAILED,
+            "filters_query": urlencode(filters.params()),
+            "filters_active": filters.is_active,
         },
         status_code=404 if detail is None else 200,
     )

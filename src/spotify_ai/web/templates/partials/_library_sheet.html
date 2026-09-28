@@ -106,7 +106,7 @@
         {% for option in sort_options %}
         <li>
           <a class="library-sheet-option"
-             href="{{ library_href(sort=option.value, filter=grid.filter, query=grid.query) }}"
+             href="{{ library_href(sort=option.value, filter=grid.filter, query=grid.query, filters=filters_params) }}"
              data-sort="{{ option.value }}"
              {% if option.value == grid.sort %}aria-current="true"{% endif %}>{{ option.label }}</a>
         </li>
@@ -119,7 +119,7 @@
         {% for option in filter_options %}
         <li>
           <a class="library-sheet-option"
-             href="{{ library_href(sort=grid.sort, filter=option.value, query=grid.query) }}"
+             href="{{ library_href(sort=grid.sort, filter=option.value, query=grid.query, filters=filters_params) }}"
              data-filter="{{ option.value }}"
              {% if option.value == grid.filter %}aria-current="true"{% endif %}>
             <span>{{ option.label }}</span>

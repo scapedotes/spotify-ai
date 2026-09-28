@@ -82,12 +82,13 @@
           with the grid under it. -#}
       {{ '{:,}'.format(grid.counts.total) }} playlist{{ '' if grid.counts.total == 1 else 's' }}
       {%- if grid.query %} matching &ldquo;{{ grid.query }}&rdquo;{% endif %}
+      {%- if filters_labels %} filtered by {{ filters_labels | join(', ') }}{% endif %}
       &mdash; {{ sort_label }}, {{ filter_label }}
     </p>
   </div>
   {#- Search: an ordinary GET form. Enter submits, the term lands in the URL, and
-      the current sort and filter travel with it as hidden fields so searching
-      does not silently reset the sheet. -#}
+      the current sort, filter and D-4 filters travel with it as hidden fields so
+      searching does not silently reset the sheet. -#}
   <form class="library-search" method="get" action="/library" role="search">
     <input class="search-input library-search-input" type="search" name="q"
            value="{{ grid.query }}" placeholder="Search playlists"
@@ -95,6 +96,9 @@
            autocapitalize="off" spellcheck="false" data-library-search>
     <input type="hidden" name="sort" value="{{ grid.sort }}">
     <input type="hidden" name="filter" value="{{ grid.filter }}">
+    {% for name, value in filters_params.items() %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
     <button class="ui-btn ui-btn-secondary" type="submit">Search</button>
   </form>
 </header>
@@ -110,6 +114,7 @@
 {% endif %}
 
 {% include "partials/_library_sheet.html" %}
+{% include "partials/_track_filters.html" %}
 
 {% if grid.cards %}
 <ul class="library-grid" data-testid="library-grid">
@@ -157,7 +162,9 @@
   <h2>No playlists to show</h2>
   <p>
     {% if grid.query %}
-    Nothing in the library matches &ldquo;{{ grid.query }}&rdquo;{% if grid.filter != 'all' %} under the {{ filter_label }} filter{% endif %}.
+    Nothing in the library matches &ldquo;{{ grid.query }}&rdquo;{% if grid.filter != 'all' %} under the {{ filter_label }} filter{% endif %}{% if filters_labels %} with {{ filters_labels | join(', ') }} applied{% endif %}.
+    {% elif filters_labels %}
+    No playlist in the library holds a track matching {{ filters_labels | join(', ') }}{% if grid.filter != 'all' %} among the {{ filter_label | lower }} ones{% endif %}.
     {% elif grid.filter != 'all' %}
     No playlist in the library is {{ filter_label | lower }}.
     {% else %}

@@ -74,6 +74,8 @@
   </div>
 </header>
 
+{% include "partials/_track_filters.html" %}
+
 <section class="dashboard-section" aria-labelledby="playlist-meta-heading">
   <div class="ui-card">
     <div class="ui-card-header">
@@ -154,9 +156,18 @@
   <div class="ui-card">
     <div class="ui-card-header">
       <h2 class="ui-card-title" id="playlist-tracks-heading">Tracks, in playlist order</h2>
-      <span class="ui-text-muted">{{ playlist.rows | length }} of {{ '{:,}'.format(playlist.track_count) }} shown</span>
+      <span class="ui-text-muted">
+        {%- if filters_active %}<span data-testid="playlist-filtered-count">{{ '{:,}'.format(playlist.filtered_count or 0) }} of {{ '{:,}'.format(playlist.track_count) }} track{{ '' if playlist.track_count == 1 else 's' }} match</span> &middot; {% endif -%}
+        {{ playlist.rows | length }} shown
+      </span>
     </div>
     <div class="card-body">
+      {#- D-4 · an empty page under a filter is not an empty playlist: say which
+          one it is, and name the filters so a reader can tell what to clear. -#}
+      {% if filters_active %}
+      {% set playlist_empty_title = "No tracks match these filters" %}
+      {% set playlist_empty_message = "Nothing in this playlist matches " ~ (filters_labels | join(', ')) ~ ". Clear a filter, or widen the range, to see more." %}
+      {% endif %}
       <ol class="ranked-list playlist-track-list" id="playlist-tracks" data-playlist-tracks>
         {% include "partials/_playlist_rows.html" %}
       </ol>

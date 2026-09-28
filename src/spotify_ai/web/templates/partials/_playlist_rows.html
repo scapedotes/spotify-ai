@@ -13,6 +13,12 @@
 
    ``position`` and the addition phrase are rendered because the order *is*
    the playlist: reading a playlist is reading why a track sits where it does.
+
+   D-4's filters narrow these rows, and the filter rides on the "load more"
+   link: the href is built from the query string *this* response was rendered
+   with, so the next page is the next page of the filtered list rather than the
+   whole playlist.  ``filters_query`` is the applied set as URL parameters
+   (``urlencode``d in ``web/pages.py``) and is empty when nothing is filtered.
    ========================================================================= #}
 {% from "_macros.html" import track_actions with context %}
 {% if playlist %}
@@ -45,7 +51,7 @@
 <li class="playlist-more" id="playlist-more">
   {% if playlist.next_cursor %}
   <button type="button" class="ui-btn ui-btn-secondary playlist-more-btn"
-          hx-get="/playlist/{{ playlist.id }}/rows?cursor={{ playlist.next_cursor | urlencode }}&amp;limit={{ playlist.limit }}"
+          hx-get="/playlist/{{ playlist.id }}/rows?cursor={{ playlist.next_cursor | urlencode }}&amp;limit={{ playlist.limit }}{% if filters_query %}&amp;{{ filters_query }}{% endif %}"
           hx-target="#playlist-more"
           hx-swap="outerHTML">Load more tracks</button>
   {% elif playlist.rows %}

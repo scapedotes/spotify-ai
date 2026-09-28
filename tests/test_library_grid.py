@@ -235,9 +235,25 @@ class StubLibrary:
         self.calls: list[dict[str, Any]] = []
 
     async def library_grid(
-        self, *, sort: str = "custom", ownership: str = "all", query: str | None = None
+        self,
+        *,
+        sort: str = "custom",
+        ownership: str = "all",
+        query: str | None = None,
+        filters: Any = None,
     ) -> LibraryGrid:
-        self.calls.append({"sort": sort, "ownership": ownership, "query": query})
+        # ``filters`` is D-4's set.  This stub records it and applies only the D-1
+        # half: the filter's own effect on the cards is asserted in
+        # ``tests/test_track_filters.py``, against a stub whose cards carry
+        # features, so D-1's counts here stay the numbers it derived.
+        call: dict[str, Any] = {
+            "sort": sort,
+            "ownership": ownership,
+            "query": query,
+        }
+        if filters is not None:
+            call["filters"] = filters
+        self.calls.append(call)
         term = (query or "").strip()
         cards = [c for c in self.cards if term.lower() in c.name.lower()]
         if ownership != "all":
