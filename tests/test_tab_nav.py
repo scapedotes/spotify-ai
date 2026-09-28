@@ -65,6 +65,9 @@ PAGE_SECTION: dict[str, str] = {
     "/explore": "library",
     "/visualizer": "library",
     "/history": "library",
+    # C-11's dated view: the Library tab already owns the surfaces that read
+    # the history back (Insights, History), and it is one tap from History.
+    "/time-machine": "library",
     "/discover": "discover",
     "/recommend": "discover",
     "/cultural": "discover",
@@ -87,7 +90,14 @@ ALIASES: dict[str, str] = {"/dashboard": "/"}
 #: The pages the section switcher offers inside each tab (the landing first).
 SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "home": ("/", "/onboarding"),
-    "library": ("/library", "/insights", "/explore", "/visualizer", "/history"),
+    "library": (
+        "/library",
+        "/insights",
+        "/explore",
+        "/visualizer",
+        "/history",
+        "/time-machine",
+    ),
     "discover": ("/discover", "/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
     "you": ("/memory", "/compatibility", "/system-status", "/digest", "/jobs"),
@@ -273,7 +283,7 @@ class TestTheBarRenders:
 
 
 # ---------------------------------------------------------------------------
-# The information architecture: 14 pages, ≤ 2 taps
+# The information architecture: 15 pages, ≤ 2 taps
 # ---------------------------------------------------------------------------
 
 
@@ -284,8 +294,9 @@ class TestTheMapping:
         # /digest (G-4) and the library grid's own page (D-1); 17 since E-1
         # added the discovery hub (the five entry screens behind it are
         # two-segment pages, reached from the hub like /track/<id>); 18 with
-        # G-6's /jobs.
-        assert len(served) == 18, sorted(served)
+        # G-6's /jobs; 19 with C-11's /time-machine — the dated view belongs to
+        # the Library tab, beside the history it walks back through.
+        assert len(served) == 19, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

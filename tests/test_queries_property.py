@@ -12,6 +12,7 @@ without property tests, and a renamed one fails instead of drifting out.
 
 import inspect
 import re
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -25,9 +26,12 @@ from spotify_ai.db.queries import (
     SEARCH_KINDS,
     TEMPO_BUCKETS,
     TEMPO_EDGES,
+    get_anniversary_plays,
+    get_anniversary_windows,
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
+    get_data_anchor,
     get_day_of_week_breakdown,
     get_genre_distribution,
     get_history_export,
@@ -39,6 +43,7 @@ from spotify_ai.db.queries import (
     get_mood_map_excluded,
     get_overall_skip_rate,
     get_platform_breakdown,
+    get_rediscovery_queue,
     get_streak_calendar,
     get_tempo_breakdown,
     get_tempo_breakdown_excluded,
@@ -1509,14 +1514,122 @@ class TestArtistContextBuilders:
 
 
 # ---------------------------------------------------------------------------
+# Time machine / anniversaries and the rediscovery queue (C-11)
+# ---------------------------------------------------------------------------
+
+
+class TestTimeMachineBuilders:
+    """``get_data_anchor`` / the two anniversary reads / ``get_rediscovery_queue``.
+
+    C-11's three reads are bounded by the *data*, so what is property-tested
+    here is the shape of that bound: the year span comes from
+    ``listening_history``'s own extent, the anniversary is built with the
+    ``LEAST`` clamp that keeps 29 February legal in a common year, and the
+    threshold the queue filters on is a bound parameter rather than a clock.
+    """
+
+    def test_the_anchor_is_the_newest_play_in_the_data(self) -> None:
+        stmt = queries.get_data_anchor()
+        _assert_textclause(stmt, "MAX(TS)::DATE")
+        _assert_textclause(stmt, "FROM listening_history")
+        assert "CURRENT_DATE" not in str(stmt).upper()
+
+    @given(on_month=integers(min_value=1, max_value=12), on_day=small_ints)
+    @settings(max_examples=25)
+    def test_the_year_rows_span_the_histories_own_years(
+        self, on_month: int, on_day: int
+    ) -> None:
+        stmt = get_anniversary_windows(on_month=on_month, on_day=on_day)
+        _assert_textclause(stmt, "generate_series")
+        # One row per year, and the years are the data's — not the caller's.
+        _assert_textclause(stmt, "EXTRACT(YEAR FROM MIN(ts))")
+        _assert_textclause(stmt, "EXTRACT(YEAR FROM MAX(ts))")
+        # Every year is a LEFT JOIN: a year with no play is a row of zeros, not
+        # a missing year.
+        _assert_textclause(stmt, "LEFT JOIN listening_history")
+        _assert_textclause(stmt, "AS distinct_tracks")
+        assert stmt._bindparams["on_month"].value == on_month
+        assert stmt._bindparams["on_day"].value == on_day
+        assert stmt._bindparams["window_days"].value == (
+            queries.TIME_MACHINE_WINDOW_DEFAULT
+        )
+
+    @given(window_days=integers(min_value=0, max_value=queries.TIME_MACHINE_WINDOW_MAX))
+    @settings(max_examples=20)
+    def test_the_window_is_a_bound_parameter(self, window_days: int) -> None:
+        stmt = get_anniversary_windows(on_month=2, on_day=29, window_days=window_days)
+        assert stmt._bindparams["window_days"].value == window_days
+        # The clamp, in SQL: ``make_date(year, 2, 29)`` raises in a common year.
+        _assert_textclause(stmt, "LEAST(")
+        _assert_textclause(stmt, "INTERVAL '1 month' - INTERVAL '1 day'")
+
+    def test_the_plays_are_capped_per_year_inside_the_read(self) -> None:
+        stmt = get_anniversary_plays(on_month=6, on_day=15, per_year_limit=10)
+        _assert_textclause(stmt, "ROW_NUMBER()")
+        _assert_textclause(stmt, "PARTITION BY w.year")
+        _assert_textclause(stmt, "AS anniversary_year")
+        # The cap is a ``LIMIT`` inside the per-year ``LATERAL`` — not a slice in
+        # Python, and not a rank filter over a join that has already read every
+        # play in the windows.  This shape walks the ``ts`` index once per year
+        # and stops after ``per_year_limit`` rows; the other one read the whole
+        # history (see the query's own docstring for the measurement).
+        _assert_textclause(stmt, "CROSS JOIN LATERAL")
+        _assert_textclause(stmt, "ORDER BY lh0.ts DESC, lh0.id DESC")
+        _assert_textclause(stmt, "LIMIT CAST(:per_year_limit AS int)")
+        assert stmt._bindparams["per_year_limit"].value == 10
+        # A play whose track is gone has no row to render, exactly as the history
+        # page decides it.
+        assert "LH0.TRACK_ID IS NOT NULL" in str(stmt).upper()
+
+    @given(limit=small_ints)
+    @settings(max_examples=20)
+    def test_the_queue_filters_on_the_bound_cutoff(self, limit: int) -> None:
+        cutoff = date(2021, 9, 28)
+        stmt = get_rediscovery_queue(cutoff=cutoff, limit=limit)
+        _assert_textclause(stmt, "HAVING MAX(lh.ts) <= CAST(:cutoff AS timestamptz)")
+        _assert_textclause(stmt, "ORDER BY played.last_played_at ASC")
+        # The threshold is the caller's: no clock decides who is overdue.
+        assert "CURRENT_DATE" not in str(stmt).upper()
+        assert "NOW()" not in str(stmt).upper()
+        assert stmt._bindparams["cutoff"].value == cutoff
+        assert stmt._bindparams["limit"].value == limit
+
+    def test_both_anniversary_reads_share_the_one_window_definition(self) -> None:
+        """The year rows and the plays inside them cannot drift apart."""
+        assert queries._ANNIVERSARY_WINDOW_CTE in str(get_anniversary_windows(6, 15, 3))
+        assert queries._ANNIVERSARY_WINDOW_CTE in str(
+            get_anniversary_plays(6, 15, 3, 10)
+        )
+
+    def test_a_caller_may_not_ask_for_an_unbounded_queue(self) -> None:
+        """The read is paged by a bound limit like every other list here."""
+        assert get_rediscovery_queue(cutoff=date(2021, 9, 28))._bindparams[
+            "limit"
+        ].value == (queries.REDISCOVERY_LIMIT_DEFAULT)
+
+    def test_each_builder_is_pure(self) -> None:
+        for first, again in (
+            (get_anniversary_windows(6, 15, 3), get_anniversary_windows(6, 15, 3)),
+            (get_anniversary_plays(6, 15, 3, 10), get_anniversary_plays(6, 15, 3, 10)),
+            (get_data_anchor(), get_data_anchor()),
+            (
+                get_rediscovery_queue(date(2021, 9, 28), 25),
+                get_rediscovery_queue(date(2021, 9, 28), 25),
+            ),
+        ):
+            assert str(again) == str(first)
+
+
+# ---------------------------------------------------------------------------
 # Completeness ratchet (I-3): no builder ships without property tests
 # ---------------------------------------------------------------------------
 
 #: Builders whose signature *requires* an argument, so the zero-argument sweep
 #: below cannot call them.  Each has explicit tests above —
 #: ``search_catalog`` and ``upsert_track_audio_features_stmt`` besides the
-#: track-context three, ``get_related_memories``, C-6's artist three and D-2's
-#: three playlist builders (a playlist id is the whole subject of each).
+#: track-context three, ``get_related_memories``, C-6's artist three, D-2's
+#: three playlist builders (a playlist id is the whole subject of each) and
+#: C-11's two anniversary reads and its queue (a month/day is the window).
 BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
     {
         "search_catalog",
@@ -1537,6 +1650,9 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "playlist_tempo_distribution",
         "playlist_mood_distribution",
         "playlist_artist_concentration",
+        "get_anniversary_windows",
+        "get_anniversary_plays",
+        "get_rediscovery_queue",
     }
 )
 
