@@ -195,6 +195,42 @@ developer-tree reading, not a CI result. The collected count also depends on whi
 extras are installed; `tests/conftest.py` and the workflow both document that a bare `uv sync`
 leaves the cloud-adapter tests unable to import their SDKs.
 
+### Coverage and the offline suite's budget (I-3)
+
+Two properties of the offline suite are *checked* rather than remembered, and both are properties of
+the whole selection rather than of one module:
+
+- **Coverage has a floor of 65 %**, enforced in `scripts/ci.sh` and in the `pytest` CI job
+  (`--cov-fail-under`); the CI job also writes the report to the run summary and uploads
+  `coverage.xml`/`htmlcov`. It is a floor, not a target: the last recorded repo-wide reading is
+  **71 %** in [`docs/PROGRESS.md`](docs/PROGRESS.md), and this session did not re-measure it (the
+  whole-suite run belongs to the campaign driver). What *was* measured here is the money path — the
+  query builders — whose number is in the table below.
+- **The offline suite has a 5-minute budget**, enforced by
+  [`scripts/offline_suite_budget.py`](scripts/offline_suite_budget.py), which runs the same selection
+  the campaign driver verifies, times it around pytest (startup included) and exits `2` when a green
+  run overran. `scripts/ci.sh` calls it for its `pytest` step, so the budget is enforced where the
+  project's other gates run. It prints the counts too, so "the suite is green" and "the suite fits"
+  are one line:
+
+```bash
+uv run python scripts/offline_suite_budget.py                 # the offline suite, 300 s budget
+uv run python scripts/offline_suite_budget.py --budget 240    # a tighter budget, deliberately
+uv run python scripts/offline_suite_budget.py --cov-target 65 # the floor alongside the budget
+```
+
+**Measured while writing this subsection (2026-09-28):**
+
+| Command | Result |
+|---|---|
+| `uv run pytest -q -p no:cacheprovider tests/test_queries_property.py --cov=spotify_ai.db.queries --cov-report=term-missing` | `75 passed in 1.18s`; `src/spotify_ai/db/queries.py` **80 %** (144 statements, 29 missed: the unreachable "follows an unbounded bucket" guard, and the async `update_track_audio_features` write, which needs a database) |
+| `uv run pytest -q -p no:cacheprovider tests/test_offline_suite_budget.py` | `15 passed in 2.60s` |
+
+**Unverified here.** The repo-wide reading behind the 65 % floor was **not** re-measured in this
+session: running the whole offline suite is the campaign driver's job (it serializes it), so the
+floor is set under the standing 71 % reading rather than under a fresh one. `scripts/ci.sh`'s full
+gate run was not executed for the same reason.
+
 ## Data status — measured 2026-09-27
 
 Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17, `europe-north2`),

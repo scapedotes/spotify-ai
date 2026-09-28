@@ -31,6 +31,18 @@ ONLY=()
 SKIP=()
 DRY_RUN=false
 
+# ── I-3: the two properties of the pytest step, in one place ────────────────
+# The offline suite (everything but the browser suites) has a 5-minute budget on
+# the roadmap, and coverage has a floor.  Both are enforced by
+# scripts/offline_suite_budget.py, which is also the thing that measures them, so
+# this script and CI cannot disagree about what "the offline suite" means.
+#
+# The floor is a *floor*, not a target to grow: 65 % sits under the last
+# recorded repo-wide reading (71 %, docs/PROGRESS.md).  Raise it deliberately,
+# in the open, when the reading has earned it.
+SUITE_BUDGET_S="${SUITE_BUDGET_S:-300}"
+COVERAGE_TARGET="${COVERAGE_TARGET:-65}"
+
 # ── Parse flags ─────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -79,9 +91,15 @@ fi
 
 if should_run pytest; then
     # The unit/integration suite: tests/e2e has its own step, as it has its own
-    # job in the workflow (it needs a browser and a live server).
-    run uv run pytest -q --tb=short --ignore=tests/e2e \
-        --cov=spotify_ai --cov-report=term-missing:skip-covered
+    # job in the workflow (it needs a browser and a live server).  The three
+    # root-level Playwright modules are excluded for the same reason — they are
+    # browser suites too — which is the selection the campaign driver verifies
+    # and the one I-3's budget was written against.
+    #
+    # I-3 replaced the bare pytest call with the budget harness: it runs exactly
+    # this selection, times it, and fails over 300 s or under the coverage floor.
+    run uv run python scripts/offline_suite_budget.py \
+        --budget "$SUITE_BUDGET_S" --cov-target "$COVERAGE_TARGET"
 fi
 
 if should_run e2e; then

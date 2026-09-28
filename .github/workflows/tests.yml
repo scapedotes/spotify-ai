@@ -90,10 +90,16 @@ jobs:
       # every job.
       - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       # tests/e2e has its own job: it needs a browser and a live server.
+      # I-3 added the coverage floor: it is a floor, not a target, and sits under
+      # the last recorded repo-wide reading (71 %, docs/PROGRESS.md, re-measured
+      # in README.md § Tests).  scripts/ci.sh enforces the same number — and the
+      # offline suite's 5-minute budget — locally via
+      # scripts/offline_suite_budget.py, which is the only place the selection is
+      # written down.
       - run: >-
           uv run pytest -q --tb=short --ignore=tests/e2e
           --cov=spotify_ai --cov-report=term-missing --cov-report=xml
-          --cov-report=html
+          --cov-report=html --cov-fail-under=65
       - name: Publish coverage to the run summary
         if: always()
         run: |

@@ -115,3 +115,22 @@ dev = [
     "pytest-xdist>=3.6.1",
     "pytest-timeout>=2.4.0",
 ]
+
+# ── Coverage (I-3) ──────────────────────────────────────────────────────────
+# `pytest --cov=spotify_ai …` measures the package and nothing else.  The
+# *target* is not here: a floor belongs where the whole offline selection runs,
+# so `scripts/ci.sh` and the CI job pass `--cov-fail-under=…` themselves and a
+# developer measuring one module is never failed by a repo-wide threshold.
+[tool.coverage.run]
+source = ["spotify_ai"]
+
+[tool.coverage.report]
+# What gets published: the CI job writes this report to the run summary and
+# uploads coverage.xml/htmlcov as artifacts.
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]
