@@ -21,6 +21,14 @@ const vm = require('vm');
 
 const ORIGIN = 'http://test';
 
+/* The marker the fake cache holds for the shell's stylesheet: if a request for
+   it is answered offline, this is what proves the answer came from the cache. */
+const CACHED_ASSET_BODY = 'CACHED-STYLESHEET';
+
+function cachedAsset(url) {
+  return Promise.resolve(new Response(CACHED_ASSET_BODY, { status: 200 }));
+}
+
 function load(root) {
   const listeners = {};
   const sandbox = {
@@ -32,8 +40,11 @@ function load(root) {
       open: function () {
         return Promise.resolve({ addAll: function () {} });
       },
-      match: function () {
-        return Promise.resolve(undefined);
+      match: function (request) {
+        /* The precache holds the shell's assets; a document never is. */
+        return request.url.indexOf('/static/') === -1
+          ? Promise.resolve(undefined)
+          : cachedAsset(request.url);
       },
       keys: function () {
         return Promise.resolve([]);
@@ -76,6 +87,23 @@ function navigationEvent() {
   return { event: event, handled: function () { return answer; } };
 }
 
+function assetEvent(pathname, accept) {
+  const request = {
+    url: ORIGIN + pathname,
+    method: 'GET',
+    mode: 'no-cors',
+    headers: { get: function () { return accept; } },
+  };
+  let answer = null;
+  const event = {
+    request: request,
+    respondWith: function (value) {
+      answer = value;
+    },
+  };
+  return { event: event, handled: function () { return answer; } };
+}
+
 (async function main() {
   const sw = process.argv[2];
   const loaded = load(sw);
@@ -88,6 +116,16 @@ function navigationEvent() {
   });
   const answered = nav.handled();
   const shell = answered === null ? '' : await (await answered).text();
+
+  /* The other half of "cache-first": with the network failing, the shell's own
+     stylesheet must still be answered — from the precache, not the network. */
+  const asset = assetEvent('/static/style.css', 'text/css');
+  fetchListeners.forEach(function (handler) {
+    handler(asset.event);
+  });
+  const assetAnswer = asset.handled();
+  const assetBody =
+    assetAnswer === null ? '' : await (await assetAnswer).text();
 
   const report = {
     cache_version: vm.runInContext('CACHE_VERSION', api),
@@ -110,6 +148,8 @@ function navigationEvent() {
     shell_assets: Array.from(
       new Set(shell.match(/\/static\/[a-z0-9.\/-]+/g) || [])
     ),
+    asset_answered_offline: assetAnswer !== null,
+    asset_body: assetBody,
   };
   report.shell_assets_precached = report.shell_assets.every(function (asset) {
     return report.precache.indexOf(asset) !== -1;

@@ -604,8 +604,12 @@ class TestTheOfflineShell:
     def test_the_shell_serves_its_stylesheets_out_of_the_precache(
         self, shell: dict
     ) -> None:
+        """Both halves of "cache-first": the stylesheet is answered with the
+        network down, and it is the cached copy that answers."""
         assert shell["shell_assets_precached"] is True
         assert shell["shell_assets"], "the shell must link the cached stylesheets"
+        assert shell["asset_answered_offline"] is True
+        assert shell["asset_body"] == "CACHED-STYLESHEET"
 
     def test_the_shell_navigation_is_the_tab_bar(
         self, shell: dict, client: TestClient
