@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import chart_provenance with context %}
 
 {% block title %}{{ artist.name if artist else "Artist" }} — Spotify AI Analytics{% endblock %}
 
@@ -132,6 +133,12 @@
         </li>
         {% endfor %}
       </ol>
+      {# C-13 · the bars are the windowed query's own rows, over the window it named. #}
+      {{ chart_provenance("get_artist_top_tracks",
+                          rows=artist.top_tracks | length,
+                          period_days=artist.period_days,
+                          period_label=artist.period_label,
+                          note="the query's own window rows — every one it returned is drawn, and the bar is plays / the largest of them") }}
       {% else %}
       <p class="empty-state" data-artist-no-tracks>No tracks of this artist were played in {{ artist.period_label | lower }}.</p>
       {% endif %}

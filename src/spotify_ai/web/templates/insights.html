@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {# B-6 · the one dual-action row, rendered by the shared macro #}
-{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import track_actions, chart_provenance with context %}
 
 {% block title %}Insights — Spotify AI Analytics{% endblock %}
 
@@ -250,6 +250,15 @@
         </div>
         {% endfor %}
       </div>
+      {# C-13 · the day with no skip rate renders no bar at all (a gap, not a zero),
+         and the footer says how many of the seven days are stated. #}
+      {{ chart_provenance("get_day_of_week_breakdown",
+                          rows=dow|selectattr('skip_rate', 'ne', none)|list|length,
+                          period_label="All time",
+                          covered=dow|selectattr('skip_rate', 'ne', none)|list|length,
+                          total=dow|length,
+                          unit="days of the week",
+                          subject="a skip rate") }}
       {% endif %}
     </div>
   </div>
@@ -409,6 +418,16 @@
         </li>
         {% endfor %}
       </ol>
+      {# C-13 · this card draws a private slice of the query's rows, and says so:
+         the coverage is the 15 rows rendered over the rows the query returned. #}
+      {{ chart_provenance("get_top_artists",
+                          rows=artists[:15]|length,
+                          period_days=3650,
+                          period_label="All time",
+                          covered=artists[:15]|length,
+                          total=artists|length,
+                          unit="rows the query returned",
+                          subject="a bar") }}
       {% else %}
       <p class="empty-state">No artist data available.</p>
       {% endif %}
@@ -446,6 +465,15 @@
         </li>
         {% endfor %}
       </ol>
+      {# C-13 · the same slice rule as the artists card above. #}
+      {{ chart_provenance("get_top_tracks",
+                          rows=tracks[:15]|length,
+                          period_days=3650,
+                          period_label="All time",
+                          covered=tracks[:15]|length,
+                          total=tracks|length,
+                          unit="rows the query returned",
+                          subject="a bar") }}
       {% else %}
       <p class="empty-state">No track data available.</p>
       {% endif %}

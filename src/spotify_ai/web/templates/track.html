@@ -11,7 +11,7 @@
    Each section is absent *in its own words*: a track with no feature row says
    so rather than showing defaulted numbers, one with no plays says so, and one
    nothing remembers says so. Three different absences, three sentences. #}
-{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import track_actions, chart_provenance with context %}
 <header class="page-header">
   <div class="page-header-left">
     <h1 class="page-title">{{ track.name if track else "Track not found" }}</h1>
@@ -111,6 +111,15 @@
           <span class="ranked-metrics feature-value">{{ f.key }} / {{ f.mode }} / {{ f.time_signature }}</span>
         </li>
       </ul>
+      {# C-13 · seven of the twelve stored features are drawn as a 0-1 bar; the other
+         five are stated as numbers and not drawn, and the footer says so. #}
+      {{ chart_provenance("get_track_audio_features",
+                          rows=7,
+                          period_label="this track's stored features",
+                          covered=7,
+                          total=12,
+                          unit="stored audio features",
+                          subject="a proportional bar") }}
       {% else %}
       <p class="ui-empty" data-track-features-missing>
         <span class="ui-empty-title">No audio features yet</span>
