@@ -489,10 +489,28 @@ class TestTheRowAppearsOnEveryTrackList:
         assert "Add to queue" not in client().get(path).text, path
 
     def test_the_track_lists_call_the_one_shared_macro(self) -> None:
+        """Every list surface imports the shared row *with context*, and calls it once.
+
+        The import is asserted as an import, not as one exact string: a template
+        that imports ``track_actions`` beside another macro
+        (``insights.html``: ``import track_actions, chart_provenance with
+        context``) satisfies the rule the test exists for — the row comes from
+        ``_macros.html`` and the call site can see the enclosing scope — while
+        the old literal ``"import track_actions with context"`` substring
+        reading called it a violation.
+        """
         for name in TRACK_LIST_TEMPLATES:
             source = (TEMPLATES / name).read_text(encoding="utf-8")
             assert source.count("track_actions(") == 1, name
-            assert "import track_actions with context" in source, name
+            imports = re.findall(
+                r"\{%-?\s*from\s+\"_macros\.html\"\s+import\s+(.+?)-?%\}", source, re.S
+            )
+            assert any(
+                "with context" in spec
+                and "track_actions"
+                in [n.strip() for n in spec.split(" with context")[0].split(",")]
+                for spec in imports
+            ), name
 
     def test_no_template_draws_its_own_row_markup(self) -> None:
         """The row's markup lives in exactly one file."""

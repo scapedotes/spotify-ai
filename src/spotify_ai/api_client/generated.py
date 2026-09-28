@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 78 paths · 81 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 79 paths · 82 operations
 """
 
 from dataclasses import dataclass
@@ -382,6 +382,14 @@ class GetApiInsightsMoodJourneyQuery(TypedDict):
     """Query parameters for ``GET /api/insights/mood-journey``."""
 
     months: NotRequired[int]
+
+
+class GetApiInsightsSessionQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/session``."""
+
+    days: NotRequired[int]
+    gap_minutes: NotRequired[int]
+    session: Required[str]
 
 
 class GetApiInsightsSessionsQuery(TypedDict):
@@ -767,6 +775,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "insights",
         "Month-by-month mood mix",
         "mood_journey_api_insights_mood_journey_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/insights/session",
+        "get_api_insights_session",
+        "insights",
+        "One session's plays, in order",
+        "session_detail_api_insights_session_get",
     ),
     ApiOperation(
         "GET",
@@ -1244,6 +1260,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/genres": ("get",),
     "/api/insights/drift": ("get",),
     "/api/insights/mood-journey": ("get",),
+    "/api/insights/session": ("get",),
     "/api/insights/sessions": ("get",),
     "/api/insights/vibe-search": ("get",),
     "/api/memory": ("get",),
@@ -1509,6 +1526,12 @@ class Client:
     ) -> httpx.Response:
         """``GET /api/insights/mood-journey`` — Month-by-month mood mix"""
         return self.request("GET", "/api/insights/mood-journey", params=params)
+
+    def get_api_insights_session(
+        self, *, params: GetApiInsightsSessionQuery
+    ) -> httpx.Response:
+        """``GET /api/insights/session`` — One session's plays, in order"""
+        return self.request("GET", "/api/insights/session", params=params)
 
     def get_api_insights_sessions(
         self, *, params: GetApiInsightsSessionsQuery | None = None
@@ -1866,6 +1889,7 @@ __all__ = [
     "GetApiGenresQuery",
     "GetApiInsightsDriftQuery",
     "GetApiInsightsMoodJourneyQuery",
+    "GetApiInsightsSessionQuery",
     "GetApiInsightsSessionsQuery",
     "GetApiInsightsVibeSearchQuery",
     "GetApiMemoryQuery",
