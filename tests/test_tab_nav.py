@@ -56,6 +56,7 @@ PAGE_SECTION: dict[str, str] = {
     "/insights": "library",
     "/explore": "library",
     "/visualizer": "library",
+    "/history": "library",
     "/recommend": "discover",
     "/cultural": "discover",
     "/quiz": "discover",
@@ -73,7 +74,7 @@ ALIASES: dict[str, str] = {"/dashboard": "/"}
 #: The pages the section switcher offers inside each tab (the landing first).
 SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "home": ("/", "/onboarding"),
-    "library": ("/insights", "/explore", "/visualizer"),
+    "library": ("/insights", "/explore", "/visualizer", "/history"),
     "discover": ("/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
     "you": ("/memory", "/compatibility", "/system-status"),
@@ -164,11 +165,13 @@ def _tabbar_html(html: str) -> str:
 def _router_pages() -> set[str]:
     """The app's full pages, derived from the router.
 
-    The HTMX fragments (``/dashboard/stats-bar``, ``/explore/chart`` …) are
-    partials, not pages, and they live one segment deeper — which is how they
-    are told apart here.  ``/demo/components`` (the component gallery) is a
-    two-segment developer page and is deliberately not part of the tab
-    information architecture.
+    The HTMX fragments (``/dashboard/stats-bar``, ``/explore/chart``,
+    ``/history/rows`` …) are partials, not pages, and they live one segment
+    deeper — which is how they are told apart here.  Two-segment pages that are
+    reached *from* a surface rather than from the bar are deliberately not part
+    of the tab information architecture either: ``/demo/components`` (the
+    component gallery) and ``/track/<id>`` (C-5's *Open context* page, which a
+    history row links to).
     """
     found: set[str] = set()
     for route in pages.router.routes:
@@ -257,14 +260,14 @@ class TestTheBarRenders:
 
 
 # ---------------------------------------------------------------------------
-# The information architecture: 13 pages, ≤ 2 taps
+# The information architecture: 14 pages, ≤ 2 taps
 # ---------------------------------------------------------------------------
 
 
 class TestTheMapping:
     def test_every_router_page_has_a_home(self) -> None:
         served = _router_pages()
-        assert len(served) == 13, sorted(served)
+        assert len(served) == 14, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"
@@ -291,7 +294,7 @@ class TestTheMapping:
             assert current == [ALIASES.get(path, path)], path
 
     def test_every_page_is_two_taps_from_every_tab(self, client: TestClient) -> None:
-        """The roadmap's acceptance: 13 pages, ≤ 2 taps, measured not asserted.
+        """The roadmap's acceptance: 14 pages, ≤ 2 taps, measured not asserted.
 
         Model of the taps, built from the responses: standing on a tab's
         landing you can tap any of the five destinations (one tap, because

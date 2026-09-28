@@ -1,0 +1,50 @@
+{# =========================================================================
+   C-5 · One page of the playback history (IMG-13)
+   =========================================================================
+   Rendered by ``/history`` (the first page) and by ``/history/rows`` (each
+   later page, described by the cursor the previous page handed out).  Both
+   render *this* file, so the page and the "load more" response cannot drift.
+
+   Each row is: the track, the artist, the server-rendered relative time
+   (``observed_at_label`` — a phrase, not a date), the genre tag, where the
+   play came from, and the shared dual-action row (B-6) whose *Open context*
+   action is the track page.
+
+   **No album art.**  IMG-13's rows carry cover art; this schema has no image
+   URL on ``tracks`` or ``albums`` (only Spotify URIs), and inventing one from
+   a remote service is not this item's job.  The row is therefore art-less
+   rather than carrying a placeholder that looks like data.
+   ========================================================================= #}
+{% from "_macros.html" import track_actions with context %}
+{% for play in history.rows %}
+<li class="ranked-item history-row" data-history-row data-play-id="{{ play.play_id }}">
+  <div class="ranked-info">
+    <span class="ranked-name">{{ play.name }}</span>
+    <span class="ranked-sub">{{ play.artist_name }}</span>
+    <span class="history-meta">
+      <span class="badge history-time" data-history-time title="{{ play.observed_at.isoformat() }}">{{ play.observed_at_label }}</span>
+      {% if play.genre %}<span class="ui-badge history-genre" data-history-genre>{{ play.genre }}</span>{% endif %}
+      <span class="ui-text-muted history-source" data-history-source>{{ play.source }}</span>
+      <span class="ui-text-muted history-platform" data-history-platform>{{ play.platform }}</span>
+      {% if play.skipped %}<span class="ui-badge ui-badge-warning">skipped</span>{% endif %}
+    </span>
+    {{ track_actions(play) }}
+  </div>
+</li>
+{% endfor %}
+{% if not history.rows %}
+<li class="ui-empty history-empty">
+  <span class="ui-empty-title">No plays to show</span>
+  <span class="ui-text-muted">{{ history_empty_message if history_empty_message is defined else "Nothing has been listened to yet, or the page asked for a cursor past the end of the history." }}</span>
+</li>
+{% endif %}
+<li class="history-more" id="history-more">
+  {% if history.next_cursor %}
+  <button type="button" class="ui-btn ui-btn-secondary history-more-btn"
+          hx-get="/history/rows?cursor={{ history.next_cursor | urlencode }}&amp;limit={{ history.limit }}"
+          hx-target="#history-more"
+          hx-swap="outerHTML">Load older plays</button>
+  {% elif history.rows %}
+  <p class="ui-text-muted history-end">{{ history_end_message if history_end_message is defined else "That is every play in the history." }}</p>
+  {% endif %}
+</li>

@@ -169,11 +169,12 @@
       "id": "library",
       "label": "Library",
       "href": "/insights",
-      "paths": ["/insights", "/explore", "/visualizer"],
+      "paths": ["/insights", "/explore", "/visualizer", "/history"],
       "pages": [
         {"href": "/insights", "label": "Insights"},
         {"href": "/explore", "label": "Explore"},
         {"href": "/visualizer", "label": "Visualizer"},
+        {"href": "/history", "label": "History"},
       ],
     },
     {
@@ -257,6 +258,10 @@
         <a href="/visualizer" class="sidebar-link {% if request.url.path == '/visualizer' %}active{% endif %}" data-tooltip="Real-time Audio Visualizer">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4"/></svg>
           <span>Visualizer</span>
+        </a>
+        <a href="/history" class="sidebar-link {% if request.url.path == '/history' %}active{% endif %}" data-tooltip="Playback history — every play, newest first">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>History</span>
         </a>
         <a href="/cultural" class="sidebar-link {% if request.url.path == '/cultural' %}active{% endif %}" data-tooltip="External Cultural Discovery">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>

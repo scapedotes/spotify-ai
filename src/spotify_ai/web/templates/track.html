@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+
+{% block title %}{{ track.name if track else "Track" }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# C-5 · The *Open context* page: what our app shows for one track — its audio
+   features, its own play history, and the memories that name it.  A history row
+   links straight here, which is the half of IMG-13 that the reference app has
+   no answer for.
+
+   Each section is absent *in its own words*: a track with no feature row says
+   so rather than showing defaulted numbers, one with no plays says so, and one
+   nothing remembers says so. Three different absences, three sentences. #}
+{% from "_macros.html" import track_actions with context %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ track.name if track else "Track not found" }}</h1>
+    {% if track %}
+    <p class="page-subtitle">
+      {{ track.artist_name }}
+      {% if track.genre %}<span class="ui-badge track-genre" data-track-genre>{{ track.genre }}</span>{% endif %}
+    </p>
+    {% endif %}
+  </div>
+</header>
+
+{% if not track %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>{% if db_offline %}Database unavailable{% else %}No such track{% endif %}</strong>
+    <p>
+      {% if db_offline %}The track could not be read. Reload when the database is back.
+      {% else %}Nothing in the catalogue carries this id.{% endif %}
+    </p>
+  </div>
+</div>
+{% else %}
+
+<section class="dashboard-section" id="track-summary" aria-labelledby="track-summary-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="track-summary-heading">This track</h2>
+    </div>
+    <div class="card-body">
+      <ul class="ranked-list" data-track-summary>
+        <li class="ranked-item">
+          <span class="ranked-name">Plays</span>
+          <span class="ranked-metrics" data-track-total-plays>{{ track.total_plays }}</span>
+        </li>
+        {% if track.first_played_at %}
+        <li class="ranked-item">
+          <span class="ranked-name">First played</span>
+          <span class="ranked-metrics">{{ track.first_played_at.strftime("%Y-%m-%d") }}</span>
+        </li>
+        {% endif %}
+        {% if track.last_played_at %}
+        <li class="ranked-item">
+          <span class="ranked-name">Last played</span>
+          <span class="ranked-metrics" data-track-last-played
+                title="{{ track.last_played_at.isoformat() }}">{{ track.last_played_label }}</span>
+        </li>
+        {% endif %}
+        {% if track.duration_ms %}
+        <li class="ranked-item">
+          <span class="ranked-name">Length</span>
+          <span class="ranked-metrics">{{ (track.duration_ms // 60000) }}:{{ "%02d" | format((track.duration_ms // 1000) % 60) }}</span>
+        </li>
+        {% endif %}
+      </ul>
+      {{ track_actions(track, context_url="/history", context_label="Back to the history") }}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="track-features" aria-labelledby="track-features-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="track-features-heading">Audio features</h2>
+    </div>
+    <div class="card-body">
+      {% if track.features %}
+      {% set f = track.features %}
+      <ul class="ranked-list" data-track-features>
+        {% for label, value in [
+          ("Danceability", f.danceability),
+          ("Energy", f.energy),
+          ("Valence", f.valence),
+          ("Speechiness", f.speechiness),
+          ("Acousticness", f.acousticness),
+          ("Instrumentalness", f.instrumentalness),
+          ("Liveness", f.liveness),
+        ] %}
+        <li class="ranked-item">
+          <span class="ranked-name feature-name">{{ label }}</span>
+          <span class="ranked-metrics feature-value">{{ "%.2f" | format(value) }}</span>
+          <div class="ranked-bar-wrapper">
+            <div class="ranked-bar" style="width: {{ (value * 100) | round(1) }}%"></div>
+          </div>
+        </li>
+        {% endfor %}
+        <li class="ranked-item">
+          <span class="ranked-name feature-name">Tempo</span>
+          <span class="ranked-metrics feature-value">{{ "%.0f" | format(f.tempo) }} BPM</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name feature-name">Loudness</span>
+          <span class="ranked-metrics feature-value">{{ "%.1f" | format(f.loudness) }} dB</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name feature-name">Key / mode / time</span>
+          <span class="ranked-metrics feature-value">{{ f.key }} / {{ f.mode }} / {{ f.time_signature }}</span>
+        </li>
+      </ul>
+      {% else %}
+      <p class="ui-empty" data-track-features-missing>
+        <span class="ui-empty-title">No audio features yet</span>
+        <span class="ui-text-muted">The enrichment pass has not computed this track's features, so none are shown rather than defaults.</span>
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="track-history" aria-labelledby="track-history-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="track-history-heading">Play history</h2>
+      <span class="ui-text-muted">{{ track.history | length }} most recent plays</span>
+    </div>
+    <div class="card-body">
+      {# The same rows the history page renders, from the same partial: one row
+         shape, one action row (B-6), one relative-time phrase. #}
+      {% with history = track_history,
+              history_empty_message = "This track has no plays in your history.",
+              history_end_message = "That is every play of this track." %}
+      <ol class="ranked-list history-stream" id="track-history-stream" data-history-stream>
+        {% include "partials/_history_rows.html" %}
+      </ol>
+      {% endwith %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="track-memories" aria-labelledby="track-memories-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="track-memories-heading">Related memories</h2>
+    </div>
+    <div class="card-body">
+      {% if track.memories %}
+      <ul class="ranked-list" data-track-memories>
+        {% for memory in track.memories %}
+        <li class="ranked-item">
+          <div class="ranked-info">
+            <span class="ranked-name">{{ memory.memory_text }}</span>
+            <span class="ranked-sub">{{ memory.memory_type }} · {{ memory.created_at_label }}</span>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="ui-text-muted">
+        Matched because the memory names this track or its artist. There is no structured
+        track link on a memory yet (roadmap F-9 adds one), so this list is a text match and
+        is presented as one.
+      </p>
+      {% else %}
+      <p class="ui-empty" data-track-memories-missing>
+        <span class="ui-empty-title">Nothing remembered about this track</span>
+        <span class="ui-text-muted">No stored memory names it or its artist.</span>
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% endif %}
+{% endblock %}

@@ -43,6 +43,16 @@
    A track with no genuine id has neither half: the action becomes Spotify's
    search URL for ``"<name> <artist>"`` and carries no URI, because a row whose
    Spotify action goes nowhere would be worse than no row.
+
+   *Open context* (C-5).  The third action opens **our own view of the track**.
+   Where the track carries a ``track_id`` — the history rows and every list fed
+   by a query that selects one do — that view is the track's context page,
+   ``/track/<id>``: its features, its play history and the memories that name it.
+   Where there is no id to name a page with, the action falls back to the
+   explorer pre-filtered to the track (``/explore?track=…&artist=…``), which is
+   what it did before the context page existed.  A caller that wants a different
+   destination passes ``context_url`` — the action wins over both, because an
+   explicit instruction is more specific than a guess.
    ========================================================================= #}
 
 {#: A-11's ``user-modify-playback-state`` re-consent.  ``false`` until the
@@ -61,9 +71,13 @@
     is always the web URL (the half a client without script, or a device with no
     URI handler, lands on) and ``data-spotify-uri`` is the URI scheme the native
     app answers.  A track with no genuine id collapses to a search URL with no
-    URI at all. -#}
+    URI at all.  ``spotify_link`` reads a bare id or a whole URI, so C-5's rows
+    and E-10's surfaces go through the one builder. -#}
 {%- set _link = spotify_link(track_id=_id, spotify_uri=_uri, name=_name, artist=_artist) -%}
-{%- set _context_href = context_url or ("/explore?track=" ~ (_name | urlencode) ~ "&artist=" ~ (_artist | urlencode)) -%}
+{#- C-5 · the third action's destination: our own context page when the row names a
+    track id, the explorer pre-filtered to the track otherwise.  An explicit
+    ``context_url`` beats both. -#}
+{%- set _context_href = context_url or ("/track/" ~ track.track_id if (track is not none and track.track_id is defined and track.track_id) else "/explore?track=" ~ (_name | urlencode) ~ "&artist=" ~ (_artist | urlencode)) -%}
 {%- if queue_enabled is not none -%}
 {%- set _queue_enabled = queue_enabled -%}
 {%- elif queue_playback_enabled is defined -%}

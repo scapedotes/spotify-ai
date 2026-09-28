@@ -412,4 +412,62 @@
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
+/* ── Playback history (C-5) ──────────────────────────────────────────── */
+/* The rows of a history page and of the track context page reuse the ranked
+   list's frame; what is added here is the meta line — the server-rendered
+   relative time, the genre tag, where the play came from — and the pager's
+   own row.  Built from tokens only: this layer states no colour or spacing
+   literal of its own, so the ratchet in tests/test_design_tokens.py cannot
+   move for it. */
+.history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-top: var(--space-2xs);
+}
+
+.history-time,
+.history-genre {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2xs);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-input);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+}
+
+.history-genre {
+  background: var(--color-accent-dim);
+  color: var(--color-text);
+}
+
+.history-source,
+.history-platform {
+  font-size: var(--font-size-xs);
+}
+
+.history-row .ranked-info {
+  min-width: 0;
+}
+
+.history-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-sm) 0;
+}
+
+.history-end {
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+.feature-name {
+  flex: 1 1 auto;
+}
+
+.feature-value {
+  font-variant-numeric: tabular-nums;
 }

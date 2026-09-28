@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Playback history — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# C-5 · The browsable history (IMG-13).  Newest first, paged by cursor: the
+   "Load older plays" control asks /history/rows for the page *after* the last
+   row on screen, so a play that arrives while you read cannot repeat or skip a
+   row.  Every phrase on the row — including the relative time — is rendered
+   here, on the server, from the play's observed_at. #}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Playback history</h1>
+    <p class="page-subtitle">Every play, newest first — and our own view of any track one tap away</p>
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The history could not be read. Nothing is shown rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% else %}
+<section class="dashboard-section" aria-labelledby="history-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="history-heading">Recently played</h2>
+      <span class="ui-text-muted">{{ history.rows | length }} of the newest plays</span>
+    </div>
+    <div class="card-body">
+      <ol class="ranked-list history-stream" id="history-stream" data-history-stream>
+        {% include "partials/_history_rows.html" %}
+      </ol>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

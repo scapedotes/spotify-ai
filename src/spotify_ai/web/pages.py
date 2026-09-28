@@ -12,6 +12,8 @@ Layout::
     GET /onboarding           first-run screen (B-9); POST /onboarding/dismiss
     GET /chat|/insights|/recommend|/memory|/explore|/visualizer
     GET /cultural|/compatibility|/quiz|/system-status
+    GET /history                   playback history, newest first (C-5)
+    GET /track/<track_id>           one track: features, plays, memories (C-5)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -20,6 +22,7 @@ Layout::
     GET /dashboard/genres           fragment: genre distribution
     GET /dashboard/daily-trend      fragment: daily plays line chart
     GET /explore/chart              fragment: bar | line | heatmap
+    GET /history/rows               fragment: the next page of the history (C-5)
 
 Every page renders the degraded banner (``db_offline``) instead of a 500 when
 the database is unreachable, matching the API's degrade policy.
@@ -45,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from spotify_ai.analytics.schemas import (
     DashboardSummary,
     InsightsSummary,
+    PlaybackHistoryPage,
     TotalStats,
 )
 from spotify_ai.analytics.service import AnalyticsService
@@ -55,6 +59,10 @@ from spotify_ai.db.models import (
     ListeningHistory,
     SyncState,
     TasteProfile,
+)
+from spotify_ai.db.queries import (
+    PLAYBACK_HISTORY_LIMIT_DEFAULT,
+    PLAYBACK_HISTORY_LIMIT_MAX,
 )
 from spotify_ai.db.session import get_db
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
@@ -730,6 +738,123 @@ async def page_quiz(request: Request) -> HTMLResponse:
 async def page_system_status(request: Request) -> HTMLResponse:
     """Observability page — polls ``/api/system/status`` for live telemetry."""
     return _render(request, "system_status.html")
+
+
+# ---------------------------------------------------------------------------
+# Playback history and the Open context page (C-5)
+# ---------------------------------------------------------------------------
+
+
+def _empty_history(limit: int) -> PlaybackHistoryPage:
+    """What a failed history query degrades to: no rows, and no cursor.
+
+    No cursor matters: it is the statement "there is nothing after this", so a
+    degraded page cannot invite a second request that will also fail.
+    """
+    return PlaybackHistoryPage(rows=[], next_cursor=None, limit=limit)
+
+
+async def _history_page(
+    request: Request, service: AnalyticsService, cursor: str | None, limit: int
+) -> PlaybackHistoryPage:
+    """One page of the history, newest first.
+
+    The cursor is the previous page's own token.  A stale or hand-made one is
+    reported by the service (:class:`~spotify_ai.analytics.cursor.InvalidCursor`)
+    and ignored — the page then starts from the newest play rather than turning
+    a bookmarked cursor into a 500, which is how a paging bug would present.
+    """
+    return await _safe(
+        request,
+        lambda: service.recent_plays(limit=limit, cursor=cursor),
+        _empty_history(limit),
+        what="recent_plays",
+    )
+
+
+@router.get("/history", response_class=HTMLResponse, include_in_schema=False)
+async def page_history(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    cursor: str | None = Query(None),
+    limit: int = Query(
+        PLAYBACK_HISTORY_LIMIT_DEFAULT, ge=1, le=PLAYBACK_HISTORY_LIMIT_MAX
+    ),
+) -> HTMLResponse:
+    """The browsable playback history (C-5, ``IMG-13``) — newest first.
+
+    Run the newest play, then the relative time it happened ("a day ago", a
+    phrase rendered here rather than in a script), the genre tag, where the play
+    came from, and the shared dual-action row (B-6) whose *Open context* opens
+    our own view of that track.
+
+    The first page renders inside the response; each later page comes from
+    ``/history/rows`` with the cursor the last row on screen produced.
+    """
+    history = await _history_page(request, service, cursor, limit)
+    return _render(request, "history.html", {"history": history})
+
+
+@router.get("/history/rows", response_class=HTMLResponse, include_in_schema=False)
+async def fragment_history_rows(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    cursor: str | None = Query(None),
+    limit: int = Query(
+        PLAYBACK_HISTORY_LIMIT_DEFAULT, ge=1, le=PLAYBACK_HISTORY_LIMIT_MAX
+    ),
+) -> HTMLResponse:
+    """The next page of the history — its rows, then the cursor after them.
+
+    Paged by cursor and never by offset (C-5).  A play that arrives between two
+    requests carries a timestamp newer than the cursor, so it sorts *before*
+    everything already delivered: it cannot duplicate a row on the page being
+    read, and it cannot push one past the page boundary either.
+    """
+    history = await _history_page(request, service, cursor, limit)
+    return _render(request, "partials/_history_rows.html", {"history": history})
+
+
+@router.get("/track/{track_id}", response_class=HTMLResponse, include_in_schema=False)
+async def page_track(
+    request: Request,
+    track_id: int,
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """What *Open context* opens (C-5): one track, in our own terms.
+
+    The audio features the repository holds, the track's own play history (the
+    same rows the history page renders, from the same partial), and the stored
+    memories that name the track or its artist.
+
+    A track the catalogue does not have is a 404; a *database* that could not be
+    read is not — it renders the degraded banner, because "we could not look"
+    and "it is not there" are different answers.
+    """
+    offline = _db_offline(request)
+    track = None
+    if not offline:
+        track = await _safe(
+            request,
+            lambda: service.track_context(track_id),
+            None,
+            what="track_context",
+        )
+    plays = list(track.history) if track else []
+    return _render(
+        request,
+        "track.html",
+        {
+            "track": track,
+            # The track's plays are one final page: they are the newest of this
+            # track's history, so there is no cursor to continue with.
+            "track_history": PlaybackHistoryPage(
+                rows=plays, next_cursor=None, limit=max(1, len(plays))
+            ),
+            "track_id": track_id,
+        },
+        status_code=404 if (track is None and not offline) else 200,
+    )
 
 
 # ---------------------------------------------------------------------------
