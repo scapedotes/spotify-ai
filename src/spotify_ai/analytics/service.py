@@ -46,6 +46,15 @@ from spotify_ai.services.similar_songs import (
     mood_evidence,
     mood_filter,
 )
+from spotify_ai.services.unknown import (
+    DEFAULT_ARTIST_LIMIT,
+    TasteCentroid,
+    UnknownRow,
+    artist_limit_value,
+    empty_reason,
+    limit_value,
+    ranking_sentence,
+)
 from spotify_ai.analytics.streak import (
     YEAR_DAYS,
     build_calendar,
@@ -144,6 +153,9 @@ from spotify_ai.analytics.schemas import (
     TrackContext,
     TrackFeatureSet,
     TrackMemory,
+    UnknownArtistChoice,
+    UnknownTrackRow,
+    UnknownTracks,
     VibeCoverage,
 )
 from spotify_ai.playlist_studio.edits import EditRequest, EditTrack, PlaylistSource
@@ -253,6 +265,12 @@ from spotify_ai.db.queries import (
     genre_play_counts,
     genre_playlist_candidates,
     genreless_played_artists,
+    # ── E-5 · Discover unknown ────────────────────────────────────────────
+    UNKNOWN_QUERY_NAME,
+    taste_centroid,
+    unknown_artist_header,
+    unknown_artist_tracks,
+    unknown_artists,
 )
 
 log = logging.getLogger(__name__)
@@ -3327,3 +3345,180 @@ class AnalyticsService:
         )
         global_query_cache.set(key, exclusion)
         return exclusion
+
+    # ── E-5 · Discover unknown ─────────────────────────────────────────────
+
+    async def unknown_artist_picks(
+        self, query: str | None = None, *, limit: int = DEFAULT_ARTIST_LIMIT
+    ) -> list[UnknownArtistChoice]:
+        """E-5's picker: the artists we hold material for, with their unheard share.
+
+        One read (``unknown_artists``), and each row carries how many of the
+        artist's tracks have never been played, so the picker states in advance
+        whether a tap opens anything.  Not cached: the key space is one entry per
+        search term, and the name lookup is the same unbounded one E-9 refuses to
+        cache.
+        """
+        size = artist_limit_value(limit)
+        rows = await self._fetch_all(unknown_artists(query=query, limit=size))
+        return [
+            UnknownArtistChoice(
+                artist_id=self._coerce_int(row["artist_id"]),
+                name=row["name"],
+                genres=_artist_genres(row["genres"]),
+                tracks=self._coerce_int(row["tracks"]),
+                albums=self._coerce_int(row["albums"]),
+                unplayed=self._coerce_int(row["unplayed_tracks"]),
+                plays=self._coerce_int(row["plays"]),
+            )
+            for row in rows
+        ]
+
+    async def unknown_tracks(
+        self, artist_id: int, *, limit: int = DEFAULT_LIMIT
+    ) -> UnknownTracks | None:
+        """E-5's ranked list: one artist's never-played tracks, closest to taste first.
+
+        ``None`` means "there is no such artist" and only that — the page answers
+        404, exactly as E-3's discography and C-5's track page do.  An artist we
+        hold no track for still returns a row (``catalogue_tracks = 0``) and the
+        surface says *that*; the three absences that leave ``rows == []`` are
+        stated in ``empty_reason`` rather than conflated, and a read that failed
+        raises instead (the page renders its degraded state).
+
+        Two reads: the header (the counts the states are named from) and the
+        ranked statement, whose own CTE builds the taste centroid.  The centroid's
+        *evidence* is read separately and cached under one fixed key, because it
+        is the same for every artist and the header cannot supply it when the list
+        is empty.
+        """
+        size = limit_value(limit)
+        header = await self._fetch_one(unknown_artist_header(artist_id))
+        if header is None:
+            return None
+        centroid = await self._taste_centroid()
+        rows = await self._fetch_all(unknown_artist_tracks(artist_id, limit=size))
+        play_weight = centroid.play_weight
+        ranked = [
+            UnknownRow(
+                track_id=self._coerce_int(row["track_id"]),
+                name=row["name"],
+                artist_id=self._coerce_int(header["artist_id"]),
+                artist_name=header["name"],
+                album_id=(
+                    None
+                    if row["album_id"] is None
+                    else self._coerce_int(row["album_id"])
+                ),
+                album_name=row["album_name"],
+                spotify_uri=row["spotify_uri"],
+                duration_ms=(
+                    None
+                    if row["duration_ms"] is None
+                    else self._coerce_int(row["duration_ms"])
+                ),
+                similarity=self._coerce_float(row["similarity"]),
+                energy=row["energy"],
+                valence=row["valence"],
+                danceability=row["danceability"],
+                instrumentalness=row["instrumentalness"],
+                tempo=row["tempo"],
+                play_weight=play_weight,
+            )
+            for row in rows
+        ]
+        tracks = self._coerce_int(header["tracks"])
+        played = self._coerce_int(header["played_tracks"])
+        unplayed = self._coerce_int(header["unplayed_tracks"])
+        rankable = self._coerce_int(header["unplayed_with_features"])
+        return UnknownTracks(
+            artist_id=self._coerce_int(header["artist_id"]),
+            artist_name=header["name"],
+            genres=_artist_genres(header["genres"]),
+            spotify_id=spotify_track_id(header["spotify_uri"]) or header["spotify_id"],
+            catalogue_tracks=tracks,
+            catalogue_albums=self._coerce_int(header["albums"]),
+            played_tracks=played,
+            unplayed_tracks=unplayed,
+            unplayed_with_features=rankable,
+            plays=self._coerce_int(header["plays"]),
+            taste_plays=play_weight,
+            rows=[
+                UnknownTrackRow(
+                    track_id=row.track_id,
+                    name=row.name,
+                    artist_name=row.artist_name,
+                    artist_id=row.artist_id,
+                    album_id=row.album_id,
+                    album_name=row.album_name,
+                    spotify_id=spotify_track_id(row.spotify_uri),
+                    spotify_uri=row.spotify_uri,
+                    duration_ms=row.duration_ms,
+                    similarity=row.similarity,
+                    energy=row.energy,
+                    valence=row.valence,
+                    danceability=row.danceability,
+                    instrumentalness=row.instrumentalness,
+                    tempo=row.tempo,
+                    why=row.why,
+                )
+                for row in ranked
+            ],
+            query=UNKNOWN_QUERY_NAME,
+            empty_reason=(
+                None
+                if ranked
+                else empty_reason(
+                    centroid=centroid,
+                    artist_name=header["name"],
+                    tracks=tracks,
+                    unplayed=unplayed,
+                    unplayed_with_features=rankable,
+                )
+            ),
+            limit=size,
+        )
+
+    async def unknown_ranking_sentence(self, tracks: UnknownTracks) -> str:
+        """The ranking's own sentence, written from the finished rows (E-5).
+
+        A thin wrapper so the page does not re-derive the rows it was handed: the
+        sentence names the cosine range the statement returned and the sample the
+        centroid is the mean of.
+        """
+        return ranking_sentence(
+            [
+                UnknownRow(
+                    track_id=row.track_id,
+                    name=row.name,
+                    artist_id=row.artist_id,
+                    artist_name=row.artist_name,
+                    similarity=row.similarity,
+                    play_weight=tracks.taste_plays,
+                )
+                for row in tracks.rows
+            ],
+            TasteCentroid(
+                play_weight=tracks.taste_plays, has_vector=tracks.taste_plays > 0
+            ),
+        )
+
+    async def _taste_centroid(self) -> TasteCentroid:
+        """The owner's taste vector's evidence — cached under one fixed key.
+
+        The centroid scans the whole history (measured 2026-09-29 at ~300 ms on
+        the campaign's read-only proxy) and does not depend on the request, so the
+        second reader of the page pays nothing.  The cache is invalidated the way
+        every other cached query is (the process's TTL).
+        """
+        key = self._cache_key("taste_centroid")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+        row = await self._fetch_one(taste_centroid())
+        centroid = TasteCentroid(
+            play_weight=self._coerce_int((row or {}).get("play_weight")),
+            has_vector=bool((row or {}).get("has_vector")),
+        )
+        global_query_cache.set(key, centroid)
+        return centroid

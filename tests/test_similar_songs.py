@@ -623,17 +623,18 @@ class TestTheRouteOrder:
     ) -> None:
         """E-5 is the one card left without its own screen.
 
-        E-2's, E-3's, E-4's and E-6's are delivered, so the door no longer serves
-        those four; ``tests/test_discovery_hub.py``'s ``DELIVERED`` table is the
-        same list, asserted from the other side.
+        E-2's, E-3's, E-4's, E-5's and E-6's are delivered, so the door
+        no longer serves any of them; ``tests/test_discovery_hub.py``'s
+        ``DELIVERED`` table is the same list, asserted from the other side.
         """
-        for entry in ("unknown",):
+        for entry in ():
             body = client(db_available=False).get(f"/discover/{entry}").text
             assert "Results are not built yet" in body, entry
         for delivered, marker in (
             ("discography", "data-discography-picker"),
             ("genres", 'data-testid="genres-picker"'),
             ("releases", 'data-testid="releases-window"'),
+            ("unknown", 'data-testid="unknown-picker"'),
         ):
             body = client(db_available=False).get(f"/discover/{delivered}").text
             assert "Results are not built yet" not in body, delivered

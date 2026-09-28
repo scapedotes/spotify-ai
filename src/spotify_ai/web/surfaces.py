@@ -201,6 +201,18 @@ SURFACES: tuple[Surface, ...] = (
         "Releases",
         "No new releases from the artists you follow right now.",
     ),
+    # E-5 · one artist's never-played tracks.  Registered for the same reason
+    # E-2's and E-4's surfaces are: it is server-rendered HTML that can come back
+    # empty for four different reasons — no taste to rank against, the whole
+    # catalogue already played, unplayed tracks with no vector to measure, and a
+    # read that failed — and "nothing came out" and "the database could not be
+    # read" must stay different answers.
+    Surface(
+        "unknown-tracks",
+        "partials/_unknown_rows.html",
+        "Unknown tracks",
+        "No unplayed track to show for this artist.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

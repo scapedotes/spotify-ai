@@ -2242,6 +2242,11 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # D-7's read: one playlist's rows with the liked/followed state a bulk
         # sync plans against.  A playlist id is the whole subject of it.
         "playlist_sync_rows",
+        # E-5's two artist-shaped builders: the artist is the whole subject of
+        # each, and an artist's unknown list with no artist is not a thing this
+        # file can build.
+        "unknown_artist_header",
+        "unknown_artist_tracks",
     }
 )
 
@@ -2421,6 +2426,75 @@ class TestGenreExploreBuilders:
         assert str(queries.genre_play_counts(limit)) == first
         first = str(queries.genreless_played_artists(limit))
         assert str(queries.genreless_played_artists(limit)) == first
+
+
+class TestUnknownBuilders:
+    """E-5's builders: the taste centroid, the artist header, the picker, the list.
+
+    The behaviour lives in ``tests/test_unknown_tracks.py``; what this class adds
+    is the *property* half every builder here must carry — a ``TextClause``, a
+    bound parameter rather than an interpolated one, and purity under repetition
+    — so the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        for stmt in (
+            queries.taste_centroid(),
+            queries.unknown_artist_header(7),
+            queries.unknown_artists(),
+            queries.unknown_artist_tracks(7),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_artist_is_always_a_bound_parameter(self) -> None:
+        stmt = queries.unknown_artist_tracks(7)
+        assert ":artist_id" in str(stmt)
+        assert stmt._bindparams["artist_id"].value == 7
+        header = queries.unknown_artist_header(7)
+        assert header._bindparams["artist_id"].value == 7
+
+    def test_an_artist_id_that_carries_sql_cannot_reach_the_sql(self) -> None:
+        """The id is cast with ``int()``, so a hostile string never becomes SQL."""
+        hostile = "x'; DROP TABLE artists; --"
+        for builder in (queries.unknown_artist_tracks, queries.unknown_artist_header):
+            with pytest.raises(ValueError):
+                builder(hostile)
+
+    def test_the_limits_are_clamped_and_bound(self) -> None:
+        assert (
+            queries.unknown_artist_tracks(7, limit=999)._bindparams["limit"].value
+            == queries.UNKNOWN_LIMIT_MAX
+        )
+        assert (
+            queries.unknown_artists(limit=999)._bindparams["limit"].value
+            == queries.UNKNOWN_ARTIST_LIMIT_MAX
+        )
+
+    def test_the_search_pattern_is_escaped_not_interpolated(self) -> None:
+        stmt = queries.unknown_artists(query="100%_raw")
+        assert "100%" not in str(stmt)
+        assert stmt._bindparams["pattern"].value == "%100\\%\\_raw%"
+
+    @given(
+        artist_id=integers(min_value=1, max_value=10_000),
+        limit=integers(min_value=-5, max_value=500),
+    )
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_artist(
+        self, artist_id: int, limit: int
+    ) -> None:
+        first = str(queries.unknown_artist_tracks(artist_id, limit))
+        assert str(queries.unknown_artist_tracks(artist_id, limit)) == first
+        first = str(queries.unknown_artist_header(artist_id))
+        assert str(queries.unknown_artist_header(artist_id)) == first
+        first = str(queries.unknown_artists(limit=limit))
+        assert str(queries.unknown_artists(limit=limit)) == first
+
+    @given(term=text(max_size=24))
+    @settings(max_examples=50)
+    def test_the_picker_search_is_pure_for_any_term(self, term: str) -> None:
+        first = str(queries.unknown_artists(query=term))
+        assert str(queries.unknown_artists(query=term)) == first
 
 
 class TestPlaylistStudioBuilders:

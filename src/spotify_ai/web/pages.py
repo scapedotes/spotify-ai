@@ -137,6 +137,7 @@ from spotify_ai.db.queries import (
     REDISCOVERY_YEARS_DEFAULT,
     TIME_MACHINE_WINDOW_DEFAULT,
     TIME_MACHINE_WINDOW_MAX,
+    unknown_artist_order_words,
 )
 from spotify_ai.db import playlist_covers
 from spotify_ai.db.session import get_db, sync_session_factory
@@ -159,6 +160,17 @@ from spotify_ai.services.genre_explore import (
     no_genres_reason,
     playlist_size,
     top_artist_sentence,
+)
+from spotify_ai.services.unknown import (
+    DEFAULT_LIMIT as UNKNOWN_DEFAULT_LIMIT,
+    EXCLUSION_RULE as UNKNOWN_EXCLUSION_RULE,
+    RANKING_RULE as UNKNOWN_RANKING_RULE,
+    SURFACE_SLUG as UNKNOWN_SURFACE_SLUG,
+    TasteCentroid,
+    UnknownArtist,
+    limit_value,
+    taste_evidence,
+    unplayed_share_sentence,
 )
 from spotify_ai.services.similar_songs import (
     MOODS,
@@ -2298,6 +2310,183 @@ async def page_releases(
             "releases": releases_page,
             "db_offline": _db_offline(request) or read_failed,
         },
+    )
+
+
+# ── E-5 · Discover unknown — the surface E-1's fourth card opens ──────────────
+# Registered *above* ``HUB_PATH + "/{slug}"`` for the same reason E-2's, E-3's
+# and E-4's routes are: Starlette resolves in registration order, so the generic
+# "results are not built yet" entry screen would otherwise answer for
+# ``/discover/unknown``.  ``tests/test_discovery_hub.py`` asserts the card's href
+# answers with the picker rather than the placeholder.
+#
+# Two stages (E-3's shape, because this surface is artist-centric too):
+#
+# * **``/discover/unknown``** — the picker: the artists we hold material for, most
+#   played first, each row stating how many of its tracks have never been played,
+#   so a tap does not discover an empty screen;
+# * **``/discover/unknown/<artist id>``** — the list: that artist's never-played
+#   tracks, ranked by 12-d feature cosine to the play-weighted centroid of what
+#   the owner has already played.  The id travels as a *path* segment (E-3's
+#   route shape) because it is an integer, unlike E-4's genre tag, which can
+#   contain ``/``.
+#
+# Every sentence this page prints comes from ``services/unknown`` — the ranking
+# rule, the exclusion rule, each row's ``why``, the taste evidence and the three
+# empty reasons — so the screen and the tests read one wording instead of two.
+# The one thing the page computes is which of the states it is in.
+
+UNKNOWN_PATH = f"{HUB_PATH}/{UNKNOWN_SURFACE_SLUG}"
+
+#: The sentinel ``_safe`` returns when the *read* failed, as distinct from an
+#: artist with nothing unplayed (the service answers that with ``empty_reason``).
+#: Only a failed read renders the degraded state, and it must not be reported as
+#: "you have heard it all" (E-3's rule, at the same kind of boundary).
+_UNKNOWN_READ_FAILED = object()
+
+
+@router.get(UNKNOWN_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_unknown(
+    request: Request,
+    q: str | None = Query(None, max_length=120),
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """E-5, step one: which artist's unknown material to open.
+
+    The candidate list is one statement over our own tables
+    (``queries.unknown_artists``): the artists we hold at least one track for,
+    most played first, with the number of tracks that have never been played on
+    the row.  ``?q=`` is one ``ILIKE`` on ``artists.name`` — an ordinary GET form,
+    no JavaScript and no network call.
+    """
+    entry = entry_point(UNKNOWN_SURFACE_SLUG)
+    term = (q or "").strip()
+    picks: list[Any] = []
+    if not _db_offline(request):
+        picks = await _safe(
+            request,
+            lambda: service.unknown_artist_picks(term or None),
+            [],
+            what="unknown_artists",
+        )
+    rows = [
+        {
+            "artist": pick,
+            "line": unplayed_share_sentence(_as_unknown_artist(pick)),
+            "href": f"{UNKNOWN_PATH}/{pick.artist_id}",
+        }
+        for pick in picks
+    ]
+    return _render(
+        request,
+        "unknown.html",
+        {
+            "entry": entry,
+            "surface_path": UNKNOWN_PATH,
+            "hub_path": HUB_PATH,
+            "stage": "pick",
+            "query": term,
+            "picks": picks,
+            "rows": rows,
+            "tracks": None,
+            "read_failed": False,
+            "limit": UNKNOWN_DEFAULT_LIMIT,
+            "order_description": unknown_artist_order_words(),
+            "ranking_rule": UNKNOWN_RANKING_RULE,
+            "exclusion_rule": UNKNOWN_EXCLUSION_RULE,
+            "taste_line": None,
+            "ranking_line": None,
+            "db_offline": _db_offline(request),
+        },
+    )
+
+
+@router.get(
+    UNKNOWN_PATH + "/{artist_id}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_unknown_artist(
+    request: Request,
+    artist_id: int,
+    limit: int = Query(UNKNOWN_DEFAULT_LIMIT, ge=1),
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """E-5, step two: one artist's never-played tracks, ranked by your taste.
+
+    The list is ``queries.unknown_artist_tracks``: the artist's catalogue minus
+    everything already played, ranked by the 12-d feature cosine to the centroid
+    of what the owner has played — **not** by popularity, which is the item's
+    whole point.  ``None`` from the service is the 404 (there is no such artist);
+    the three empty states carry the service's own ``empty_reason``; and a read
+    that failed renders the degraded state instead of any of them.
+    """
+    entry = entry_point(UNKNOWN_SURFACE_SLUG)
+    offline = _db_offline(request)
+    tracks: Any = None
+    read_failed = False
+    if not offline:
+        tracks = await _safe(
+            request,
+            lambda: service.unknown_tracks(artist_id, limit=limit),
+            _UNKNOWN_READ_FAILED,
+            what="unknown_tracks",
+        )
+        read_failed = tracks is _UNKNOWN_READ_FAILED
+        if read_failed:
+            tracks = None
+    not_found = tracks is None and not offline and not read_failed
+    centroid = (
+        TasteCentroid(play_weight=tracks.taste_plays, has_vector=tracks.taste_plays > 0)
+        if tracks
+        else TasteCentroid()
+    )
+    return _render(
+        request,
+        "unknown.html",
+        {
+            "entry": entry,
+            "surface_path": UNKNOWN_PATH,
+            "hub_path": HUB_PATH,
+            "stage": "result",
+            "query": "",
+            "picks": [],
+            "rows": [],
+            "artist_id": artist_id,
+            "tracks": tracks,
+            "read_failed": read_failed,
+            "not_found": not_found,
+            "limit": limit_value(limit),
+            "ranking_rule": UNKNOWN_RANKING_RULE,
+            "exclusion_rule": UNKNOWN_EXCLUSION_RULE,
+            "taste_line": taste_evidence(centroid) if tracks else None,
+            "ranking_line": (
+                await service.unknown_ranking_sentence(tracks)
+                if (tracks and tracks.rows)
+                else None
+            ),
+            "db_offline": offline or read_failed,
+        },
+        status_code=404 if not_found else 200,
+    )
+
+
+def _as_unknown_artist(pick: Any) -> Any:
+    """The picker's row as the service's own ``UnknownArtist`` for its sentence.
+
+    ``unknown_artist_picks`` returns the payload schema (``UnknownArtistChoice``);
+    the share sentence is owned by ``services/unknown`` and reads the internal
+    dataclass, so the conversion lives here rather than a second spelling of the
+    sentence in the template.
+    """
+    return UnknownArtist(
+        artist_id=pick.artist_id,
+        name=pick.name,
+        genres=tuple(pick.genres),
+        tracks=pick.tracks,
+        albums=pick.albums,
+        unplayed=pick.unplayed,
+        plays=pick.plays,
     )
 
 

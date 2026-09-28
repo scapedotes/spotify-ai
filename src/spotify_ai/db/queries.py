@@ -4518,3 +4518,349 @@ def new_releases_for_followed_artists(
         limit=_clamped(limit, NEW_RELEASES_LIMIT_MAX),
         window_days=_clamped(window_days, NEW_RELEASES_WINDOW_MAX_DAYS),
     )
+
+
+# ---------------------------------------------------------------------------
+# E-5 · Discover unknown — one artist's unplayed tracks, ranked by your taste
+# ---------------------------------------------------------------------------
+# Four statements and one arithmetic.
+#
+# "What the owner already likes" is *measured*, not asserted: the taste vector is
+# the play-weighted centroid of the normalised 12-d feature vectors
+# (``track_features.feature_vector_norm``, migration 011) of the tracks the owner
+# has already played.  The weighting is by construction — the join to
+# ``listening_history`` contributes one row per play, so a track the owner
+# returns to shapes the vector more than a track heard once — which is the same
+# evidence the taste engine weights by, reached without this item depending on a
+# ``taste_profiles`` row having been written.  Cosine distance is direction-only,
+# so the centroid's magnitude is irrelevant and no extra normalisation is needed:
+# ``1 - (candidate <=> centroid)`` is the cosine similarity, in the same space
+# and with the same meaning as E-2's ``feature_similarity``.
+#
+# The whole point of the item over the reference app (IMG-3/IMG-4) is that the
+# order is that similarity and **not popularity**: every candidate is a track the
+# owner has never played, so its own play count is 0 for all of them and ordering
+# by plays would rank nothing at all.
+#
+# Two absences the surface must not confuse, and where each is read: an artist
+# whose whole catalogue has been played (``unknown_artist_header``'s counts) and
+# an account with no played track carrying a usable vector (``taste_centroid``'s
+# ``has_vector``).  Both are stated reasons, not empty screens.
+
+#: How many rows the ranked list asks for by default and at most.  The same
+#: bounds as E-2's list, so the two ranked surfaces page the same way.
+UNKNOWN_LIMIT_DEFAULT = 25
+UNKNOWN_LIMIT_MAX = 50
+
+#: How many artists the picker offers.
+UNKNOWN_ARTIST_LIMIT_DEFAULT = 20
+UNKNOWN_ARTIST_LIMIT_MAX = 100
+
+#: The three statements' names, printed on the screen the way C-13's charts print
+#: theirs (the ``explore-chart`` / ``similar-songs`` precedent).
+TASTE_QUERY_NAME = "taste_centroid"
+UNKNOWN_QUERY_NAME = "unknown_artist_tracks"
+UNKNOWN_ARTISTS_QUERY_NAME = "unknown_artists"
+
+#: The order the ranked list is read in, words and SQL.  The similarity leads
+#: because it *is* the item; ``track_id`` breaks a tie so the order is total — two
+#: rows can share a cosine, and a list that reshuffles them between requests is
+#: not a ranking.
+UNKNOWN_ORDER: tuple[tuple[str, str], ...] = (
+    (
+        "feature similarity to the shape of your listening, closest first",
+        "similarity DESC",
+    ),
+    ("the track id", "track_id ASC"),
+)
+
+#: The picker's order: the artists the owner plays most, then name and id so the
+#: list is stable.  A ``discover unknown`` list is only interesting for an artist
+#: the owner already likes, so plays lead (E-3's picker order, for the same
+#: reason), and each row states its unheard share rather than hiding it.
+UNKNOWN_ARTIST_ORDER: tuple[tuple[str, str], ...] = (
+    ("the owner's plays of the artist", "plays DESC"),
+    ("the artist name", "name ASC"),
+    ("the artist id", "artist_id ASC"),
+)
+
+#: The taste vector, shared by the two statements that need it: the ranked list
+#: (which ranks against it) and the evidence read (which counts the plays it was
+#: built from, so the surface can say "no taste yet" rather than "nothing
+#: unplayed").  One spelling, so the two cannot describe different vectors.
+_TASTE_CTE = """
+        SELECT
+            avg(tf.feature_vector_norm) AS taste_vector,
+            count(*)                    AS play_weight
+        FROM track_features tf
+        JOIN listening_history lh ON lh.track_id = tf.track_id
+        WHERE tf.feature_vector_norm IS NOT NULL
+"""
+
+
+def unknown_order_clause() -> str:
+    """The ranked list's ``ORDER BY`` clause, key by key."""
+    return ", ".join(sql for _, sql in UNKNOWN_ORDER)
+
+
+def unknown_order_words() -> str:
+    """The same keys as a sentence: ``"x, then y"``."""
+    return ", then ".join(words for words, _ in UNKNOWN_ORDER)
+
+
+def unknown_artist_order_clause() -> str:
+    """The picker's ``ORDER BY`` clause, key by key."""
+    return ", ".join(sql for _, sql in UNKNOWN_ARTIST_ORDER)
+
+
+def unknown_artist_order_words() -> str:
+    """The picker's keys as a sentence."""
+    return ", then ".join(words for words, _ in UNKNOWN_ARTIST_ORDER)
+
+
+def taste_centroid() -> TextClause:
+    """The owner's taste vector, and how many plays it was built from.
+
+    ``play_weight`` is the number of *plays* whose track carries a usable
+    normalised vector — the sample the centroid is the mean of — not the number
+    of distinct tracks, so the surface can state the evidence honestly.
+    ``has_vector`` is false when that sample is empty: an account with nothing
+    played yet has no taste to compare an unplayed track against, and that is a
+    different answer from "this artist has nothing unplayed".
+
+    Read once per surface render (the service caches it under one fixed key):
+    the centroid depends on the whole history, not on the artist asked about, so
+    it is the same vector for every artist and does not belong in the per-artist
+    statement's key space.
+    """
+    return text(
+        f"""
+        WITH taste AS ({_TASTE_CTE})
+        SELECT
+            taste.play_weight                AS play_weight,
+            (taste.taste_vector IS NOT NULL) AS has_vector
+        FROM taste
+        """
+    )
+
+
+def unknown_artist_header(artist_id: int) -> TextClause:
+    """One artist's identity and the counts this surface's states are named from.
+
+    **This absence is the 404.**  No row means the catalogue has no such artist
+    (E-3's rule at the same boundary).  Everything else on the row is a count the
+    surface states rather than recomputes: how many tracks and albums we hold,
+    how many have been played, how many have never been played, how many of
+    those carry a usable normalised vector, and the artist's total plays.
+
+    ``unplayed_with_features`` is the number the ranked list can actually draw
+    from — a never-played track with no 12-d vector cannot be ranked — so the
+    surface can tell "no unplayed material" apart from "unplayed material with
+    nothing to measure it by".  ``unplayed_tracks`` is the wider truth for the
+    picker row.
+    """
+    return text(
+        f"""
+        SELECT
+            a.id                        AS artist_id,
+            a.name                      AS name,
+            a.spotify_uri               AS spotify_uri,
+            a.spotify_id                AS spotify_id,
+            {_ARTIST_GENRE_LIST}        AS genres,
+            cat.tracks                  AS tracks,
+            cat.albums                  AS albums,
+            cat.played_tracks           AS played_tracks,
+            cat.unplayed_tracks         AS unplayed_tracks,
+            cat.with_features           AS with_features,
+            cat.unplayed_with_features  AS unplayed_with_features,
+            COALESCE(heard.plays, 0)    AS plays,
+            heard.last_played_at        AS last_played_at
+        FROM artists a
+        LEFT JOIN LATERAL (
+            SELECT
+                count(*)                                    AS tracks,
+                count(DISTINCT t.album_id)                  AS albums,
+                count(*) FILTER (
+                    WHERE EXISTS (
+                        SELECT 1 FROM listening_history lh WHERE lh.track_id = t.id
+                    )
+                )                                           AS played_tracks,
+                count(*) FILTER (
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM listening_history lh WHERE lh.track_id = t.id
+                    )
+                )                                           AS unplayed_tracks,
+                count(*) FILTER (
+                    WHERE tf.feature_vector_norm IS NOT NULL
+                )                                           AS with_features,
+                count(*) FILTER (
+                    WHERE tf.feature_vector_norm IS NOT NULL
+                      AND NOT EXISTS (
+                          SELECT 1 FROM listening_history lh WHERE lh.track_id = t.id
+                      )
+                )                                           AS unplayed_with_features
+            FROM tracks t
+            LEFT JOIN track_features tf ON tf.track_id = t.id
+            WHERE t.artist_id = a.id
+        ) AS cat ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT
+                count(*)    AS plays,
+                max(lh.ts)  AS last_played_at
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            WHERE t.artist_id = a.id
+        ) AS heard ON TRUE
+        WHERE a.id = :artist_id
+        """
+    ).bindparams(artist_id=int(artist_id))
+
+
+def unknown_artists(
+    query: str | None = None, limit: int = UNKNOWN_ARTIST_LIMIT_DEFAULT
+) -> TextClause:
+    """The artists the picker offers, most played first, with their unheard share.
+
+    The same catalogue scope as E-3's picker — the artists we hold at least one
+    track for, grouped once rather than a lateral per artist — plus the one
+    number a discography does not carry: how many of those tracks the owner has
+    *never* played.  The picker row states the share in advance, so a tap does
+    not discover an empty screen.
+
+    ``query`` is one ``ILIKE`` on the artist name, wildcards escaped by
+    :func:`_like_term`, exactly as E-3's picker does; ``None`` or blank means
+    every artist.
+    """
+    pattern = f"%{_like_term(query.strip())}%" if query and query.strip() else None
+    where = "AND a.name ILIKE :pattern ESCAPE '\\\\'" if pattern is not None else ""
+    stmt = text(
+        f"""
+        WITH catalogue AS (
+            SELECT t.artist_id AS artist_id,
+                   count(*)    AS tracks,
+                   count(DISTINCT t.album_id) AS albums,
+                   count(*) FILTER (
+                       WHERE NOT EXISTS (
+                           SELECT 1 FROM listening_history lh WHERE lh.track_id = t.id
+                       )
+                   )           AS unplayed_tracks
+            FROM tracks t
+            WHERE t.artist_id IS NOT NULL
+            GROUP BY 1
+        ),
+        heard AS (
+            SELECT t.artist_id AS artist_id,
+                   count(*)    AS plays,
+                   max(lh.ts)  AS last_played_at
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            WHERE t.artist_id IS NOT NULL
+            GROUP BY 1
+        )
+        SELECT
+            a.id                        AS artist_id,
+            a.name                      AS name,
+            {_ARTIST_GENRE_LIST}        AS genres,
+            cat.tracks                  AS tracks,
+            cat.albums                  AS albums,
+            cat.unplayed_tracks         AS unplayed_tracks,
+            COALESCE(heard.plays, 0)    AS plays,
+            heard.last_played_at        AS last_played_at,
+            :limit                      AS row_limit
+        FROM artists a
+        JOIN catalogue cat ON cat.artist_id = a.id
+        LEFT JOIN heard ON heard.artist_id = a.id
+        WHERE TRUE {where}
+        ORDER BY {unknown_artist_order_clause()}
+        LIMIT :limit
+        """
+    ).bindparams(limit=_clamped(limit, UNKNOWN_ARTIST_LIMIT_MAX))
+    if pattern is not None:
+        stmt = stmt.bindparams(pattern=pattern)
+    return stmt
+
+
+def unknown_artist_tracks(
+    artist_id: int, limit: int = UNKNOWN_LIMIT_DEFAULT
+) -> TextClause:
+    """One artist's never-played tracks, closest to the owner's taste first (E-5).
+
+    Three predicates make the list what the item promises, and each is a fact
+    about the SQL rather than a promise about the caller:
+
+    * ``t.artist_id = :artist_id`` — the catalogue of the one artist asked about;
+    * ``NOT EXISTS (… listening_history …)`` — **never played here**, which is
+      the acceptance criterion.  It is ``NOT EXISTS`` on the play table, not a
+      play count: a track played once and a track played a thousand times are
+      both excluded, and a track with no rows at all is the only survivor;
+    * ``tf.feature_vector_norm IS NOT NULL`` — a track with no usable 12-d vector
+      cannot be ranked by a similarity, so it is not in a similarity ranking
+      (E-2's rule for its own seed).  The header counts how many were dropped
+      for this reason, so the omission is stated rather than silent.
+
+    The ranking term is ``1 - (candidate.feature_vector_norm <=> taste.taste_vector)``
+    — cosine similarity to the play-weighted centroid of what the owner has
+    played (see :func:`taste_centroid`) — bounded by :data:`SIMILAR_COSINE_BAND`
+    so the one direction-less comparison (a degenerate all-zero vector) cannot
+    enter, and ordered by :func:`unknown_order_clause`.  ``total_unplayed`` is the
+    window count before the page limit, so a truncated list can say so.
+
+    Latency, stated rather than hidden: the centroid is one pass over
+    ``track_features`` joined to ``listening_history`` (measured 2026-09-29 at
+    ~300 ms on the campaign's read-only proxy), the candidate half one indexed
+    scan of the artist's tracks.  The service caches the centroid under one fixed
+    key because it is the same for every artist.
+    """
+    low, high = SIMILAR_COSINE_BAND
+    return text(
+        f"""
+        WITH taste AS ({_TASTE_CTE}),
+        candidate AS (
+            SELECT
+                t.id                    AS track_id,
+                t.name                  AS name,
+                t.album_id              AS album_id,
+                al.name                 AS album_name,
+                t.spotify_uri           AS spotify_uri,
+                t.duration_ms           AS duration_ms,
+                tf.energy               AS energy,
+                tf.valence              AS valence,
+                tf.danceability         AS danceability,
+                tf.instrumentalness     AS instrumentalness,
+                tf.tempo                AS tempo,
+                1 - (tf.feature_vector_norm <=> taste.taste_vector) AS similarity
+            FROM tracks t
+            JOIN track_features tf ON tf.track_id = t.id
+            LEFT JOIN albums al ON al.id = t.album_id
+            CROSS JOIN taste
+            WHERE t.artist_id = :artist_id
+              AND tf.feature_vector_norm IS NOT NULL
+              AND taste.taste_vector IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM listening_history lh WHERE lh.track_id = t.id
+              )
+        )
+        SELECT
+            track_id,
+            name,
+            album_id,
+            album_name,
+            spotify_uri,
+            duration_ms,
+            energy,
+            valence,
+            danceability,
+            instrumentalness,
+            tempo,
+            similarity,
+            count(*) OVER ()        AS total_unplayed,
+            CAST(:limit AS int)     AS row_limit
+        FROM candidate
+        WHERE similarity BETWEEN {low} AND {high}
+        ORDER BY {unknown_order_clause()}
+        LIMIT CAST(:limit AS int)
+        """
+    ).bindparams(
+        artist_id=int(artist_id),
+        limit=_clamped(limit, UNKNOWN_LIMIT_MAX),
+    )

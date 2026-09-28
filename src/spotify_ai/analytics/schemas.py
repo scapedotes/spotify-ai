@@ -2210,3 +2210,128 @@ class NewReleases(BaseModel):
     shown: int = Field(default=0, ge=0, description="Rows actually drawn")
     truncated: bool = Field(description="Whether the limit cut the list short")
     ingest: ReleaseIngest = Field(description="When the rail last filled this list")
+class UnknownArtistChoice(BaseModel):
+    """One artist the *Discover unknown* picker offers, and how much is unheard (E-5).
+
+    ``unplayed`` is the number of the artist's tracks the owner has never played —
+    the size of the list a tap opens — so the picker row can state it before the
+    tap rather than letting the reader discover an empty screen.  ``heard`` is the
+    complement of it, and both are counts of *tracks*, not plays.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_id: int = Field(description="``artists.id`` — the list's route key")
+    name: str = Field(description="Artist name")
+    genres: list[str] = Field(
+        default_factory=list, description="The artist's genre tags, as stored"
+    )
+    tracks: int = Field(default=0, ge=0, description="Tracks we hold for the artist")
+    albums: int = Field(default=0, ge=0, description="Albums we hold tracks from")
+    unplayed: int = Field(
+        default=0, ge=0, description="The artist's tracks never played here"
+    )
+    plays: int = Field(default=0, ge=0, description="The owner's plays of the artist")
+
+    @property
+    def heard(self) -> int:
+        """How many of the artist's tracks have been played at least once."""
+        return max(0, self.tracks - self.unplayed)
+
+    @property
+    def unplayed_share(self) -> float:
+        """The share of the artist still unknown, in ``0…1`` (0 when no tracks)."""
+        if self.tracks <= 0:
+            return 0.0
+        return self.unplayed / self.tracks
+
+
+class UnknownTrackRow(BaseModel):
+    """One ranked row: a track of an artist's catalogue the owner has never played (E-5).
+
+    ``similarity`` is the statement's own ``1 - (candidate <=> taste)`` — the
+    cosine between the track's normalised 12-d feature vector and the
+    play-weighted centroid of what the owner has already played.  It is carried,
+    not recomputed, so the number the page prints and the number the SQL ordered
+    by cannot disagree.  ``why`` is the row's sentence naming it (the same honesty
+    E-2's and E-4's rows carry).
+
+    The projection is what :func:`track_actions` (B-6) reads (``name``,
+    ``artist_name``, ``track_id``, ``spotify_id``, ``spotify_uri``) plus the
+    ranking evidence.  There is no album art and no release year: like E-2's rows,
+    this schema has no image URL on any table and ``albums`` has no release date,
+    so the row shows the evidence where the reference design shows artwork.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(default="", description="Primary artist name")
+    artist_id: int = Field(description="``artists.id`` the row was drawn from")
+    album_id: int | None = Field(default=None, description="``albums.id``, when known")
+    album_name: str | None = Field(default=None, description="Album name, when known")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    similarity: float = Field(
+        description="Cosine of the track's 12-d vector to the owner's taste centroid"
+    )
+    energy: float | None = Field(default=None, description="Stored energy, 0–1")
+    valence: float | None = Field(default=None, description="Stored valence, 0–1")
+    danceability: float | None = Field(
+        default=None, description="Stored danceability, 0–1"
+    )
+    instrumentalness: float | None = Field(
+        default=None, description="Stored instrumentalness, 0–1"
+    )
+    tempo: float | None = Field(default=None, description="Stored tempo, BPM")
+    why: str = Field(description="Why this row is here, in its own numbers")
+
+
+class UnknownTracks(BaseModel):
+    """The whole answer behind ``/discover/unknown/<artist>`` for one artist (E-5).
+
+    ``rows`` are the artist's never-played tracks ranked by feature similarity to
+    what the owner already likes — the item's whole point.  ``taste_plays`` is the
+    size of the sample the taste vector is the mean of, so the ranking states its
+    own evidence; ``unplayed_tracks`` and ``unplayed_with_features`` are the two
+    counts that keep "nothing unplayed" and "nothing rankable" apart.
+
+    ``empty_reason`` distinguishes the three absences the surface must not
+    confuse: no taste to rank against, the whole catalogue already played, and
+    unplayed tracks with no vector to measure.  A *read* that failed is none of
+    these and renders the page's degraded state instead.  ``query`` names the SQL
+    builder the list was read from, printed on the screen the way C-13's charts
+    print theirs.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_id: int = Field(description="``artists.id``")
+    artist_name: str = Field(description="Artist name")
+    genres: list[str] = Field(default_factory=list, description="The artist's tags")
+    spotify_id: str | None = Field(default=None, description="Real Spotify artist id")
+    catalogue_tracks: int = Field(default=0, ge=0, description="Tracks we hold")
+    catalogue_albums: int = Field(default=0, ge=0, description="Albums we hold")
+    played_tracks: int = Field(
+        default=0, ge=0, description="Tracks played at least once"
+    )
+    unplayed_tracks: int = Field(
+        default=0, ge=0, description="Tracks never played here"
+    )
+    unplayed_with_features: int = Field(
+        default=0, ge=0, description="Never-played tracks with a usable 12-d vector"
+    )
+    plays: int = Field(default=0, ge=0, description="The owner's plays of the artist")
+    taste_plays: int = Field(
+        default=0, ge=0, description="Plays the taste centroid is the mean of"
+    )
+    rows: list[UnknownTrackRow] = Field(
+        default_factory=list, description="Never-played tracks, closest to taste first"
+    )
+    query: str = Field(default="", description="The SQL builder the list was read from")
+    empty_reason: str | None = Field(
+        default=None, description="Why the list is empty, when it is"
+    )
+    limit: int = Field(default=25, ge=1, description="How many tracks were asked for")

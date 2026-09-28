@@ -57,6 +57,7 @@ DELIVERED: dict[str, str] = {
     "similar": "E-2",
     "genres": "E-4",
     "releases": "E-6",
+    "unknown": "E-5",
 }
 
 #: The attribute a delivered surface's own screen is recognised by — one that is
@@ -67,6 +68,7 @@ DELIVERED_MARKERS: dict[str, str] = {
     "similar": 'data-testid="similar-seed-picker"',
     "genres": 'data-testid="genres-picker"',
     "releases": 'data-testid="releases-window"',
+    "unknown": 'data-testid="unknown-picker"',
 }
 
 COMPONENTS_CSS = (

@@ -107,6 +107,7 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     # E-6 · the release list: no rows, no recorded run — the state a store with no
     # ``new_releases`` row renders.
     "releases": {"releases": None},
+    "unknown-tracks": {"tracks": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -326,6 +327,31 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
                     why=(
                         "BROCKHAMPTON is one of your top artists in this genre "
                         "with 2,796 plays in it; you have played it 41 times."
+                    ),
+                )
+            ],
+            empty_reason=None,
+            limit=25,
+        )
+    },
+    "unknown-tracks": {
+        "tracks": SimpleNamespace(
+            rows=[
+                SimpleNamespace(
+                    track_id=59694,
+                    name="Gotta Be A Star",
+                    artist_name="Wiz Khalifa",
+                    artist_id=11537,
+                    album_id=None,
+                    album_name="Show And Prove",
+                    spotify_id=None,
+                    spotify_uri=None,
+                    duration_ms=240000,
+                    similarity=0.9716,
+                    why=(
+                        "12-d feature cosine 0.9716 to the shape of what you "
+                        "already like (the centroid of 270,778 plays). You have "
+                        "never played this track."
                     ),
                 )
             ],
