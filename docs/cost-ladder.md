@@ -320,8 +320,13 @@ is the same dump as every other rung.
 **The one command that moves to the next rung** (and builds the target):
 
 ```bash
-bash scripts/dev_up.sh --no-serve     # container + 29 tables + 14 migrations + fixture: 4 s measured
+bash scripts/dev_up.sh --no-serve     # container + 29 tables + 14 migrations + fixture
 ```
+
+The four steps it performs were timed by hand on 2026-09-28 and took **4 seconds** in total (1 s to
+accept connections, 1 s for 29 tables, 1 s for 14 migrations/110 statements, 1 s for the fixture) —
+`dev_up.sh` itself is the wrapper, and `README.md` still records it as not executed in this
+repository state, so the measured claim is about the steps, not about the script.
 
 Then restore the dump into it, point the app at it, and prove parity with
 `scripts/env_check.py --compare` before the old database is switched off. The restore-and-time half
