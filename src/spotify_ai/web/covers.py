@@ -34,13 +34,18 @@ __all__ = [
     "FALLBACK_MONOGRAM",
     "FALLBACK_PALETTE",
     "INK_TOKEN",
+    "album_cover_svg",
     "cover_etag",
+    "cover_etag_for",
     "cover_ink",
     "cover_monogram",
     "cover_palette",
     "cover_path",
+    "cover_seed",
     "cover_stops",
     "cover_svg",
+    "gradient_stops",
+    "gradient_svg",
     "token_value",
 ]
 
@@ -160,31 +165,45 @@ def cover_monogram(name: str) -> str:
     return "".join(letters) or FALLBACK_MONOGRAM
 
 
-def _seed(playlist_id: int, name: str) -> int:
-    """A stable integer for a playlist, across processes and machines.
+def cover_seed(key: str) -> int:
+    """A stable integer for any cover key, across processes and machines.
 
     ``hash()`` is salted per interpreter (``PYTHONHASHSEED``), so two workers
-    would paint the same playlist two different colours and a cached cover would
+    would paint the same subject two different colours and a cached cover would
     flip between them.  ``sha256`` does not.
+
+    One function for every cover this app draws, so a playlist's cover and an
+    album's candidate artwork are seeded by the same rule — the caller puts its
+    own namespace in *key* (``"7:Name"``, ``"album:7:Name"``) and two subjects
+    that merely share an id cannot collide.
     """
-    digest = hashlib.sha256(f"{playlist_id}:{name}".encode("utf-8")).digest()
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
     return int.from_bytes(digest[:8], "big")
 
 
-def cover_stops(playlist_id: int, name: str) -> tuple[str, str]:
-    """The two gradient colours for a playlist, deterministically.
+def _seed(playlist_id: int, name: str) -> int:
+    """A stable integer for a playlist — :func:`cover_seed` under its key."""
+    return cover_seed(f"{playlist_id}:{name}")
+
+
+def gradient_stops(seed: int) -> tuple[str, str]:
+    """The two gradient colours a seed picks, deterministically.
 
     Two *different* stops: with five colours in the palette the second index is
     shifted by one whenever a seed would repeat the first, so no cover is a flat
     rectangle.
     """
     palette = cover_palette()
-    seed = _seed(playlist_id, name)
     first = seed % len(palette)
     second = (seed // len(palette) + 1) % len(palette)
     if second == first:
         second = (first + 1) % len(palette)
     return palette[first], palette[second]
+
+
+def cover_stops(playlist_id: int, name: str) -> tuple[str, str]:
+    """The two gradient colours for a playlist, deterministically."""
+    return gradient_stops(_seed(playlist_id, name))
 
 
 def cover_path(playlist_id: int) -> str:
@@ -197,23 +216,40 @@ def cover_path(playlist_id: int) -> str:
     return f"/library/cover/{playlist_id}"
 
 
+def cover_etag_for(*parts: object) -> str:
+    """A short validator derived from *parts*, so a phone re-uses an image.
+
+    The generic half of :func:`cover_etag`: every cover this app serves changes
+    for a reason that can be named (a renamed playlist, a different album, an
+    image replaced by an upload), and the tag is exactly those reasons.  A
+    caller that has to describe the image to draw it has already listed them.
+    """
+    digest = hashlib.sha256(
+        ":".join(str(part) for part in parts).encode("utf-8")
+    ).hexdigest()
+    return f'"{digest[:16]}"'
+
+
 def cover_etag(playlist_id: int, name: str) -> str:
-    """A short validator for a cover, so a phone re-uses it instead of refetching.
+    """A short validator for a playlist's generated cover.
 
     Derived from the same inputs the drawing is, so a renamed playlist gets a new
     tag and a cached cover can never outlive the name it spells.
     """
-    digest = hashlib.sha256(f"{playlist_id}:{name}".encode("utf-8")).hexdigest()
-    return f'"{digest[:16]}"'
+    return cover_etag_for(playlist_id, name)
 
 
-def cover_svg(playlist_id: int, name: str) -> str:
-    """The cover itself: a token-coloured gradient with the playlist's monogram.
+def gradient_svg(seed: int, name: str) -> str:
+    """The drawing itself: a gradient keyed by *seed*, with *name*'s monogram.
+
+    Separate from :func:`cover_svg` so anything with a stable seed can be drawn
+    the same way — D-10's album candidates are exactly that, seeded by
+    :func:`album_cover_svg` rather than by a playlist.
 
     Every interpolation is XML-escaped — the name is user data and the response
     is an image the browser renders as a document of its own.
     """
-    start, end = cover_stops(playlist_id, name)
+    start, end = gradient_stops(seed)
     monogram = escape(cover_monogram(name))
     title = escape(name or "Playlist")
     ink = cover_ink()
@@ -235,3 +271,29 @@ def cover_svg(playlist_id: int, name: str) -> str:
         f"{monogram}</text>\n"
         "</svg>\n"
     )
+
+
+def cover_svg(playlist_id: int, name: str) -> str:
+    """The cover itself: a token-coloured gradient with the playlist's monogram.
+
+    Every interpolation is XML-escaped — the name is user data and the response
+    is an image the browser renders as a document of its own.
+    """
+    return gradient_svg(_seed(playlist_id, name), name)
+
+
+def album_cover_svg(album_id: int, album_name: str) -> str:
+    """One album's candidate artwork, drawn the way a playlist cover is (D-10).
+
+    **Why this is drawn rather than fetched.**  D-10 offers a cover "from
+    existing album art", and this database holds no artwork URL or image bytes
+    for any album (see :mod:`spotify_ai.db.playlist_covers`, which records the
+    measurement).  So a candidate is the album *row* the playlist already
+    contains, and the image is its deterministic drawing — the same discipline
+    D-1's playlist covers follow, seeded by ``album:<id>:<name>`` so an album and
+    a playlist that happen to share an id cannot draw the same picture.  When a
+    real artwork URL is available it becomes a third source in
+    ``covers.playlist_covers`` and this function stops being the album branch's
+    renderer; nothing else about the choice changes.
+    """
+    return gradient_svg(cover_seed(f"album:{album_id}:{album_name}"), album_name)

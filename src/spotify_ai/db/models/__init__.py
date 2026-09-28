@@ -13,12 +13,14 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
     ForeignKey,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     event,
@@ -1169,3 +1171,99 @@ def _create_genre_schema(target: Any, connection: Any, **kwargs: Any) -> None:
     the only path that cannot be built.
     """
     connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {GENRE_SCHEMA}"))
+
+
+# ---------------------------------------------------------------------------
+# A playlist's chosen cover (roadmap D-10)
+# ---------------------------------------------------------------------------
+#
+# One row per playlist that has had a cover chosen: either the artwork of an
+# album the playlist already holds (``source='album'``, ``album_id``), or an
+# image the owner uploaded (``source='upload'``, ``image_data``).  A playlist
+# with no row keeps D-1's generated cover, which is why the reset is a DELETE
+# and there is no 'generated' value in ``source``.
+#
+# The table lives in its own ``covers`` schema, for the same reason 014's live
+# in ``genre``: the drift guard and ``env_check`` hash ``public`` only, so an
+# item landing beside three others on one database stays invisible to them.  The
+# migration (``015_playlist_covers.sql``) creates the same schema, table and
+# check constraint, and the ``before_create`` hook below creates the schema, so
+# ``Base.metadata.create_all`` and a migrated database agree.
+
+COVERS_SCHEMA = "covers"
+
+#: The two shapes a stored choice can have.  ``album`` names a candidate row
+#: already in the catalogue; ``upload`` carries the owner's own bytes.
+COVER_SOURCE_ALBUM = "album"
+COVER_SOURCE_UPLOAD = "upload"
+
+#: The check constraint's name and shape, shared verbatim with the migration.
+COVER_SOURCE_SHAPE = (
+    "(source = 'album' AND album_id IS NOT NULL AND image_data IS NULL"
+    " AND image_mime IS NULL)"
+    " OR (source = 'upload' AND image_data IS NOT NULL"
+    " AND image_mime IS NOT NULL AND image_bytes IS NOT NULL)"
+)
+
+
+class PlaylistCover(Base):
+    """The cover chosen for one playlist, or no row at all (roadmap **D-10**).
+
+    ``covers.playlist_covers``: ``playlist_id`` is the primary key, so a choice
+    is one row that a second choice overwrites rather than a history to
+    reconcile.  ``album_id`` is the *candidate* the choice points at (a row this
+    database already had); ``image_data``/``image_mime``/``image_bytes`` are an
+    uploaded image and what the bytes say it is.  The check constraint keeps
+    those two shapes from blurring into a row that is half of each.
+    """
+
+    __tablename__ = "playlist_covers"
+    __table_args__ = (
+        CheckConstraint(COVER_SOURCE_SHAPE, name="ck_playlist_covers_source_shape"),
+        {"schema": COVERS_SCHEMA},
+    )
+
+    playlist_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("user_playlists.id", ondelete="CASCADE"),
+        primary_key=True,
+        doc="The playlist the cover belongs to",
+    )
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, doc="album | upload"
+    )
+    album_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("albums.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="The candidate album supplying the cover; NULLed if it leaves the catalogue",
+    )
+    image_data: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True, doc="An uploaded image, as bytes"
+    )
+    image_mime: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, doc="What the bytes are, sniffed from them"
+    )
+    image_bytes: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, doc="len(image_data), without loading the bytes"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<PlaylistCover playlist={self.playlist_id} source={self.source!r} "
+            f"album={self.album_id}>"
+        )
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _create_covers_schema(target: Any, connection: Any, **kwargs: Any) -> None:
+    """Create the ``covers`` schema before ``create_all`` targets its tables.
+
+    The same reason as the genre hook above: a from-scratch rebuild (the drift
+    guard's rebuild half, and ``scripts/bootstrap_schema.py``) must be able to
+    build this table, not fail on a schema it was never told to create.
+    """
+    connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {COVERS_SCHEMA}"))
