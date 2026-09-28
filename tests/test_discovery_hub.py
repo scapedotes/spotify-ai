@@ -44,6 +44,21 @@ ROADMAP_LABELS: tuple[str, ...] = (
     "Releases",
 )
 
+#: The surfaces whose own item has since landed: ``slug -> item``.
+#:
+#: E-1 owns the door, and E-2…E-6 own the results.  When one of those items
+#: ships, the entry screen stops saying "results are not built yet" — so E-1's
+#: assertion has to change with it rather than be deleted.  A delivered surface
+#: is asserted the other way round: the placeholder is **gone** and the item's
+#: own result list is **there**, which is what stops a later edit from quietly
+#: reverting a delivered surface to the placeholder.
+DELIVERED: dict[str, str] = {"discography": "E-3"}
+
+#: The attribute a delivered surface's own screen is recognised by — one that is
+#: rendered whether or not the database answered, so this stays a statement
+#: about the route rather than about the data.
+DELIVERED_MARKERS: dict[str, str] = {"discography": "data-discography-picker"}
+
 COMPONENTS_CSS = (
     Path(__file__).resolve().parents[1]
     / "src"
@@ -289,11 +304,21 @@ class TestTheEntryScreens:
     def test_an_entry_screen_says_the_item_that_fills_it(
         self, client: TestClient
     ) -> None:
-        """E-1 owns the door; the results are E-2…E-6's, and the screen says so."""
+        """E-1 owns the door; the results are E-2…E-6's, and the screen says so.
+
+        Once an item lands (``DELIVERED``), the placeholder is asserted *absent*
+        and the surface's own result list *present*: the same test, pointed at
+        the delivered state, so neither half can regress silently.
+        """
         for entry in ENTRY_POINTS:
             body = _get(client, entry.href)
-            assert "Results are not built yet" in body, entry.slug
             assert entry.item in body, entry.slug
+            if entry.slug in DELIVERED:
+                assert DELIVERED[entry.slug] == entry.item, entry.slug
+                assert "Results are not built yet" not in body, entry.slug
+                assert DELIVERED_MARKERS[entry.slug] in body, entry.slug
+                continue
+            assert "Results are not built yet" in body, entry.slug
             # Honest, not a simulation: no result row of any kind.
             assert "ui-track-actions" not in body, entry.slug
 

@@ -88,6 +88,8 @@ from spotify_ai.db.models import (
     UserPlaylist,
 )
 from spotify_ai.db.queries import (
+    ALBUM_RELEASE_DATE_AVAILABLE,
+    DISCOGRAPHY_TRACKS_LIMIT_DEFAULT,
     LIBRARY_FILTERS,
     LIBRARY_SORTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
@@ -109,6 +111,7 @@ from spotify_ai.services.insight_service import (
     InsightService,
     configured_gap_minutes,
 )
+from spotify_ai.web import discography as discography_copy
 from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.discovery import (
@@ -1090,6 +1093,179 @@ async def library_cover(
 async def page_recommend(request: Request) -> HTMLResponse:
     """Recommendation workbench — backed by ``/api/ui/recommend/*``."""
     return _render(request, "recommend.html")
+
+
+# ── E-3 · the artist discography — E-1's door, with the list behind it ─────────
+# Registered **above** E-1's ``HUB_PATH + "/{slug}"`` route on purpose: that
+# pattern matches this exact path too, and Starlette resolves routes in
+# registration order, so the generic "results are not built yet" entry screen
+# would shadow the delivered surface.  The order of these two decorators is
+# therefore load-bearing, and ``tests/test_discovery_hub.py`` asserts that the
+# discography card's href answers with the real list.
+#
+# Both pages read only our own tables (E-3's first criterion): the picker is one
+# statement over ``artists``/``tracks``/``listening_history``, and the detail is
+# two — a header and one ordered row statement — with the marks, the coverage
+# statement and the playlist preview all derived from that single row set, so
+# the page cannot show a list and a count that disagree.
+
+_DISCOGRAPHY_SLUG = "discography"
+
+#: The sentinel ``_safe`` returns when the *read* failed, as distinct from
+#: ``None``, which means the catalogue has no such artist.  The two must not be
+#: conflated: an unreadable database is not proof that the artist is gone, so
+#: only the second answers 404 (the rule D-2's playlist page follows).
+_DISCOGRAPHY_READ_FAILED = object()
+
+
+def _discography_entry() -> Any:
+    """E-1's registry row for this surface — the door's own label and sentence.
+
+    Read from the registry rather than retyped here, so the card on the hub and
+    the screen behind it keep stating the same one sentence (E-1's contract).
+    """
+    return entry_point(_DISCOGRAPHY_SLUG)
+
+
+@router.get(
+    HUB_PATH + "/" + _DISCOGRAPHY_SLUG,
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_discography(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    q: str | None = Query(None, max_length=120),
+) -> HTMLResponse:
+    """Pick an artist, from a ranked list of the ones we hold material for (E-3).
+
+    ``?q=`` filters by artist name — the search box is an ordinary GET form, so
+    the page needs no JavaScript and a pasted link reproduces the screen, the
+    rule D-1 set for the library.  The filter is one ``ILIKE`` on one column in
+    :func:`spotify_ai.db.queries.discography_artists`; it is not E-9's
+    catalogue-wide field, which lives in the shell.
+
+    A failed read renders the degraded state with the rule and the gaps still
+    stated — an empty list is never allowed to look like "you have no artists".
+    """
+    entry = _discography_entry()
+    term = (q or "").strip()
+    artists: list[Any] = []
+    if not _db_offline(request):
+        artists = await _safe(
+            request,
+            lambda: service.discography_artists(query=term or None),
+            [],
+            what="discography_artists",
+        )
+    return _render(
+        request,
+        "discography.html",
+        {
+            "entry": entry,
+            "hub_path": HUB_PATH,
+            "artists": artists,
+            "query": term,
+            "order_description": discography_copy.order_description(),
+            "coverage_scope": discography_copy.COVERAGE_SCOPE,
+        },
+    )
+
+
+@router.get(
+    HUB_PATH + "/" + _DISCOGRAPHY_SLUG + "/{artist_id}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_discography_artist(
+    request: Request,
+    artist_id: int,
+    service: AnalyticsService = ServiceDep,
+    limit: int = Query(DISCOGRAPHY_TRACKS_LIMIT_DEFAULT, ge=1),
+) -> HTMLResponse:
+    """One artist's whole discography, ordered, marked and stated (E-3).
+
+    “No such artist” is a 404 and “we hold nothing by this artist” is a page
+    that says so — the distinction C-6 established, kept here because the two
+    lead to different next steps.
+
+    ``?limit=`` exists so the capped path is reachable and testable; the
+    coverage block states the truncation in words rather than drawing a short
+    list as if it were the whole catalogue.
+    """
+    entry = _discography_entry()
+    offline = _db_offline(request)
+    discography: Any = None
+    if not offline:
+        discography = await _safe(
+            request,
+            lambda: service.discography(artist_id, limit=limit),
+            _DISCOGRAPHY_READ_FAILED,
+            what="discography",
+        )
+    read_failed = discography is _DISCOGRAPHY_READ_FAILED
+    if read_failed:
+        discography = None
+    coverage = discography.coverage if discography else None
+    return _render(
+        request,
+        "discography_artist.html",
+        {
+            "entry": entry,
+            "hub_path": HUB_PATH,
+            "discography": discography,
+            "artist_id": artist_id,
+            "read_failed": read_failed,
+            "albums_by_id": (
+                {album.album_id: album for album in discography.albums}
+                if discography
+                else {}
+            ),
+            "album_less_heading": discography_copy.ALBUM_LESS_HEADING,
+            "marks": discography_copy.MARKS,
+            "mark_labels": discography_copy.MARK_LABELS,
+            "mark_definitions": discography_copy.MARK_DEFINITIONS,
+            "order_description": discography_copy.order_description(),
+            "fallback_reason": (
+                None
+                if ALBUM_RELEASE_DATE_AVAILABLE
+                else discography_copy.ORDER_FALLBACK_REASON
+            ),
+            "catalogue_gap": (
+                discography_copy.catalogue_gap(coverage.tracks, coverage.albums)
+                if coverage
+                else None
+            ),
+            "truncation_gap": (
+                discography_copy.truncated_gap(coverage.listed_tracks, coverage.tracks)
+                if coverage and coverage.truncated
+                else None
+            ),
+            "spotify_gap": (
+                discography_copy.spotify_id_gap(
+                    coverage.listed_tracks, coverage.with_spotify_id
+                )
+                if coverage
+                else None
+            ),
+            "features_gap": (
+                discography_copy.features_gap(
+                    coverage.listed_tracks, coverage.with_features
+                )
+                if coverage
+                else None
+            ),
+            "playlist_gate": discography_copy.PLAYLIST_GATE,
+            "playlist_name": (
+                discography_copy.playlist_name(discography.name)
+                if discography
+                else None
+            ),
+        },
+        status_code=404
+        if (discography is None and not offline and not read_failed)
+        else 200,
+    )
 
 
 # ── E-1 · the discovery hub, and the entry points it names ────────────────────
