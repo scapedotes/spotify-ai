@@ -3499,6 +3499,8 @@ def get_rediscovery_queue(
         ORDER BY played.last_played_at ASC, t.id
         """
     ).bindparams(cutoff=cutoff, limit=limit)
+
+
 # Artist discography (E-3) — one artist's whole list, and what is already ours
 # ---------------------------------------------------------------------------
 # The four statements below are the *whole* source of the discography surface:

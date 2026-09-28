@@ -1861,6 +1861,8 @@ class TestTimeMachineBuilders:
             ),
         ):
             assert str(again) == str(first)
+
+
 # The artist discography (E-3): the picker, the header and the whole list
 # ---------------------------------------------------------------------------
 

@@ -283,3 +283,103 @@ Still open, deliberately not built during the pause:
 - B-8's two moderate axe rules (`region` on `/` and `/dashboard`, `heading-order` on
   four pages), the deployed-half checks for every item, and the owner-only items
   A-5, A-9, A-13, I-2.
+- 2026-09-28 12:19 CEST — wave 15 dispatched: 10 parallel subagents (deepseek-v4.1) in per-item worktrees — B-4 C-6 C-14 D-2 E-1 F-13 G-6 H-1 I-1 I-10; ruff-format gate fixed and pushed to GitLab so the pipeline can reach pytest/e2e — feature `8382281`, snapshot `4f3ae91`
+
+## 2026-09-28 15:53 CEST — campaign resumed after the 13:31 crash; wave 16 re-dispatched
+
+The 2026-09-28 13:31 crash had two halves, and both are identified rather than guessed:
+
+- **The provider.** `opencode-go` returned `APIConnectionError` / `httpx.ConnectError` at 13:31–13:32
+  (`~/.hermes/logs/errors.log`), and the Hermes gateway process that owned the wave-16 children exited
+  **UNCLEANLY** at 13:32:56. The ten children were its descendants, so they died with it — all ten
+  worktrees sat at the base SHA `7abd6d4` with zero commits. A separate name-resolution failure
+  (`Failed to resolve 'oauth2.googleapis.com'`) appears at 15:31; DNS and `opencode.ai` answer normally
+  now (measured: `curl https://opencode.ai` → 200 in 0.71 s).
+- **What survived.** Wave 15's ten items are all committed on `feat/personalization-learning-loop`
+  (`B-4 1894903`, `C-6 f42dc0c`, `C-14 766e917`, `D-2 7abd6d4`, `E-1 5543bb7`, `F-13 f2dea73`,
+  `G-6 9262279`, `H-1 cb33b15`, `I-1 09f6fb1`, `I-10 6c3ce38`). The ledger had never been told, so
+  `plan.json`/`status.json` were stale by ten items; both are corrected here — the campaign is
+  **60/98 workable (61.2 %)**, not 50/98.
+
+Resumed, in this order: the Cloud SQL proxy restarted first (it had died with the session, and a dead
+proxy is what a "live test failing with `password authentication failed`" actually means — verified:
+PostgreSQL 17.11, 271,650 plays); then wave 16 re-dispatched as ten parallel children into the same
+worktrees and the same briefs; then, while they run, the red GitLab pipeline.
+
+**The red pipeline, diagnosed and fixed (`c10acd5`).** Pipeline `2889455016` (ref `wip/F-5`, sha
+`7abd6d4`) reported `42 failed, 3557 passed, 27 errors`, and every failure had one cause that is not in
+the application: **GitLab gives project/group CI/CD variables higher precedence than a job's own
+`variables:` block**, which is the reverse of what `.gitlab-ci.yml` assumed. The project carries
+`CLOUD_PROVIDER=google` plus a masked `GCP_HOST=127.0.0.1` and `GCP_PASSWORD`, so the job built a
+*Google* DSN at the loopback where GitLab publishes the `pgvector` service — async paths reached an
+**unseeded** database (`relation "listening_history" does not exist`) and sync paths, built through the
+Google branch, got `Connection refused`. `scripts/ci_test_env.sh` (new) now pins the whole test
+environment with runtime `export`s — the only mechanism that beats an ambient CI variable — matching
+`.github/workflows/tests.yml`'s `env:` block exactly, including `RDS_HOST=localhost` so the live smoke
+suite skips for the reason it documents. Sourcing it also applies the repository's own migrations to
+the empty service database, because the selection's DB-backed tests assert against the schema; the
+GitHub pytest job got the same step so the two runners stay in parity
+(`scripts/ci_gate_contract.py` → `RESULT: PASS`, gate commands unchanged; 31/31 contract tests green).
+
+**Still unverified at the time of writing:** whether the new pipeline is green (pushed as `c10acd5`;
+the run is the measurement, not a projection), whether Duo's Code Review flow reviews the merge
+request, and every one of the ten children's claims until their branches are cherry-picked and the full
+suite runs serially here.
+
+## 2026-09-28 19:55 CEST — resumed; the wave-16 branches integrated, the wave-17 four dispatched
+
+**What "opencode-go stopped handling the request" actually was, measured.** The endpoint answers:
+`https://opencode.ai/zen/go/v1/chat/completions` with the key from
+`~/.local/share/opencode/auth.json` returns **HTTP 400 `MissingSessionID`** — `"Request is missing
+x-opencode-session and cannot be routed efficiently"` — for both `deepseek-v4.1-flash` and
+`glm-5.3-flash` when called with curl. The CLI sends that header; a bare API call does not. So the
+provider was up (`https://opencode.ai/zen/v1/models` → 200 in 0.61 s) while anything that talked to it
+*without* the CLI's session header got a 400, and a session that tears down mid-flight leaves exactly
+the 13:31 signature the previous entry recorded. The throughput ceiling is the other half: ten
+concurrent children on one session is what the owner measured as throttle.
+
+**The tree was mid-cherry-pick and nobody knew.** `git status` showed `CHERRY_PICK_HEAD` set with
+`src/spotify_ai/db/queries.py` and `tests/test_queries_property.py` unmerged — the D-4 sequence
+(`f6e3f43`, `4a82996`, `b1a4dec`) had been interrupted after its first commit. D-4 is now landed
+(`b8872f9`, `62836ee`, `44278c3`), then C-12 (`f06cecd`, `68d1e92`, `cfc6079`, `f68d995`) and C-13
+(`9e50207`, `b13192f`, `b14bda2`, `9a651e4`, `eb832cb`, `b47a97f`, `f3cd32d`). C-10 and F-5 were
+already on the branch from an earlier pass, so all four wave-16 branches are now in.
+
+**Four defects the assembly exposed, all fixed and all measured:**
+
+1. **The ratchet fired, as the skill predicts.** E-2's four builders (`similar_seed`, `similar_tracks`,
+   `most_played_seed_tracks`, `vibe_vector_coverage`) have their behaviour tests in
+   `tests/test_similar_songs.py`, but `tests/test_queries_property.py`'s completeness ratchet scans
+   *that* module for each builder's call — so the merged tree was red (2 failed) while E-2's own tree
+   was green. `96a744a` adds the property tests and registers the two seed-shaped builders among the
+   argument-requiring ones: **194 passed**.
+2. **A cross-item name collision that would have been a runtime `TypeError`.** C-12's
+   `year_in_review()` calls `year_review.window_label(year)`, but C-11 landed
+   `def window_label(start, end)` into the *same module*, which shadows the import; both call sites
+   passed a single `int`. Aliased to `year_window_label`. This is the class of defect a per-item
+   worktree cannot see.
+3. **A cherry-pick anchor that landed inside a model.** C-12's 106 schema lines went in *inside*
+   `LibraryPlaylist`'s body, stripping its fields; every page rendering a library card raised and the
+   response was a bare `Internal Server Error` — 56 failures across `tests/test_track_filters.py`.
+   Fixed in `b619103`; `test_track_filters` 49 passed, `test_library_grid` 38, `test_year_review` 95.
+4. **`ruff format --check` was still red in CI**, on the two files whose formatting fix was left
+   uncommitted here — the local `--check` was reading the working tree, not the pushed commit.
+
+**Wave 17 dispatched as four, not ten.** `D-5` (playlist merge/split/order/shuffle/dedupe), `E-4`
+(explore genres), `E-6` (releases), `D-10` (covers) — one item, one worktree, one brief
+(`ops/agentic/briefs/w17-*.md`), all four in ONE `delegate_task` call so they run concurrently. The
+children were created from `96a744a`, i.e. *before* the `schemas.py` fix, so each was steered with the
+measured fact and `git cherry-pick b619103` rather than left to rediscover it.
+
+**GitLab Duo is the reviewer, not a decoration.** `duoWorkflowStatusCheck` →
+`enabled: true, foundationalFlowsEnabled: true, remoteFlowsEnabled: true`; 19 catalog items are
+configured; MR !1's notes show a Duo review per push (17:37Z "found nothing to comment on", and a
+review session opened at 17:50Z for `b619103`). Its two earlier findings are fixed (CI pg16→pg17,
+one owner for the bootstrap→migrate pair); three remain open and are recorded in `docs/ci.md`,
+including the honest one: **Duo reports the MR diff as truncated**, so "Duo reviewed the MR" is a
+weaker claim than it sounds and shrinking the diff is the fix.
+
+**Still unverified:** each of the four children's claims until its branch is cherry-picked and the
+offline suite runs serially here (it cannot be trusted while four children share the cloud database —
+two runs during dispatch segfaulted in `markupsafe._speedups` under that load and one hit the 180 s
+pytest timeout, and both files pass in isolation).
