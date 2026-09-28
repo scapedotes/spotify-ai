@@ -4,9 +4,14 @@ count and its coverage, and no chart interpolates or fabricates a series.
 The three claims the roadmap accepts this item on, and what pins each:
 
 1. **Each chart exposes its query and coverage.**  ``TestEveryChartStatesItsSource``
-   renders every chart partial through the real Jinja environment and reads the
+   renders every chart *partial* through the real Jinja environment and reads the
    four facts off the rendered footer: ``data-chart-query``, the period, the row
    count and a coverage sentence.  A partial that loses its footer fails here.
+   ``TestThePageLevelChartsStateTheSameFacts`` does the same for the five charts
+   that are inlined in a page rather than a partial (the two all-time
+   leaderboards and the skip-rate bars on ``/insights``, the artist page's
+   windowed track bars, the track page's feature bars) by rendering the real
+   pages through a real app.
 
 2. **The series equals the query for a fixture period.**
    ``TestTheSeriesEqualsTheQuery`` drives ``analytics.provenance.build_daily_series``
@@ -28,15 +33,28 @@ would not.
 import re
 from datetime import date, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from spotify_ai.analytics.provenance import (
     ChartProvenance,
     Coverage,
+    build_daily_series,
     coverage_phrase,
     line_segments,
-    build_daily_series,
+)
+from spotify_ai.analytics.schemas import (
+    ArtistContext,
+    DayOfWeekBreakdown,
+    InsightsSummary,
+    TopArtistResponse,
+    TopTrackResponse,
+    TotalStats,
+    TrackContext,
+    TrackFeatureSet,
 )
 from spotify_ai.web import pages
 
@@ -860,3 +878,188 @@ class TestLiveChartHonesty:
                 await engine.dispose()
 
         asyncio.run(check())
+
+
+# ---------------------------------------------------------------------------
+# 7. The page-level charts — "every chart" includes the ones inlined in a page
+# ---------------------------------------------------------------------------
+
+#: Charts that live in a *page* template rather than a partial.  They are what
+#: makes "every chart" true: the two all-time leaderboards and the skip-rate bars
+#: on ``/insights``, the artist page's windowed track bars, and the track page's
+#: feature bars.  Each one is a series whose bar width is a number a query
+#: returned, so each one owes the reader the same four facts.
+PAGE_CHART_TEMPLATES = (
+    "insights.html",
+    "artist.html",
+    "track.html",
+)
+
+PAGE_CHART_QUERIES = (
+    "get_top_artists",
+    "get_top_tracks",
+    "get_day_of_week_breakdown",
+    "get_artist_top_tracks",
+    "get_track_audio_features",
+)
+
+_ARTISTS = tuple(
+    TopArtistResponse(name=f"Artist {n}", plays=100 - n, hours=2.0, artist_id=n)
+    for n in range(20)
+)
+_TRACKS = tuple(
+    TopTrackResponse(name=f"Track {n}", artist_name="DJ Roxx", plays=50 - n, hours=1.0)
+    for n in range(20)
+)
+#: Five of the seven days have a skip rate; the other two are statement-free and
+#: render no bar at all, which is the gap this chart has always drawn honestly.
+_DOW = tuple(
+    DayOfWeekBreakdown(
+        day_num=n,
+        day_name="Sunday",
+        plays=100 + n,
+        hours=5.0,
+        skip_rate=None if n in (2, 4) else 0.05 * n,
+    )
+    for n in range(7)
+)
+
+
+class _PageChartsService:
+    """Only the payloads the three page-level charts are drawn from.
+
+    Deliberately narrow: every other method these pages call raises, ``_safe``
+    catches it and the surface degrades to its empty state — so a footer found in
+    the response can only belong to the chart under test.
+
+    ``__getattr__`` is what makes "every other method" true: ``page_insights``
+    reaches ``service.listening_clock`` as a *bound attribute*, before ``_safe``
+    is ever entered, so a missing method would be an ``AttributeError`` on the
+    route rather than a degraded surface.  A stub that answers every name keeps
+    the degrade path the only one this fixture can take.
+    """
+
+    def __getattr__(self, name: str) -> Any:
+        async def _degraded(*_args: object, **_kwargs: object) -> Any:
+            msg = f"{name} is not part of this fixture"
+            raise RuntimeError(msg)
+
+        return _degraded
+
+    async def insights_summary(self) -> InsightsSummary:
+        return InsightsSummary(
+            total_stats=TotalStats(
+                total_plays=1234,
+                total_hours=56.75,
+                timespan_years=2.5,
+                unique_artists=99,
+                unique_tracks=321,
+                avg_daily_plays=3.4,
+            ),
+            monthly_trend=[],
+            day_of_week=list(_DOW),
+            platform_breakdown=[],
+            overall_skip_rate=0.1,
+            top_artists_all_time=list(_ARTISTS),
+            top_tracks_all_time=list(_TRACKS),
+        )
+
+    async def artist_context(
+        self, artist_id: int, *, period_days: int = 30
+    ) -> ArtistContext:
+        return ArtistContext(
+            artist_id=artist_id,
+            name="DJ Roxx",
+            total_plays=189,
+            period_days=period_days,
+            period_label="30 days",
+            period_plays=12,
+            period_hours=0.8,
+            period_tracks=3,
+            top_tracks=[
+                TopTrackResponse(
+                    name="Roof Garden",
+                    artist_name="DJ Roxx",
+                    plays=9,
+                    hours=0.5,
+                    track_id=7,
+                ),
+                TopTrackResponse(
+                    name="Slow Burn",
+                    artist_name="DJ Roxx",
+                    plays=3,
+                    hours=0.3,
+                    track_id=8,
+                ),
+            ],
+        )
+
+    async def track_context(self, track_id: int) -> TrackContext:
+        return TrackContext(
+            track_id=track_id,
+            name="Roof Garden",
+            artist_name="DJ Roxx",
+            total_plays=42,
+            features=TrackFeatureSet(
+                danceability=0.7,
+                energy=0.8,
+                loudness=-6.0,
+                speechiness=0.05,
+                acousticness=0.2,
+                instrumentalness=0.0,
+                liveness=0.1,
+                valence=0.6,
+                tempo=118.0,
+                key="5",
+                mode="1",
+                time_signature="4",
+            ),
+        )
+
+
+def _page_client() -> TestClient:
+    """A real app carrying only the pages router, with the narrow service."""
+    app = FastAPI()
+    app.state.db_available = True
+    app.include_router(pages.router)
+    app.dependency_overrides[pages.get_service] = _PageChartsService
+    return TestClient(app, raise_server_exceptions=False)
+
+
+class TestThePageLevelChartsStateTheSameFacts:
+    """The same four facts, read off the pages that inline a chart."""
+
+    PAGES = (
+        ("/insights", PAGE_CHART_QUERIES[:3]),
+        ("/artist/1", PAGE_CHART_QUERIES[3:4]),
+        ("/track/1", PAGE_CHART_QUERIES[4:]),
+    )
+
+    @pytest.mark.parametrize("path, queries", PAGES)
+    def test_each_page_chart_carries_its_query_and_rows(
+        self, path: str, queries: tuple[str, ...]
+    ) -> None:
+        html = _page_client().get(path).text
+        for query in queries:
+            footer = re.search(
+                rf'<footer[^>]*data-chart-query="{re.escape(query)}"[^>]*>(.*?)</footer>',
+                html,
+                re.DOTALL,
+            )
+            assert footer is not None, f"{path} has no footer for {query}"
+            body = footer.group(1)
+            assert 'data-chart-interpolated="false"' in footer.group(0), query
+            assert re.search(r'data-chart-rows="\d+"', footer.group(0)), query
+            assert 'data-testid="chart-coverage"' in body, query
+
+    def test_the_page_charts_are_exactly_the_ones_the_table_names(self) -> None:
+        """A new page-level chart must join the table, or this fails."""
+        found: set[str] = set()
+        for name in PAGE_CHART_TEMPLATES:
+            text = (pages._TEMPLATES_DIR / name).read_text()
+            assert "chart_provenance" in text, f"{name} imports no chart footer"
+            found.update(re.findall(r'chart_provenance\(\s*"([^"]+)"', text))
+        assert found == set(PAGE_CHART_QUERIES), (
+            f"page-level charts carry {sorted(found)}, the table names "
+            f"{sorted(PAGE_CHART_QUERIES)}"
+        )
