@@ -1,0 +1,141 @@
+{#
+  ============================================================================
+  D-1 · the sort/filter sheet (IMG-2 / IMG-8's bottom sheet).
+
+  A `<details>` element, not a scripted sheet: it opens without JavaScript, it is
+  keyboard-operable for free, and — the part the roadmap's acceptance line is
+  actually about — every entry is a **link**, so a choice is a URL.  Choosing a
+  sort or a filter pushes a history entry (back restores the previous one), and
+  copying the address bar reproduces the exact screen.
+
+  The hrefs come from ``library_href`` (``web/pages.py``), which builds them with
+  ``urlencode``, and the current search rides along in every one of them: a filter
+  that silently dropped the search box's term would be a bug the user could not
+  undo with the back button.
+
+  The counts are the *server's*, for the current search — "Followed 19" under a
+  search means 19 of the matches.  A chip whose count is 0 is still rendered and
+  still says 0: the count is information, and a sheet whose shape changed with the
+  data would make the same URL look like two different screens.
+
+  The inline block exists because ``components.css`` is owned by another item this
+  wave, exactly as ``_search_field.html`` and ``_period_selector.html`` note; it
+  moves to the component layer when that is free.  Every value is a custom
+  property from ``design-tokens.css``, so the literal census sees nothing new —
+  including the edges: there is no border width literal here, the sheet is
+  separated by ``--color-surface-card`` and each chip by
+  ``--color-surface-input``, because ``tests/test_design_tokens.py``'s spacing
+  ceiling may only fall and a new page must not spend it.
+  ============================================================================
+#}
+<style>
+  .library-sheet {
+    margin: var(--space-md) 0;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-card);
+  }
+  .library-sheet-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-sm) var(--space-md);
+    cursor: pointer;
+    font-size: var(--font-size-sm);
+    list-style: none;
+  }
+  .library-sheet-summary::-webkit-details-marker { display: none; }
+  .library-sheet-summary::after {
+    content: "▾";
+    margin-inline-start: auto;
+    color: var(--color-text-secondary);
+  }
+  .library-sheet[open] .library-sheet-summary::after { content: "▴"; }
+  .library-sheet-state { color: var(--color-text-secondary); }
+  .library-sheet-body {
+    display: grid;
+    gap: var(--space-md);
+    padding: 0 var(--space-md) var(--space-md);
+  }
+  .library-sheet-group { margin: 0; padding: 0; border: 0; }
+  .library-sheet-legend {
+    padding: 0;
+    font-size: var(--font-size-xs);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+  .library-sheet-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin: var(--space-xs) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .library-sheet-option {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-input);
+    font-size: var(--font-size-sm);
+    color: var(--color-text);
+    text-decoration: none;
+  }
+  .library-sheet-option[aria-current="true"] {
+    background: var(--color-accent-dim);
+    font-weight: var(--font-weight-semibold);
+  }
+  .library-sheet-count { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+  .library-sheet-note {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+  }
+</style>
+<details class="library-sheet" data-testid="library-sheet"{% if sort_fell_back or filter_fell_back %} open{% endif %}>
+  <summary class="library-sheet-summary">
+    <span>Sort &amp; filter</span>
+    <span class="library-sheet-state" data-testid="library-sheet-state">{{ sort_label }} · {{ filter_label }}</span>
+  </summary>
+  <div class="library-sheet-body">
+    <fieldset class="library-sheet-group">
+      <legend class="library-sheet-legend">Sort by</legend>
+      <ul class="library-sheet-options">
+        {% for option in sort_options %}
+        <li>
+          <a class="library-sheet-option"
+             href="{{ library_href(sort=option.value, filter=grid.filter, query=grid.query) }}"
+             data-sort="{{ option.value }}"
+             {% if option.value == grid.sort %}aria-current="true"{% endif %}>{{ option.label }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    <fieldset class="library-sheet-group">
+      <legend class="library-sheet-legend">Show</legend>
+      <ul class="library-sheet-options">
+        {% for option in filter_options %}
+        <li>
+          <a class="library-sheet-option"
+             href="{{ library_href(sort=grid.sort, filter=option.value, query=grid.query) }}"
+             data-filter="{{ option.value }}"
+             {% if option.value == grid.filter %}aria-current="true"{% endif %}>
+            <span>{{ option.label }}</span>
+            {#- ``LibraryCounts.for_filter`` owns the one translation between the
+                filter vocabulary and the model's field names. -#}
+            <span class="library-sheet-count" data-testid="library-count-{{ option.value }}">{{ '{:,}'.format(grid.counts.for_filter(option.value)) }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    {% if sort_fell_back or filter_fell_back %}
+    <p class="library-sheet-note" role="status" data-testid="library-sheet-fallback">
+      {% if sort_fell_back %}&ldquo;{{ sort_requested }}&rdquo; is not one of the three sorts &mdash; showing {{ sort_label }}.{% endif %}
+      {% if filter_fell_back %}&ldquo;{{ filter_requested }}&rdquo; is not a known filter &mdash; showing {{ filter_label }}.{% endif %}
+    </p>
+    {% endif %}
+  </div>
+</details>

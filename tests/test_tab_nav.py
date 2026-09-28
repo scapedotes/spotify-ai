@@ -39,7 +39,11 @@ STYLE = WEB_DIR / "static" / "style.css"
 #: ``(tab id, label, landing href)``.
 TABS: tuple[tuple[str, str, str], ...] = (
     ("home", "Home", "/"),
-    ("library", "Library", "/insights"),
+    # D-1 moved the Library tab's landing from /insights to the playlist grid:
+    # the row calls that grid "the images' front door to playlists", and IMG-8
+    # puts the library's search in the grid's own header.  Insights keeps its
+    # place in the section switcher below, so it stays one tap away.
+    ("library", "Library", "/library"),
     ("discover", "Discover", "/recommend"),
     ("chat", "Chat", "/chat"),
     ("you", "You", "/memory"),
@@ -53,6 +57,7 @@ PAGE_SECTION: dict[str, str] = {
     "/": "home",
     "/dashboard": "home",
     "/onboarding": "home",
+    "/library": "library",
     "/insights": "library",
     "/explore": "library",
     "/visualizer": "library",
@@ -75,7 +80,7 @@ ALIASES: dict[str, str] = {"/dashboard": "/"}
 #: The pages the section switcher offers inside each tab (the landing first).
 SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "home": ("/", "/onboarding"),
-    "library": ("/insights", "/explore", "/visualizer", "/history"),
+    "library": ("/library", "/insights", "/explore", "/visualizer", "/history"),
     "discover": ("/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
     "you": ("/memory", "/compatibility", "/system-status", "/digest"),
@@ -268,7 +273,9 @@ class TestTheBarRenders:
 class TestTheMapping:
     def test_every_router_page_has_a_home(self) -> None:
         served = _router_pages()
-        assert len(served) == 14, sorted(served)
+        # 13 before this wave; 16 from its three new pages — /history (C-5),
+        # /digest (G-4) and the library grid's own page (D-1).
+        assert len(served) == 16, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

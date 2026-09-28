@@ -615,3 +615,117 @@ class TrackContext(BaseModel):
         default_factory=list,
         description="Stored memories that name this track or artist",
     )
+
+
+# ---------------------------------------------------------------------------
+# The library grid (D-1)
+# ---------------------------------------------------------------------------
+
+#: The three sorts the library sheet offers (D-1).  ``custom`` is the library's
+#: own arrangement, ``name`` alphabetical, ``recency`` most recently modified
+#: first — the names the sheet's links encode in the URL.
+LibrarySort = Literal["custom", "name", "recency"]
+
+#: The filter the sheet offers: everything, the account's own playlists, the
+#: playlists it follows.  ``all`` is canonical — the page echoes back the filter
+#: it applied, so "no filter" is one of its values rather than a missing one.
+LibraryFilter = Literal["all", "owned", "followed"]
+
+#: The two ownership values a card can carry.  ``owned`` is the account's own
+#: playlist; ``followed`` is one somebody else curates.  The classification is
+#: derived from ``playlist_tracks.added_by`` — the schema stores no owner column
+#: — and the derivation, with what it cannot see, is documented on
+#: :data:`spotify_ai.db.queries._OWNERSHIP_CTES`.
+Ownership = Literal["owned", "followed"]
+
+
+class LibraryPlaylist(BaseModel):
+    """One playlist card in the library grid (D-1).
+
+    ``last_modified`` is ``None`` for the 948 rows the Spotify-API import stored
+    without one, and the recency sort is written to place those after the dated
+    ones rather than dropping them.
+
+    ``spotify_url`` is the card's link out.  The grid is the front door to
+    playlists and the in-app destination (D-2's playlist detail) does not exist
+    yet, so a card whose row carries a genuine ``spotify:playlist:<id>`` links to
+    the playlist on Spotify and one that carries a synthetic ``local:`` id
+    (KI-027) links nowhere — the same rule the search endpoint follows rather
+    than a second one.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(description="``user_playlists.id`` — also the cover's seed")
+    name: str = Field(description="Playlist name, as the grid's caption")
+    description: str | None = Field(
+        default=None, description="Playlist description, when the row has one"
+    )
+    spotify_url: str | None = Field(
+        default=None,
+        description="``open.spotify.com`` URL for a real id, ``None`` for a local one",
+    )
+    track_count: int = Field(
+        default=0, ge=0, description="Tracks the playlist was imported with"
+    )
+    total_duration_ms: int = Field(
+        default=0, ge=0, description="Cumulative duration of the playlist's tracks"
+    )
+    last_modified: datetime.date | None = Field(
+        default=None, description="Spotify-side modification date, when known"
+    )
+    ownership: Ownership = Field(
+        default="owned", description="Whether the account owns or follows it"
+    )
+
+
+class LibraryCounts(BaseModel):
+    """How many playlists each filter shows (D-1).
+
+    These are counts for the **current search**, not for the whole library: a
+    chip that says "Followed 19" while the search box says *rock* means "19 of
+    the playlists matching *rock*", which is what a filter chip has to mean to be
+    useful.  ``total`` is the unfiltered count.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    total: int = Field(default=0, ge=0, description="Playlists matching the search")
+    owned: int = Field(default=0, ge=0, description="...that the account owns")
+    followed: int = Field(default=0, ge=0, description="...that the account follows")
+
+    def for_filter(self, name: str) -> int:
+        """The number the sheet shows for the filter value *name* (D-1).
+
+        The filter vocabulary is ``all``/``owned``/``followed``
+        (:data:`spotify_ai.db.queries.LIBRARY_FILTERS`); this model spells the
+        first of those ``total`` because a field called ``all`` would shadow a
+        builtin.  That one translation lives here, beside the fields, rather than
+        as a branch in the template that a fourth filter would have to remember.
+        An unknown name raises rather than rendering a blank chip.
+        """
+        counts = {"all": self.total, "owned": self.owned, "followed": self.followed}
+        return counts[name]
+
+
+class LibraryGrid(BaseModel):
+    """The library page's payload: the cards, the counts and the applied state.
+
+    ``sort``, ``filter`` and ``query`` are the *resolved* values — an unknown
+    value in the URL resolves to the canonical one and the response says which
+    (the discipline ``_period_context`` already uses for the period), so the page
+    can mark the active sheet entry and echo a linkable state.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    cards: list[LibraryPlaylist] = Field(default_factory=list)
+    counts: LibraryCounts = Field(default_factory=LibraryCounts)
+    sort: LibrarySort = "custom"
+    filter: LibraryFilter = "all"
+    query: str = Field(default="", description="The search term, trimmed")
+
+    @property
+    def has_playlists(self) -> bool:
+        """Whether the grid has any card; the page's empty state is the negation."""
+        return bool(self.cards)

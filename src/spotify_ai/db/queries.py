@@ -1014,6 +1014,231 @@ def search_catalog(
 
 
 # ---------------------------------------------------------------------------
+# Library grid (D-1) — the playlist shelf, its sorts, its filters and its counts
+# ---------------------------------------------------------------------------
+
+#: The sort orders D-1's sheet offers, in the order the sheet renders them.
+#:
+#: ``custom`` is *the library's own arrangement*: the order the playlists were
+#: imported and curated in, which ``user_playlists.id`` carries.  It is the only
+#: arrangement this database holds — a user-chosen drag order would need a
+#: position column the schema does not have, and adding one is DDL on the cloud
+#: instance (out of scope for this item; recorded in the D-1 report).
+#: ``name`` is alphabetical on the case-folded name.  ``recency`` is the most
+#: recently *modified* first, which for a playlist is what "recently added"
+#: means: ``last_modified DESC``.  948 of the 1,739 rows carry no
+#: ``last_modified`` — every row the Spotify-API import wrote, whose ids are
+#: ``spotify:playlist:…``; the 791 rows the account-archive and Skiley imports
+#: wrote all carry one — so the undated ones fall in after the dated ones ordered
+#: by ``created_at``, newest import first, rather than being dropped or sorted
+#: arbitrarily.  Measured 2026-09-28 by scheme, not assumed.
+LIBRARY_SORTS: tuple[str, ...] = ("custom", "name", "recency")
+
+#: The filter D-1's sheet offers.  ``all`` is canonical rather than a missing
+#: parameter: the page echoes the filter it applied, and "no filter" is one of
+#: its values.
+LIBRARY_FILTERS: tuple[str, ...] = ("all", "owned", "followed")
+
+#: Which ``ORDER BY`` each sort names.  Every one ends in ``p.id``: a sort has to
+#: be total, or the same URL can render two different grids (and a test that
+#: compares an order against itself becomes flaky).
+_LIBRARY_ORDERS: dict[str, str] = {
+    "custom": "c.id",
+    "name": "lower(c.name), c.id",
+    "recency": "c.last_modified DESC NULLS LAST, c.created_at DESC, c.id DESC",
+}
+
+#: The ownership classification, as one CTE pair every library statement shares.
+#:
+#: The schema holds no ``owner`` column: the account-data import stored a
+#: playlist's name, track count and last-modified date and nothing about who
+#: owns it, and the Spotify API call that would answer it is not reachable from
+#: a page render.  What the import *did* store is ``playlist_tracks.added_by`` —
+#: the Spotify user who added each track.  That is the same fact from the other
+#: side: a playlist whose tracks were all added by one user, the account holder,
+#: is the account's own; a playlist carrying a track that somebody else added is
+#: a playlist the account follows.
+#:
+#: The account holder is the ``added_by`` that accounts for the most *tracks*
+#: (measured 2026-09-28: ``willexmen`` added 360,067 of the 364,793 additions,
+#: the other 21 ids a few thousand between them).  Deriving it from the data
+#: rather than naming it in config keeps the statement true on a second account,
+#: and it is the difference D-1's own sheet renders.
+#:
+#: **What this cannot see, stated rather than hidden.**  ``added_by`` is only as
+#: complete as the import that wrote it: the Spotify-API ingest fills it
+#: (``services/ingest_service``), the account-archive and Skiley file imports
+#: never did, so 744 of the 1,739 playlists have no addition naming a user at all
+#: and 90 have no tracks.  Both classify as *owned* — which is what they are
+#: (Skiley generated them for the account) — but this statement does not *prove*
+#: it for those 834.  21 playlists carry another user's id: 17 whose every
+#: addition is somebody else's and 2 where the account is mixed in, which is the
+#: *followed* half.  A playlist the account follows whose tracks the account
+#: itself added is indistinguishable here, and would need the stored owner that
+#: D-2's metadata row ("owner, track count, total duration") asks for.
+_OWNERSHIP_CTES = """
+        pairs AS (
+            SELECT pt.playlist_id AS playlist_id,
+                   pt.added_by    AS added_by,
+                   count(*)       AS additions
+            FROM playlist_tracks pt
+            WHERE pt.added_by IS NOT NULL AND pt.added_by <> ''
+            GROUP BY 1, 2
+        ),
+        account AS (
+            SELECT pair.added_by AS spotify_user
+            FROM pairs pair
+            GROUP BY pair.added_by
+            ORDER BY sum(pair.additions) DESC, pair.added_by
+            LIMIT 1
+        ),
+        followed_playlists AS (
+            SELECT DISTINCT pair.playlist_id AS playlist_id
+            FROM pairs pair, account
+            WHERE pair.added_by <> account.spotify_user
+        )
+"""
+
+#: The ownership column every library statement selects.  ``followed_playlists``
+#: is a LEFT JOIN, so this is false for a playlist with no foreign addition —
+#: including the 834 with no addition rows at all (see :data:`_OWNERSHIP_CTES`).
+_LIBRARY_OWNERSHIP = (
+    "CASE WHEN followed.playlist_id IS NULL THEN 'owned' ELSE 'followed' END"
+)
+
+
+def library_grid(
+    sort: str = "custom",
+    ownership: str = "all",
+    query: str | None = None,
+) -> TextClause:
+    """One page of the library grid (roadmap **D-1**).
+
+    The statement is *one* scan of ``playlist_tracks`` whatever the caller asks
+    for.  The two CTEs in :data:`_OWNERSHIP_CTES` classify every playlist; the
+    grid filters and orders the 1,739 rows of ``user_playlists`` on top of them.
+
+    Parameters:
+        sort: one of :data:`LIBRARY_SORTS`.  An unknown value is the caller's
+            problem — the page resolves the request against the canonical tuple
+            first, so a bad query string renders the default sort rather than
+            raising here.
+        ownership: ``owned``, ``followed`` or ``all`` (see
+            :data:`LIBRARY_FILTERS`).
+        query: the search box.  ``None``/empty means no name filter; a term is
+            matched against the playlist name, case-insensitively, anywhere in
+            it, with LIKE's own wildcards escaped (:func:`_like_term`).
+
+    Returns:
+        A statement whose row carries the card's own columns — ``id``,
+        ``name``, ``description``, ``last_modified``, ``track_count``,
+        ``total_duration_ms``, ``ownership`` — plus the three counts the sheet
+        renders: ``matched_total``, ``matched_owned`` and ``matched_followed``
+        for the *current search*, so a filter chip can say "Owned 1,720" without
+        a second round trip.  The counts ride on every row as scalar subqueries
+        over the materialised ``cards`` CTE, which is why an empty grid carries
+        no counts and the service asks :func:`library_counts` instead.
+
+    Latency, measured 2026-09-28 against the campaign's read-only proxy
+    (``EXPLAIN (ANALYZE, BUFFERS)``, server-side): **779 ms for the statement
+    itself**, and **983 ms–1,967 ms** end to end through
+    :meth:`AnalyticsService.library_grid` on the same day.  The 636,229-row
+    ``playlist_tracks`` scan is nearly all of it — ``added_by`` is not indexed and
+    this item may not run DDL on the cloud instance, so the classification is a
+    sequential aggregate per request.  Same class as E-9's measured 490–990 ms
+    search over unindexed name columns, and it is the honest cost of a filter the
+    framework cannot answer from a stored column.
+    """
+    if sort not in LIBRARY_SORTS:
+        raise ValueError(f"unknown library sort: {sort!r}")
+    if ownership not in LIBRARY_FILTERS:
+        raise ValueError(f"unknown library filter: {ownership!r}")
+    term = (query or "").strip()
+    # The predicates are *built*, not bound as nullable parameters.  A bound
+    # ``None`` reaches asyncpg without a type — ``AmbiguousParameterError: could
+    # not determine data type of parameter $3`` — because ``:p IS NULL`` gives
+    # Postgres nothing to infer from (measured 2026-09-28, the first version of
+    # this statement).  A clause that is only present when it applies has no such
+    # hole, and it reads better too: with no search and no filter the grid is a
+    # plain ``SELECT`` over the 1,739 rows.
+    search = "WHERE p.name ILIKE :pattern ESCAPE '\\'" if term else ""
+    filter_ = "WHERE c.ownership = :ownership" if ownership != "all" else ""
+    return text(
+        f"""
+        WITH {_OWNERSHIP_CTES},
+        cards AS (
+            SELECT p.id                 AS id,
+                   p.name               AS name,
+                   p.description        AS description,
+                   p.spotify_id         AS spotify_id,
+                   p.last_modified      AS last_modified,
+                   p.created_at         AS created_at,
+                   p.track_count        AS track_count,
+                   p.total_duration_ms  AS total_duration_ms,
+                   {_LIBRARY_OWNERSHIP} AS ownership
+            FROM user_playlists p
+            LEFT JOIN followed_playlists followed
+                   ON followed.playlist_id = p.id
+            {search}
+        )
+        SELECT c.id,
+               c.name,
+               c.description,
+               c.spotify_id,
+               c.last_modified,
+               COALESCE(c.track_count, 0)       AS track_count,
+               COALESCE(c.total_duration_ms, 0) AS total_duration_ms,
+               c.ownership,
+               (SELECT count(*) FROM cards)                                   AS matched_total,
+               (SELECT count(*) FROM cards WHERE cards.ownership = 'owned')   AS matched_owned,
+               (SELECT count(*) FROM cards WHERE cards.ownership = 'followed') AS matched_followed
+        FROM cards c
+        {filter_}
+        ORDER BY {_LIBRARY_ORDERS[sort]}
+        """
+    ).bindparams(
+        **{
+            **({"pattern": f"%{_like_term(term)}%"} if term else {}),
+            **({"ownership": ownership} if ownership != "all" else {}),
+        }
+    )
+
+
+def library_counts(query: str | None = None) -> TextClause:
+    """The library's per-filter counts on their own (roadmap **D-1**).
+
+    The grid statement carries the counts on its rows, which it cannot do when
+    the grid is empty — a search that matches nothing, or a filter with no rows.
+    This is the same classification and the same one-scan cost, returning the
+    counts as a single row, and the service calls it only in that case so a
+    normal page load reads ``playlist_tracks`` once instead of twice.
+
+    Returns:
+        ``total``, ``owned`` and ``followed`` counts for *query*.
+    """
+    term = (query or "").strip()
+    # Same rule as the grid's: a clause only when it applies, so no parameter
+    # reaches asyncpg without a type (see :func:`library_grid`).
+    search = "WHERE p.name ILIKE :pattern ESCAPE '\\'" if term else ""
+    return text(
+        f"""
+        WITH {_OWNERSHIP_CTES},
+        cards AS (
+            SELECT {_LIBRARY_OWNERSHIP} AS ownership
+            FROM user_playlists p
+            LEFT JOIN followed_playlists followed
+                   ON followed.playlist_id = p.id
+            {search}
+        )
+        SELECT count(*)                                   AS total,
+               count(*) FILTER (WHERE cards.ownership = 'owned')    AS owned,
+               count(*) FILTER (WHERE cards.ownership = 'followed') AS followed
+        FROM cards
+        """
+    ).bindparams(**({"pattern": f"%{_like_term(term)}%"} if term else {}))
+
+
+# ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
 

@@ -152,6 +152,11 @@
     links work with JavaScript disabled.  tests/test_tab_nav.py asserts this
     mapping against the router's own page list, so a page added without a home
     fails the suite rather than disappearing from the navigation.
+
+    D-1 moved one of those homes: the Library tab lands on ``/library``, the
+    playlist grid, because the row calls that grid "the images' front door to
+    playlists" and IMG-8 puts the library's search in the grid's own header.
+    Insights keeps its place in the switcher below, so it stays one tap away.
   #}
   {% set path = request.url.path %}
   {% set tab_sections = [
@@ -168,9 +173,10 @@
     {
       "id": "library",
       "label": "Library",
-      "href": "/insights",
-      "paths": ["/insights", "/explore", "/visualizer", "/history"],
+      "href": "/library",
+      "paths": ["/library", "/insights", "/explore", "/visualizer", "/history"],
       "pages": [
+        {"href": "/library", "label": "Playlists"},
         {"href": "/insights", "label": "Insights"},
         {"href": "/explore", "label": "Explore"},
         {"href": "/visualizer", "label": "Visualizer"},
@@ -366,7 +372,7 @@
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
       <span class="tabbar-label">Home</span>
     </a>
-    <a class="tabbar-link{% if current.id == 'library' %} is-current{% endif %}" href="/insights" data-tab="library" data-href="/insights"{% if current.id == 'library' %} aria-current="page"{% endif %}>
+    <a class="tabbar-link{% if current.id == 'library' %} is-current{% endif %}" href="/library" data-tab="library" data-href="/library"{% if current.id == 'library' %} aria-current="page"{% endif %}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
       <span class="tabbar-label">Library</span>
     </a>

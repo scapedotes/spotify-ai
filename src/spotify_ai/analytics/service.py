@@ -25,6 +25,9 @@ from spotify_ai.analytics.schemas import (
     HistoryExportRow,
     HourlyPattern,
     InsightsSummary,
+    LibraryCounts,
+    LibraryGrid,
+    LibraryPlaylist,
     ListeningClock,
     ListeningStats,
     ListeningStreak,
@@ -83,6 +86,8 @@ from spotify_ai.db.queries import (
     get_track_header,
     get_track_play_history,
     get_unique_counts_range,
+    library_counts,
+    library_grid,
     search_catalog,
 )
 
@@ -136,6 +141,19 @@ def search_entity_id(uri: str | None) -> str | None:
     if candidate.isalnum() and len(candidate) == 22:
         return candidate
     return None
+
+
+def spotify_playlist_url(uri: str | None) -> str | None:
+    """The playlist's own page on Spotify, or ``None`` when it has no real id (D-1).
+
+    ``user_playlists.spotify_id`` is 948 genuine ``spotify:playlist:<id>`` URIs
+    and 791 synthetic ``local:playlist:<hex>`` ones (KI-027), so the card's link
+    goes through :func:`search_entity_id` — the rule E-9 already established for
+    "is this row's id real" — rather than a second reading of the same column.
+    A synthetic id links nowhere instead of linking a page that does not exist.
+    """
+    entity = search_entity_id(uri)
+    return f"https://open.spotify.com/playlist/{entity}" if entity else None
 
 
 class AnalyticsService:
@@ -848,6 +866,82 @@ class AnalyticsService:
             )
             for r in rows
         ]
+
+    async def library_grid(
+        self,
+        *,
+        sort: str = "custom",
+        ownership: str = "all",
+        query: str | None = None,
+    ) -> LibraryGrid:
+        """The library's playlist grid, its counts and its applied state (D-1).
+
+        One statement reads the grid and carries the per-filter counts on its
+        rows; the counts-only statement runs **only** when the grid came back
+        empty, because a grid with no rows cannot carry them (see
+        :func:`spotify_ai.db.queries.library_grid`).  A normal page load
+        therefore reads ``playlist_tracks`` once.
+
+        Not cached, for E-9's reason: the search box makes the key space
+        unbounded, and caching the term-less page alongside the search would
+        evict the dashboard's own entries to serve a page a back tap re-renders.
+        Measured 2026-09-28 on the campaign's database: 983–1,967 ms server-side
+        for the term-less grid, essentially all of it the unindexed
+        ``playlist_tracks`` aggregate the ownership classification needs.
+
+        Args:
+            sort: ``custom``, ``name`` or ``recency``; anything else raises, and
+                the *page* is the layer that resolves a bad query string.
+            ownership: ``all``, ``owned`` or ``followed``.
+            query: the name filter; blank means no filter.
+        """
+        term = (query or "").strip()
+        rows = await self._fetch_all(
+            library_grid(sort=sort, ownership=ownership, query=term)
+        )
+        if rows:
+            counts = LibraryCounts(
+                total=self._coerce_int(rows[0]["matched_total"]),
+                owned=self._coerce_int(rows[0]["matched_owned"]),
+                followed=self._coerce_int(rows[0]["matched_followed"]),
+            )
+        else:
+            counts = await self.library_counts(term)
+        return LibraryGrid(
+            cards=[
+                LibraryPlaylist(
+                    id=self._coerce_int(r["id"]),
+                    name=r["name"],
+                    description=r["description"],
+                    spotify_url=spotify_playlist_url(r["spotify_id"]),
+                    track_count=self._coerce_int(r["track_count"]),
+                    total_duration_ms=self._coerce_int(r["total_duration_ms"]),
+                    last_modified=r["last_modified"],
+                    ownership=r["ownership"],
+                )
+                for r in rows
+            ],
+            counts=counts,
+            sort=sort,
+            filter=ownership,
+            query=term,
+        )
+
+    async def library_counts(self, query: str | None = None) -> LibraryCounts:
+        """How many playlists each library filter shows for *query* (D-1).
+
+        The page's fallback when the grid is empty, and the count a test can
+        compare against an independently derived one.
+        """
+        term = (query or "").strip()
+        row = await self._fetch_one(library_counts(term))
+        if row is None:
+            return LibraryCounts()
+        return LibraryCounts(
+            total=self._coerce_int(row["total"]),
+            owned=self._coerce_int(row["owned"]),
+            followed=self._coerce_int(row["followed"]),
+        )
 
     async def export_history(
         self, period_days: int = 365, limit: int = 100

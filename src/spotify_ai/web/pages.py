@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from spotify_ai.analytics.schemas import (
     DashboardSummary,
     InsightsSummary,
+    LibraryGrid,
     PlaybackHistoryPage,
     TotalStats,
 )
@@ -60,13 +61,17 @@ from spotify_ai.db.models import (
     ListeningHistory,
     SyncState,
     TasteProfile,
+    UserPlaylist,
 )
 from spotify_ai.db.queries import (
+    LIBRARY_FILTERS,
+    LIBRARY_SORTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
 )
 from spotify_ai.db.session import get_db
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
+from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 
 log = logging.getLogger(__name__)
@@ -399,6 +404,118 @@ def _period_context(raw: str | None) -> dict[str, Any]:
     return context
 
 
+# ---------------------------------------------------------------------------
+# The library grid's sort and filter sheet (D-1)
+# ---------------------------------------------------------------------------
+
+#: How long a browser may keep a generated cover (D-1).  A day is long enough
+#: that a phone re-scrolling the grid re-uses every cover it already has, and
+#: short enough that a renamed playlist repaints without a hard reload; the
+#: ``ETag`` is what actually decides, this is only the fallback.
+_COVER_CACHE_CONTROL = "private, max-age=86400"
+
+#: The sheet's two vocabularies, and their labels.  The values come from
+#: ``db.queries`` (the statement that understands them), the labels live here
+#: because they are presentation — exactly as the period control renders from the
+#: resolver's table rather than a second list in the template (C-1).
+_LIBRARY_SORT_LABELS: dict[str, str] = {
+    "custom": "Custom order",
+    "name": "Name",
+    "recency": "Recently added",
+}
+_LIBRARY_FILTER_LABELS: dict[str, str] = {
+    "all": "All playlists",
+    "owned": "Owned",
+    "followed": "Followed",
+}
+
+#: What the sheet shows when the URL names nothing it recognises.  The page
+#: renders the fallback and says so rather than 500-ing on a hand-edited link.
+_LIBRARY_DEFAULT_SORT = LIBRARY_SORTS[0]
+_LIBRARY_DEFAULT_FILTER = LIBRARY_FILTERS[0]
+
+
+def _library_state(raw_sort: str | None, raw_filter: str | None) -> dict[str, Any]:
+    """Resolve the library sheet's two choices out of the query string (D-1).
+
+    Same discipline as :func:`_period_context`: an unrecognised value is not an
+    error, it resolves to the canonical default *and the response says it fell
+    back*, so a stale or hand-edited link shows what it is showing instead of
+    silently rendering something else.  The resolved pair is what the page
+    echoes back into every sheet link, which is what makes the state shareable.
+    """
+    sort = (raw_sort or "").strip().lower()
+    ownership = (raw_filter or "").strip().lower()
+    resolved_sort = sort if sort in LIBRARY_SORTS else _LIBRARY_DEFAULT_SORT
+    resolved_filter = (
+        ownership if ownership in LIBRARY_FILTERS else _LIBRARY_DEFAULT_FILTER
+    )
+    state: dict[str, Any] = {
+        "sort": resolved_sort,
+        "filter": resolved_filter,
+        "sort_label": _LIBRARY_SORT_LABELS[resolved_sort],
+        "filter_label": _LIBRARY_FILTER_LABELS[resolved_filter],
+        "sort_options": [
+            {"value": name, "label": _LIBRARY_SORT_LABELS[name]}
+            for name in LIBRARY_SORTS
+        ],
+        "filter_options": [
+            {"value": name, "label": _LIBRARY_FILTER_LABELS[name]}
+            for name in LIBRARY_FILTERS
+        ],
+    }
+    if sort and sort not in LIBRARY_SORTS:
+        state["sort_fell_back"] = True
+        state["sort_requested"] = raw_sort or ""
+    if ownership and ownership not in LIBRARY_FILTERS:
+        state["filter_fell_back"] = True
+        state["filter_requested"] = raw_filter or ""
+    return state
+
+
+def library_href(*, sort: str, filter: str, query: str = "") -> str:
+    """The URL for one state of the library sheet (D-1).
+
+    Built with ``urlencode`` rather than string-joined in the template, so a
+    playlist search for ``rock & roll`` round-trips as ``q=rock+%26+roll`` and the
+    link is a URL a browser, a share sheet and the back button all agree on.  The
+    parameter is spelled ``filter`` because that is the name the page reads.
+    """
+    params: dict[str, str] = {"sort": sort, "filter": filter}
+    if query:
+        params["q"] = query
+    return f"/library?{urlencode(params)}"
+
+
+def library_duration(milliseconds: int | None) -> str:
+    """A playlist's total length, as a line a phone card can carry (D-1).
+
+    ``0``/``None`` renders as the empty string rather than "0 min", and the
+    template drops the separator with it, because a card that says "0 min" claims
+    a length it does not have.  **Today that is every card**: measured
+    2026-09-28, all 1,739 rows carry ``total_duration_ms = 0`` — the account
+    import stored the column and never filled it, and D-2's acceptance line
+    ("renders from ``playlist_tracks`` with real durations") is the item that
+    derives real lengths from the track rows.  The formatter stays because the row
+    field does; the grid will show lengths the day the column does.
+    """
+    if not milliseconds or milliseconds <= 0:
+        return ""
+    seconds = milliseconds // 1000
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes = seconds // 60
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min"
+
+
+# The template builds every sheet link through the one function above.
+_jinja_env.globals["library_href"] = library_href
+# ...and every card's cover through the one path builder (``web/covers.py``).
+_jinja_env.globals["cover_path"] = cover_path
+_jinja_env.filters["library_duration"] = library_duration
+
+
 async def _discard_failed_read(db: AsyncSession) -> None:
     """End a transaction that a failed statement left aborted.
 
@@ -697,6 +814,94 @@ async def page_insights(
             "tempo_breakdown": tempo,
             **context,
         },
+    )
+
+
+@router.get("/library", response_class=HTMLResponse, include_in_schema=False)
+async def page_library(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    q: str | None = Query(None),
+    sort: str | None = Query(None),
+    library_filter: str | None = Query(None, alias="filter"),
+) -> HTMLResponse:
+    """The library: every playlist as a cover card, with the sort/filter sheet (D-1).
+
+    **State lives in the URL.**  ``?q=``, ``?sort=`` and ``?filter=`` are the
+    page's whole state: the sheet renders plain ``<a href>`` links built by
+    :func:`library_href` (``urlencode``-escaped, so a search for ``rock & roll``
+    survives), the search box is an ordinary GET form, and nothing here needs
+    JavaScript.  A back tap therefore restores the previous sort, filter and
+    search, and a copied link reproduces the screen — the two halves of D-1's
+    "shareable and back-navigable" criterion.
+
+    **Both halves are resolved server-side.**  An unknown ``sort``/``filter``
+    resolves to the canonical default and the response says it fell back, and the
+    grid itself is filtered and ordered by the database
+    (:func:`spotify_ai.db.queries.library_grid`), not by the client.
+
+    A failed read degrades to an empty grid with the chips still rendered — the
+    same discipline every other page here follows.
+    """
+    state = _library_state(sort, library_filter)
+    term = (q or "").strip()
+    grid = await _safe(
+        request,
+        lambda: service.library_grid(
+            sort=state["sort"], ownership=state["filter"], query=term
+        ),
+        LibraryGrid(query=term, sort=state["sort"], filter=state["filter"]),
+        what="library_grid",
+    )
+    return _render(request, "library.html", {"grid": grid, **state})
+
+
+@router.get("/library/cover/{playlist_id}", include_in_schema=False)
+async def library_cover(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """The generated cover image for one playlist card (D-1).
+
+    The drawing is seeded by the playlist's *name* as well as its id — that is
+    what puts a readable monogram on it — so this reads one row by primary key.
+    That is a point lookup, not the grid's scan, and ``loading="lazy"`` on the
+    cards means only the covers a phone is actually showing are fetched.
+
+    Why the image is generated rather than Spotify's artwork is documented in
+    :mod:`spotify_ai.web.covers`; the short version is that no artwork column
+    exists in this database and real cover handling is D-10's item.
+
+    ``private`` caching, deliberately: the response is one playlist's name, which
+    the grid already shows the owner, and a shared proxy has no business holding
+    a page of a signed-in app.  The ``ETag`` is derived from the same inputs as
+    the drawing, so a renamed playlist revalidates and a repeat scroll is a 304.
+    """
+    name: str | None = None
+    if not _db_offline(request):
+        try:
+            stmt = select(UserPlaylist.name).where(UserPlaylist.id == playlist_id)
+            name = (await db.execute(stmt)).scalar_one_or_none()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("library cover %s: name lookup failed: %s", playlist_id, exc)
+            await _discard_failed_read(db)
+        else:
+            if name is None:
+                return Response(status_code=404)
+
+    # A degraded database still gets an image: the cover is drawn from the id
+    # alone (the monogram falls back), rather than leaving every card broken.
+    etag = cover_etag(playlist_id, name or "")
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": _COVER_CACHE_CONTROL},
+        )
+    return Response(
+        content=cover_svg(playlist_id, name or ""),
+        media_type="image/svg+xml",
+        headers={"ETag": etag, "Cache-Control": _COVER_CACHE_CONTROL},
     )
 
 
