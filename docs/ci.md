@@ -189,3 +189,27 @@ contract script, and changing the setting is not this item's to do.
 - **The project-level merge check.** Requiring a green pipeline in GitLab's project settings is a
   settings change; the repository half (the template and the contract test) landed instead.
 - **`image-hygiene` on GitLab** — declared above; not ported here.
+
+## Open from the GitLab Duo review of MR !1
+
+GitLab Duo reviews this branch on every push (`@GitLabDuo` is a requested reviewer on MR !1, and both
+foundational flows attached to the project — CI Waste Cutter and URL Risk Reviewer — have run on it).
+Its reviews of 2026-09-28 14:07Z and 14:16Z produced two findings that are **fixed** here: the CI
+Postgres major version (pg16 in CI against pg17 in dev and prod) and the duplicated
+`bootstrap_schema.py` → `apply_migrations.py` pair, which now has one owner. Three remain open:
+
+- **The `cloudbuild.yaml` ↔ `deploy/gcp/scale.env` duplicated pool values.** The Cloud Run deploy
+  command hand-maintains `DB_MAX_CONNECTIONS=100,CLOUD_RUN_MAX_INSTANCES=3` in a single
+  comma-separated string that `scale.env` also holds. `tests/test_pool_sizing.py` asserts they agree,
+  so a drift is caught by the suite, but not at review time and not by one file alone. Duo's
+  suggestion — generate the substitution from `scale.env` — is the fix; it is **`I-6`**'s area (pool
+  sizing derived from `maxScale` and stated).
+- **Duo cannot review this MR in full.** Twice it reported that GitLab truncated the diff and that
+  the bulk of `src/spotify_ai/`, the test suite and most of the 349 changed files were not visible to
+  it; both times it recommended a follow-up pass. The honest reading is that "Duo reviewed the MR" is
+  a weaker claim than it sounds, and the way to make it a real one is to split the review across
+  smaller merge requests rather than to re-request it on this one. Two threads it opened on the
+  first pass were still open at the second — that is the mechanism working, not failing.
+- **The MR description still says it is not meant to be merged.** That is correct: merging is the
+  owner's half of `I-2`, and it is a deliberate precondition (`master` is `88c2e92`, the branch is
+  ahead of it, and the merge request reports conflicts).
