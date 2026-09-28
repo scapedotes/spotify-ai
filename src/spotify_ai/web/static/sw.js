@@ -29,19 +29,26 @@
    every `spotify-ai-shell-*` cache that is not the current name.  Nothing
    cached is reused across a bump.
 
-   What the app can do offline, stated plainly (KI-025): every page it draws is
-   rendered per request from live analytics, and this worker still refuses to
-   store a document, so there is nothing to show offline but the notice below.
-   Concretely, with no connection the owner gets the stylesheet, the chat
-   script, the manifest, the favicon and the icons out of the cache, and a
-   navigation gets the explicit "You are offline" notice — not a cached page.
-   The navigation branch being live is what makes offline a *stated* condition
-   instead of a browser error page; it is not an offline app, and it must not be
-   described as one.
+   What the app can do offline, stated plainly (KI-025, B-4).  Every page this
+   app draws is rendered per request from live analytics, and this worker still
+   refuses to store a document — so offline, a navigation gets the *app shell*
+   ``renderOfflineShell()`` draws below, not a cached page and not a browser
+   error page.  The shell is the real chrome: the cached stylesheets, the tab
+   bar, the connection state saying "offline", and every data surface this
+   worker knows about named one by one as unavailable.  B-3 served a bare "You
+   are offline" notice here; the roadmap's B-4 is what asked for the shell, its
+   navigation and its list of what is missing.
+
+   That list is a copy of ``src/spotify_ai/web/surfaces.py``'s registry, and it
+   has to be: this file is static and cannot import Python.  The copy is pinned
+   — ``tests/test_offline_states.py`` fails when the two disagree, in either
+   direction — so a surface added to a page cannot quietly go missing from the
+   offline shell.  It is still not an offline *app*: the shell names what is
+   unavailable rather than pretending to draw it.
    ========================================================================= */
 
 const CACHE_PREFIX = 'spotify-ai-shell';
-const CACHE_VERSION = '2';
+const CACHE_VERSION = '3';
 const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo
@@ -51,6 +58,8 @@ const PRECACHE_URLS = [
   '/static/css/components.css',
   '/static/style.css',
   '/static/chat.js',
+  '/static/js/connection.js',
+  '/static/js/surface-state.js',
   '/static/favicon.svg',
   '/static/icons/icon.svg',
   '/static/icons/icon-192.png',
@@ -74,6 +83,39 @@ const CACHEABLE_ASSET_EXTENSIONS = [
   '.webmanifest',
   '.ico',
   '.woff2',
+];
+
+/* ── B-4 · what the offline shell draws ───────────────────────────────── */
+
+/* The tab bar's five destinations — the same five ``base.html`` renders, in
+   the same order, so the shell's navigation is the app's navigation.
+   ``tests/test_offline_states.py`` parses both and fails when they diverge. */
+const SHELL_DESTINATIONS = [
+  { href: '/', label: 'Home' },
+  { href: '/library', label: 'Library' },
+  { href: '/recommend', label: 'Discover' },
+  { href: '/chat', label: 'Chat' },
+  { href: '/memory', label: 'You' },
+];
+
+/* Every data surface this app draws, from ``web/surfaces.py``.  The shell names
+   each one as unavailable rather than leaving the owner to guess what is
+   missing and what is merely slow.  Same pin, same test. */
+const OFFLINE_SURFACES = [
+  { name: 'stats-bar', label: 'Lifetime totals' },
+  { name: 'streak', label: 'Listening streak' },
+  { name: 'top-artists', label: 'Top artists' },
+  { name: 'top-tracks', label: 'Top tracks' },
+  { name: 'genres', label: 'Genre mix' },
+  { name: 'daily-trend', label: 'Daily trend' },
+  { name: 'platforms', label: 'Platform breakdown' },
+  { name: 'hourly-heatmap', label: 'Hourly heatmap' },
+  { name: 'listening-clock', label: 'Listening clock' },
+  { name: 'tempo-breakdown', label: 'Tempo breakdown' },
+  { name: 'mood-map', label: 'Mood map' },
+  { name: 'explore-chart', label: 'Explorer chart' },
+  { name: 'history', label: 'Playback history' },
+  { name: 'ingest-health', label: 'Ingest health' },
 ];
 
 function isNeverCached(pathname) {
@@ -184,16 +226,69 @@ function cacheFirst(request) {
 }
 
 function offlineNotice() {
-  const body =
-    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>Offline — Spotify AI Analytics</title></head><body>' +
-    '<h1>You are offline</h1>' +
-    '<p>Every number here comes from the live API, so there is nothing to ' +
-    'show from the cache. Reconnect and open the app again.</p>' +
-    '</body></html>';
-  return new Response(body, {
-    status: 503,
+  return new Response(renderOfflineShell(), {
+    status: 200,
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   });
+}
+
+/* B-4 · the app shell, drawn with no network.
+
+   It is a real page, not a notice: the same stylesheets the precache holds (so
+   it arrives already styled), the tab bar, the connection state, and one line
+   per data surface that cannot be read.  Every surface it lists carries
+   `data-surface-state="error"`, which is the same contract the server-rendered
+   surfaces use — a region that cannot be read says so.
+
+   `networkFirst` is what calls this, through `offlineNotice()`: that name is
+   B-3's published entry point and stays the call site. */
+function renderOfflineShell() {
+  const navigation = SHELL_DESTINATIONS.map(function (destination) {
+    return (
+      '<a class="tabbar-link" href="' + destination.href + '">' +
+      '<span class="tabbar-label">' + destination.label + '</span>' +
+      '</a>'
+    );
+  }).join('');
+
+  const unavailable = OFFLINE_SURFACES.map(function (surface) {
+    return (
+      '<li class="offline-surface" data-surface="' + surface.name + '" ' +
+      'data-surface-state="error">' + surface.label + '</li>'
+    );
+  }).join('');
+
+  return (
+    '<!doctype html><html lang="en" data-theme="dark" data-connection-state="offline">' +
+    '<head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>Offline — Spotify AI Analytics</title>' +
+    '<link rel="stylesheet" href="/static/css/design-tokens.css">' +
+    '<link rel="stylesheet" href="/static/css/components.css">' +
+    '<link rel="stylesheet" href="/static/style.css">' +
+    '</head><body data-offline-shell>' +
+    '<main class="main-content" id="main-content">' +
+    '<div id="connection-status" class="ui-connection-status" ' +
+    'data-connection-status data-connection-state="offline" ' +
+    'role="status" aria-live="polite">' +
+    '<span class="ui-connection-dot" aria-hidden="true"></span>' +
+    '<span class="ui-connection-label">You are offline</span>' +
+    '<span class="ui-connection-detail">This is the app shell from the cache. ' +
+    'Every number in this app is read live from the analytics database, so ' +
+    'nothing below can be filled in until the connection comes back.</span>' +
+    '</div>' +
+    '<div class="ui-banner ui-banner-warning" role="status" ' +
+    'data-testid="offline-unavailable">' +
+    '<strong>Unavailable while offline</strong>' +
+    '<p>These regions are read live and cannot be cached. They are not empty ' +
+    'and they are not zero: they are unknown until you are back online.</p>' +
+    '<ul class="offline-surfaces">' + unavailable + '</ul>' +
+    '<p><a href="/">Try again</a></p>' +
+    '</div>' +
+    '</main>' +
+    '<nav class="tabbar" data-testid="tabbar" aria-label="Primary navigation">' +
+    navigation +
+    '</nav>' +
+    '</body></html>'
+  );
 }
