@@ -5,6 +5,7 @@ rows or raw dicts can be fed in directly when convenient.
 """
 
 import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -384,18 +385,75 @@ class MoodMap(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Tempo breakdown (C-8)
+# ---------------------------------------------------------------------------
+
+
+class TempoBucketItem(BaseModel):
+    """C-8 · A single tempo bucket with track and play counts."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    bucket: str = Field(description="Bucket identifier: Slow, Medium, Upbeat, Fast")
+    label: str = Field(description="Label with BPM range, e.g. 'Upbeat (120–150 BPM)'")
+    track_count: int = Field(ge=0, description="Unique tracks in this bucket")
+    play_count: int = Field(ge=0, description="Total plays attributed to this bucket")
+    percentage: float = Field(ge=0, le=100, description="Percentage of mapped tracks")
+
+
+class TempoBreakdown(BaseModel):
+    """C-8 · Complete tempo breakdown over a window with explicit denominator."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    period_days: int = Field(ge=1, description="Trailing window in days")
+    period_label: str = Field(description="Human label from the period table")
+    buckets: list[TempoBucketItem] = Field(description="All 4 tempo buckets in order")
+    mapped_tracks: int = Field(ge=0, description="Tracks with valid tempo features")
+    total_plays: int = Field(ge=0, description="Plays across mapped tracks")
+    played_tracks: int = Field(ge=0, description="All distinct tracks played in window")
+    excluded_tracks: int = Field(ge=0, description="Tracks excluded (no/invalid tempo)")
+
+
+# ---------------------------------------------------------------------------
 # Search result
 # ---------------------------------------------------------------------------
 
 
+#: The catalogue entities the one search field covers (roadmap **E-9**).  The
+#: order is also the order equal-quality matches are presented in.
+SearchKind = Literal["artist", "track", "album", "playlist"]
+
+
 class SearchResult(BaseModel):
-    """A single track returned from a search query."""
+    """One hit from the catalogue search — a track, artist, album or playlist.
+
+    E-9 widened the old track-only result: ``kind`` says which catalogue the row
+    came from, ``subtitle`` carries the second line where the row has one (a
+    track's artist), and ``spotify_id`` is the bare Spotify id when the row's
+    ``spotify_uri`` holds a real one — a ``local:`` URI (KI-027) yields ``None``
+    and the surface falls back to Spotify's search URL.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: int = Field(description="Track database ID")
-    name: str = Field(description="Track name")
-    artist_name: str = Field(description="Primary artist name")
+    id: int = Field(description="Row id in the table ``kind`` names")
+    name: str = Field(description="Name of the track, artist, album or playlist")
+    kind: SearchKind = Field(
+        default="track", description="Which catalogue the hit came from"
+    )
+    artist_name: str = Field(
+        default="",
+        description="Primary artist name (tracks and albums; empty for artist/playlist)",
+    )
+    subtitle: str = Field(
+        default="",
+        description="Second line of the hit: the artist for a track, else empty",
+    )
+    spotify_id: str | None = Field(
+        default=None,
+        description="Bare Spotify id for the hit, or ``None`` when the row has none",
+    )
     duration_ms: int | None = Field(
         default=None, ge=0, description="Track duration in milliseconds"
     )

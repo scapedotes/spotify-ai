@@ -263,6 +263,24 @@
 </section>
 
 <!-- =================================================================== -->
+<!-- Tempo Breakdown (C-8): BPM buckets with explicit denominator        -->
+<!-- =================================================================== -->
+<section class="dashboard-section">
+  <div class="card" id="tempo-breakdown-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Tempo Breakdown
+      </h2>
+      {% if tempo_breakdown and tempo_breakdown.period_label %}
+      <span class="card-subtitle">{{ tempo_breakdown.period_label }}</span>
+      {% endif %}
+    </div>
+    {% include "partials/_tempo_breakdown.html" %}
+  </div>
+</section>
+
+<!-- =================================================================== -->
 <!-- Platform Breakdown + Listening Profile (two-column)                 -->
 <!-- =================================================================== -->
 <section class="dashboard-section dashboard-grid-2">

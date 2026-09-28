@@ -312,6 +312,124 @@ def get_mood_map_excluded(period_days: int = 30) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Tempo breakdown (C-8)
+# ---------------------------------------------------------------------------
+
+TEMPO_BUCKETS: tuple[str, ...] = ("Slow", "Medium", "Upbeat", "Fast")
+
+#: (bucket_name, label, min_bpm_inclusive, max_bpm_exclusive_or_inclusive)
+TEMPO_EDGES: tuple[tuple[str, str, int | None, int | None], ...] = (
+    ("Slow", "Slow (< 90 BPM)", None, 90),
+    ("Medium", "Medium (90–120 BPM)", 90, 120),
+    ("Upbeat", "Upbeat (120–150 BPM)", 120, 150),
+    ("Fast", "Fast (> 150 BPM)", 150, None),
+)
+
+
+def _tempo_case_expression() -> str:
+    """Build the SQL bucketing CASE from :data:`TEMPO_EDGES` — the edges live once.
+
+    ``TEMPO_EDGES`` stores each bucket as ``(name, label, low, high)`` with ``None`` meaning
+    unbounded.  A bucket is half-open ``[low, high)``, the trailing bucket is the ``ELSE``
+    branch, and the boundaries must tile the number line without a gap: a tempo that matched
+    no branch would come back as a NULL bucket, which is invisible to the caller but still
+    counted in the window sum — silently breaking "the buckets sum to the feature-bearing
+    tracks".  So the shape is validated here rather than trusted.
+    """
+    if not TEMPO_EDGES:
+        raise ValueError("TEMPO_EDGES is empty")
+    if TEMPO_EDGES[0][2] is not None:
+        raise ValueError(f"tempo bucket {TEMPO_EDGES[0][0]!r} must be unbounded below")
+    for index, (name, _label, low, high) in enumerate(TEMPO_EDGES):
+        if low is None and high is None:
+            raise ValueError(f"tempo bucket {name!r} is unbounded on both sides")
+        if high is None and index != len(TEMPO_EDGES) - 1:
+            raise ValueError(f"tempo bucket {name!r} is unbounded above but not last")
+        if index:
+            previous_high = TEMPO_EDGES[index - 1][3]
+            if previous_high is None:
+                raise ValueError(f"tempo bucket {name!r} follows an unbounded bucket")
+            if low != previous_high:
+                raise ValueError(
+                    f"tempo bucket {name!r} starts at {low}, but the previous bucket ends at "
+                    f"{previous_high} — the edges would leave a gap"
+                )
+
+    clauses: list[str] = []
+    for name, _label, low, high in TEMPO_EDGES:
+        if low is None:
+            clauses.append(f"WHEN tf.tempo < {high} THEN '{name}'")
+        elif high is None:
+            clauses.append(f"ELSE '{name}'")
+        else:
+            clauses.append(
+                f"WHEN tf.tempo >= {low} AND tf.tempo < {high} THEN '{name}'"
+            )
+    return "CASE " + " ".join(clauses) + " END"
+
+
+#: Derived from TEMPO_EDGES so the bucket edges exist in exactly one place.
+_TEMPO_CASE = _tempo_case_expression()
+
+
+def get_tempo_breakdown(period_days: int = 30) -> TextClause:
+    """Return play and track counts per tempo BPM bucket over the trailing window.
+
+    Buckets: Slow (<90), Medium (90-120), Upbeat (120-150), Fast (>150).
+    Only feature-bearing tracks with non-null, positive tempo are counted.
+    """
+    return text(
+        f"""
+        WITH period_plays AS (
+            SELECT lh.track_id, COUNT(*) AS plays
+            FROM listening_history lh
+            WHERE lh.ts >= {_trailing_window()}
+              AND lh.track_id IS NOT NULL
+            GROUP BY lh.track_id
+        ),
+        bucketed AS (
+            SELECT
+                pp.track_id,
+                pp.plays,
+                {_TEMPO_CASE} AS bucket
+            FROM period_plays pp
+            JOIN track_features tf ON tf.track_id = pp.track_id
+            WHERE tf.tempo IS NOT NULL AND tf.tempo > 0
+        )
+        SELECT
+            bucket,
+            COUNT(*)                             AS track_count,
+            COALESCE(SUM(plays), 0)              AS play_count,
+            SUM(COUNT(*)) OVER ()                AS mapped_tracks,
+            SUM(COALESCE(SUM(plays), 0)) OVER () AS total_plays,
+            {_PERIOD_DAYS_COLUMN}
+        FROM bucketed
+        GROUP BY bucket
+        ORDER BY play_count DESC
+        """
+    ).bindparams(period_days=period_days, data_anchor=None)
+
+
+def get_tempo_breakdown_excluded(period_days: int = 30) -> TextClause:
+    """The period's played-track denominator and tracks lacking valid tempo features."""
+    return text(
+        f"""
+        SELECT
+            COUNT(DISTINCT lh.track_id) AS played_tracks,
+            COUNT(DISTINCT CASE
+                WHEN tf.track_id IS NULL OR tf.tempo IS NULL OR tf.tempo <= 0
+                THEN lh.track_id
+            END)                        AS excluded_tracks,
+            {_PERIOD_DAYS_COLUMN}
+        FROM listening_history lh
+        LEFT JOIN track_features tf ON tf.track_id = lh.track_id
+        WHERE lh.ts >= {_trailing_window()}
+          AND lh.track_id IS NOT NULL
+        """
+    ).bindparams(period_days=period_days, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
 # Hourly patterns  (uses hourly_patterns MV)
 # ---------------------------------------------------------------------------
 

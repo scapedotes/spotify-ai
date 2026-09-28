@@ -32,12 +32,15 @@ from spotify_ai.analytics.schemas import (
     PlatformUsageItem,
     SearchResult,
     StatsHome,
+    TempoBreakdown,
+    TempoBucketItem,
     TopArtistResponse,
     TopTrackResponse,
     TotalStats,
 )
 from spotify_ai.db.queries import (
     MOOD_QUADRANTS,
+    TEMPO_EDGES,
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
@@ -52,6 +55,8 @@ from spotify_ai.db.queries import (
     get_monthly_trend,
     get_overall_skip_rate,
     get_platform_breakdown,
+    get_tempo_breakdown,
+    get_tempo_breakdown_excluded,
     get_timespan_years,
     get_top_artists,
     get_top_tracks,
@@ -449,6 +454,66 @@ class AnalyticsService:
         )
         global_query_cache.set(key, mood)
         return mood
+
+    async def tempo_breakdown(self, period_days: int = 30) -> TempoBreakdown:
+        """C-8 · Tempo breakdown into 4 BPM buckets with explicit denominator.
+
+        Buckets: Slow (<90), Medium (90-120), Upbeat (120-150), Fast (>150).
+        Counts sum to the period's feature-bearing tracks. Missing/zero tempo tracks
+        are reported as excluded_tracks rather than silently discarded or defaulted.
+        """
+        key = self._cache_key("tempo_breakdown", period_days=period_days)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        params: dict[str, object] = {"period_days": period_days}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+
+        rows = await self._fetch_all(
+            get_tempo_breakdown(period_days=period_days), params
+        )
+        ex_row = await self._fetch_one(
+            get_tempo_breakdown_excluded(period_days=period_days), params
+        )
+
+        mapped_tracks = int(rows[0]["mapped_tracks"]) if rows else 0
+        total_plays = int(rows[0]["total_plays"]) if rows else 0
+        played_tracks = int(ex_row["played_tracks"]) if ex_row else 0
+        excluded_tracks = int(ex_row["excluded_tracks"]) if ex_row else 0
+
+        row_map = {r["bucket"]: r for r in rows}
+        bucket_items: list[TempoBucketItem] = []
+        for name, label, _, _ in TEMPO_EDGES:
+            item = row_map.get(name)
+            t_count = int(item["track_count"]) if item else 0
+            p_count = int(item["play_count"]) if item else 0
+            pct = (
+                round((t_count / mapped_tracks * 100), 1) if mapped_tracks > 0 else 0.0
+            )
+            bucket_items.append(
+                TempoBucketItem(
+                    bucket=name,
+                    label=label,
+                    track_count=t_count,
+                    play_count=p_count,
+                    percentage=pct,
+                )
+            )
+
+        period_info = resolve_period(period_days)
+        result = TempoBreakdown(
+            period_days=period_info.days,
+            period_label=period_info.label,
+            buckets=bucket_items,
+            mapped_tracks=mapped_tracks,
+            total_plays=total_plays,
+            played_tracks=played_tracks,
+            excluded_tracks=excluded_tracks,
+        )
+        global_query_cache.set(key, result)
+        return result
 
     async def hourly_patterns(self) -> list[HourlyPattern]:
         """Return listening volume across all hours of the day.

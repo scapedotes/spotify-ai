@@ -525,9 +525,7 @@ async def page_dashboard(
     data = await _safe(
         request, service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
     )
-    clock = await _safe(
-        request, service.listening_clock, None, what="listening_clock"
-    )
+    clock = await _safe(request, service.listening_clock, None, what="listening_clock")
     return _render(
         request,
         "dashboard.html",
@@ -629,8 +627,12 @@ async def page_insights(
         None,
         what="mood_map",
     )
-    clock = await _safe(
-        request, service.listening_clock, None, what="listening_clock"
+    clock = await _safe(request, service.listening_clock, None, what="listening_clock")
+    tempo = await _safe(
+        request,
+        lambda: service.tempo_breakdown(period_days=context["period"]),
+        None,
+        what="tempo_breakdown",
     )
     return _render(
         request,
@@ -640,6 +642,7 @@ async def page_insights(
             "stats_home": home,
             "mood_map": mood_map,
             "clock": clock,
+            "tempo_breakdown": tempo,
             **context,
         },
     )
@@ -674,7 +677,9 @@ async def page_explore(
         "artists": await _safe(
             request,
             # "all time" is a named period, not a magic number - same table as everything else
-            lambda: service.top_artists(period_days=resolve_period("all").days, limit=50),
+            lambda: service.top_artists(
+                period_days=resolve_period("all").days, limit=50
+            ),
             [],
             what="explore_artists",
         ),
@@ -884,11 +889,11 @@ async def fragment_explore_chart(
     ignored rather than silently changing the series.
     """
     chart_data = await _chart_data(
-            request,
-            service,
-            chart_type,
-            _custom_period_days(period, period_days),
-        )
+        request,
+        service,
+        chart_type,
+        _custom_period_days(period, period_days),
+    )
     return _render(
         request,
         "partials/_explore_chart.html",
