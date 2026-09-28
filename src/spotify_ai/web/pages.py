@@ -17,6 +17,7 @@ Layout::
     GET /jobs                      the last runs of every job (G-6)
     GET /history                   playback history, newest first (C-5)
     GET /track/<track_id>           one track: features, plays, memories (C-5)
+    GET /playlist/<playlist_id>     one playlist: metadata, ordered tracks (D-2)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -26,6 +27,7 @@ Layout::
     GET /dashboard/daily-trend      fragment: daily plays line chart
     GET /explore/chart              fragment: bar | line | heatmap
     GET /history/rows               fragment: the next page of the history (C-5)
+    GET /playlist/<id>/rows         fragment: the next page of a playlist (D-2)
 
 Every page renders the degraded banner (``db_offline``) instead of a 500 when
 the database is unreachable, matching the API's degrade policy.
@@ -80,6 +82,8 @@ from spotify_ai.db.queries import (
     LIBRARY_SORTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
+    PLAYLIST_TRACKS_LIMIT_DEFAULT,
+    PLAYLIST_TRACKS_LIMIT_MAX,
 )
 from spotify_ai.db.session import get_db
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
@@ -525,6 +529,10 @@ def library_duration(milliseconds: int | None) -> str:
     ("renders from ``playlist_tracks`` with real durations") is the item that
     derives real lengths from the track rows.  The formatter stays because the row
     field does; the grid will show lengths the day the column does.
+
+    D-2 keeps using it for exactly that real length: the *playlist detail*
+    header renders ``PlaylistDetail.total_duration_ms``, which is summed from
+    the tracks' own durations rather than read off that zeroed column.
     """
     if not milliseconds or milliseconds <= 0:
         return ""
@@ -536,11 +544,31 @@ def library_duration(milliseconds: int | None) -> str:
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
+def track_duration(milliseconds: int | None) -> str:
+    """One track's length as ``m:ss`` (D-2).
+
+    A playlist row is shorter than a phone line, so it needs a clock, not the
+    card's prose ("4 min").  ``None``/``0`` renders empty and the template drops
+    the slot: 83,781 of the 84,195 tracks carry a duration and the rest must read
+    as *unknown* rather than as ``0:00``, which is a length a track does not
+    have.
+    """
+    if not milliseconds or milliseconds <= 0:
+        return ""
+    seconds = milliseconds // 1000
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return (
+        f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+    )
+
+
 # The template builds every sheet link through the one function above.
 _jinja_env.globals["library_href"] = library_href
 # ...and every card's cover through the one path builder (``web/covers.py``).
 _jinja_env.globals["cover_path"] = cover_path
 _jinja_env.filters["library_duration"] = library_duration
+_jinja_env.filters["track_duration"] = track_duration
 
 
 async def _discard_failed_read(db: AsyncSession) -> None:
@@ -1341,6 +1369,118 @@ async def page_artist(
         "artist.html",
         {"artist": artist, "artist_id": artist_id, **context},
         status_code=404 if (artist is None and not offline) else 200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Playlist detail (D-2)
+# ---------------------------------------------------------------------------
+
+#: The sentinel ``_safe`` returns when the *read* failed, as distinct from
+#: ``None``, which means the playlist does not exist.  The two must not be
+#: conflated: a database that could not be read is not proof that a playlist is
+#: gone, so only the second answers 404.
+_PLAYLIST_READ_FAILED = object()
+
+
+async def _playlist_detail(
+    request: Request,
+    service: AnalyticsService,
+    playlist_id: int,
+    cursor: str | None,
+    limit: int,
+) -> Any:
+    """One page of a playlist's detail, degrading rather than 500-ing (D-2).
+
+    A malformed or stale cursor is already ignored by the service (it renders
+    the first page); this is the layer for a *database* failure, and it keeps the
+    three outcomes distinct — a playlist, no such playlist (``None``) and a read
+    that failed (:data:`_PLAYLIST_READ_FAILED`).
+    """
+    if _db_offline(request):
+        return _PLAYLIST_READ_FAILED
+    return await _safe(
+        request,
+        lambda: service.playlist_detail(playlist_id, limit=limit, cursor=cursor),
+        _PLAYLIST_READ_FAILED,
+        what="playlist_detail",
+    )
+
+
+@router.get(
+    "/playlist/{playlist_id}", response_class=HTMLResponse, include_in_schema=False
+)
+async def page_playlist(
+    request: Request,
+    playlist_id: int,
+    service: AnalyticsService = ServiceDep,
+    cursor: str | None = Query(None),
+    limit: int = Query(
+        PLAYLIST_TRACKS_LIMIT_DEFAULT, ge=1, le=PLAYLIST_TRACKS_LIMIT_MAX
+    ),
+) -> HTMLResponse:
+    """One playlist: its metadata and its tracks, in the playlist's own order (D-2).
+
+    The header states what the roadmap's acceptance asks for and nothing it does
+    not: whether the playlist is **owned** (the account's own, so writable once
+    D-9 lands the write-back) or **followed** (somebody else curates it), from
+    the *same* classification the D-1 grid renders.  Beside it: who added most of
+    the tracks, how many tracks resolve, the total length **summed from the
+    tracks' own durations**, and the first/last addition moment.
+
+    The first page renders inside the response; each later page comes from
+    ``/playlist/<id>/rows`` with the cursor the last row on screen produced —
+    keyset, so paging is stable while the sync imports (D-2's acceptance).
+
+    A playlist the catalogue does not have is a 404; a *database* that could not
+    be read is not — it renders the degraded banner, because "we could not look"
+    and "it is not there" are different answers.
+    """
+    detail = await _playlist_detail(request, service, playlist_id, cursor, limit)
+    status = 404 if detail is None else 200
+    return _render(
+        request,
+        "playlist.html",
+        {
+            "playlist": detail if detail is not _PLAYLIST_READ_FAILED else None,
+            "playlist_id": playlist_id,
+            "playlist_read_failed": detail is _PLAYLIST_READ_FAILED,
+        },
+        status_code=status,
+    )
+
+
+@router.get(
+    "/playlist/{playlist_id}/rows",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def fragment_playlist_rows(
+    request: Request,
+    playlist_id: int,
+    service: AnalyticsService = ServiceDep,
+    cursor: str | None = Query(None),
+    limit: int = Query(
+        PLAYLIST_TRACKS_LIMIT_DEFAULT, ge=1, le=PLAYLIST_TRACKS_LIMIT_MAX
+    ),
+) -> HTMLResponse:
+    """The next page of a playlist's tracks — its rows, then the cursor after them.
+
+    Paged by cursor and never by offset (D-2).  A row inserted between two
+    requests carries a position at or after the cursor, so it sorts *after*
+    everything already delivered: it cannot duplicate a row on the page being
+    read, and it cannot push one past the page boundary either.
+    """
+    detail = await _playlist_detail(request, service, playlist_id, cursor, limit)
+    return _render(
+        request,
+        "partials/_playlist_rows.html",
+        {
+            "playlist": detail if detail is not _PLAYLIST_READ_FAILED else None,
+            "playlist_id": playlist_id,
+            "playlist_read_failed": detail is _PLAYLIST_READ_FAILED,
+        },
+        status_code=404 if detail is None else 200,
     )
 
 

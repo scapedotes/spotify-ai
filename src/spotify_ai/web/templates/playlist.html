@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+
+{% block title %}{% if playlist %}{{ playlist.name }} — {% endif %}Playlist — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-2 · Playlist detail (the base surface every later Phase D item operates on).
+
+   Everything in the header is derived from ``playlist_tracks`` ⋈ ``tracks``:
+   the track count, the total length (the playlist row's own
+   ``total_duration_ms`` is 0 for all 1,739 rows), the first/last addition
+   moment, and the mean features.  The one exception is the ownership
+   classification, which comes from the *same* statement D-1's grid uses, so the
+   header and the grid cannot call one playlist two different things.
+
+   The track list is the playlist's own order and is paged by cursor: "Load more"
+   asks /playlist/<id>/rows for the page *after* the last row on screen, so a row
+   inserted while you read cannot repeat or skip one. #}
+<style>
+  .playlist-meta { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm); }
+  .playlist-meta-item { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
+  .playlist-meta-label { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .playlist-meta-value { font-variant-numeric: tabular-nums; }
+  .playlist-track-list { list-style: none; padding: 0; margin: 0; }
+  .playlist-row { display: flex; gap: var(--space-sm); align-items: flex-start; }
+  .playlist-row .ranked-info { min-width: 0; }
+  .playlist-row-position { min-width: var(--space-lg); text-align: right; font-size: var(--font-size-xs); }
+  .playlist-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+  .playlist-row-duration { font-variant-numeric: tabular-nums; }
+  .playlist-more { display: flex; justify-content: center; padding: var(--space-sm) 0; }
+  .playlist-end { font-size: var(--font-size-xs); text-align: center; }
+</style>
+
+{% if playlist_read_failed %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The playlist could not be read. Nothing is shown rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% elif not playlist %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% else %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="playlist-name">{{ playlist.name }}</h1>
+    <p class="page-subtitle">
+      <span class="ui-badge"
+            data-testid="playlist-ownership"
+            data-ownership="{{ playlist.ownership }}"
+            data-writability="{{ 'writable' if playlist.is_owned else 'read-only' }}">{{ 'Owned · writable' if playlist.is_owned else 'Followed' }}</span>
+      {% if playlist.description %}<span class="ui-text-muted">{{ playlist.description }}</span>{% endif %}
+    </p>
+    {# The acceptance line, stated plainly: whose playlist this is, and what that
+       means for editing.  Owned playlists are where D-9's write-back will act;
+       until that lands, nothing here claims a working write affordance. #}
+    <p class="ui-text-muted" data-testid="playlist-writability">
+      {% if playlist.is_owned %}You own this playlist{% if playlist.account %} ({{ playlist.account }}){% endif %}<span data-testid="playlist-writable-flag"> — writable</span> once D-9 lands the write-back; everything here is read-only today.
+      {% else %}You follow this playlist — it is curated by someone else, so no write actions are offered.{% endif %}
+    </p>
+  </div>
+  <div class="page-header-right">
+    {% if playlist.spotify_url %}
+    <a class="ui-btn ui-btn-secondary playlist-spotify" data-testid="playlist-spotify" href="{{ playlist.spotify_url }}" target="_blank" rel="noopener">Open on Spotify</a>
+    {% endif %}
+    <a class="ui-btn ui-btn-ghost" href="/library">Back to the library</a>
+  </div>
+</header>
+
+<section class="dashboard-section" aria-labelledby="playlist-meta-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-meta-heading">Playlist</h2>
+      <span class="ui-text-muted" data-testid="playlist-track-count">{{ '{:,}'.format(playlist.track_count) }} track{{ '' if playlist.track_count == 1 else 's' }}</span>
+    </div>
+    <div class="card-body">
+      <div class="playlist-meta">
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Owner</span>
+          <span class="playlist-meta-value" data-testid="playlist-owner">{{ playlist.owner or "unknown" }}{% if playlist.is_owned and playlist.account %} (you){% endif %}</span>
+        </div>
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Tracks</span>
+          <span class="playlist-meta-value" data-testid="playlist-header-tracks">{{ '{:,}'.format(playlist.track_count) }}</span>
+        </div>
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Total duration</span>
+          <span class="playlist-meta-value" data-testid="playlist-total-duration">{{ playlist.total_duration_ms | library_duration or "unknown" }}</span>
+        </div>
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">First added</span>
+          <span class="playlist-meta-value" data-testid="playlist-first-added">{{ playlist.first_added_at.date().isoformat() if playlist.first_added_at else "unknown" }}</span>
+        </div>
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Last added</span>
+          <span class="playlist-meta-value" data-testid="playlist-last-added">{{ playlist.last_added_at.date().isoformat() if playlist.last_added_at else "unknown" }}</span>
+        </div>
+        {% if playlist.last_modified %}
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Last modified</span>
+          <span class="playlist-meta-value">{{ playlist.last_modified.isoformat() }}</span>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if playlist.feature_averages %}
+<section class="dashboard-section" aria-labelledby="playlist-features-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-features-heading">Average features</h2>
+      <span class="ui-text-muted" data-testid="playlist-feature-coverage">over {{ '{:,}'.format(playlist.feature_averages.tracks_with_features) }} of {{ '{:,}'.format(playlist.track_count) }} tracks with features</span>
+    </div>
+    <div class="card-body">
+      <div class="playlist-meta">
+        {% for name, value in [
+            ("Energy", playlist.feature_averages.energy),
+            ("Danceability", playlist.feature_averages.danceability),
+            ("Valence", playlist.feature_averages.valence),
+            ("Acousticness", playlist.feature_averages.acousticness),
+            ("Instrumentalness", playlist.feature_averages.instrumentalness),
+            ("Speechiness", playlist.feature_averages.speechiness),
+            ("Liveness", playlist.feature_averages.liveness),
+        ] %}
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">{{ name }}</span>
+          <span class="playlist-meta-value" data-testid="playlist-feature">{{ '%.2f' | format(value) }}</span>
+        </div>
+        {% endfor %}
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Tempo (BPM)</span>
+          <span class="playlist-meta-value" data-testid="playlist-feature-tempo">{{ '%.1f' | format(playlist.feature_averages.tempo) }}</span>
+        </div>
+        <div class="playlist-meta-item">
+          <span class="playlist-meta-label">Loudness (dB)</span>
+          <span class="playlist-meta-value" data-testid="playlist-feature-loudness">{{ '%.1f' | format(playlist.feature_averages.loudness) }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="playlist-tracks-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-tracks-heading">Tracks, in playlist order</h2>
+      <span class="ui-text-muted">{{ playlist.rows | length }} of {{ '{:,}'.format(playlist.track_count) }} shown</span>
+    </div>
+    <div class="card-body">
+      <ol class="ranked-list playlist-track-list" id="playlist-tracks" data-playlist-tracks>
+        {% include "partials/_playlist_rows.html" %}
+      </ol>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,60 @@
+{# =========================================================================
+   D-2 · One page of a playlist's tracks, in the playlist's own order
+   =========================================================================
+   Rendered by ``/playlist/<id>`` (the first page) and by
+   ``/playlist/<id>/rows`` (each later page, described by the cursor the
+   previous page handed out).  Both render *this* file, so the page and the
+   "load more" response cannot drift.
+
+   Each row is: the playlist's own position, the track, the artist, the
+   server-rendered relative time of the addition (``added_at_label`` — a
+   phrase, not a date), the genre tag, the track's real duration, and the
+   shared dual-action row (B-6) whose *Open context* opens the track page.
+
+   ``position`` and the addition phrase are rendered because the order *is*
+   the playlist: reading a playlist is reading why a track sits where it does.
+   ========================================================================= #}
+{% from "_macros.html" import track_actions with context %}
+{% if playlist %}
+{% for track in playlist.rows %}
+<li class="ranked-item playlist-row" data-playlist-row
+    data-playlist-id="{{ playlist.id }}"
+    data-position="{{ track.position }}"
+    data-playlist-track-id="{{ track.playlist_track_id }}"
+    data-track-id="{{ track.track_id }}">
+  <span class="ui-text-muted playlist-row-position" data-testid="playlist-row-position" aria-hidden="true">{{ track.position }}</span>
+  <div class="ranked-info">
+    <span class="ranked-name">{{ track.name }}</span>
+    <span class="ranked-sub">{{ track.artist_name }}</span>
+    <span class="playlist-row-meta">
+      {% if track.duration_ms %}<span class="ui-text-muted playlist-row-duration" data-testid="playlist-row-duration" title="{{ track.duration_ms }} ms">{{ track.duration_ms | track_duration }}</span>{% endif %}
+      {% if track.genre %}<span class="ui-badge playlist-row-genre" data-testid="playlist-row-genre">{{ track.genre }}</span>{% endif %}
+      {% if track.added_at_label %}<span class="ui-text-muted playlist-row-added" data-testid="playlist-row-added" title="{{ track.added_at.isoformat() }}">added {{ track.added_at_label }}</span>{% endif %}
+    </span>
+    {# B-6 · the one shared dual-action row; *Open context* is /track/<id>. #}
+    {{ track_actions(track) }}
+  </div>
+</li>
+{% endfor %}
+{% if not playlist.rows %}
+<li class="ui-empty playlist-empty" data-testid="playlist-empty">
+  <span class="ui-empty-title">{{ playlist_empty_title if playlist_empty_title is defined else "No tracks to show" }}</span>
+  <span class="ui-text-muted">{{ playlist_empty_message if playlist_empty_message is defined else "This playlist has no tracks the catalogue can resolve, or the page asked for a cursor past the end of the list." }}</span>
+</li>
+{% endif %}
+<li class="playlist-more" id="playlist-more">
+  {% if playlist.next_cursor %}
+  <button type="button" class="ui-btn ui-btn-secondary playlist-more-btn"
+          hx-get="/playlist/{{ playlist.id }}/rows?cursor={{ playlist.next_cursor | urlencode }}&amp;limit={{ playlist.limit }}"
+          hx-target="#playlist-more"
+          hx-swap="outerHTML">Load more tracks</button>
+  {% elif playlist.rows %}
+  <p class="ui-text-muted playlist-end" data-testid="playlist-end">{{ playlist_end_message if playlist_end_message is defined else "That is every track in this playlist." }}</p>
+  {% endif %}
+</li>
+{% else %}
+<li class="ui-empty playlist-empty" data-testid="playlist-unavailable">
+  <span class="ui-empty-title">The playlist could not be read</span>
+  <span class="ui-text-muted">Nothing is shown rather than a guess — reload when the database is back.</span>
+</li>
+{% endif %}
