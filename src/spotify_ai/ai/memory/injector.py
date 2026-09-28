@@ -3,6 +3,10 @@
 Recalls relevant memories from MemoryStore and prepends them to the
 conversation context as a synthetic system message, enabling
 the LLM to reference them during response generation.
+
+Roadmap **F-5** made the recall itself hybrid (Postgres full-text + pgvector,
+fused and reranked — see :mod:`spotify_ai.ai.memory.retrieval`); the vector-only
+path stays reachable as the always-available fallback F-6 is built against.
 """
 
 import logging
@@ -12,6 +16,15 @@ from typing import Any
 from spotify_ai.ai.memory.lifecycle import filter_unretired
 
 logger = logging.getLogger(__name__)
+
+#: Retrieval strategies this injector can be built with.
+RETRIEVAL_MODES = frozenset({"hybrid", "vector"})
+
+#: The cosine floor the vector-only path applies.  F-5 does not use it: a floor
+#: is a statement about one lane, and it was emptying recall for questions whose
+#: best match sat just under it.  Kept for ``retrieval="vector"`` so that path
+#: behaves exactly as it did before this item.
+VECTOR_FLOOR = 0.7
 
 
 class MemoryInjector:
@@ -25,15 +38,31 @@ class MemoryInjector:
             "a retired memory stops being recalled" means in practice (F-11).
             When omitted, no filtering happens — the injector is usable with a
             store alone, which is how the unit tests drive it.
+        retrieval: ``"hybrid"`` (default) recalls through
+            ``memory_store.recall_hybrid`` when the store provides it;
+            ``"vector"`` forces the cosine-only path.  A store without
+            ``recall_hybrid`` falls back to cosine automatically, so an older
+            store or a test double is never the reason a turn loses its
+            memories.
+
+    Raises:
+        ValueError: If *retrieval* is not one of :data:`RETRIEVAL_MODES`.
     """
 
     def __init__(
         self,
         memory_store: Any,
         retirement: Callable[[], Awaitable[dict[int, str]]] | None = None,
+        *,
+        retrieval: str = "hybrid",
     ) -> None:
+        if retrieval not in RETRIEVAL_MODES:
+            raise ValueError(
+                f"retrieval must be one of {sorted(RETRIEVAL_MODES)}, got {retrieval!r}"
+            )
         self._store = memory_store
         self._retirement = retirement
+        self._retrieval = retrieval
 
     async def _without_retired(
         self, memories: list[dict[str, Any]]
@@ -60,6 +89,36 @@ class MemoryInjector:
             )
         return kept
 
+    async def _recall_for_question(
+        self, session_id: str, question: str
+    ) -> list[dict[str, Any]]:
+        """Recall memories for a real question — hybrid by default (F-5).
+
+        ``recall_hybrid`` runs both lanes and fuses them; the vector-only path is
+        the fallback, kept because F-6's service implements the same interface and
+        needs the always-available Postgres path behind it, and because a store
+        that does not implement ``recall_hybrid`` (an older store, a test double,
+        another implementation) must keep working rather than lose the turn's
+        memories.
+        """
+        recall_hybrid: Any = (
+            getattr(self._store, "recall_hybrid", None)
+            if self._retrieval == "hybrid"
+            else None
+        )
+        if callable(recall_hybrid):
+            return await recall_hybrid(
+                session_id=session_id,
+                query_text=question,
+                top_k=5,
+            )
+        return await self._store.recall_memories(
+            session_id=session_id,
+            query_text=question,
+            top_k=5,
+            threshold=VECTOR_FLOOR,
+        )
+
     async def inject(
         self,
         session_id: str,
@@ -72,9 +131,11 @@ class MemoryInjector:
     ) -> list[dict[str, Any]]:
         """Recall memories and prepend them to *context*.
 
-        If the question is meaningful (non-empty and not a greeting),
-        uses ``recall_memories`` with cosine similarity.  Falls back to
-        ``recall_all`` (freshness-based) when there is no query context.
+        If the question is meaningful (non-empty and not a greeting), recalls
+        through the configured strategy — hybrid retrieval by default (F-5),
+        cosine similarity for ``retrieval="vector"``.  Falls back to
+        ``recall_all`` (freshness-based) when there is no query context or
+        nothing matched.
 
         Args:
             session_id: The session identifier.
@@ -108,15 +169,10 @@ class MemoryInjector:
                     polarity_threshold=polarity_threshold or 0.3,
                 )
             elif (question.strip() and not self._is_trivial(question)) or always_inject:
-                memories = await self._store.recall_memories(
-                    session_id=session_id,
-                    query_text=question,
-                    top_k=5,
-                    threshold=0.7,
-                )
+                memories = await self._recall_for_question(session_id, question)
                 if not memories:
                     logger.debug(
-                        "No vector-match memories for session %s, trying freshness",
+                        "No matching memories for session %s, trying freshness",
                         session_id,
                     )
                     memories = await self._store.recall_all(

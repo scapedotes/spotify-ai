@@ -16,6 +16,7 @@ from spotify_ai.ai.memory.provenance import (
     provenance_for,
     provenance_rows,
 )
+from spotify_ai.ai.memory.retrieval import DEFAULT_TOP_K, HybridRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +25,9 @@ logger = logging.getLogger(__name__)
 #: learned from an ingest run or a taste signal is not the property of the turn
 #: that happened to recall it, so it answers for every session.  Keeping it as
 #: one *named* session rather than dropping the filter keeps recall's contract —
-#: "what this conversation knows" — intact until F-5's hybrid retrieval replaces
-#: the scoping rule with a ranked one.
+#: "what this conversation knows" — intact.  F-5 fused two ranked lanes *inside*
+#: this scope; which memories belong to a conversation is an ownership question
+#: and ranking does not answer it, so the scope survived the item unchanged.
 _SESSION_SCOPE = "session_id IN (:sid, :global_sid)"
 
 
@@ -80,6 +82,7 @@ class MemoryStore:
         self,
         embed_service: Any,  # EmbeddingService (avoid circular import at base)
         session_factory: Callable[[], Any] | None = None,
+        retriever: HybridRetriever | None = None,
     ) -> None:
         """Initialise the store.
 
@@ -87,6 +90,9 @@ class MemoryStore:
             embed_service: An ``EmbeddingService`` instance for vector generation.
             session_factory: Optional async session factory. Defaults to
                 ``async_session_factory`` from ``spotify_ai.db.session``.
+            retriever: The hybrid retriever ``recall_hybrid`` uses (F-5).
+                Defaults to a :class:`HybridRetriever` with the shipped tuning;
+                injectable so a test can drive the store with a stub.
         """
         self._embed = embed_service
         if session_factory is None:
@@ -94,6 +100,7 @@ class MemoryStore:
 
             session_factory = async_session_factory
         self._session_factory: Callable[[], Any] = session_factory
+        self._retriever = retriever or HybridRetriever()
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -243,6 +250,65 @@ class MemoryStore:
                 top_k,
                 threshold,
             )
+            await session.commit()
+
+        return rows
+
+    async def recall_hybrid(
+        self,
+        session_id: str,
+        query_text: str,
+        top_k: int = DEFAULT_TOP_K,
+        *,
+        candidate_k: int | None = None,
+        threshold: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Recall memories by hybrid retrieval — Postgres FTS + pgvector (F-5).
+
+        Embeds *query_text*, runs both lanes, fuses them by reciprocal rank and
+        reranks the fused candidates (see
+        :mod:`spotify_ai.ai.memory.retrieval`), then stamps ``last_recalled_at``
+        on what it returns — the retrieval itself is read-only, so the freshness
+        ordering stays the store's job.
+
+        The embedding is best-effort by design: if the embedder is down the
+        lexical lane still answers, which is strictly more than the vector-only
+        path could do.  A recall that returned nothing because one of its two
+        lanes was unavailable would be the wrong failure.
+
+        Args:
+            session_id: The conversation's session (plus the global one).
+            query_text: The user's question.
+            top_k: Maximum number of results (default 5).
+            candidate_k: How deep each lane reads before fusion.
+            threshold: Optional cosine floor on the vector lane alone.  ``None``
+                (default) applies none.
+
+        Returns:
+            Memory dicts as ``recall_memories`` returns them, plus the
+            retrieval's fields: ``vector_rank``, ``lexical_rank``, ``lanes``,
+            ``rrf_score``, ``fusion``, ``coverage``, ``recency`` and ``score``.
+        """
+        query_vector: list[float] | None
+        try:
+            query_vector = await self._embed.embed_text(query_text)
+        except Exception:
+            logger.exception(
+                "Query embedding failed; recalling through the lexical lane alone"
+            )
+            query_vector = None
+
+        async with self._session_factory() as session:
+            rows = await self._retriever.recall(
+                session,
+                session_id=session_id,
+                query_text=query_text,
+                query_vector=query_vector,
+                top_k=top_k,
+                candidate_k=candidate_k,
+                threshold=threshold,
+            )
+            await _touch_rows(rows, session)
             await session.commit()
 
         return rows

@@ -2,7 +2,9 @@
 
 Roadmap **F-9** added the write-back half: :mod:`provenance` (what every write
 must carry) and :mod:`write_back` (which real activity is worth remembering).
-Both are re-exported here so callers have one import.
+**F-5** added the retrieval half: :mod:`retrieval` (Postgres full-text + pgvector,
+fused and reranked) and :mod:`recall_eval` (the fixture that scores it).  Both are
+re-exported here so callers have one import.
 """
 
 from spotify_ai.ai.memory.extractor import MemoryExtractor
@@ -14,6 +16,16 @@ from spotify_ai.ai.memory.provenance import (
     MemorySource,
     ProvenanceError,
 )
+from spotify_ai.ai.memory.recall_eval import (
+    HIT_AT_3_BAR,
+    RecallFixture,
+    evaluate,
+)
+from spotify_ai.ai.memory.retrieval import (
+    HybridRetriever,
+    hit_at_k,
+    reciprocal_rank_fusion,
+)
 from spotify_ai.ai.memory.scorer import score_memory_text
 from spotify_ai.ai.memory.store import MemoryStore
 from spotify_ai.ai.memory.write_back import (
@@ -24,8 +36,10 @@ from spotify_ai.ai.memory.write_back import (
 
 __all__ = [
     "GLOBAL_SESSION_ID",
+    "HIT_AT_3_BAR",
     "MEMORY_SIGNAL",
     "Candidate",
+    "HybridRetriever",
     "MemoryExtractor",
     "MemoryInjector",
     "MemoryProvenance",
@@ -33,6 +47,10 @@ __all__ = [
     "MemoryStore",
     "MemoryWriteBack",
     "ProvenanceError",
+    "RecallFixture",
     "default_write_back",
+    "evaluate",
+    "hit_at_k",
+    "reciprocal_rank_fusion",
     "score_memory_text",
 ]

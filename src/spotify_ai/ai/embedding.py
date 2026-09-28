@@ -8,8 +8,10 @@ vectors (see vault: wiki/concepts/llm-generated-embeddings).
 """
 
 import asyncio
+import base64
 import hashlib
 import logging
+import struct
 from typing import Any
 
 from spotify_ai.config.settings import Settings
@@ -44,6 +46,11 @@ class EmbeddingService:
     def dim(self) -> int:
         """The embedding dimension produced by the configured model."""
         return self._dim
+
+    @property
+    def model_name(self) -> str:
+        """The configured model's name — recorded beside any vector it produced."""
+        return self._model_name
 
     # ------------------------------------------------------------------
     # Public API
@@ -107,3 +114,25 @@ def normalize_vector(vector: list[float]) -> list[float]:
     if norm == 0.0:
         return list(vector)
     return [v / norm for v in vector]
+
+
+def pack_vector(vector: list[float]) -> str:
+    """Encode *vector* as base64 little-endian float32.
+
+    The transport format of the F-5 recall fixture, which commits real
+    embeddings so its score is reproducible without a model download: a JSON
+    array of 768 floats per row is several times the bytes and unreadable.
+    """
+    return base64.b64encode(struct.pack(f"<{len(vector)}f", *vector)).decode("ascii")
+
+
+def unpack_vector(encoded: str) -> list[float]:
+    """Decode what :func:`pack_vector` wrote.
+
+    Raises:
+        ValueError: If the payload is not a whole number of float32 values.
+    """
+    raw = base64.b64decode(encoded)
+    if len(raw) % 4 != 0:
+        raise ValueError(f"packed vector of {len(raw)} bytes is not float32-aligned")
+    return list(struct.unpack(f"<{len(raw) // 4}f", raw))
