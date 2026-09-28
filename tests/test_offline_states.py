@@ -104,6 +104,9 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     "genre-explore": {
         "explore": SimpleNamespace(playlist=[], empty_reason=None, limit=25)
     },
+    # E-6 · the release list: no rows, no recorded run — the state a store with no
+    # ``new_releases`` row renders.
+    "releases": {"releases": None},
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -285,6 +288,27 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
             ],
             empty_reason=None,
             limit=25,
+        )
+    },
+    "releases": {
+        "releases": SimpleNamespace(
+            rows=[
+                SimpleNamespace(
+                    album_id="2E6NHT6PZ4FJuEyRTqYCkz",
+                    name="Night Drive",
+                    artist_id=51,
+                    artist_name="The Cure",
+                    album_type="single",
+                    release_date="2026-09-19",
+                    total_tracks=2,
+                    held_tracks=0,
+                    already_held=False,
+                    score=59.8,
+                    spotify_url="https://open.spotify.com/album/2E6NHT6PZ4FJuEyRTqYCkz",
+                    why="The Cure is #7 in your artist affinity (195 plays).",
+                )
+            ],
+            empty_reason=None,
         )
     },
     "genre-explore": {

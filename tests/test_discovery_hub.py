@@ -52,7 +52,12 @@ ROADMAP_LABELS: tuple[str, ...] = (
 #: is asserted the other way round: the placeholder is **gone** and the item's
 #: own result list is **there**, which is what stops a later edit from quietly
 #: reverting a delivered surface to the placeholder.
-DELIVERED: dict[str, str] = {"discography": "E-3", "similar": "E-2", "genres": "E-4"}
+DELIVERED: dict[str, str] = {
+    "discography": "E-3",
+    "similar": "E-2",
+    "genres": "E-4",
+    "releases": "E-6",
+}
 
 #: The attribute a delivered surface's own screen is recognised by — one that is
 #: rendered whether or not the database answered, so this stays a statement
@@ -61,6 +66,7 @@ DELIVERED_MARKERS: dict[str, str] = {
     "discography": "data-discography-picker",
     "similar": 'data-testid="similar-seed-picker"',
     "genres": 'data-testid="genres-picker"',
+    "releases": 'data-testid="releases-window"',
 }
 
 COMPONENTS_CSS = (

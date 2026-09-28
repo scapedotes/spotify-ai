@@ -216,7 +216,7 @@ def normalize_release_date(value: str | None) -> str | None:
         month = int(parts[1]) if len(parts) > 1 else 1
         day = int(parts[2]) if len(parts) > 2 else 1
         return date(year, month, day).isoformat()
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         return None
 
 
@@ -391,6 +391,7 @@ NOTHING_STORED_REASON = (
     "category's own status above says which."
 )
 
+
 #: The sentence when a run stored releases but none is inside the window.
 def nothing_in_window_reason(window_days: int, stored: int) -> str:
     """Why the list is empty although the rail holds releases."""
@@ -443,6 +444,55 @@ def order_description() -> str:
     return (
         f"Ordered by {new_releases_order_words()}; the tie-break is total, so the "
         "same window renders the same list twice."
+    )
+
+
+def truncation_sentence(shown: int, total: int, limit: int) -> str:
+    """Why the list is shorter than the window holds: the cap, stated.
+
+    A short page that does not say it was cut is a page that reads as the whole
+    answer, and the count it was cut from (`new_count`) is already on the row —
+    this is that number in words.
+    """
+    hidden = max(0, int(total) - int(shown))
+    return (
+        f"The list is capped at {int(limit)} rows and this window holds "
+        f"{int(total)}, so {hidden} release{'s' if hidden != 1 else ''} "
+        f"{'are' if hidden != 1 else 'is'} not shown — narrow the window to see them."
+    )
+
+
+def ingest_sentence(
+    *,
+    label: str,
+    interval_label: str,
+    last_success_label: str,
+    overdue_label: str,
+    stale: bool,
+    ever_run: bool,
+) -> str:
+    """The category's freshness, as the one sentence the surface prints.
+
+    Read from the recorded run, not from an assumption: ``never synced``, a
+    failed last run and a stale success are three different states and the owner
+    acts differently on each (the rule G-7's banner follows, applied to this
+    surface's own category).
+    """
+    if not ever_run:
+        return (
+            f"The {label} ingest has never run, so this list has never been filled "
+            f"— the category is scheduled {interval_label} and the first run stores "
+            "each followed artist's newest albums and singles."
+        )
+    if stale:
+        return (
+            f"The {label} ingest last succeeded {last_success_label} and runs "
+            f"{interval_label}, so it is {overdue_label} — releases since then may "
+            "be missing from this list."
+        )
+    return (
+        f"The {label} ingest last succeeded {last_success_label} "
+        f"({interval_label}), so this list is current as of that run."
     )
 
 

@@ -1,6 +1,6 @@
 """Continuous Spotify ingest — keeps the database current with the account.
 
-Six independent sources, each idempotent and each recording its own cursor in
+Seven independent sources, each idempotent and each recording its own cursor in
 ``sync_state`` so the scheduler can ask "what is due?" and run only that:
 
 ==========================  ==================================================
@@ -10,9 +10,10 @@ playlists                   playlists and their memberships
 followed_artists            followed artists
 top_items                   Spotify's top artists and tracks for a time range
 artist_genres               Spotify genres + popularity per artist, by play volume
+new_releases                each followed artist's newest albums and singles (E-6)
 ==========================  ==================================================
 
-The *second* genre source (roadmap F-13) is deliberately not one of the six: it
+The *second* genre source (roadmap F-13) is deliberately not one of the seven: it
 is a bounded, rate-limited backfill for the artists Spotify answered with
 nothing, and it runs as its own one-shot pass (``spotify-ai second-genres``, or
 ``GenreProvenanceService``) rather than on the ingest tick.  See
@@ -47,6 +48,7 @@ from spotify_ai.db.models import (
     Track,
     UserPlaylist,
 )
+from spotify_ai.services import releases as releases_service
 from spotify_ai.services.spotify_sync import SpotifySyncService
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,11 @@ SOURCE_INTERVALS: dict[str, int] = {
     "followed_artists": 21600,
     "top_items": 86400,
     "artist_genres": 21600,
+    # E-6 · the release rail.  The key and the interval are the releases module's
+    # own constants rather than a second spelling of them here: the surface reads
+    # this category's ``sync_state`` row by that key, and the freshness it reports
+    # is judged against this interval (``ingest_health.assess``).
+    releases_service.SOURCE: releases_service.SOURCE_INTERVAL_SECONDS,
 }
 
 
@@ -874,6 +881,64 @@ class SpotifyIngestService:
             invalidate_on_write("ingest.recently_played")
         return summary
 
+    @classmethod
+    def sync_new_releases(cls, db: Session) -> dict[str, Any]:
+        """E-6 · store each followed artist's newest albums and singles.
+
+        The fetching and the parsing live in :mod:`spotify_ai.services.releases`
+        — one ``/artists/{id}/albums`` call per followed artist (85 today), with
+        the per-artist failures collected rather than raised — because the surface
+        that renders the result and the run that fills it have to agree on the
+        record's keys.  This method is the rail's half: it hands the module the
+        rail's own ``_get`` (so rate limiting and error handling are one
+        implementation), then records the outcome in ``sync_state`` under the
+        category's own ``SOURCE``, which is the row the stale-ingest banner reads.
+
+        No backfill lives here.  The run asks only for each artist's newest page
+        and stores at most ``MAX_STORED_RELEASES`` records; it deliberately does
+        **not** walk the 44,581 albums this catalogue already holds to fill in
+        release dates — that is the "N API calls" the roadmap forbids, and it is
+        why ``db.queries.ALBUM_RELEASE_DATE_AVAILABLE`` is an explicit flag rather
+        than a silent COALESCE.
+        """
+        token = cls.token(db)
+        if not token:
+            return {"status": "no_token"}
+
+        try:
+            with httpx.Client(timeout=20.0) as client:
+
+                def fetch(url: str, params: dict[str, Any]) -> dict[str, Any]:
+                    return cls._get(client, url, token, params)
+
+                summary = releases_service.sync(db, token, fetch)
+        except Exception as exc:  # noqa: BLE001 — the rail records, never crashes
+            state = cls._state(db, releases_service.SOURCE)
+            cls._finish_state(state, "error", error=str(exc)[:500])
+            cls._learning_run(
+                db, "ingest.releases", "error", 0, 0, {"error": str(exc)[:500]}
+            )
+            db.commit()
+            return {"status": "error", "error": str(exc)[:500]}
+
+        state = cls._state(db, releases_service.SOURCE)
+        cls._finish_state(
+            state,
+            summary["status"],
+            items_total=summary["stored"],
+            details=summary["details"],
+        )
+        cls._learning_run(
+            db,
+            "ingest.releases",
+            summary["status"],
+            summary["fetched"],
+            summary["stored"],
+            {"artists": summary["artists"], "errors": summary["errors"]},
+        )
+        db.commit()
+        return summary
+
     # ── Orchestration ───────────────────────────────────────────────────────
 
     @classmethod
@@ -894,6 +959,27 @@ class SpotifyIngestService:
         return due
 
     @classmethod
+    def source_handlers(cls, db: Session) -> dict[str, Any]:
+        """Every category's run, keyed by the ``sync_state`` source it writes.
+
+        One mapping, read by ``run_due`` and by the test that pins the two tables
+        together: a source added to :data:`SOURCE_INTERVALS` without a handler
+        here would be "due" on every tick and fail inside the loop, which is a
+        silent stall of exactly the kind the ingest-health surface exists to
+        catch.  E-6's release category is the seventh entry, and the pin covers it
+        like the six before it.
+        """
+        return {
+            "recently_played": lambda: cls.sync_recently_played(db),
+            "liked_songs": lambda: cls.sync_liked_songs(db),
+            "playlists": lambda: cls.sync_playlists(db),
+            "followed_artists": lambda: cls.sync_followed_artists(db),
+            "top_items": lambda: cls.sync_top_items(db),
+            "artist_genres": lambda: cls.sync_artist_genres(db),
+            releases_service.SOURCE: lambda: cls.sync_new_releases(db),
+        }
+
+    @classmethod
     def run_due(cls, db: Session, now: datetime | None = None) -> dict[str, Any]:
         """Run every source that is due, then refresh materialized views once.
 
@@ -907,14 +993,7 @@ class SpotifyIngestService:
         due = cls.due_sources(db, now=now)
         skipped = [source for source in SOURCE_INTERVALS if source not in due]
 
-        handlers = {
-            "recently_played": lambda: cls.sync_recently_played(db),
-            "liked_songs": lambda: cls.sync_liked_songs(db),
-            "playlists": lambda: cls.sync_playlists(db),
-            "followed_artists": lambda: cls.sync_followed_artists(db),
-            "top_items": lambda: cls.sync_top_items(db),
-            "artist_genres": lambda: cls.sync_artist_genres(db),
-        }
+        handlers = cls.source_handlers(db)
 
         results: dict[str, Any] = {}
         touched_plays = False

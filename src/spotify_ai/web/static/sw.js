@@ -119,6 +119,7 @@ const OFFLINE_SURFACES = [
   { name: 'ingest-health', label: 'Ingest health' },
   { name: 'similar-songs', label: 'Similar songs' },
   { name: 'genre-explore', label: 'Genre playlist' },
+  { name: 'releases', label: 'Releases' },
 ];
 
 function isNeverCached(pathname) {

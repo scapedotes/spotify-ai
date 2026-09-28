@@ -96,7 +96,14 @@ class TestSourceIntervals:
             "followed_artists": 21600,
             "top_items": 86400,
             "artist_genres": 21600,
+            # E-6's release rail, whose key and interval are the releases
+            # module's own constants (``releases.SOURCE_INTERVAL_SECONDS``).
+            "new_releases": 21600,
         }
+
+    def test_every_category_names_a_run(self):
+        """A due source with no handler would fail on every tick, silently."""
+        assert set(SpotifyIngestService.source_handlers(None)) == set(SOURCE_INTERVALS)
 
     def test_shortest_interval_is_the_recently_played_poll(self):
         assert min(SOURCE_INTERVALS.values()) == 900

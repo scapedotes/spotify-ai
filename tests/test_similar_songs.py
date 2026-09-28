@@ -618,19 +618,22 @@ class TestTheRouteOrder:
         assert 'data-testid="similar-seed-picker"' in body
         assert "Results are not built yet" not in body
 
-    def test_the_other_entry_points_still_render_e_1_s_placeholder(self) -> None:
-        """E-3, E-4, E-5 and E-6 own the rest — minus the ones that have landed.
+    def test_the_entry_points_without_a_surface_still_render_e_1_s_placeholder(
+        self,
+    ) -> None:
+        """E-5 is the one card left without its own screen.
 
-        E-2's own screen and E-3's and E-4's are delivered, so the door no longer
-        serves those three; ``tests/test_discovery_hub.py``'s ``DELIVERED`` table
-        is the same list, asserted from the other side.
+        E-2's, E-3's, E-4's and E-6's are delivered, so the door no longer serves
+        those four; ``tests/test_discovery_hub.py``'s ``DELIVERED`` table is the
+        same list, asserted from the other side.
         """
-        for entry in ("unknown", "releases"):
+        for entry in ("unknown",):
             body = client(db_available=False).get(f"/discover/{entry}").text
             assert "Results are not built yet" in body, entry
         for delivered, marker in (
             ("discography", "data-discography-picker"),
             ("genres", 'data-testid="genres-picker"'),
+            ("releases", 'data-testid="releases-window"'),
         ):
             body = client(db_available=False).get(f"/discover/{delivered}").text
             assert "Results are not built yet" not in body, delivered

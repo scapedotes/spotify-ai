@@ -2231,12 +2231,23 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # similar *to*, so neither has a meaningful no-argument call.
         "similar_seed",
         "similar_tracks",
+        # E-6's two: both are scoped by the ``sync_state`` source the ingest
+        # writes, which is the category's own key rather than a literal here.
+        "new_releases_for_followed_artists",
+        "new_releases_state",
         # E-4's two genre-shaped builders: the tag is the whole subject of each,
         # and a genre playlist with no genre is not a thing this file can build.
         "genre_affinity_artists",
         "genre_playlist_candidates",
     }
 )
+
+#: The ``sync_state`` source key the release category writes.  ``services/releases``
+#: owns the string (``releases.SOURCE``); this file only needs a value to bind, and
+#: spelling it here rather than importing a service into a builder test keeps the
+#: two halves of the ratchet independent.
+RELEASES_SOURCE = "new_releases"
+
 
 #: Names the introspection must always find.  Without this the ratchet could go
 #: vacuous — a change that made every return annotation a string would leave it
@@ -2481,6 +2492,59 @@ class TestPlaylistStudioBuilders:
         ):
             first = str(builder(*args))
             assert str(builder(*args)) == first, builder.__name__
+
+
+class TestNewReleasesBuilders:
+    """E-6's builders: the scored list and the ingest's own row.
+
+    The behaviour lives in ``tests/test_releases.py``; what this class adds is the
+    *property* half every builder here must carry — a ``TextClause``, a bound
+    parameter rather than an interpolated one, and purity under repetition — so
+    the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        for stmt in (
+            queries.new_releases_for_followed_artists(RELEASES_SOURCE),
+            queries.new_releases_state(RELEASES_SOURCE),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_source_is_bound_and_never_interpolated(self) -> None:
+        for stmt in (
+            queries.new_releases_for_followed_artists(RELEASES_SOURCE),
+            queries.new_releases_state(RELEASES_SOURCE),
+        ):
+            assert ":source" in str(stmt)
+            assert stmt._bindparams["source"].value == RELEASES_SOURCE
+
+    def test_the_window_and_the_limit_are_bound_and_clamped(self) -> None:
+        stmt = queries.new_releases_for_followed_artists(
+            RELEASES_SOURCE, limit=10**6, window_days=10**6
+        )
+        assert stmt._bindparams["limit"].value == queries.NEW_RELEASES_LIMIT_MAX
+        assert (
+            stmt._bindparams["window_days"].value
+            == queries.NEW_RELEASES_WINDOW_MAX_DAYS
+        )
+        assert (
+            queries.new_releases_for_followed_artists(
+                RELEASES_SOURCE, limit=-5, window_days=-5
+            )
+            ._bindparams["limit"]
+            .value
+            == 1
+        )
+
+    @given(source=text(alphabet="abcdefghijklmnopqrstuvwxyz_", min_size=1, max_size=24))
+    @settings(max_examples=25)
+    def test_every_builder_is_pure_for_any_source(self, source: str) -> None:
+        for builder in (
+            queries.new_releases_for_followed_artists,
+            queries.new_releases_state,
+        ):
+            first = str(builder(source))
+            assert str(builder(source)) == first, builder.__name__
 
 
 class TestEveryBuilderIsPropertyTested:

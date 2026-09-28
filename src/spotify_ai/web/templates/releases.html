@@ -1,0 +1,115 @@
+{#
+  E-6 · Releases (IMG-3's fifth card) — new albums and singles from the artists
+  this account follows, scored against the taste profile.
+
+  One page, one stage: there is nothing to pick first, so ``/discover/releases``
+  is the list.  Four things this screen states rather than implies, because each
+  one is a way a list like this lies:
+
+  * **what "new" means** — a window in days, with the window's own links above
+    the list (``?window=30``), and the sentence the query uses on the page;
+  * **how it is ordered** — read from the SQL's own keys
+    (``queries.new_releases_order_words``), so the page cannot describe an order
+    the statement does not apply;
+  * **how much was left out** — the deduplication against our own ``tracks`` is
+    counted and stated (``services/releases.dedup_sentence``), never silently
+    applied;
+  * **how old the fetch is** — the ingest's recorded run, from this category's
+    own ``sync_state`` row.  When the last success is older than the interval the
+    category runs on, the banner below says so and names how late it is: the
+    list is then explicitly not a picture of this week.
+
+  Album art is not drawn: no table in this schema holds an image URL, and a
+  placeholder that looks like cover art is worse than the album's own link.
+#}
+{% extends "base.html" %}
+{% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ entry.label }}</h1>
+    <p class="page-subtitle">{{ entry.summary }}</p>
+    <p class="ui-text-muted" data-testid="releases-scope">
+      {{ scope_statement }} Roadmap item <strong>{{ entry.item }}</strong>.
+    </p>
+    <p class="ui-text-muted" data-testid="releases-window-sentence">{{ window_sentence }}</p>
+    <p class="ui-text-muted" data-testid="releases-order">{{ order_words }}</p>
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert" data-testid="releases-degraded">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The releases could not be read, and the ingest's last run could not be
+       checked. Reload when the database is back.</p>
+  </div>
+</div>
+{% endif %}
+
+{% if releases and releases.ingest.stale %}
+{# The stale-ingest criterion, as an assertion about a recorded timestamp: the
+   banner appears when ``sync_state.last_run_at`` is older than the interval the
+   category runs on (or when the category has never run at all). #}
+<div class="ui-banner ui-banner-warning" role="status"
+     data-testid="releases-stale-banner" data-surface="releases"
+     data-release-overdue="{{ releases.ingest.overdue_label }}">
+  <strong>Releases are behind</strong>
+  <p>{{ releases.ingest.sentence }}
+    <a href="/system-status">Ingest health</a>
+  </p>
+</div>
+{% endif %}
+
+<section class="ui-card" aria-labelledby="releases-window-heading" data-testid="releases-window">
+  <h2 class="ui-card-title" id="releases-window-heading">What counts as new</h2>
+  <ul class="ui-row-wrap" data-release-windows>
+    {% for choice in window_choices %}
+    <li>
+      <a class="ui-btn {{ 'ui-btn-primary' if choice == window_days else 'ui-btn-secondary' }}"
+         data-release-window="{{ choice }}"
+         href="{{ surface_path }}?window={{ choice }}"
+         {% if choice == window_days %}aria-current="true"{% endif %}>{{ choice }} days</a>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="ui-text-muted">{{ window_sentence }} The window is capped at
+    {{ window_max_days }} days; a wider one would stop being a list of new
+    releases.</p>
+</section>
+
+<section class="ui-card" aria-labelledby="releases-list-heading">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="releases-list-heading">New releases</h2>
+    {% if releases %}
+    <span class="ui-text-muted" data-testid="releases-count">
+      {{ releases.shown }} shown of {{ releases.new_count }} new
+      {%- if releases.already_held_count %}, {{ releases.already_held_count }} already in your catalogue{% endif %}
+    </span>
+    {% endif %}
+  </div>
+  <ol class="ranked-list" data-ranked-list="releases">
+    {% include "partials/_release_rows.html" %}
+  </ol>
+  {% if releases %}
+  <p class="ui-text-muted" data-testid="releases-dedup">{{ releases.dedup_sentence }}</p>
+  {% if releases.truncation_sentence %}
+  <p class="ui-text-muted" data-testid="releases-truncated">{{ releases.truncation_sentence }}</p>
+  {% endif %}
+  {% if releases.profile_reason %}
+  <p class="ui-text-muted" data-testid="releases-no-profile">{{ releases.profile_reason }}</p>
+  {% endif %}
+  <p class="ui-text-muted" data-testid="releases-ingest">
+    {{ releases.ingest.sentence }}
+    {%- if releases.ingest.ever_run %}
+    The last run asked about {{ releases.ingest.artists_asked }} followed
+    artists, fetched {{ releases.ingest.fetched }} releases and stored
+    {{ releases.ingest.stored_releases }} records
+    {%- if releases.ingest.error_count %}, with {{ releases.ingest.error_count }}
+    artist(s) failing (the rest were kept){% endif %}.
+    {%- endif %}
+  </p>
+  {% endif %}
+</section>
+{% endblock %}

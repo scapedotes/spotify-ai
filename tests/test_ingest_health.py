@@ -150,7 +150,10 @@ def test_stale_sources_keeps_the_rails_own_order():
         _row("artist_genres", age_seconds=21600 + 600),
     ]
     stale = [entry.source for entry in stale_sources(health_from_rows(rows, now=NOW))]
-    assert stale == ["playlists", "followed_artists", "artist_genres"]
+    # ``followed_artists`` and E-6's ``new_releases`` have no row in this fixture,
+    # and a category that has never run is stale by the rule, not absent from the
+    # answer — so both are named, in the rail's order.
+    assert stale == ["playlists", "followed_artists", "artist_genres", "new_releases"]
 
 
 # ── Which surface depends on what ───────────────────────────────────────────

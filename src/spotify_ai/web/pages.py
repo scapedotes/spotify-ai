@@ -96,6 +96,7 @@ from spotify_ai.playlist_studio.preview import (
     studio_links,
 )
 from spotify_ai.services import job_runs
+from spotify_ai.services import releases as releases_surface
 from spotify_ai.services.learning_journal import (
     DEFAULT_DAYS as JOURNAL_DAYS,
     MAX_DAYS as JOURNAL_MAX_DAYS,
@@ -2218,6 +2219,74 @@ async def page_genre_explore(
                 missing_genre_reason(term) if (term and explore) else None
             ),
             "top_artist_sentence": top_artist_sentence,
+            "db_offline": _db_offline(request) or read_failed,
+        },
+    )
+
+
+# ── E-6 · Releases — the surface E-1's fifth card opens ─────────────────────
+# Registered *above* ``HUB_PATH/{slug}`` for the same reason E-2's, E-3's and
+# E-4's blocks are: FastAPI matches routes in registration order, so this exact
+# path is E-6's screen and the generic entry screen below keeps serving the two
+# entry points whose results are still their own item's work.  A test pins the
+# order, so moving this block silently returns the placeholder.
+
+RELEASES_PATH = f"{HUB_PATH}/{releases_surface.SURFACE_SLUG}"
+
+
+@router.get(RELEASES_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_releases(
+    request: Request,
+    window: int | None = Query(None, ge=1, le=releases_surface.WINDOW_MAX_DAYS),
+    limit: int | None = Query(None, ge=1, le=releases_surface.MAX_LIMIT),
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """New albums and singles from the followed artists, scored (E-6).
+
+    One stage, because there is nothing to pick first: the list, its window (an
+    ordinary ``?window=`` link set, so the screen needs no JavaScript) and the
+    ingest's own freshness.
+
+    The window and the limit are clamped here as well as in the statement — the
+    URL is a caller, and a caller may not raise either ceiling.
+
+    A read that failed renders the degraded state instead of an empty one and is
+    never a 404: "the database could not be read" and "nothing came out" are
+    different answers (E-3's rule, applied here), and this surface's empty state
+    carries the ingest's own reason on top of it.
+    """
+    entry = entry_point(releases_surface.SURFACE_SLUG)
+    window_days = min(
+        max(1, int(window or releases_surface.WINDOW_DAYS)),
+        releases_surface.WINDOW_MAX_DAYS,
+    )
+    size = min(
+        max(1, int(limit or releases_surface.DEFAULT_LIMIT)),
+        releases_surface.MAX_LIMIT,
+    )
+    releases_page = None
+    read_failed = False
+    if not _db_offline(request):
+        try:
+            releases_page = await service.new_releases(
+                window_days=window_days, limit=size
+            )
+        except Exception as exc:  # noqa: BLE001 — a page must not 500 on a read
+            log.warning("page query new_releases failed (%s) — degraded state", exc)
+            read_failed = True
+    return _render(
+        request,
+        "releases.html",
+        {
+            "entry": entry,
+            "surface_path": RELEASES_PATH,
+            "window_days": window_days,
+            "window_choices": list(releases_surface.WINDOW_CHOICES),
+            "window_max_days": releases_surface.WINDOW_MAX_DAYS,
+            "window_sentence": releases_surface.window_sentence(window_days),
+            "order_words": releases_surface.order_description(),
+            "scope_statement": releases_surface.SCOPE_STATEMENT,
+            "releases": releases_page,
             "db_offline": _db_offline(request) or read_failed,
         },
     )

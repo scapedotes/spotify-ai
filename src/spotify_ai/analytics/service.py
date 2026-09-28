@@ -23,6 +23,8 @@ from spotify_ai.analytics.cursor import (
 from spotify_ai.analytics.filters import GENRE_OPTION_LIMIT, TrackFilters
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
+from spotify_ai.services import ingest_health
+from spotify_ai.services import releases as releases_surface
 from spotify_ai.services.period import resolve_period
 from spotify_ai.services.genre_explore import (
     DEFAULT_GENRE_LIMIT,
@@ -99,6 +101,7 @@ from spotify_ai.analytics.schemas import (
     MoodMap,
     MoodPoint,
     MoodQuadrant,
+    NewReleases,
     PeriodRange,
     PlatformUsageItem,
     PlaybackHistoryPage,
@@ -118,6 +121,8 @@ from spotify_ai.analytics.schemas import (
     PlaylistTrackPlay,
     PlaylistTrackRow,
     RediscoveryTrack,
+    ReleaseIngest,
+    ReleaseRow,
     RADAR_AXIS_LABELS,
     RadarAxis,
     SearchResult,
@@ -224,6 +229,9 @@ from spotify_ai.db.queries import (
     library_grid,
     playlist_artist_concentration,
     most_played_seed_tracks,
+    new_releases_for_followed_artists,
+    new_releases_order_words,
+    new_releases_state,
     playlist_edit_rows,
     playlist_edit_source,
     playlist_feature_averages,
@@ -324,6 +332,30 @@ def spotify_playlist_url(uri: str | None) -> str | None:
     """
     entity = search_entity_id(uri)
     return f"https://open.spotify.com/playlist/{entity}" if entity else None
+
+
+def spotify_album_url(uri: str | None) -> str | None:
+    """The album's own page on Spotify, or ``None`` when its id is not real.
+
+    E-6's stored records come from Spotify's own ``/artists/{id}/albums`` answer,
+    so their ids are genuine and the link is the row's one external action.  The
+    reading is :func:`search_entity_id`'s — the same rule
+    :func:`spotify_playlist_url` and the discography's album link follow — so a
+    record whose id a future ingest wrote differently links nowhere rather than
+    to a page that does not exist.
+    """
+    entity = search_entity_id(uri)
+    return f"https://open.spotify.com/album/{entity}" if entity else None
+
+
+def _optional_int(value: object) -> int | None:
+    """*value* as an int, or ``None`` when it is missing.
+
+    The releases state row's counts (``artists``/``fetched``) are absent for a
+    category that has never run, and ``0`` would be a different claim from "the
+    run did not record this" — so the two are kept apart.
+    """
+    return None if value is None else int(value)
 
 
 def _display_timezone() -> str:
@@ -2525,6 +2557,233 @@ class AnalyticsService:
             ),
             coverage=coverage_model,
             limit=size,
+        )
+
+    # ------------------------------------------------------------------
+    # E-6 · Releases — new albums and singles from the followed artists
+    # ------------------------------------------------------------------
+
+    async def new_releases(
+        self,
+        *,
+        window_days: int = releases_surface.WINDOW_DAYS,
+        limit: int = releases_surface.DEFAULT_LIMIT,
+        now: datetime | None = None,
+    ) -> NewReleases:
+        """What the release ingest stored, scored and deduplicated (E-6).
+
+        Two reads, in this order: the category's own ``sync_state`` row — *when*
+        it last worked and *what* it stored — and the scored rows over that same
+        stored payload.  The first is also what makes the page's staleness banner
+        answerable: ``now`` is injectable so a test can move the clock against a
+        recorded ``last_run_at`` and assert the banner appears and disappears
+        without waiting for a real interval to pass.
+
+        The list is *new music*: every row the statement returns that we already
+        hold tracks from is counted (``already_held_count``) and left out of
+        ``rows``, which is why the statement returns them at all — a surface that
+        filtered in SQL could not say how many it left out.  Because the
+        statement orders new rows first, the limit can only ever cut a held row,
+        so the drawn list is the first ``limit`` *new* rows.
+
+        ``rows == []`` is not an error: ``empty_reason`` picks between the four
+        absences (never ingested, nothing stored, nothing in the window, all of
+        it already ours), and a *read* that failed raises instead — the page
+        renders its degraded state for that one (E-3's rule).
+
+        Not cached: the statement is one pass over at most ``MAX_STORED_RELEASES``
+        JSONB records, and the freshness it reports is the point of the surface —
+        a cached copy would report a fresh list over a stale ingest.
+        """
+        window = max(1, min(int(window_days), releases_surface.WINDOW_MAX_DAYS))
+        size = max(1, min(int(limit), releases_surface.MAX_LIMIT))
+        state = await self._fetch_one(new_releases_state(releases_surface.SOURCE))
+        rows = await self._fetch_all(
+            new_releases_for_followed_artists(
+                releases_surface.SOURCE, limit=size, window_days=window
+            )
+        )
+
+        stored = self._coerce_int((state or {}).get("stored_releases"))
+        has_profile = bool((state or {}).get("has_profile"))
+        counts = rows[0] if rows else {}
+        in_window = self._coerce_int(counts.get("in_window_count"))
+        new_count = self._coerce_int(counts.get("new_count"))
+        already_held = self._coerce_int(counts.get("already_held_count"))
+        if rows:
+            stored = self._coerce_int(counts.get("stored_count")) or stored
+
+        listed: list[ReleaseRow] = []
+        for row in rows:
+            held = self._coerce_int(row.get("held_tracks"))
+            if held:
+                continue
+            artist_signal_value = self._coerce_float(row.get("artist_signal"))
+            genre_signal_value = self._coerce_float(row.get("genre_signal"))
+            listed.append(
+                ReleaseRow(
+                    album_id=str(row.get("album_id") or ""),
+                    album_uri=row.get("album_uri"),
+                    spotify_url=spotify_album_url(row.get("album_uri")),
+                    name=str(row.get("name") or ""),
+                    artist_id=self._coerce_int(row.get("artist_id")),
+                    artist_name=str(row.get("artist_name") or ""),
+                    album_type=str(row.get("album_type") or ""),
+                    release_date=str(row.get("release_date") or ""),
+                    release_date_precision=str(row.get("release_date_precision") or ""),
+                    released_on=row.get("released_on"),
+                    total_tracks=self._coerce_int(row.get("total_tracks")),
+                    held_tracks=held,
+                    already_held=bool(held),
+                    score=self._coerce_float(row.get("score")),
+                    artist_signal=artist_signal_value,
+                    genre_signal=genre_signal_value,
+                    artist_rank=(
+                        None
+                        if row.get("artist_rank") is None
+                        else int(row["artist_rank"])
+                    ),
+                    artist_plays=(
+                        None
+                        if row.get("artist_plays") is None
+                        else int(row["artist_plays"])
+                    ),
+                    artist_score=(
+                        None
+                        if row.get("artist_score") is None
+                        else self._coerce_float(row.get("artist_score"))
+                    ),
+                    matched_genre=row.get("matched_genre"),
+                    why=releases_surface.explain(
+                        has_profile=has_profile,
+                        artist_name=str(row.get("artist_name") or ""),
+                        artist_rank=(
+                            None
+                            if row.get("artist_rank") is None
+                            else int(row["artist_rank"])
+                        ),
+                        artist_plays=(
+                            None
+                            if row.get("artist_plays") is None
+                            else int(row["artist_plays"])
+                        ),
+                        artist_signal_value=artist_signal_value,
+                        matched_genre=row.get("matched_genre"),
+                        genre_signal_value=genre_signal_value,
+                    ),
+                )
+            )
+
+        ingest = self._release_ingest(state, now=now)
+        shown = len(listed)
+        return NewReleases(
+            rows=listed,
+            window_days=window,
+            window_choices=list(releases_surface.WINDOW_CHOICES),
+            window_sentence=releases_surface.window_sentence(window),
+            order_words=new_releases_order_words(),
+            dedup_sentence=releases_surface.dedup_sentence(
+                already_held, shown + already_held
+            ),
+            truncation_sentence=(
+                releases_surface.truncation_sentence(shown, new_count, size)
+                if new_count > shown
+                else None
+            ),
+            empty_reason=self._releases_empty_reason(
+                state=state,
+                stored=stored,
+                new_count=new_count,
+                already_held=already_held,
+                shown=shown,
+                window=window,
+            ),
+            profile_reason=None if has_profile else releases_surface.NO_PROFILE_REASON,
+            has_profile=has_profile,
+            limit=size,
+            stored_count=stored,
+            in_window_count=in_window,
+            new_count=new_count,
+            already_held_count=already_held,
+            shown=shown,
+            truncated=new_count > shown,
+            ingest=ingest,
+        )
+
+    @staticmethod
+    def _releases_empty_reason(
+        *,
+        state: dict[str, Any] | None,
+        stored: int,
+        new_count: int,
+        already_held: int,
+        shown: int,
+        window: int,
+    ) -> str | None:
+        """Which absence the empty list is, in the surface's own words.
+
+        The four are different answers: nothing was ever fetched, a run stored
+        nothing, what is stored is older than the window, or everything in the
+        window is already in the catalogue.  An empty list with rows in ``shown``
+        needs no reason at all.
+        """
+        if shown or new_count:
+            return None
+        if state is None:
+            return releases_surface.NEVER_INGESTED_REASON
+        if not stored:
+            return releases_surface.NOTHING_STORED_REASON
+        if already_held:
+            return releases_surface.all_held_reason(already_held, window)
+        # Nothing in the window, and nothing held either: the stored set is simply
+        # older than the window (a stored release with no date is outside every
+        # window, which is the same answer for the reader).
+        return releases_surface.nothing_in_window_reason(window, stored)
+
+    def _release_ingest(
+        self, state: dict[str, Any] | None, *, now: datetime | None = None
+    ) -> ReleaseIngest:
+        """The category's freshness, from the row the ingest wrote (criterion 3).
+
+        One rule, one implementation: ``ingest_health.assess`` is what G-7's
+        banner and the rail's own ``run_due`` read, so this surface cannot call a
+        category fresh that the ingest's own health table calls late.
+        """
+        health = ingest_health.assess(
+            releases_surface.SOURCE,
+            interval=releases_surface.SOURCE_INTERVAL_SECONDS,
+            last_run_at=(state or {}).get("last_run_at"),
+            last_status=(state or {}).get("last_status"),
+            last_error=(state or {}).get("last_error"),
+            now=now,
+        )
+        return ReleaseIngest(
+            source=health.source,
+            label=health.label,
+            interval_seconds=health.interval_seconds,
+            interval_label=health.interval_label,
+            last_success_at=health.last_success_at,
+            last_attempt_at=health.last_attempt_at,
+            last_status=health.last_status,
+            last_error=health.last_error,
+            age_seconds=health.age_seconds,
+            stale=health.stale,
+            ever_run=state is not None,
+            last_success_label=health.last_success_label,
+            overdue_label=health.overdue_label,
+            sentence=releases_surface.ingest_sentence(
+                label=health.label,
+                interval_label=health.interval_label,
+                last_success_label=health.last_success_label,
+                overdue_label=health.overdue_label,
+                stale=health.stale,
+                ever_run=state is not None,
+            ),
+            stored_releases=self._coerce_int((state or {}).get("stored_releases")),
+            artists_asked=_optional_int((state or {}).get("artists_asked")),
+            fetched=_optional_int((state or {}).get("fetched")),
+            fetched_at=(state or {}).get("fetched_at"),
+            error_count=self._coerce_int((state or {}).get("error_count")),
         )
 
     async def similar_seed_picks(

@@ -2023,3 +2023,190 @@ class GenreExplore(BaseModel):
         default=None, description="Why there is no playlist, when there is none"
     )
     limit: int = Field(default=25, ge=1, description="How many tracks were asked for")
+
+
+# ---------------------------------------------------------------------------
+# Releases (E-6) — new albums and singles from the followed artists
+# ---------------------------------------------------------------------------
+
+
+class ReleaseRow(BaseModel):
+    """One stored release, scored against the taste profile and deduplicated.
+
+    Every number a row prints is one the statement computed *for that row*: the
+    two signals, the affinity rank and play count behind the artist term, the
+    genre the genre term came from, and the count of tracks we already hold from
+    the album.  ``why`` is those numbers in words
+    (``services/releases.explain``), so the row names its evidence instead of
+    asserting a rank.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    album_id: str = Field(description="Spotify's album id — the record's own key")
+    album_uri: str | None = Field(
+        default=None, description="The stored ``spotify:album:<id>`` URI"
+    )
+    spotify_url: str | None = Field(
+        default=None, description="The album's page on Spotify, when its id is real"
+    )
+    name: str = Field(description="Album or single name, as Spotify returned it")
+    artist_id: int = Field(
+        description="``artists.id`` of the *followed* artist the release is filed under"
+    )
+    artist_name: str = Field(default="", description="That artist's name")
+    album_type: str = Field(
+        default="", description="``album`` or ``single`` — Spotify's own word"
+    )
+    release_date: str = Field(
+        default="", description="The raw date string, exactly as Spotify returned it"
+    )
+    release_date_precision: str = Field(
+        default="", description="``day``, ``month`` or ``year`` — what the date means"
+    )
+    released_on: datetime.date | None = Field(
+        default=None,
+        description="The stored date, padded by the ingest; ``None`` is outside every window",
+    )
+    total_tracks: int = Field(default=0, ge=0, description="Spotify's track count")
+    held_tracks: int = Field(
+        default=0, ge=0, description="Tracks of this album our catalogue already holds"
+    )
+    already_held: bool = Field(
+        default=False, description="``held_tracks > 0`` — the dedup, on the row"
+    )
+    score: float = Field(default=0.0, description="The match score, 0–100, one decimal")
+    artist_signal: float = Field(
+        default=0.0, ge=0, le=1, description="The artist term, normalised 0–1"
+    )
+    genre_signal: float = Field(
+        default=0.0, ge=0, le=1, description="The genre term, normalised 0–1"
+    )
+    artist_rank: int | None = Field(
+        default=None, description="Where the artist sits in ``artist_affinity``"
+    )
+    artist_plays: int | None = Field(
+        default=None, description="That artist's plays in the profile"
+    )
+    artist_score: float | None = Field(
+        default=None, description="That artist's raw affinity score"
+    )
+    matched_genre: str | None = Field(
+        default=None, description="The genre the genre term came from, if any"
+    )
+    why: str = Field(description="Why this row is here, as its own numbers")
+
+
+class ReleaseIngest(BaseModel):
+    """The releases category's recorded state — when it last worked, and how late.
+
+    Read from the category's own ``sync_state`` row, the one the ingest writes:
+    ``stale`` is the rail's rule (``services/ingest_health.assess``) applied to
+    that recorded timestamp, so the banner this surface renders is an assertion
+    about a stored fact rather than a decoration.  The counts beside it are what
+    the run stored, which is how an empty list distinguishes "never ran" from
+    "ran and found nothing".
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    source: str = Field(description="The ``sync_state.source`` this was read from")
+    label: str = Field(description="The category's name — ``Releases``")
+    interval_seconds: int = Field(
+        ge=1, description="How often the rail runs it, in seconds"
+    )
+    interval_label: str = Field(description="That interval in words: ``every 6 h``")
+    last_success_at: datetime.datetime | None = Field(
+        default=None, description="The last run that worked (``success``/``partial``)"
+    )
+    last_attempt_at: datetime.datetime | None = Field(
+        default=None, description="The last run of any kind"
+    )
+    last_status: str | None = Field(
+        default=None, description="That run's recorded status"
+    )
+    last_error: str | None = Field(
+        default=None, description="The error string, when the last run failed"
+    )
+    age_seconds: int | None = Field(
+        default=None, description="How long ago the reference run was"
+    )
+    stale: bool = Field(
+        description="Whether the last success is older than the interval, or absent"
+    )
+    ever_run: bool = Field(description="Whether the category has a recorded run at all")
+    last_success_label: str = Field(description="The last success, or ``never``")
+    overdue_label: str = Field(
+        description="How far past its interval it is: ``3 h overdue``, ``never synced``"
+    )
+    sentence: str = Field(
+        description="The freshness, as the one sentence the page prints"
+    )
+    stored_releases: int = Field(
+        default=0, ge=0, description="Release records the stored payload holds"
+    )
+    artists_asked: int | None = Field(
+        default=None, description="Followed artists the last run asked about"
+    )
+    fetched: int | None = Field(
+        default=None, description="Release records the last run fetched"
+    )
+    fetched_at: str | None = Field(
+        default=None, description="When the payload itself was fetched (ISO-8601)"
+    )
+    error_count: int = Field(
+        default=0, ge=0, description="Per-artist failures the last run recorded"
+    )
+
+
+class NewReleases(BaseModel):
+    """The whole answer behind ``/discover/releases``, for one window.
+
+    ``rows == []`` is a state, not a failure, and ``empty_reason`` says which of
+    the four absences it is: the rail has never recorded a run, the run stored
+    nothing, the stored releases are all outside the window, or every release in
+    the window is already ours (the dedup stated as the reason).  A *read* that
+    failed is none of those — the page renders its degraded state for that, as
+    every B-4 surface does.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    rows: list[ReleaseRow] = Field(
+        default_factory=list, description="Scored rows, new first, best first"
+    )
+    window_days: int = Field(description='What "new" means on this render')
+    window_choices: list[int] = Field(
+        default_factory=list, description="The windows the surface offers as links"
+    )
+    window_sentence: str = Field(description="The window, in the surface's own words")
+    order_words: str = Field(description="The order the SQL applied, in words")
+    dedup_sentence: str = Field(description="How many releases were left out, and why")
+    truncation_sentence: str | None = Field(
+        default=None, description="Why the list is shorter than the window holds"
+    )
+    empty_reason: str | None = Field(
+        default=None, description="Why there are no rows, when there are none"
+    )
+    profile_reason: str | None = Field(
+        default=None, description="Why no row carries a match score, when none does"
+    )
+    has_profile: bool = Field(description="Whether a taste profile was read")
+    limit: int = Field(ge=1, description="How many rows were asked for")
+    stored_count: int = Field(
+        default=0, ge=0, description="Distinct albums the rail holds"
+    )
+    in_window_count: int = Field(
+        default=0, ge=0, description="Stored albums released inside the window"
+    )
+    new_count: int = Field(
+        default=0,
+        ge=0,
+        description="In-window releases we do not hold — the list's true size",
+    )
+    already_held_count: int = Field(
+        default=0, ge=0, description="In-window releases we already hold"
+    )
+    shown: int = Field(default=0, ge=0, description="Rows actually drawn")
+    truncated: bool = Field(description="Whether the limit cut the list short")
+    ingest: ReleaseIngest = Field(description="When the rail last filled this list")

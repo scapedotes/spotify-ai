@@ -190,6 +190,17 @@ SURFACES: tuple[Surface, ...] = (
         "Genre playlist",
         "No playlist for this genre yet.",
     ),
+    # E-6 · the scored release list.  Server-rendered HTML that can be empty for
+    # four different reasons (never ingested, nothing stored, nothing in the
+    # window, all of it already in the catalogue), so it is registered for the
+    # same reason E-2's list is: the shell can name it and the four-state
+    # contract has to hold on it.
+    Surface(
+        "releases",
+        "partials/_release_rows.html",
+        "Releases",
+        "No new releases from the artists you follow right now.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

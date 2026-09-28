@@ -4360,6 +4360,7 @@ def new_releases_for_followed_artists(
             FROM release rel
             LEFT JOIN profile p ON TRUE
             LEFT JOIN albums al ON al.spotify_uri = 'spotify:album:' || rel.album_id
+            LEFT JOIN artists a ON a.id = rel.artist_id
             LEFT JOIN LATERAL (
                 SELECT count(t.id) AS tracks
                 FROM tracks t
@@ -4390,7 +4391,7 @@ def new_releases_for_followed_artists(
                      LATERAL jsonb_array_elements(
                          COALESCE(p.genre_affinity, '[]'::jsonb)
                      ) g
-                WHERE g ->> 'genre' = ag ->> 'genre'
+                WHERE g ->> 'genre' = ag #>> '{{}}'
                 ORDER BY (g ->> 'score')::float8 DESC
                 LIMIT 1
             ) bg ON TRUE

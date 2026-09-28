@@ -49,6 +49,10 @@ SOURCE_LABELS: dict[str, str] = {
     "followed_artists": "Followed artists",
     "top_items": "Top items",
     "artist_genres": "Artist genres",
+    # E-6 · the release rail.  Its own module owns the source key
+    # (``services/releases.SOURCE``) and the interval it runs on; this is only
+    # the name the surfaces print.
+    "new_releases": "Releases",
 }
 
 #: ``sync_state.last_status`` values that mean "this category last worked".
@@ -63,6 +67,9 @@ SURFACE_SOURCES: dict[str, tuple[str, ...]] = {
     "dashboard": ("recently_played", "liked_songs", "artist_genres"),
     "insights": ("recently_played", "artist_genres"),
     "explore": ("recently_played", "artist_genres"),
+    # E-6 · the releases surface renders nothing but this category's own payload,
+    # so it is the one page whose data is entirely this one ingest's.
+    "releases": ("new_releases",),
 }
 
 #: The advisory lock :func:`execute_manual_sync` takes, so two processes cannot
