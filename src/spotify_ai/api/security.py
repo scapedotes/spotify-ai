@@ -54,6 +54,7 @@ UI_API_PREFIXES = (
     "/api/visualizer/",  # visualizer.html — sample tracks
     "/api/enrich",  # dashboard.html — enrichment status/history/trigger
     "/api/export",  # explore.html — CSV export of the current view
+    "/api/search",  # insights.html — the library header's one search field (E-9)
     "/api/spotify/playlists/",  # recommend.html — playlist export and sync
 )
 

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.services.period import resolve_period
 from spotify_ai.analytics.schemas import (
     DailyTrend,
     DashboardSummary,
@@ -65,9 +66,8 @@ from spotify_ai.db.queries import (
     get_total_unique_artists,
     get_total_unique_tracks,
     get_unique_counts_range,
-    search_tracks,
+    search_catalog,
 )
-from spotify_ai.services.period import resolve_period
 
 
 _SPOTIFY_TRACK_PREFIX = "spotify:track:"
@@ -89,6 +89,31 @@ def spotify_track_id(uri: str | None) -> str | None:
         return candidate[len(_SPOTIFY_TRACK_PREFIX) :] or None
     if "/track/" in candidate:
         return candidate.rsplit("/track/", 1)[-1].split("?")[0] or None
+    if candidate.isalnum() and len(candidate) == 22:
+        return candidate
+    return None
+
+
+def search_entity_id(uri: str | None) -> str | None:
+    """The real Spotify id inside *uri*, for **any** search-hit kind (E-9).
+
+    The one search field returns artists, tracks, albums and playlists, whose
+    ``spotify_uri`` follows the same three shapes ``spotify_track_id`` handles
+    for tracks: ``spotify:<kind>:<id>``, an ``open.spotify.com`` URL, or a bare
+    id.  The dataset also carries synthetic ``local:<kind>:<hex>`` URIs for
+    imported rows (KI-027) and ``user_playlists.spotify_id`` is nullable, so a
+    row with no genuine identity returns ``None`` and the surface falls back to
+    Spotify's search URL instead of linking a page that does not exist.
+    """
+    if not uri:
+        return None
+    candidate = uri.strip()
+    if candidate.startswith("spotify:"):
+        parts = candidate.split(":")
+        tail = parts[-1] if len(parts) == 3 else ""
+        return tail or None
+    if "/" in candidate:
+        return candidate.rsplit("/", 1)[-1].split("?")[0] or None
     if candidate.isalnum() and len(candidate) == 22:
         return candidate
     return None
@@ -773,17 +798,30 @@ class AnalyticsService:
             ),
         )
 
-    async def search_tracks(self, query: str, limit: int = 20) -> list[SearchResult]:
-        """Search for tracks whose name matches *query* (case-insensitive)."""
-        if not query or not query.strip():
+    async def search_catalog(self, query: str, limit: int = 20) -> list[SearchResult]:
+        """One ranked search across tracks, artists, albums and playlists (E-9).
+
+        Rows carry their kind, the second line a surface may render
+        (``subtitle``) and the bare Spotify id when the row has a real one, so
+        the caller needs no second lookup.  Ranking lives in
+        :func:`spotify_ai.db.queries.search_catalog`.
+
+        Not cached, as the track search it replaces was not: a search is a
+        keystroke, the pattern space is unbounded, and caching every prefix a
+        user types would only evict the dashboard's own keys.
+        """
+        term = query.strip() if query else ""
+        if not term:
             return []
-        stmt = search_tracks(query=query.strip(), limit=limit)
-        rows = await self._fetch_all(stmt)
+        rows = await self._fetch_all(search_catalog(query=term, limit=limit))
         return [
             SearchResult(
                 id=self._coerce_int(r["id"]),
                 name=r["name"],
-                artist_name=r["artist_name"],
+                kind=r["kind"],
+                artist_name=r["subtitle"] if r["kind"] == "track" else "",
+                subtitle=r["subtitle"],
+                spotify_id=search_entity_id(r.get("spotify_uri")),
                 duration_ms=self._coerce_int(r["duration_ms"])
                 if r.get("duration_ms") is not None
                 else None,

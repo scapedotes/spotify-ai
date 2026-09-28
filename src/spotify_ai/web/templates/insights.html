@@ -10,6 +10,8 @@
     <h1 class="page-title">Insights</h1>
     <p class="page-subtitle">Deep analysis of your listening patterns — {{ period_label }}</p>
   </div>
+  <!-- E-9 · search lives in the library header (IMG-8); this is the Library tab's page. -->
+  {% include "partials/_search_field.html" %}
 </header>
 
 <!-- =================================================================== -->
@@ -495,6 +497,8 @@
 {% endblock %}
 
 {% block scripts %}
+<!-- E-9 · the library header's search field drives this script. -->
+<script src="/static/js/search.js" defer></script>
 <script>
 (function () {
   function esc(s) {

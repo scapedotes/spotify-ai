@@ -31,6 +31,7 @@ from spotify_ai.config import Settings
 from spotify_ai.db.session import get_db
 from spotify_ai.api.degrade_policy import degrade
 
+
 def _days(period: str | int | None) -> int:
     """The window in days, resolved by the one table in :mod:`spotify_ai.services.period`.
 
@@ -250,16 +251,21 @@ async def get_dashboard_summary(
 @router.get(
     "/search",
     response_model=list[SearchResult],
-    summary="Search tracks by name",
+    summary="Search tracks, artists, albums and playlists",
 )
 @degrade(backend_name="analytics")
-async def search_tracks(
+async def search_catalog(
     service: AnalyticsService = ServiceDep,
     q: str = Query(..., min_length=1, description="Search query"),
     limit: int = Query(default=20, ge=1, le=100, description="Max results"),
 ) -> list[SearchResult]:
-    """Case-insensitive search for tracks matching *q*."""
-    return await service.search_tracks(query=q, limit=limit)
+    """One ranked search across tracks, artists, albums and playlists (E-9).
+
+    Ranked by match quality first — an exact title match outranks a title
+    prefix, which outranks a substring — then by kind, popularity and name.
+    The library header (``insights.html``) is the caller.
+    """
+    return await service.search_catalog(query=q, limit=limit)
 
 
 # ---------------------------------------------------------------------------

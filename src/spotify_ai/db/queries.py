@@ -826,34 +826,189 @@ def get_tracks_needing_enrichment(
     """).bindparams(limit=limit, min_plays=min_plays)
 
 
-def search_tracks(query: str, limit: int = 20) -> TextClause:
-    """Search tracks by name using case-insensitive substring match (ILIKE).
+# ---------------------------------------------------------------------------
+# Search (E-9) — one field across tracks, artists, albums and playlists
+# ---------------------------------------------------------------------------
 
-    Returns matching tracks together with their artist name.
-    """
-    return text(
-        """
+#: The catalogue the one search field covers (roadmap **E-9**), in the order the
+#: statement presents entities that match equally well.  ``match_rank`` comes
+#: first, so the kind order only breaks a tie: an artist is named before the
+#: track, album and playlist of the same match quality, because the field's most
+#: common query is an artist's name (that is also the phrase E-9's acceptance
+#: criterion measures).
+SEARCH_KINDS: tuple[str, ...] = ("artist", "track", "album", "playlist")
+
+#: One branch per kind.  Every branch selects the *same* eleven columns — the
+#: eight the API returns plus the three the outer statement ranks on — so the
+#: branches UNION ALL into one statement:
+#:
+#: ``kind, kind_rank, id, name, subtitle, duration_ms, display, spotify_uri,``
+#: ``popularity, match_rank, sort_name``.
+#:
+#: ``subtitle`` is the artist line for a track and empty for every other kind: an
+#: artist, album or playlist row is already self-describing under its own badge,
+#: and filling an album's artist line would cost a ``tracks`` scan per matching
+#: album (``tracks.album_id`` is not indexed — see the note in
+#: :func:`search_catalog`).
+#:
+#: ``popularity`` ranks equal matches within a kind: Spotify's artist popularity
+#: where it exists, a playlist's own track count, zero for tracks and albums
+#: (which fall back to name order).  ``sort_name`` is the case-folded name the
+#: name tie-break orders on, and it exists because PostgreSQL only allows result
+#: column names in a UNION's ``ORDER BY``.
+_SEARCH_BRANCHES: dict[str, str] = {
+    "artist": """
         SELECT
-            t.id,
-            t.name,
-            t.duration_ms,
-            a.name                     AS artist_name,
-            a.name || ' -- ' || t.name AS display
-        FROM tracks t
-        JOIN artists a ON a.id = t.artist_id
-        WHERE LOWER(t.name) LIKE LOWER(:pattern)
-        ORDER BY
+            'artist'                            AS kind,
+            1                                   AS kind_rank,
+            ar.id                               AS id,
+            ar.name                             AS name,
+            ''                                  AS subtitle,
+            NULL::integer                       AS duration_ms,
+            ar.name                             AS display,
+            ar.spotify_uri                      AS spotify_uri,
+            COALESCE(ar.popularity, 0)          AS popularity,
             CASE
-                WHEN LOWER(t.name) = LOWER(:exact)   THEN 0
-                WHEN LOWER(t.name) LIKE LOWER(:prefix)  THEN 1
+                WHEN lower(ar.name) = lower(:exact)              THEN 0
+                WHEN lower(ar.name) LIKE lower(:prefix) ESCAPE '\\' THEN 1
                 ELSE 2
-            END
+            END                                 AS match_rank,
+            lower(ar.name)                      AS sort_name
+        FROM artists ar
+        WHERE ar.name ILIKE :pattern ESCAPE '\\'
+    """,
+    "track": """
+        SELECT
+            'track'                             AS kind,
+            2                                   AS kind_rank,
+            t.id                                AS id,
+            t.name                              AS name,
+            COALESCE(ar.name, '')               AS subtitle,
+            t.duration_ms                       AS duration_ms,
+            COALESCE(ar.name || ' -- ', '') || t.name AS display,
+            t.spotify_uri                       AS spotify_uri,
+            0                                   AS popularity,
+            CASE
+                WHEN lower(t.name) = lower(:exact)               THEN 0
+                WHEN lower(t.name) LIKE lower(:prefix) ESCAPE '\\' THEN 1
+                ELSE 2
+            END                                 AS match_rank,
+            lower(t.name)                       AS sort_name
+        FROM tracks t
+        LEFT JOIN artists ar ON ar.id = t.artist_id
+        WHERE t.name ILIKE :pattern ESCAPE '\\'
+    """,
+    "album": """
+        SELECT
+            'album'                             AS kind,
+            3                                   AS kind_rank,
+            al.id                               AS id,
+            al.name                             AS name,
+            ''                                  AS subtitle,
+            NULL::integer                       AS duration_ms,
+            al.name                             AS display,
+            al.spotify_uri                      AS spotify_uri,
+            0                                   AS popularity,
+            CASE
+                WHEN lower(al.name) = lower(:exact)              THEN 0
+                WHEN lower(al.name) LIKE lower(:prefix) ESCAPE '\\' THEN 1
+                ELSE 2
+            END                                 AS match_rank,
+            lower(al.name)                      AS sort_name
+        FROM albums al
+        WHERE al.name ILIKE :pattern ESCAPE '\\'
+    """,
+    "playlist": """
+        SELECT
+            'playlist'                          AS kind,
+            4                                   AS kind_rank,
+            p.id                                AS id,
+            p.name                              AS name,
+            ''                                  AS subtitle,
+            NULL::integer                       AS duration_ms,
+            p.name                              AS display,
+            p.spotify_id                        AS spotify_uri,
+            COALESCE(p.track_count, 0)          AS popularity,
+            CASE
+                WHEN lower(p.name) = lower(:exact)               THEN 0
+                WHEN lower(p.name) LIKE lower(:prefix) ESCAPE '\\' THEN 1
+                ELSE 2
+            END                                 AS match_rank,
+            lower(p.name)                       AS sort_name
+        FROM user_playlists p
+        WHERE p.name ILIKE :pattern ESCAPE '\\'
+    """,
+}
+
+
+def _like_term(term: str) -> str:
+    """*term* with the LIKE wildcards escaped, so they mean themselves.
+
+    A user typing ``_`` into the one search field means the character, not
+    "any one character", and ``%`` must not turn a two-letter query into "match
+    the whole catalogue".  The backslash is escaped first so it cannot eat the
+    escapes added after it.
+    """
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_catalog(
+    query: str, limit: int = 20, kinds: tuple[str, ...] = SEARCH_KINDS
+) -> TextClause:
+    """One ranked statement over the kinds in *kinds* (roadmap **E-9**).
+
+    Ranking is the item's acceptance criterion, in this order:
+
+    1. **match quality** — an exact title match (``match_rank`` 0) outranks a
+       title prefix (1), which outranks an anywhere-in-the-title substring (2).
+       This is what ``tests/test_search.py`` asserts, offline and live.
+    2. **kind** — artist, track, album, playlist (see :data:`SEARCH_KINDS`).
+    3. **popularity** — Spotify artist popularity / playlist track count, where
+       the row carries one.
+    4. **name**, then kind, then id — so the order is total and repeatable.
+
+    Parameters:
+        query: what the user typed.  Empty/whitespace is the caller's problem
+            (:meth:`AnalyticsService.search_catalog` returns ``[]`` without a
+            query, as the old track search did).
+        limit: max rows.
+        kinds: which branches to include; the canonical order of
+            :data:`SEARCH_KINDS` is restored first, so the statement does not
+            depend on the caller's argument order.
+
+    **Latency (measured, unresolved — hard rule 5).** E-9 asks for < 200 ms on
+    the deployed app for a common artist name.  Measured 2026-09-28 against the
+    campaign's read-only proxy (``EXPLAIN (ANALYZE, BUFFERS)``, server-side
+    time): this statement takes **490–990 ms**, and the *pre-existing* single
+    table ``search_tracks`` it replaces already took **252 ms** for ``weeknd``.
+    The cost is not the query shape: every buffer is a shared hit yet a 237-page
+    ``artists`` scan takes 37–207 ms and a 3081-page ``tracks`` scan 273–708 ms,
+    which is the instance's CPU/storage, and none of ``tracks.name``,
+    ``artists.name``, ``albums.name``, ``user_playlists.name`` is indexed
+    (``pg_trgm`` is not installed either).  There is therefore no SQL-only path
+    to < 200 ms on this database; the fix is a ``pg_trgm`` GIN index migration
+    on ``lower(name)`` (owner-applied DDL — this item is not allowed to run DDL
+    on the cloud database) or more instance CPU.  Recorded here and in the
+    item's report rather than simulated.
+    """
+    selected = [kind for kind in SEARCH_KINDS if kind in kinds]
+    if not selected:
+        raise ValueError("search_catalog needs at least one kind")
+    term = query.strip()
+    branches = "\n        UNION ALL\n".join(_SEARCH_BRANCHES[kind] for kind in selected)
+    return text(
+        f"""
+        SELECT kind, id, name, subtitle, duration_ms, display, spotify_uri, match_rank
+        FROM (
+{branches}
+        ) AS hits
+        ORDER BY match_rank, kind_rank, popularity DESC, sort_name, kind, id
         LIMIT :limit
         """
     ).bindparams(
-        pattern=f"%{query}%",
-        exact=query,
-        prefix=f"{query}%",
+        pattern=f"%{_like_term(term)}%",
+        prefix=f"{_like_term(term)}%",
+        exact=term,
         limit=limit,
     )
 
