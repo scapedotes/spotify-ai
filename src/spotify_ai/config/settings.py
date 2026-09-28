@@ -466,6 +466,21 @@ class Settings(BaseSettings):
     #: Carried inside the signed payload and compared on every request.
     session_token_version: int = 1
 
+    # ── Listening sessions (roadmap C-10) ─────────────────────────────────────
+    #: A pause **longer than** this ends one listening session and starts the
+    #: next (gaps-and-islands over ``listening_history``: see
+    #: :data:`spotify_ai.db.queries.SESSION_ISLAND_CTES`).  The rule is strictly
+    #: greater, so a pause of *exactly* this many minutes stays inside the
+    #: session that is already running — the boundary
+    #: ``tests/test_listening_sessions.py`` pins, and the reason this is stated
+    #: in minutes rather than "about half an hour".
+    #:
+    #: 30 minutes is the documented default (``docs/sessions.md``).  This is the
+    #: *deployment's* threshold; one request can ask for another with
+    #: ``?gap_minutes=`` (5…240) on ``/api/insights/sessions``,
+    #: ``/api/insights/session`` and ``/insights/session``.
+    listening_session_gap_minutes: int = 30
+
     # ── API Security ─────────────────────────────────────────────────────────
     api_key: str = ""
     rate_limit_analytics: int = 60

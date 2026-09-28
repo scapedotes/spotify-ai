@@ -468,6 +468,11 @@
   .ij-stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; }
   .ij-stat:last-child { border-bottom: none; }
   .ij-stat b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .ij-sessions-heading { margin: 12px 0 6px; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .ij-session-link { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; color: var(--text-secondary); text-decoration: none; }
+  .ij-session-link:last-child { border-bottom: none; }
+  .ij-session-link:hover { color: var(--accent); }
+  .ij-session-link b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
   .ij-vibe-results { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
   .ij-vibe-results li { display: flex; justify-content: space-between; gap: 10px; font-size: .84rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; }
   .ij-sim { color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -488,9 +493,15 @@
       </div>
     </div>
     <div class="card">
-      <div class="card-header"><h2 class="card-title">Listening sessions</h2></div>
+      <div class="card-header">
+        <h2 class="card-title">Listening sessions</h2>
+        {# C-10 · the definition the numbers below were cut with, stated on the
+           card itself rather than only in a document. #}
+        <span class="badge" id="ij-sessions-gap" data-session-gap>—</span>
+      </div>
       <div class="card-body">
         <div id="ij-sessions"></div>
+        <div id="ij-sessions-longest"></div>
         <p class="empty-state" id="ij-sessions-empty" hidden>No sessions in this window.</p>
       </div>
     </div>
@@ -546,9 +557,38 @@
     }).join("");
   }
 
+  function sessionHref(session, payload) {
+    // The session's address is an opaque token for its start instant, and the
+    // definition that cut it travels with the link: another window or gap is
+    // another set of sessions.
+    return "/insights/session?session=" + encodeURIComponent(session.address) +
+      "&days=" + encodeURIComponent(payload.days || 90) +
+      "&gap_minutes=" + encodeURIComponent(payload.gap_minutes || 30);
+  }
+
+  function renderLongestSessions(payload) {
+    // C-10 · the longest sessions, each one a link into its own page: the numbers
+    // above say how I listen in aggregate, these open a sitting and list it.
+    var host = document.getElementById("ij-sessions-longest");
+    var rows = (payload && payload.longest_sessions) || [];
+    if (!rows.length) { host.innerHTML = ""; return; }
+    host.innerHTML = "<div class='ij-sessions-heading'>Longest sessions</div>" +
+      rows.map(function (s) {
+        var when = String(s.started_at || "");
+        return "<a class='ij-session-link' href='" + esc(sessionHref(s, payload)) + "'>" +
+          "<span>" + esc(when.slice(0, 10)) + " " + esc(when.slice(11, 16)) + "</span>" +
+          "<b>" + esc(s.minutes) + " min · " + esc(s.tracks) + " plays</b></a>";
+      }).join("");
+  }
+
   function renderSessions(payload) {
     var host = document.getElementById("ij-sessions");
     var empty = document.getElementById("ij-sessions-empty");
+    var gap = document.getElementById("ij-sessions-gap");
+    if (gap) {
+      gap.textContent = payload && payload.gap_minutes ? payload.gap_minutes + " min gap" : "—";
+    }
+    renderLongestSessions(payload);
     if (!payload || !payload.sessions) { empty.hidden = false; host.innerHTML = ""; return; }
     empty.hidden = true;
     var rows = [

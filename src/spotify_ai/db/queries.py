@@ -1660,6 +1660,106 @@ _PLAY_ROW_COLUMNS = f"""
     {_ARTIST_GENRE_TAG}                 AS genre
 """
 
+#: Roadmap **C-10**: the gap rule that defines a listening session, written once
+#: and shared by every query that groups plays into sessions — the summary, the
+#: openers, and one session's own plays.
+#:
+#: Plays are ordered by ``(ts, id)`` (``ts`` is not unique, and two plays in the
+#: same second must still have an order); a pause **strictly longer** than
+#: ``:gap_minutes`` starts a new session, so a pause of *exactly* the threshold
+#: stays inside the current one; ``session_id`` numbers the sessions ``1..n`` in
+#: time order.  The window is the trailing ``:days`` of plays.
+#:
+#: ``docs/sessions.md`` is the definition of record and ``tests/test_listening_sessions.py``
+#: pins the boundary — including, on the live database, that this SQL and an
+#: independently written Python grouping of the same plays agree on the count.
+#:
+#: Each play carries its own columns through the chain (``ms_played``, ``skipped``,
+#: ``data_source``, ``platform``) because a session's rows are rendered with the
+#: same projection ``/history`` uses; see :func:`get_session_plays`.
+SESSION_ISLAND_CTES = """
+ordered AS (
+    SELECT id, ts, track_id, ms_played, skipped, data_source, platform,
+           LAG(ts) OVER (ORDER BY ts, id) AS prev_ts
+    FROM listening_history
+    WHERE ts >= NOW() - (:days * INTERVAL '1 day')
+),
+flagged AS (
+    SELECT id, ts, track_id, ms_played, skipped, data_source, platform,
+           CASE WHEN prev_ts IS NULL
+                 OR ts - prev_ts > (:gap_minutes * INTERVAL '1 minute')
+                THEN 1 ELSE 0 END AS starts
+    FROM ordered
+),
+numbered AS (
+    SELECT id, ts, track_id, ms_played, skipped, data_source, platform,
+           SUM(starts) OVER (ORDER BY ts, id) AS session_id
+    FROM flagged
+)
+"""
+
+
+def get_session_plays() -> TextClause:
+    """One listening session's plays, in order — the C-10 detail page.
+
+    The session is named by its **start instant** (``:started_at``), which is
+    what the summary hands out and what the URL carries: the island rule is
+    re-derived over the same ``:days`` window here, and the session whose first
+    play is that instant is the one returned.  No rows means "no session starts
+    at that instant in this window" — the page answers 404 for it, and a stale
+    link (a window that has since moved past the session) degrades to the same
+    answer rather than to a different session's tracks.
+
+    The rows are the *history's* rows: the same :data:`_PLAY_ROW_COLUMNS`
+    projection ``/history`` renders, so a play inside a session carries the same
+    name, artist, Spotify identity, length and skip flag it carries there.  The
+    CTE that feeds it is therefore named ``lh`` on purpose — the shared
+    projection is written against that alias, and one alias is what keeps the
+    two surfaces from drifting.
+
+    Each row also carries the session's own ``started_at``/``ended_at``/``plays``
+    (repeated on every row, the way the period-aware leaderboards carry their
+    window) and ``repeats_in_session`` — how many times *that track* was played
+    inside this session, the "what gets repeated inside one" half of C-10.
+
+    Named parameters: ``:started_at`` (a ``timestamptz``), ``:days``,
+    ``:gap_minutes`` and ``:limit``.
+
+    A play whose track has no row is not listed: there is no name, artist or
+    Spotify identity to render, which is :func:`get_recent_plays`' rule too.
+    """
+    return text(
+        f"""
+        WITH {SESSION_ISLAND_CTES},
+        chosen AS (
+            SELECT session_id,
+                   MIN(ts) AS started_at,
+                   MAX(ts) AS ended_at,
+                   COUNT(*) AS plays
+            FROM numbered
+            GROUP BY session_id
+            HAVING MIN(ts) = CAST(:started_at AS timestamptz)
+        ),
+        lh AS (
+            SELECT n.*
+            FROM numbered n
+            JOIN chosen c ON c.session_id = n.session_id
+        )
+        SELECT
+{_PLAY_ROW_COLUMNS},
+            c.started_at                        AS session_started_at,
+            c.ended_at                          AS session_ended_at,
+            c.plays                             AS session_plays,
+            COUNT(*) OVER (PARTITION BY lh.track_id) AS repeats_in_session
+        FROM lh
+        JOIN chosen c ON TRUE
+        JOIN tracks t ON t.id = lh.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        ORDER BY lh.ts, lh.id
+        LIMIT :limit
+        """
+    )
+
 
 def get_recent_plays(
     limit: int = PLAYBACK_HISTORY_LIMIT_DEFAULT,

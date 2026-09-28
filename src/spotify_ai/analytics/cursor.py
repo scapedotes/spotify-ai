@@ -22,6 +22,14 @@ The playlist detail (D-2) pages the same way over a different key, so it has
 its own prefix and its own pair — see :func:`encode_playlist_cursor`.  The two
 share :class:`InvalidCursor` and the base64url envelope, and the prefix is what
 keeps a history token from being half-parsed as a playlist boundary.
+
+The listening session's **address** (C-10) is the third member of the family and
+the simplest: a session *is* its start instant, so the token carries one instant
+and nothing else, and it is addressed rather than paged.  It is a token and not a
+raw ISO string for one concrete reason: an ISO offset contains ``+``, and ``+``
+in a query string is a space — ``?start=…T22:30:01+00:00`` arrives as
+``…T22:30:01 00:00`` and parses as nothing.  A token is URL-safe by
+construction, so a copied link keeps working.
 """
 
 import base64
@@ -31,11 +39,14 @@ from datetime import UTC, datetime
 __all__ = [
     "CURSOR_PREFIX",
     "PLAYLIST_CURSOR_PREFIX",
+    "SESSION_ADDRESS_PREFIX",
     "InvalidCursor",
     "decode_cursor",
     "decode_playlist_cursor",
+    "decode_session_address",
     "encode_cursor",
     "encode_playlist_cursor",
+    "encode_session_address",
 ]
 
 #: Names the cursor format, so a token minted by an older deploy is rejected
@@ -45,6 +56,9 @@ CURSOR_PREFIX = "h1"
 #: The playlist detail's own prefix (D-2).  Distinct from :data:`CURSOR_PREFIX`
 #: so the two pages cannot accept each other's tokens.
 PLAYLIST_CURSOR_PREFIX = "p1"
+
+#: The listening session's own prefix (C-10), for the same reason again.
+SESSION_ADDRESS_PREFIX = "s1"
 
 _SEPARATOR = "|"
 
@@ -145,3 +159,54 @@ def decode_playlist_cursor(token: str | None) -> tuple[int, int] | None:
         return int(parts[1]), int(parts[2])
     except ValueError as exc:
         raise InvalidCursor("cursor does not carry a position and a row id") from exc
+
+
+def encode_session_address(started_at: datetime) -> str:
+    """The address of one listening session: its start instant, as a token (C-10).
+
+    A session is named by the instant its first play happened — the value the
+    summary hands out and the detail page is asked for — and that instant *is*
+    the address: re-deriving the islands over the same window and threshold
+    yields the same session, so no other identifier is needed (or could be
+    staler).  The instant is written in UTC with an explicit offset, like every
+    other cursor here, so the token does not depend on the timezone of the
+    process that minted it.
+    """
+    moment = (
+        started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=UTC)
+    )
+    payload = _SEPARATOR.join(
+        (SESSION_ADDRESS_PREFIX, moment.astimezone(UTC).isoformat())
+    )
+    return base64.urlsafe_b64encode(payload.encode("ascii")).decode("ascii").rstrip("=")
+
+
+def decode_session_address(token: str | None) -> datetime | None:
+    """The start instant a session address names, or ``None`` for no address.
+
+    An empty or whitespace-only token means "no address at all" — the same
+    convention, and the same :class:`InvalidCursor` on anything this module did
+    not mint, as the two paging cursors above.  The *caller* decides what a bad
+    address means: the API answers 422 (the caller sent a token that is not
+    ours) and the page renders "no such session" (nothing to show), and neither
+    may quietly fall back to some other session.
+    """
+    if token is None or not token.strip():
+        return None
+    stripped = token.strip()
+    padded = stripped + "=" * (-len(stripped) % 4)
+    try:
+        payload = base64.urlsafe_b64decode(padded.encode("ascii")).decode("ascii")
+    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+        raise InvalidCursor("address is not base64url text") from exc
+
+    parts = payload.split(_SEPARATOR)
+    if len(parts) != 2 or parts[0] != SESSION_ADDRESS_PREFIX:
+        raise InvalidCursor(f"address is not a {SESSION_ADDRESS_PREFIX} address")
+    try:
+        started_at = datetime.fromisoformat(parts[1])
+    except ValueError as exc:
+        raise InvalidCursor("address does not carry a timestamp") from exc
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=UTC)
+    return started_at
