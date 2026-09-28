@@ -1048,6 +1048,216 @@ def get_history_export(period_days: int = 365, limit: int = 100) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Playback history (C-5): newest-first, cursor-paged, one row per play
+# ---------------------------------------------------------------------------
+
+#: How many plays one page of the history shows, and the ceiling a caller may
+#: ask for.  The page size is small on purpose: this is a phone surface that
+#: pages with a "load more" control, not a report.
+PLAYBACK_HISTORY_LIMIT_DEFAULT = 25
+PLAYBACK_HISTORY_LIMIT_MAX = 100
+
+#: How many of a track's own plays its context page lists, and how many memories
+#: it shows beside them.
+TRACK_CONTEXT_HISTORY_LIMIT = 10
+TRACK_CONTEXT_MEMORY_LIMIT = 5
+
+#: One genre tag for a row.  An artist carries a JSONB array of genres; a row
+#: shows one — the alphabetically first, so the tag is stable across requests
+#: rather than whatever order the array happens to be in.  ``COALESCE`` keeps the
+#: set-returning function safe for an artist row whose ``genres`` is NULL (the
+#: column is NOT NULL with a ``[]`` default, but the LEFT JOIN can miss).
+_ARTIST_GENRE_TAG = (
+    "(SELECT MIN(g.genre) FROM jsonb_array_elements_text("
+    "COALESCE(a.genres, '[]'::jsonb)) AS g(genre))"
+)
+
+#: The columns one history row carries, written once so the page, the fragment
+#: and a single track's context page cannot disagree about a row's shape.
+#: ``lh.ts`` is projected as ``observed_at`` — the name the roadmap's acceptance
+#: criterion uses for the instant a play was observed.
+_PLAY_ROW_COLUMNS = f"""
+    lh.id                               AS play_id,
+    lh.ts                               AS observed_at,
+    lh.ms_played                        AS ms_played,
+    lh.skipped                          AS skipped,
+    COALESCE(lh.data_source, 'unknown') AS source,
+    COALESCE(lh.platform, 'unknown')    AS platform,
+    t.id                                AS track_id,
+    t.name                              AS name,
+    COALESCE(a.name, '(unknown)')       AS artist_name,
+    t.spotify_uri                       AS spotify_uri,
+    t.duration_ms                       AS duration_ms,
+    {_ARTIST_GENRE_TAG}                 AS genre
+"""
+
+
+def get_recent_plays(
+    limit: int = PLAYBACK_HISTORY_LIMIT_DEFAULT,
+    before_ts: Any = None,
+    before_id: Any = None,
+) -> TextClause:
+    """One page of plays, newest first, or the page *after* one already read.
+
+    The ordering is ``(lh.ts DESC, lh.id DESC)`` and the cursor is the same pair
+    compared with ``<`` — the keyset ("cursor") form the acceptance criterion
+    asks for, so a play that arrives between two requests cannot repeat or skip a
+    row (see :mod:`spotify_ai.analytics.cursor` for why the id is part of it).
+    The id is compared too because ``ts`` is not unique: two plays in the same
+    second must still have an order, and page boundaries have to fall between
+    them.
+
+    Parameters:
+        limit: page size.
+        before_ts, before_id: the last row already delivered.  Both must be
+            given together, or neither: with neither, this is the newest page.
+            ``before_ts`` is NULL for the first page and the guard short-circuits
+            the comparison rather than relying on NULL semantics.
+
+    A play whose ``track_id`` is NULL (the track was removed after the play) is
+    not a row: there is no name, no artist and no Spotify identity to render, and
+    a row of placeholders in the history would be worse than the gap.
+    """
+    return text(
+        f"""
+        SELECT
+{_PLAY_ROW_COLUMNS}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE lh.track_id IS NOT NULL
+          AND (
+              CAST(:before_ts AS timestamptz) IS NULL
+              OR (lh.ts, lh.id) < (
+                  CAST(:before_ts AS timestamptz), CAST(:before_id AS bigint)
+              )
+          )
+        ORDER BY lh.ts DESC, lh.id DESC
+        LIMIT :limit
+        """
+    ).bindparams(limit=limit, before_ts=before_ts, before_id=before_id)
+
+
+def get_track_play_history(
+    track_id: int, limit: int = TRACK_CONTEXT_HISTORY_LIMIT
+) -> TextClause:
+    """The *latest* plays of one track, newest first — the context page's list.
+
+    Same projection and same order as :func:`get_recent_plays`, narrowed to one
+    track: the context page's rows are the history's rows, so the two surfaces
+    cannot drift apart.
+    """
+    return text(
+        f"""
+        SELECT
+{_PLAY_ROW_COLUMNS}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE lh.track_id = :track_id
+        ORDER BY lh.ts DESC, lh.id DESC
+        LIMIT :limit
+        """
+    ).bindparams(track_id=int(track_id), limit=limit)
+
+
+def get_track_header(track_id: int) -> TextClause:
+    """One track's identity and play summary — the context page's heading.
+
+    ``total_plays`` is every play of the track, all time, not a window: the
+    question an *Open context* row asks is "how much have I played this", and a
+    30-day answer to it would be a different (and wrong) number.  Tracks with no
+    features row still return one row here; ``features`` is a second query, so a
+    missing feature row is an absent section rather than a missing track.
+    """
+    return text(
+        f"""
+        SELECT
+            t.id                          AS track_id,
+            t.name                        AS name,
+            COALESCE(a.name, '(unknown)') AS artist_name,
+            t.spotify_uri                 AS spotify_uri,
+            t.duration_ms                 AS duration_ms,
+            {_ARTIST_GENRE_TAG}           AS genre,
+            (
+                SELECT COUNT(*) FROM listening_history lh WHERE lh.track_id = t.id
+            )                             AS total_plays,
+            (
+                SELECT MIN(lh.ts) FROM listening_history lh WHERE lh.track_id = t.id
+            )                             AS first_played_at,
+            (
+                SELECT MAX(lh.ts) FROM listening_history lh WHERE lh.track_id = t.id
+            )                             AS last_played_at
+        FROM tracks t
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE t.id = :track_id
+        """
+    ).bindparams(track_id=int(track_id))
+
+
+def get_track_audio_features(track_id: int) -> TextClause:
+    """One track's audio features, or no rows when it has none.
+
+    The columns are the ones ``IMG-13``/``IMG-17`` name as *features*; a track
+    without a row here is reported as having no features, never with the
+    sample/default values the visualiser falls back to for a made-up track.
+    """
+    return text(
+        """
+        SELECT
+            danceability,
+            energy,
+            loudness,
+            speechiness,
+            acousticness,
+            instrumentalness,
+            liveness,
+            valence,
+            tempo,
+            key,
+            mode,
+            time_signature
+        FROM track_features
+        WHERE track_id = :track_id
+        """
+    ).bindparams(track_id=int(track_id))
+
+
+def get_related_memories(
+    track_name: str, artist_name: str, limit: int = TRACK_CONTEXT_MEMORY_LIMIT
+) -> TextClause:
+    """The stored memories that name this track or its artist.
+
+    **How "related" is decided, and its limit.**  There is no structured link
+    from a memory to a track in this schema — ``conversation_memory`` has no
+    ``track_id``, and the provenance columns that would carry one are roadmap
+    **F-9**'s, not this item's.  So "related" is a text match: the memory's own
+    text mentions the track's name or the artist's name.  That is a *best
+    effort*, and the page says so beside the list, rather than a claim that the
+    memory is about the track.  When F-9 lands a ``track_id`` on the memory, this
+    function is where the join replaces the match, and the page's wording
+    changes with it.
+
+    The match is case-insensitive and LIKE-escaped, so a track called ``50%``
+    matches its own name rather than any two characters.
+    """
+    return text(
+        r"""
+        SELECT id, memory_type, memory_text, created_at
+        FROM conversation_memory
+        WHERE memory_text ILIKE :track_pattern ESCAPE '\'
+           OR memory_text ILIKE :artist_pattern ESCAPE '\'
+        ORDER BY created_at DESC, id DESC
+        LIMIT :limit
+        """
+    ).bindparams(
+        track_pattern=f"%{_like_term(track_name or '')}%",
+        artist_pattern=f"%{_like_term(artist_name or '')}%",
+        limit=limit,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Audio features
 # ---------------------------------------------------------------------------
 

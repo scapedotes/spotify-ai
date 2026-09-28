@@ -473,3 +473,145 @@ class HistoryExportRow(BaseModel):
     artist_name: str = Field(description="Primary artist name")
     platform: str = Field(description="Playback platform, or ``(unknown)``")
     played_at: datetime.datetime = Field(description="When the play happened")
+
+
+# ---------------------------------------------------------------------------
+# Playback history (C-5)
+# ---------------------------------------------------------------------------
+
+
+class PlaybackHistoryRow(BaseModel):
+    """One play, as *Recently played* renders it (``IMG-13``).
+
+    The row carries a track's identity (``track_id``/``name``/``artist_name``/
+    ``spotify_id``/``spotify_uri``) so the shared dual-action row (B-6) can be
+    rendered from it untouched — that macro reads exactly those attribute names.
+
+    ``observed_at`` is when the play was observed — ``listening_history.ts``,
+    which is the column the roadmap's acceptance criterion calls ``observed_at``.
+    ``observed_at_label`` is the relative phrase (*"a day ago"*) **rendered here,
+    on the server**, from ``observed_at``: it is computed in
+    :func:`spotify_ai.core.relative_time.relative_time` rather than by a script,
+    so it is present in the first byte of HTML and is what a test can assert.
+
+    ``genre`` is the artist's first genre tag (or ``None`` when the artist has
+    none synced); ``source``/``platform`` say where the play came from and on
+    what — imported history and an API sync are different kinds of fact, and the
+    row distinguishes them rather than presenting both as "a play".
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    play_id: int = Field(description="``listening_history.id`` of this play")
+    observed_at: datetime.datetime = Field(description="When the play was observed")
+    observed_at_label: str = Field(description='Relative time, e.g. "a day ago"')
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    genre: str | None = Field(default=None, description="First artist genre tag")
+    source: str = Field(description="How the play reached the database")
+    platform: str = Field(description="Playback platform, or ``(unknown)``")
+    ms_played: int = Field(ge=0, description="Milliseconds played")
+    skipped: bool | None = Field(default=None, description="Whether the play skipped")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+
+
+class PlaybackHistoryPage(BaseModel):
+    """One page of the history, plus the cursor that continues it.
+
+    ``next_cursor`` is present only when a full page came back, so "no cursor"
+    means "this is the end" rather than "ask again and find out".  It names the
+    last row *delivered*; the next request asks for plays strictly older than it,
+    which is what makes paging stable while new plays arrive (C-5).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    rows: list[PlaybackHistoryRow] = Field(description="This page, newest first")
+    next_cursor: str | None = Field(
+        default=None, description="Opaque cursor for the next page, or None at the end"
+    )
+    limit: int = Field(ge=1, description="Page size that produced these rows")
+
+
+class TrackFeatureSet(BaseModel):
+    """A track's audio features — the *features* half of the context page.
+
+    Only the columns that exist are carried, and a track with no feature row
+    yields ``None`` instead of this model: a made-up ``0.5`` would be a claim
+    about a track nobody measured.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    danceability: float = Field(description="0.0-1.0")
+    energy: float = Field(description="0.0-1.0")
+    loudness: float = Field(description="dB, typically -60 to 0")
+    speechiness: float = Field(description="0.0-1.0")
+    acousticness: float = Field(description="0.0-1.0")
+    instrumentalness: float = Field(description="0.0-1.0")
+    liveness: float = Field(description="0.0-1.0")
+    valence: float = Field(description="0.0-1.0 musical positivity")
+    tempo: float = Field(description="Beats per minute")
+    key: str | None = Field(default=None, description="Pitch class")
+    mode: str | None = Field(default=None, description="1 major, 0 minor")
+    time_signature: str | None = Field(default=None, description="Beats per bar")
+
+
+class TrackMemory(BaseModel):
+    """One stored memory shown beside a track on its context page.
+
+    ``created_at_label`` is the same server-rendered relative phrase the history
+    rows carry, from the memory's own ``created_at``.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(description="``conversation_memory.id``")
+    memory_type: str = Field(
+        description="preference | observation | behavioral_pattern"
+    )
+    memory_text: str = Field(description="The memory itself")
+    created_at: datetime.datetime = Field(description="When the memory was written")
+    created_at_label: str = Field(description='Relative time, e.g. "a month ago"')
+
+
+class TrackContext(BaseModel):
+    """What *Open context* opens: one track's identity, features, plays, memories.
+
+    Every part is optional-by-emptiness rather than fabricated: ``features`` is
+    ``None`` when the track has no feature row, ``history`` is empty for a track
+    with no plays, and ``memories`` is empty when nothing matches.  Those are
+    three different absences and the page states each one in its own words.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    genre: str | None = Field(default=None, description="First artist genre tag")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Track duration")
+    total_plays: int = Field(ge=0, description="All-time plays of this track")
+    first_played_at: datetime.datetime | None = Field(
+        default=None, description="Earliest play of this track"
+    )
+    last_played_at: datetime.datetime | None = Field(
+        default=None, description="Most recent play of this track"
+    )
+    last_played_label: str | None = Field(
+        default=None, description='Relative time of the last play, e.g. "a day ago"'
+    )
+    features: TrackFeatureSet | None = Field(
+        default=None, description="Audio features, or None when the track has none"
+    )
+    history: list[PlaybackHistoryRow] = Field(
+        default_factory=list, description="The track's latest plays, newest first"
+    )
+    memories: list[TrackMemory] = Field(
+        default_factory=list,
+        description="Stored memories that name this track or artist",
+    )

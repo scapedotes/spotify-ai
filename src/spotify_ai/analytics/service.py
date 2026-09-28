@@ -4,6 +4,7 @@
 queries defined in :mod:`spotify_ai.db.queries`, and returns Pydantic models.
 """
 
+import logging
 import time
 from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal
@@ -12,7 +13,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.analytics.cache import global_query_cache
+from spotify_ai.analytics.cursor import InvalidCursor, decode_cursor, encode_cursor
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
 from spotify_ai.analytics.schemas import (
     DailyTrend,
@@ -31,6 +34,8 @@ from spotify_ai.analytics.schemas import (
     MoodQuadrant,
     PeriodRange,
     PlatformUsageItem,
+    PlaybackHistoryPage,
+    PlaybackHistoryRow,
     SearchResult,
     StatsHome,
     TempoBreakdown,
@@ -38,10 +43,17 @@ from spotify_ai.analytics.schemas import (
     TopArtistResponse,
     TopTrackResponse,
     TotalStats,
+    TrackContext,
+    TrackFeatureSet,
+    TrackMemory,
 )
 from spotify_ai.db.queries import (
     MOOD_QUADRANTS,
+    PLAYBACK_HISTORY_LIMIT_DEFAULT,
+    PLAYBACK_HISTORY_LIMIT_MAX,
     TEMPO_EDGES,
+    TRACK_CONTEXT_HISTORY_LIMIT,
+    TRACK_CONTEXT_MEMORY_LIMIT,
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
@@ -56,6 +68,8 @@ from spotify_ai.db.queries import (
     get_monthly_trend,
     get_overall_skip_rate,
     get_platform_breakdown,
+    get_recent_plays,
+    get_related_memories,
     get_tempo_breakdown,
     get_tempo_breakdown_excluded,
     get_timespan_years,
@@ -65,9 +79,14 @@ from spotify_ai.db.queries import (
     get_total_plays,
     get_total_unique_artists,
     get_total_unique_tracks,
+    get_track_audio_features,
+    get_track_header,
+    get_track_play_history,
     get_unique_counts_range,
     search_catalog,
 )
+
+log = logging.getLogger(__name__)
 
 
 _SPOTIFY_TRACK_PREFIX = "spotify:track:"
@@ -842,6 +861,161 @@ class AnalyticsService:
         stmt = get_history_export(period_days=period_days, limit=limit)
         rows = await self._fetch_all(stmt)
         return [HistoryExportRow(**r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Playback history (C-5)
+    # ------------------------------------------------------------------
+
+    def _history_rows(
+        self, rows: list[dict[str, Any]], reference: datetime
+    ) -> list[PlaybackHistoryRow]:
+        """Rows of the history, with their relative labels computed here.
+
+        The label is built on the server, from each row's ``observed_at``, and
+        rides on the row (``observed_at_label``) — so the page, the fragment and
+        the track context page all render one phrase produced by one function,
+        and a client that never runs JavaScript still reads "a day ago".
+        ``spotify_id`` is derived once here, through the shared
+        :func:`spotify_track_id`, so a synthetic ``local:`` URI keeps the row's
+        documented search fallback instead of a 404 deep link (KI-027).
+        """
+        return [
+            PlaybackHistoryRow(
+                play_id=self._coerce_int(r["play_id"]),
+                observed_at=r["observed_at"],
+                observed_at_label=relative_time(r["observed_at"], reference),
+                track_id=self._coerce_int(r["track_id"]),
+                name=r["name"],
+                artist_name=r["artist_name"],
+                genre=r["genre"],
+                source=r["source"],
+                platform=r["platform"],
+                ms_played=self._coerce_int(r["ms_played"]),
+                skipped=r["skipped"],
+                spotify_id=spotify_track_id(r["spotify_uri"]),
+                spotify_uri=r["spotify_uri"],
+            )
+            for r in rows
+        ]
+
+    async def recent_plays(
+        self,
+        limit: int = PLAYBACK_HISTORY_LIMIT_DEFAULT,
+        cursor: str | None = None,
+        now: datetime | None = None,
+    ) -> PlaybackHistoryPage:
+        """One page of the playback history, newest first, cursor-paged (C-5).
+
+        ``cursor`` is the token :attr:`PlaybackHistoryPage.next_cursor` handed
+        out with the previous page; ``None`` asks for the newest page.  Paging is
+        keyset, not offset, so a play that arrives between two requests cannot
+        make the reader see a row twice or miss one — see
+        :mod:`spotify_ai.analytics.cursor` for why, and for what the id in the
+        cursor is for.
+
+        A malformed cursor is treated as "no cursor" and logged, not raised: the
+        alternative is a 500 on a URL a reader can reach by editing the query
+        string, and the honest degradation (show the newest page) is what the
+        page can explain.  It is never silently *half* honoured.
+
+        Not cached.  A cache is exactly what would break the acceptance
+        criterion this method exists for: the point of the history is that a
+        play you just made appears at the top on reload.
+        """
+        page_size = max(1, min(int(limit), PLAYBACK_HISTORY_LIMIT_MAX))
+        bounds: tuple[datetime, int] | None
+        try:
+            bounds = decode_cursor(cursor)
+        except InvalidCursor as exc:
+            log.warning("recent_plays: ignoring an unreadable cursor (%s)", exc)
+            bounds = None
+
+        before_ts, before_id = bounds if bounds is not None else (None, None)
+        rows = await self._fetch_all(
+            get_recent_plays(limit=page_size, before_ts=before_ts, before_id=before_id)
+        )
+        reference = now if now is not None else datetime.now(dt_timezone.utc)
+        history = self._history_rows(rows, reference)
+        # A cursor is handed out only when the page came back full: a short page
+        # is the end of the history, and a cursor pointing past it would send the
+        # reader to an empty page for no reason.
+        next_cursor = (
+            encode_cursor(history[-1].observed_at, history[-1].play_id)
+            if len(history) == page_size
+            else None
+        )
+        return PlaybackHistoryPage(
+            rows=history, next_cursor=next_cursor, limit=page_size
+        )
+
+    async def track_context(
+        self,
+        track_id: int,
+        now: datetime | None = None,
+        history_limit: int = TRACK_CONTEXT_HISTORY_LIMIT,
+        memory_limit: int = TRACK_CONTEXT_MEMORY_LIMIT,
+    ) -> TrackContext | None:
+        """Everything *Open context* opens for one track (C-5), or ``None``.
+
+        ``None`` means "there is no such track" and only that: the page answers
+        404 for it.  A track that exists but has no features row, no plays or no
+        matching memories still returns a ``TrackContext`` — those are three
+        different absences and the page states each one, rather than 404ing a
+        track the history just listed.
+
+        The memories are matched by text (see
+        :func:`spotify_ai.db.queries.get_related_memories` for why, and for what
+        F-9 will replace it with); the four queries are issued in sequence
+        because the memory match needs the track's name and artist, which the
+        first one answers.
+        """
+        header = await self._fetch_one(get_track_header(track_id))
+        if header is None:
+            return None
+
+        reference = now if now is not None else datetime.now(dt_timezone.utc)
+        feature_row = await self._fetch_one(get_track_audio_features(track_id))
+        history = self._history_rows(
+            await self._fetch_all(
+                get_track_play_history(track_id, limit=history_limit)
+            ),
+            reference,
+        )
+        memories = await self._fetch_all(
+            get_related_memories(
+                header["name"], header["artist_name"], limit=memory_limit
+            )
+        )
+        last_played_at = header["last_played_at"]
+        return TrackContext(
+            track_id=self._coerce_int(header["track_id"]),
+            name=header["name"],
+            artist_name=header["artist_name"],
+            genre=header["genre"],
+            spotify_id=spotify_track_id(header["spotify_uri"]),
+            spotify_uri=header["spotify_uri"],
+            duration_ms=header["duration_ms"],
+            total_plays=self._coerce_int(header["total_plays"]),
+            first_played_at=header["first_played_at"],
+            last_played_at=last_played_at,
+            last_played_label=(
+                relative_time(last_played_at, reference)
+                if last_played_at is not None
+                else None
+            ),
+            features=TrackFeatureSet(**feature_row) if feature_row else None,
+            history=history,
+            memories=[
+                TrackMemory(
+                    id=self._coerce_int(r["id"]),
+                    memory_type=r["memory_type"],
+                    memory_text=r["memory_text"],
+                    created_at=r["created_at"],
+                    created_at_label=relative_time(r["created_at"], reference),
+                )
+                for r in memories
+            ],
+        )
 
     async def monthly_trend(self) -> list[MonthlyTrend]:
         """Return monthly play counts and hours over all history.
