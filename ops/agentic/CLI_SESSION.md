@@ -195,3 +195,5 @@ Campaign: **30/98 = 30.6%**.
 - 2026-09-27 21:45 CEST — 30% milestone reported to Telegram (msg 11846); C-4 landed; 30/98 (30.6%) — feature `ff10929`, snapshot `476a109`
 - 2026-09-27 22:00 CEST — C-7 landed; 31/98 (31.6%); iteration budget increased to 500 — feature `6d1d494`, snapshot `d2d2766`
 - 2026-09-28 06:05 CEST — wave 11 landed (C-8, E-9, G-7, A-11, I-13, B-8) plus the C-7 stub fix and the C-8 live-test engine fix; 38/98 (38.8%); offline gate 2542 passed with one order-sensitive live test since fixed — feature `f663ee3`
+- 2026-09-28 06:25 CEST — 40% milestone reported (msg 1892); E-10 (bcff318) and H-2 (a8f4607) cherry-picked from their worktrees; 40/98 (40.8%); campaign target set to 100% (AGENTIC_TARGET_PCT)
+- 2026-09-28 06:25 CEST — environment trap: the terminal session is shared with wave children, so a child left PYTHONPATH=<worktree>/src in it and bare `uv run pytest` in the main checkout silently tested another tree; pin PYTHONPATH on every command
