@@ -237,15 +237,26 @@ in-flight item; each of the ~25 worktree branches therefore created its own four
 well past the namespace's monthly allowance, and the last 20 % of the month is exactly when the gate
 that matters is needed.
 
-**The fix is in `.gitlab-ci.yml`, not in billing.** A `workflow: rules:` block now creates a pipeline
-for merge requests, for the default branch, and for any branch **except `wip/*`**; web and scheduled
-pipelines are kept. The `wip/<ID>` branches are a child's private worktree — cherry-picked into the
-feature branch and deleted, read by nobody — so excluding them costs no coverage and removes ~60 of
-those 96 pipelines. The branch a human reads, `feat/personalization-learning-loop`, and MR !1 against
-it, are untouched: KI-013's rule was that the suite must not be invisible on a *feature* branch, and
-it still is not. The fourth rule is GitLab's documented guard against double-running a commit
-(`$CI_COMMIT_BRANCH !~ /^wip\// && $CI_OPEN_MERGE_REQUESTS == null`), which stops the branch pipeline
-when an open merge request already produced one for the same push.
+**The fix has two halves, because the first one alone did not hold.** The first is in
+`.gitlab-ci.yml`: a `workflow: rules:` block that creates a pipeline for merge requests, for the
+default branch, and for any branch **except `wip/*`**; web and scheduled pipelines are kept. The
+`wip/<ID>` branches are a child's private worktree — cherry-picked into the feature branch and
+deleted, read by nobody — so excluding them costs no coverage and removes ~60 of those 96 pipelines.
+The branch a human reads, `feat/personalization-learning-loop`, and MR !1 against it, are untouched:
+KI-013's rule was that the suite must not be invisible on a *feature* branch, and it still is not.
+The fourth rule is GitLab's documented guard against double-running a commit (`$CI_COMMIT_BRANCH !~
+/^wip\// && $CI_OPEN_MERGE_REQUESTS == null`), which stops the branch pipeline when an open merge
+request already produced one for the same push. Measured on the push of `ca8d594`: **exactly one**
+pipeline, `source: merge_request_event`.
+
+The second half is in `bin/spotify-gitlab-sync.sh`, and it exists because the rule above **did not
+work for the branch it was written for**. GitLab evaluates `.gitlab-ci.yml` from the *pushed commit*,
+and a worktree branch was branched off the feature branch before the block existed — so the push that
+landed `wip/D-5` at 20:09Z, six minutes after the rule, still created pipeline `2890932426`. The
+mirror now refuses to publish any `wip/*` ref to GitLab at all (`skip_for_gitlab()`); GitHub still
+receives every branch, because the archive is not what costs minutes. Verified with a throwaway
+`wip/_quota_probe` branch rather than argued: `git ls-remote origin` shows it, `git ls-remote gitlab`
+does not, the pipeline list is unchanged at 98, and the mirror's log carries 41 `skip … wip/` lines.
 
 `scripts/ci_gate_contract.py` still exits `PASS` and `tests/test_ci_gate_contract.py` is **31
 passed** with the block in place — the contract checks the gates, their commands, their extras and the
@@ -254,6 +265,6 @@ checkout depth, and none of those changed.
 **Not verifiable yet, and stated as such:** whether the next pipeline is green. The quota is spent,
 so the next four-job run — the first that can confirm the nine fixed tests are nine fewer failures in
 CI rather than only on this tree — happens when the namespace's minutes reset or the owner adds them.
-What *is* verifiable is the rule itself: a push to a `wip/*` branch must produce **no** pipeline, and
-a push to the feature branch must produce **exactly one**. GitLab still records refused pipelines, so
-the absence is observable even while the quota is out.
+What *is* verifiable is the rule itself, and both halves were: a push to a `wip/*` branch produces
+**no** pipeline, and a push to the feature branch produces **exactly one**. GitLab records refused
+pipelines, so the absence is observable even while the quota is out.
