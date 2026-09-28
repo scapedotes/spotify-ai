@@ -855,8 +855,42 @@ def get_listening_streak(period_days: int = 365) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
-# Track stats: tracks needing backfill
+# Streak calendar (C-14) — a year of daily listening off the matview
 # ---------------------------------------------------------------------------
+
+
+def get_streak_calendar(days: int = 365) -> TextClause:
+    """One row per listening day in the trailing *days*, from ``daily_listening``.
+
+    The streak calendar reads the *materialised* daily aggregate rather than
+    ``listening_history``: ``daily_listening`` is already one row per day (plays,
+    hours, unique tracks, skip rate), which is the cheap side of the two reads
+    the roadmap names, and it carries a unique index on ``day``.  Only days with
+    at least one play have a row — the heatmap's empty cells are the absence of
+    a row, and the service fills them in.
+
+    The window ends at the newest play in the *data*, not at the wall clock
+    (KI-006): this dataset stops in the past, so ``CURRENT_DATE`` would answer
+    with an empty year.  ``:data_anchor`` overrides that anchor when the caller
+    has one, exactly as the other trailing-window queries do.
+
+    Returns columns: ``listen_date``, ``total_plays``, ``total_hours``.  The
+    window is *days* calendar days inclusive of its last day — the same window
+    the calendar grid draws — so a cell and a counted day are never off by one.
+    """
+    return text(
+        f"""
+        SELECT
+            day                              AS listen_date,
+            plays                            AS total_plays,
+            hours_listened                   AS total_hours
+        FROM daily_listening
+        WHERE day >= COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})
+                     - INTERVAL '1' DAY * (:days - 1)
+          AND day <= COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})
+        ORDER BY day
+        """
+    ).bindparams(days=days, data_anchor=None)
 
 
 def get_tracks_needing_stats(limit: int = 100) -> TextClause:

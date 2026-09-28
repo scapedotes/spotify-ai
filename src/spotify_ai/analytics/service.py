@@ -6,7 +6,7 @@ queries defined in :mod:`spotify_ai.db.queries`, and returns Pydantic models.
 
 import logging
 import time
-from datetime import date, datetime, timezone as dt_timezone
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from typing import Any
 
@@ -17,6 +17,13 @@ from spotify_ai.analytics.cursor import InvalidCursor, decode_cursor, encode_cur
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
+from spotify_ai.analytics.streak import (
+    YEAR_DAYS,
+    build_calendar,
+    compute_streaks,
+    local_today,
+    streak_sentence,
+)
 from spotify_ai.analytics.schemas import (
     ArtistContext,
     DailyTrend,
@@ -42,6 +49,8 @@ from spotify_ai.analytics.schemas import (
     PlaybackHistoryRow,
     SearchResult,
     StatsHome,
+    StreakCalendar,
+    StreakCalendarDay,
     TempoBreakdown,
     TempoBucketItem,
     TopArtistResponse,
@@ -78,6 +87,7 @@ from spotify_ai.db.queries import (
     get_platform_breakdown,
     get_recent_plays,
     get_related_memories,
+    get_streak_calendar,
     get_tempo_breakdown,
     get_tempo_breakdown_excluded,
     get_timespan_years,
@@ -173,6 +183,24 @@ def spotify_playlist_url(uri: str | None) -> str | None:
     """
     entity = search_entity_id(uri)
     return f"https://open.spotify.com/playlist/{entity}" if entity else None
+
+
+def _display_timezone() -> str:
+    """The configured display timezone (C-7), or ``"UTC"`` when unreadable.
+
+    Every timezone-aware surface reads the setting through this one helper, so
+    the streak calendar's local day edge and the listening clock's local hour
+    bins can never be decided in two different zones.  A settings object that
+    cannot be constructed (a broken environment variable, no config file) is not
+    a reason to fail a page: UTC is the honest default and is what the setting
+    itself defaults to.
+    """
+    try:
+        from spotify_ai.config.settings import Settings
+
+        return Settings().display_timezone or "UTC"
+    except Exception:  # noqa: BLE001
+        return "UTC"
 
 
 class AnalyticsService:
@@ -941,6 +969,111 @@ class AnalyticsService:
                 row["streak_end"] if row.get("streak_end") is not None else None
             ),
         )
+
+    @staticmethod
+    def _coerce_date(val: Any) -> date | None:
+        """Convert a database date/date-string/datetime to ``datetime.date``."""
+        if val is None:
+            return None
+        if isinstance(val, datetime):
+            return val.date()
+        if isinstance(val, date):
+            return val
+        try:
+            return date.fromisoformat(str(val))
+        except ValueError:
+            return None
+
+    async def streak_calendar(
+        self, period_days: int = YEAR_DAYS, tz: str | None = None
+    ) -> StreakCalendar:
+        """C-14 · a year of daily listening as a heatmap, with current/longest streaks.
+
+        One read of the *materialised* ``daily_listening`` view answers both
+        halves: its rows are the days that have plays, and the streak maths runs
+        on exactly those days.  Every other day of the window becomes a level-0
+        cell, so the heatmap shows the gaps rather than only the hot days.
+
+        The window ends at the data anchor, never at the wall clock (KI-006):
+        this dataset stops in the past, so a wall-clock year would be empty.  The
+        anchor is also the calendar's "today" for deciding whether the last run
+        is still alive; when the service was built without one,
+        :func:`spotify_ai.analytics.streak.local_today` supplies the local date —
+        which is the only place the local timezone can change a streak, and the
+        reason ``tz`` is a parameter rather than an assumption.
+
+        Unlike :meth:`streak` (which is deliberately uncached for the dashboard's
+        poll) this is a page-level panel and is cached with the rest of them.
+        """
+        effective_tz = tz or _display_timezone()
+        key = self._cache_key(
+            "streak_calendar", period_days=period_days, tz=effective_tz
+        )
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+        rows = await self._fetch_all(
+            get_streak_calendar(days=period_days), params or None
+        )
+
+        plays: dict[date, int] = {}
+        hours: dict[date, float] = {}
+        for row in rows:
+            day = self._coerce_date(row.get("listen_date"))
+            if day is None:
+                continue
+            plays[day] = self._coerce_int(row.get("total_plays"))
+            hours[day] = self._coerce_float(row.get("total_hours"))
+
+        today = self._data_anchor_date or local_today(effective_tz)
+        # The window's last day is the newest day that actually has data, or the
+        # configured anchor when it reaches further; either way it comes from the
+        # data, so an empty result still renders a year rather than nothing.
+        newest = max(plays) if plays else None
+        candidates = [d for d in (self._data_anchor_date, newest) if d is not None]
+        end = max(candidates) if candidates else today
+        start = end - timedelta(days=max(period_days, 1) - 1)
+
+        # The heatmap and the streak maths cover exactly the same days.  When the
+        # configured anchor reaches past the newest play, the fetched window can
+        # hold a day the grid will not draw; counting it would report a streak
+        # that is not visible in any cell.
+        plays = {day: n for day, n in plays.items() if start <= day <= end}
+        hours = {day: h for day, h in hours.items() if start <= day <= end}
+
+        grid = build_calendar(plays, hours, start=start, end=end)
+        summary = compute_streaks(plays, today=today)
+
+        calendar = StreakCalendar(
+            window_start=grid.start,
+            window_end=grid.end,
+            weeks=grid.weeks,
+            leading_blanks=grid.leading_blanks,
+            days=[
+                StreakCalendarDay(
+                    day=cell.day,
+                    plays=cell.plays,
+                    hours=cell.hours,
+                    level=cell.level,
+                )
+                for cell in grid.cells
+            ],
+            listened_days=summary.listened_days,
+            current_streak_days=summary.current.days,
+            longest_streak_days=summary.longest.days,
+            current_streak_start=summary.current.start,
+            current_streak_end=summary.current.end,
+            longest_streak_start=summary.longest.start,
+            longest_streak_end=summary.longest.end,
+            headline_sentence=streak_sentence(summary.current.days),
+            timezone=effective_tz,
+        )
+        global_query_cache.set(key, calendar)
+        return calendar
 
     async def search_catalog(self, query: str, limit: int = 20) -> list[SearchResult]:
         """One ranked search across tracks, artists, albums and playlists (E-9).

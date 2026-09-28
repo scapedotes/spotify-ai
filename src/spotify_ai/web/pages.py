@@ -806,6 +806,9 @@ async def page_insights(
 
     The C-3 mood map follows the same shape: resolved here, rendered server-side from the period's
     own rows, and degraded to ``None`` (the partial renders nothing) if its query fails.
+
+    The C-14 streak calendar is a year by definition, not by the page's period: it is resolved
+    here too, and degrades to ``None`` the same way.
     """
     context = _period_context(period)
     data = await _safe(
@@ -830,6 +833,9 @@ async def page_insights(
         None,
         what="tempo_breakdown",
     )
+    streak_calendar = await _safe(
+        request, lambda: service.streak_calendar(), None, what="streak_calendar"
+    )
     return _render(
         request,
         "insights.html",
@@ -839,6 +845,7 @@ async def page_insights(
             "mood_map": mood_map,
             "clock": clock,
             "tempo_breakdown": tempo,
+            "streak_calendar": streak_calendar,
             **context,
         },
     )

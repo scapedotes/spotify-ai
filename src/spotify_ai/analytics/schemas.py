@@ -278,6 +278,66 @@ class ListeningStreak(BaseModel):
     )
 
 
+class StreakCalendarDay(BaseModel):
+    """C-14 · one day's square in the year heatmap.
+
+    ``level`` is the pre-computed heat (0 = no listening, 1-4 = quarters of the
+    busiest day in the window), so the template renders a class and never
+    re-derives a threshold from the numbers around it.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    day: datetime.date = Field(description="The calendar day this cell is")
+    plays: int = Field(ge=0, description="Plays on this day")
+    hours: float = Field(ge=0, description="Hours listened on this day")
+    level: int = Field(ge=0, le=4, description="Heat level, 0-4")
+
+
+class StreakCalendar(BaseModel):
+    """C-14 · the year of daily listening as a heatmap, plus the streak totals.
+
+    One cell per day in ``[window_start, window_end]`` — days with no listening
+    included, as level 0 — so the gaps are visible.  ``leading_blanks`` is the
+    weekday offset the grid's first column needs and ``weeks`` its column count;
+    together with the ordered ``days`` they are all the layout the template
+    needs.  ``headline_sentence`` states the current streak in words and carries
+    the same number as ``current_streak_days`` (both come from
+    :func:`spotify_ai.analytics.streak.streak_sentence`).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    window_start: datetime.date = Field(description="First day of the heatmap")
+    window_end: datetime.date = Field(description="Last day of the heatmap")
+    weeks: int = Field(ge=0, description="Columns in the heatmap grid")
+    leading_blanks: int = Field(
+        ge=0, le=6, description="Empty squares before the first day's weekday"
+    )
+    days: list[StreakCalendarDay] = Field(description="Every day of the window")
+    listened_days: int = Field(ge=0, description="Days in the window with a play")
+    current_streak_days: int = Field(ge=0, description="Length of the current run")
+    longest_streak_days: int = Field(ge=0, description="Longest run in the window")
+    current_streak_start: datetime.date | None = Field(
+        default=None, description="First day of the current run"
+    )
+    current_streak_end: datetime.date | None = Field(
+        default=None, description="Last day of the current run"
+    )
+    longest_streak_start: datetime.date | None = Field(
+        default=None, description="First day of the longest run"
+    )
+    longest_streak_end: datetime.date | None = Field(
+        default=None, description="Last day of the longest run"
+    )
+    headline_sentence: str = Field(
+        description="The current streak in words, e.g. 'Your current listening streak is 12 days'"
+    )
+    timezone: str = Field(
+        default="UTC", description="Timezone the local day edge was decided in"
+    )
+
+
 class DashboardSummary(BaseModel):
     """Combined payload returned by the ``/api/summary`` endpoint."""
 
