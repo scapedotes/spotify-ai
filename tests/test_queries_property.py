@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings
 from hypothesis.strategies import integers, sampled_from, text
+from spotify_ai.analytics.filters import TrackFilters, resolve_track_filters
 from spotify_ai.db import queries
 from spotify_ai.db.queries import (
     LIBRARY_FILTERS,
@@ -1263,7 +1264,193 @@ class TestPlaylistInsightBuilders:
 
 # ---------------------------------------------------------------------------
 # The playback history and the track-context builders (C-5)
+# The D-4 track filters — one predicate fragment and the two readers that use it
 # ---------------------------------------------------------------------------
+
+
+def _filters(**params: str):
+    """A resolved D-4 filter set from a query-string mapping."""
+    return resolve_track_filters(params).applied
+
+
+class TestTrackFilterSQL:
+    """``track_filter_sql`` — one fragment, and a refusal instead of a silent drop."""
+
+    def test_every_filter_becomes_a_predicate_on_a_real_column(self) -> None:
+        filters = _filters(
+            bpm_min="100",
+            bpm_max="140",
+            genre="hip hop",
+            mood="Angry",
+            popularity_min="40",
+        )
+        fragment = queries.track_filter_sql(filters)
+        assert fragment.active
+        assert "tf.tempo >= :bpm_min" in fragment.where
+        assert "tf.tempo <= :bpm_max" in fragment.where
+        assert "lower(genre_tag.tag) = lower(:genre)" in fragment.where
+        assert "= :mood" in fragment.where
+        assert "a.popularity >= :popularity_min" in fragment.where
+        assert set(fragment.params) == {
+            "bpm_min",
+            "bpm_max",
+            "genre",
+            "mood",
+            "popularity_min",
+        }
+        # The features join is asked for only by the predicates that read it.
+        assert "LEFT JOIN track_features tf" in fragment.tf_join
+
+    def test_no_filter_is_no_fragment(self) -> None:
+        fragment = queries.track_filter_sql(None)
+        assert not fragment.active
+        assert fragment.where == ""
+        assert fragment.params == {}
+        assert fragment.tf_join == ""
+        assert not queries.track_filter_sql(_filters()).active
+
+    def test_the_predicates_are_intersected_and_never_unioned(self) -> None:
+        """D-4's acceptance: two filters narrow, they do not widen.
+
+        The fragment is a conjunction — ``AND`` between the clauses and no ``OR``
+        anywhere — so the result set of two filters is the intersection.  The live
+        half of this claim (the count, against sets derived independently) is in
+        ``tests/test_track_filters.py``.
+        """
+        fragment = queries.track_filter_sql(_filters(bpm_min="120", genre="jazz rap"))
+        assert " AND " in fragment.where
+        assert " OR " not in fragment.where.upper()
+
+    def test_a_mood_the_mood_map_cannot_draw_is_refused(self) -> None:
+        """A mood outside the four quadrants is not a filter this SQL can express.
+
+        ``resolve_track_filters`` drops such a value before it can be applied, so
+        the statement's own refusal is what a hand-built set meets.
+        """
+        with pytest.raises(ValueError):
+            queries.track_filter_sql(TrackFilters(mood="Ecstatic"))
+
+    def test_a_release_filter_is_refused_while_the_column_is_absent(self) -> None:
+        """The missing column fails loudly here rather than filtering nothing.
+
+        ``resolve_track_filters`` never lets a release filter into ``applied`` while
+        the flag is off, so this shape can only be built by hand — and a hand-built
+        one must not reach the database as a no-op.
+        """
+        assert queries.RELEASE_DATE_COLUMN_AVAILABLE is False
+        assert "year" in resolve_track_filters({"year": "1994"}).unavailable
+        with pytest.raises(ValueError):
+            queries.track_filter_sql(TrackFilters(year=1994))
+
+    def test_the_release_predicates_are_ready_for_the_day_the_column_lands(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(queries, "RELEASE_DATE_COLUMN_AVAILABLE", True)
+        fragment = queries.track_filter_sql(TrackFilters(decade=1990, year=1994))
+        # Two predicates per period filter — a half-open range, both ends cast —
+        # and the year and the decade intersect rather than replacing one another.
+        assert fragment.where.count("t.release_date") == 4
+        assert fragment.params["release_year_from"].year == 1994
+        assert fragment.params["release_decade_from"].year == 1990
+        assert fragment.params["release_decade_to"].year == 2000
+
+
+class TestFilteredStatements:
+    """The three statements a filter can reach, and the one-scan rule they keep."""
+
+    def test_the_playlist_page_and_its_count_share_the_fragment(self) -> None:
+        filters = _filters(bpm_min="120", bpm_max="149")
+        where = queries.track_filter_sql(filters).where
+        page = re.sub(
+            r"\s+", " ", str(queries.playlist_tracks_page(7, filters=filters))
+        )
+        count = re.sub(
+            r"\s+",
+            " ",
+            str(queries.playlist_filtered_track_count(7, filters)),
+        )
+        assert where in page
+        assert where in count
+        assert "LEFT JOIN track_features tf" in page
+        assert "LEFT JOIN track_features tf" in count
+        assert (
+            str(queries.playlist_filtered_track_count(7, filters)).count(
+                "JOIN track_features"
+            )
+            == 1
+        )
+
+    def test_an_unfiltered_playlist_page_is_unchanged(self) -> None:
+        plain = str(queries.playlist_tracks_page(7))
+        assert str(queries.playlist_tracks_page(7, filters=None)) == plain
+        assert str(queries.playlist_tracks_page(7, filters=_filters())) == plain
+        assert "track_features" not in plain
+
+    def test_the_filtered_count_refuses_an_empty_set(self) -> None:
+        with pytest.raises(ValueError):
+            queries.playlist_filtered_track_count(7, _filters())
+        with pytest.raises(ValueError):
+            queries.playlist_filtered_track_count(7, None)
+
+    def test_the_library_grid_narrows_through_one_matching_cte(self) -> None:
+        sql = str(queries.library_grid(filters=_filters(bpm_min="100")))
+        assert sql.count("matching AS (") == 1
+        assert "SELECT DISTINCT pt.playlist_id AS playlist_id" in sql
+        assert "JOIN matching m ON m.playlist_id = p.id" in sql
+        counts = str(queries.library_counts(filters=_filters(bpm_min="100")))
+        assert counts.count("matching AS (") == 1
+        assert "JOIN matching m ON m.playlist_id = p.id" in counts
+
+    def test_an_unfiltered_library_grid_keeps_its_single_scan(self) -> None:
+        """D-1's one ``playlist_tracks`` scan, and no CTE, when nothing is filtered.
+
+        D-1's own module asserts this too; it is repeated here because D-4 is the
+        item that could have broken it.
+        """
+        for stmt in (queries.library_grid(), queries.library_counts()):
+            assert "matching AS (" not in str(stmt)
+            assert str(stmt).count("FROM playlist_tracks") == 1
+        assert str(queries.library_grid(filters=_filters())) == str(
+            queries.library_grid()
+        )
+
+    @given(
+        playlist_id=positive_ints,
+        bpm=integers(min_value=0, max_value=400),
+    )
+    @settings(max_examples=20)
+    def test_a_filtered_statement_is_pure(self, playlist_id: int, bpm: int) -> None:
+        filters = _filters(bpm_min=str(bpm))
+        page = str(queries.playlist_tracks_page(playlist_id, filters=filters))
+        assert str(queries.playlist_tracks_page(playlist_id, filters=filters)) == page
+        first = str(queries.library_grid(filters=filters))
+        assert str(queries.library_grid(filters=filters)) == first
+
+
+class TestGenreTags:
+    """``genre_tags`` — D-4's chips come from the tags the library holds."""
+
+    def test_it_explodes_the_artists_own_genre_array(self) -> None:
+        stmt = queries.genre_tags()
+        _assert_textclause(stmt, "SELECT")
+        sql = re.sub(r"\s+", " ", str(stmt))
+        assert "jsonb_array_elements_text" in sql
+        assert "COALESCE(a.genres, '[]'::jsonb)" in sql
+        assert "GROUP BY genre_tag.tag" in sql
+        # Most-carried first, then the tag itself: a total order, so two pages of
+        # chips cannot disagree about which eight tags are the top eight.
+        assert "ORDER BY artists DESC, tag" in sql
+
+    def test_the_limit_is_the_single_bound_parameter(self) -> None:
+        stmt = queries.genre_tags(limit=5)
+        assert set(stmt._bindparams) == {"limit"}
+        assert stmt._bindparams["limit"].value == 5
+
+    def test_it_is_pure(self) -> None:
+        assert str(queries.genre_tags(limit=3)) == str(queries.genre_tags(limit=3))
+
+
+# ---------------------------------------------------------------------------# The playback history and the track-context builders (C-5)
 
 
 class TestRecentPlays:
@@ -1892,6 +2079,7 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_anniversary_windows",
         "get_anniversary_plays",
         "get_rediscovery_queue",
+        "playlist_filtered_track_count",
     }
 )
 

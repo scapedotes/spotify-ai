@@ -20,6 +20,7 @@ from spotify_ai.analytics.cursor import (
     encode_cursor,
     encode_playlist_cursor,
 )
+from spotify_ai.analytics.filters import GENRE_OPTION_LIMIT, TrackFilters
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
@@ -173,11 +174,13 @@ from spotify_ai.db.queries import (
     get_track_header,
     get_track_play_history,
     get_unique_counts_range,
+    genre_tags,
     library_counts,
     library_grid,
     playlist_artist_concentration,
     most_played_seed_tracks,
     playlist_feature_averages,
+    playlist_filtered_track_count,
     playlist_header,
     playlist_mood_distribution,
     playlist_never_played,
@@ -1342,14 +1345,19 @@ class AnalyticsService:
         sort: str = "custom",
         ownership: str = "all",
         query: str | None = None,
+        filters: TrackFilters | None = None,
     ) -> LibraryGrid:
-        """The library's playlist grid, its counts and its applied state (D-1).
+        """The library's playlist grid, its counts and its applied state (D-1, **D-4**).
 
         One statement reads the grid and carries the per-filter counts on its
         rows; the counts-only statement runs **only** when the grid came back
         empty, because a grid with no rows cannot carry them (see
         :func:`spotify_ai.db.queries.library_grid`).  A normal page load
         therefore reads ``playlist_tracks`` once.
+
+        ``filters`` is a resolved D-4 filter set and narrows the grid to the
+        playlists that *contain* a matching track; the counts narrow with it, so
+        the chips and the grid never disagree about what is on screen.
 
         Not cached, for E-9's reason: the search box makes the key space
         unbounded, and caching the term-less page alongside the search would
@@ -1363,10 +1371,11 @@ class AnalyticsService:
                 the *page* is the layer that resolves a bad query string.
             ownership: ``all``, ``owned`` or ``followed``.
             query: the name filter; blank means no filter.
+            filters: a resolved D-4 filter set, or ``None`` for the whole shelf.
         """
         term = (query or "").strip()
         rows = await self._fetch_all(
-            library_grid(sort=sort, ownership=ownership, query=term)
+            library_grid(sort=sort, ownership=ownership, query=term, filters=filters)
         )
         if rows:
             counts = LibraryCounts(
@@ -1375,7 +1384,7 @@ class AnalyticsService:
                 followed=self._coerce_int(rows[0]["matched_followed"]),
             )
         else:
-            counts = await self.library_counts(term)
+            counts = await self.library_counts(term, filters)
         return LibraryGrid(
             cards=[
                 LibraryPlaylist(
@@ -1396,14 +1405,19 @@ class AnalyticsService:
             query=term,
         )
 
-    async def library_counts(self, query: str | None = None) -> LibraryCounts:
-        """How many playlists each library filter shows for *query* (D-1).
+    async def library_counts(
+        self, query: str | None = None, filters: TrackFilters | None = None
+    ) -> LibraryCounts:
+        """How many playlists each library filter shows for *query* (D-1, **D-4**).
 
         The page's fallback when the grid is empty, and the count a test can
-        compare against an independently derived one.
+        compare against an independently derived one.  With *filters* applied the
+        three numbers count the *matching* playlists — the "result count updates
+        as filters change" half of D-4's acceptance, measurable without a
+        browser.
         """
         term = (query or "").strip()
-        row = await self._fetch_one(library_counts(term))
+        row = await self._fetch_one(library_counts(term, filters))
         if row is None:
             return LibraryCounts()
         return LibraryCounts(
@@ -1411,6 +1425,25 @@ class AnalyticsService:
             owned=self._coerce_int(row["owned"]),
             followed=self._coerce_int(row["followed"]),
         )
+
+    async def genre_tags(self, limit: int = GENRE_OPTION_LIMIT) -> list[str]:
+        """The genre tags the library's artists carry, for D-4's chips (D-4).
+
+        Cached, unlike the grid: the key space is one integer and the result
+        changes only when the genre sync writes — not with a search term.  The
+        statement is a 484 ms aggregate (measured 2026-09-28), and the sheet
+        renders these tags on every library and playlist render, so the cache is
+        what keeps a filter chip from costing a scan of ``artists`` per page.
+        """
+        limit = max(1, int(limit))
+        key = self._cache_key("genre_tags", limit=limit)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return list(cached)
+        rows = await self._fetch_all(genre_tags(limit))
+        tags = [str(r["tag"]) for r in rows]
+        global_query_cache.set(key, tags)
+        return tags
 
     # ------------------------------------------------------------------
     # Playlist detail (D-2)
@@ -1422,6 +1455,7 @@ class AnalyticsService:
         limit: int = PLAYLIST_TRACKS_LIMIT_DEFAULT,
         cursor: str | None = None,
         now: datetime | None = None,
+        filters: TrackFilters | None = None,
     ) -> PlaylistDetail | None:
         """One playlist's metadata and one ordered page of its tracks (D-2).
 
@@ -1453,6 +1487,11 @@ class AnalyticsService:
             cursor: the previous page's cursor, or ``None``.
             now: the reference instant for the rows' relative labels; the wall
                 clock when omitted.  Tests pass it to pin the phrases.
+            filters: a resolved D-4 filter set, or ``None`` for the whole
+                playlist.  With one applied, ``filtered_count`` is how many of
+                the playlist's tracks match it — a fourth read, run only when
+                there is a filter, because the rows cannot carry a count that has
+                to survive an empty page.
         """
         header = await self._fetch_one(playlist_header(playlist_id))
         if header is None:
@@ -1473,8 +1512,17 @@ class AnalyticsService:
                 limit=page_size,
                 after_position=after_position,
                 after_id=after_id,
+                filters=filters,
             )
         )
+        filtered_count: int | None = None
+        if filters is not None and filters.is_active:
+            counted = await self._fetch_one(
+                playlist_filtered_track_count(playlist_id, filters)
+            )
+            filtered_count = (
+                self._coerce_int(counted["matched_tracks"]) if counted else 0
+            )
         reference = now if now is not None else datetime.now(dt_timezone.utc)
         mapped = [
             PlaylistTrackRow(
@@ -1528,6 +1576,7 @@ class AnalyticsService:
             rows=mapped,
             next_cursor=next_cursor,
             limit=page_size,
+            filtered_count=filtered_count,
         )
 
     async def playlist_insights(

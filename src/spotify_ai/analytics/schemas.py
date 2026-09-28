@@ -1175,6 +1175,13 @@ class PlaylistDetail(BaseModel):
         default=None, description="Opaque cursor for the next page, or None at the end"
     )
     limit: int = Field(ge=1, description="Page size that produced these rows")
+    filtered_count: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Tracks matching the applied D-4 filters, or None when none are applied"
+        ),
+    )
 
     @property
     def is_owned(self) -> bool:

@@ -11,6 +11,8 @@ Queries are written to match the *actual* RDS schema (verified 2026-07):
 """
 
 import inspect
+from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from sqlalchemy import TextClause, text
@@ -1515,6 +1517,198 @@ def most_played_seed_tracks(limit: int = SEED_PICK_LIMIT) -> TextClause:
     ).bindparams(limit=int(limit))
 
 
+# ---------------------------------------------------------------------------
+# Track filters (D-4) — one predicate set, applied to a playlist or the library
+# ---------------------------------------------------------------------------
+
+#: Whether this schema carries the release date **D-4's roadmap row assumes**.
+#: It does not, and this constant is the one place that records it.
+#:
+#: D-4's "why" line says every one of its six filters "is a column we already
+#: hold (``tempo``, genre rows, energy/valence for mood, popularity,
+#: ``release_date``)".  Measured against the live instance 2026-09-28 through the
+#: app's own engine (``information_schema.columns``, the campaign's read-only
+#: proxy), the first four are there and the fifth is not: ``tracks`` carries
+#: ``spotify_uri, name, artist_id, album_id, duration_ms,
+#: lyrical_sentiment_score, cultural_relevance_tags, album_completion_rate,
+#: historical_skip_ratio, last_external_sync``; ``albums`` carries only ``id,
+#: spotify_uri, name``.  Neither has a release date, and no other table has one
+#: (a scan for ``release|year|date`` over every public table returns
+#: ``artists.popularity`` and two token/chat ``updated_at`` stamps).  27,938 of
+#: the 84,205 tracks have no ``track_features`` row either, so the catalogue does
+#: not even carry the album identity an external release-date backfill would key
+#: on in every case.
+#:
+#: **So the two release filters are written, and switched off.**  The predicates
+#: below are the real ones, gated here; they are exercised by
+#: ``tests/test_track_filters.py`` with the flag patched True, so the SQL is
+#: proven the day the column lands.  Until then
+#: :func:`spotify_ai.analytics.filters.resolve_track_filters` keeps ``decade`` and
+#: ``year`` out of the applied set and the page *states* them as requested and
+#: unavailable — hard rule 5's "implement what can be implemented locally behind
+#: an explicit flag … never simulate the missing half".  Turning this on is the
+#: owner's decision and needs a migration adding ``tracks.release_date`` (or a
+#: populated equivalent) — DDL on the cloud instance, which this item may not run.
+RELEASE_DATE_COLUMN_AVAILABLE: bool = False
+
+#: The genre predicate: a track matches when *any* tag its artist carries equals
+#: the term, case-insensitively.  ``EXISTS`` rather than a lateral join so the
+#: predicate cannot multiply a playlist's rows, and ``COALESCE`` because
+#: ``jsonb_array_elements_text(NULL)`` raises rather than returning no rows — an
+#: artist with no genre synced has no tag, which is what the COALESCE says.
+_GENRE_PREDICATE = (
+    "EXISTS (SELECT 1 FROM jsonb_array_elements_text("
+    "COALESCE(a.genres, '[]'::jsonb)) AS genre_tag(tag) "
+    "WHERE lower(genre_tag.tag) = lower(:genre))"
+)
+
+
+@dataclass(frozen=True)
+class TrackFilterSQL:
+    """One filter set's predicate, bind parameters and join — built once (D-4).
+
+    Every filtered statement shares this fragment, so the playlist detail and the
+    library grid cannot disagree about what ``mood=Happy`` means, and a filter is
+    added in one place.  The aliases are the contract: ``where`` reads ``t``
+    (``tracks``), ``tf`` (``track_features``) and ``a`` (``artists``), so a
+    statement using it must join all three — :attr:`tf_join` is the one join a
+    caller that has not already written it needs.
+    """
+
+    where: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+    tf_join: str = ""
+
+    @property
+    def active(self) -> bool:
+        """Whether a predicate will be applied at all."""
+        return bool(self.where)
+
+
+def track_filter_sql(filters: Any) -> TrackFilterSQL:
+    """Build the predicate for one resolved filter set (roadmap **D-4**).
+
+    ``filters`` is duck-typed on purpose: the vocabulary lives in
+    :mod:`spotify_ai.analytics.filters`, which imports *this* module, so this
+    module must not import it back.  It reads the seven attributes and nothing
+    else.
+
+    A *resolved* filter is assumed — every value has already been parsed and
+    bounded by ``resolve_track_filters`` — with one deliberate exception that is
+    checked here: a ``year``/``decade`` filter **raises** while
+    :data:`RELEASE_DATE_COLUMN_AVAILABLE` is false.  The alternative is a
+    statement that quietly answers an unfiltered list to a filtered question, and
+    a silent wrong answer is the one failure mode this project will not ship.  The
+    page never reaches it (the resolver keeps those two out of the applied set and
+    prints why), so the raise is a guard against a future caller, not a path a
+    reader can hit.
+    """
+    if filters is None:
+        return TrackFilterSQL()
+
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    needs_features = False
+
+    bpm_min = getattr(filters, "bpm_min", None)
+    bpm_max = getattr(filters, "bpm_max", None)
+    if bpm_min is not None:
+        clauses.append("tf.tempo >= :bpm_min")
+        params["bpm_min"] = float(bpm_min)
+        needs_features = True
+    if bpm_max is not None:
+        clauses.append("tf.tempo <= :bpm_max")
+        params["bpm_max"] = float(bpm_max)
+        needs_features = True
+
+    genre = getattr(filters, "genre", None)
+    if genre:
+        clauses.append(_GENRE_PREDICATE)
+        params["genre"] = str(genre)
+
+    mood = getattr(filters, "mood", None)
+    if mood:
+        if mood not in MOOD_QUADRANTS:
+            raise ValueError(f"unknown mood: {mood!r}")
+        # The two IS NOT NULLs are not decoration: ``_QUADRANT_CASE``'s ELSE arm
+        # would otherwise label a track whose valence was never measured as
+        # "Chill" — the exact silent default C-3 forbids.  A track with no
+        # measured energy/valence has no mood, so a mood filter excludes it.
+        clauses.append(
+            "(tf.valence IS NOT NULL AND tf.energy IS NOT NULL"
+            f" AND {_QUADRANT_CASE} = :mood)"
+        )
+        params["mood"] = str(mood)
+        needs_features = True
+
+    popularity = getattr(filters, "popularity_min", None)
+    if popularity is not None:
+        # No COALESCE: an artist with no popularity score has *no* popularity, so
+        # a floor excludes it rather than reading it as zero.  5,026 of the 19,646
+        # artist rows carry a score (measured 2026-09-28) and the page says the
+        # filter is narrow rather than pretending the column is complete.
+        clauses.append("a.popularity >= :popularity_min")
+        params["popularity_min"] = int(popularity)
+
+    for label, value, span in (
+        ("year", getattr(filters, "year", None), 1),
+        ("decade", getattr(filters, "decade", None), 10),
+    ):
+        if value is None:
+            continue
+        if not RELEASE_DATE_COLUMN_AVAILABLE:
+            raise ValueError(
+                f"a {label} filter cannot be applied: this schema has no release "
+                "date on tracks or albums (see RELEASE_DATE_COLUMN_AVAILABLE)"
+            )
+        start = int(value)
+        params[f"release_{label}_from"] = date(start, 1, 1)
+        params[f"release_{label}_to"] = date(start + span, 1, 1)
+        clauses.append(
+            f"t.release_date >= CAST(:release_{label}_from AS date)"
+            f" AND t.release_date < CAST(:release_{label}_to AS date)"
+        )
+
+    return TrackFilterSQL(
+        where=" AND ".join(clauses),
+        params=params,
+        tf_join=(
+            "LEFT JOIN track_features tf ON tf.track_id = t.id"
+            if needs_features
+            else ""
+        ),
+    )
+
+
+def genre_tags(limit: int = 12) -> TextClause:
+    """The genre tags this library's artists carry, most-carrying first (D-4).
+
+    The sheet's genre chips are drawn from here rather than from a hard-coded
+    list, so a chip always names a tag the library actually holds (605 distinct
+    tags, measured 2026-09-28) instead of a genre the data has never heard of.
+    The count is *artists carrying the tag*, not plays, because the filter itself
+    is a per-artist fact.
+
+    Latency, measured 2026-09-28 on the campaign's read-only proxy: **484 ms**,
+    once per page render, which is why ``AnalyticsService.genre_tags`` caches it
+    for the process's query-cache TTL — these tags change only when the genre
+    sync writes, not per request.
+    """
+    return text(
+        """
+        SELECT genre_tag.tag AS tag, count(*) AS artists
+        FROM artists a
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+            COALESCE(a.genres, '[]'::jsonb)
+        ) AS genre_tag(tag)
+        WHERE genre_tag.tag IS NOT NULL AND btrim(genre_tag.tag) <> ''
+        GROUP BY genre_tag.tag
+        ORDER BY artists DESC, tag
+        LIMIT :limit
+        """
+    ).bindparams(limit=int(limit))
+
+
 def vibe_vector_coverage() -> TextClause:
     """How many tracks carry a 128-d vibe vector, and how many tracks exist.
 
@@ -1630,8 +1824,9 @@ def library_grid(
     sort: str = "custom",
     ownership: str = "all",
     query: str | None = None,
+    filters: Any = None,
 ) -> TextClause:
-    """One page of the library grid (roadmap **D-1**).
+    """One page of the library grid (roadmap **D-1**, filters by **D-4**).
 
     The statement is *one* scan of ``playlist_tracks`` whatever the caller asks
     for.  The two CTEs in :data:`_OWNERSHIP_CTES` classify every playlist; the
@@ -1647,16 +1842,23 @@ def library_grid(
         query: the search box.  ``None``/empty means no name filter; a term is
             matched against the playlist name, case-insensitively, anywhere in
             it, with LIKE's own wildcards escaped (:func:`_like_term`).
+        filters: a resolved D-4 filter set (:func:`track_filter_sql`), or
+            ``None``.  **The library holds playlists, not tracks**, so a filter
+            over a track's columns narrows the grid to the playlists that
+            *contain* a matching track — a ``matching`` CTE, ``DISTINCT
+            playlist_id``, joined to the shelf.  With no filters the statement is
+            exactly the D-1 text (no extra CTE, no extra scan).
 
     Returns:
         A statement whose row carries the card's own columns — ``id``,
         ``name``, ``description``, ``last_modified``, ``track_count``,
         ``total_duration_ms``, ``ownership`` — plus the three counts the sheet
         renders: ``matched_total``, ``matched_owned`` and ``matched_followed``
-        for the *current search*, so a filter chip can say "Owned 1,720" without
-        a second round trip.  The counts ride on every row as scalar subqueries
-        over the materialised ``cards`` CTE, which is why an empty grid carries
-        no counts and the service asks :func:`library_counts` instead.
+        for the *current search and filters*, so a filter chip can say "Owned
+        1,720" without a second round trip.  The counts ride on every row as
+        scalar subqueries over the materialised ``cards`` CTE, which is why an
+        empty grid carries no counts and the service asks :func:`library_counts`
+        instead.
 
     Latency, measured 2026-09-28 against the campaign's read-only proxy
     (``EXPLAIN (ANALYZE, BUFFERS)``, server-side): **779 ms for the statement
@@ -1667,6 +1869,14 @@ def library_grid(
     sequential aggregate per request.  Same class as E-9's measured 490–990 ms
     search over unindexed name columns, and it is the honest cost of a filter the
     framework cannot answer from a stored column.
+
+    A D-4 filter set costs a **second** pass over ``playlist_tracks`` — but only
+    when one is applied, and it is *cheaper* than the classification pass it joins:
+    measured 2026-09-28, ``bpm_min=100&bpm_max=140&genre=hip hop&mood=Angry&
+    popularity_min=40`` executes in **665 ms server-side** and returns 564 of the
+    1,739 playlists, because the predicates cut the 636,229 rows down before the
+    ``DISTINCT``.  That is inside the D-1 number above, so a filtered library page
+    is not slower than the unfiltered one.
     """
     if sort not in LIBRARY_SORTS:
         raise ValueError(f"unknown library sort: {sort!r}")
@@ -1682,9 +1892,23 @@ def library_grid(
     # plain ``SELECT`` over the 1,739 rows.
     search = "WHERE p.name ILIKE :pattern ESCAPE '\\'" if term else ""
     filter_ = "WHERE c.ownership = :ownership" if ownership != "all" else ""
+    track_filters = track_filter_sql(filters)
+    matching_cte = ""
+    matching_join = ""
+    if track_filters.active:
+        matching_cte = f""",
+        matching AS (
+            SELECT DISTINCT pt.playlist_id AS playlist_id
+            FROM playlist_tracks pt
+            JOIN tracks t ON t.id = pt.track_id
+            {track_filters.tf_join}
+            LEFT JOIN artists a ON a.id = t.artist_id
+            WHERE {track_filters.where}
+        )"""
+        matching_join = "JOIN matching m ON m.playlist_id = p.id"
     return text(
         f"""
-        WITH {_OWNERSHIP_CTES},
+        WITH {_OWNERSHIP_CTES}{matching_cte},
         cards AS (
             SELECT p.id                 AS id,
                    p.name               AS name,
@@ -1698,6 +1922,7 @@ def library_grid(
             FROM user_playlists p
             LEFT JOIN followed_playlists followed
                    ON followed.playlist_id = p.id
+            {matching_join}
             {search}
         )
         SELECT c.id,
@@ -1717,14 +1942,15 @@ def library_grid(
         """
     ).bindparams(
         **{
+            **(track_filters.params),
             **({"pattern": f"%{_like_term(term)}%"} if term else {}),
             **({"ownership": ownership} if ownership != "all" else {}),
         }
     )
 
 
-def library_counts(query: str | None = None) -> TextClause:
-    """The library's per-filter counts on their own (roadmap **D-1**).
+def library_counts(query: str | None = None, filters: Any = None) -> TextClause:
+    """The library's per-filter counts on their own (roadmap **D-1**, **D-4**).
 
     The grid statement carries the counts on its rows, which it cannot do when
     the grid is empty — a search that matches nothing, or a filter with no rows.
@@ -1732,21 +1958,41 @@ def library_counts(query: str | None = None) -> TextClause:
     counts as a single row, and the service calls it only in that case so a
     normal page load reads ``playlist_tracks`` once instead of twice.
 
+    *filters* is a resolved D-4 filter set and narrows the counts exactly as it
+    narrows the grid: with one applied, "Owned 1,720" means 1,720 **matching**
+    playlists the account owns, which is the number D-4's acceptance line calls
+    "the result count updates as filters change".
+
     Returns:
-        ``total``, ``owned`` and ``followed`` counts for *query*.
+        ``total``, ``owned`` and ``followed`` counts for *query* and *filters*.
     """
     term = (query or "").strip()
     # Same rule as the grid's: a clause only when it applies, so no parameter
     # reaches asyncpg without a type (see :func:`library_grid`).
     search = "WHERE p.name ILIKE :pattern ESCAPE '\\'" if term else ""
+    track_filters = track_filter_sql(filters)
+    matching_cte = ""
+    matching_join = ""
+    if track_filters.active:
+        matching_cte = f""",
+        matching AS (
+            SELECT DISTINCT pt.playlist_id AS playlist_id
+            FROM playlist_tracks pt
+            JOIN tracks t ON t.id = pt.track_id
+            {track_filters.tf_join}
+            LEFT JOIN artists a ON a.id = t.artist_id
+            WHERE {track_filters.where}
+        )"""
+        matching_join = "JOIN matching m ON m.playlist_id = p.id"
     return text(
         f"""
-        WITH {_OWNERSHIP_CTES},
+        WITH {_OWNERSHIP_CTES}{matching_cte},
         cards AS (
             SELECT {_LIBRARY_OWNERSHIP} AS ownership
             FROM user_playlists p
             LEFT JOIN followed_playlists followed
                    ON followed.playlist_id = p.id
+            {matching_join}
             {search}
         )
         SELECT count(*)                                   AS total,
@@ -1754,7 +2000,12 @@ def library_counts(query: str | None = None) -> TextClause:
                count(*) FILTER (WHERE cards.ownership = 'followed') AS followed
         FROM cards
         """
-    ).bindparams(**({"pattern": f"%{_like_term(term)}%"} if term else {}))
+    ).bindparams(
+        **{
+            **(track_filters.params),
+            **({"pattern": f"%{_like_term(term)}%"} if term else {}),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1884,8 +2135,9 @@ def playlist_tracks_page(
     limit: int = PLAYLIST_TRACKS_LIMIT_DEFAULT,
     after_position: Any = None,
     after_id: Any = None,
+    filters: Any = None,
 ) -> TextClause:
-    """One page of a playlist's tracks, in the playlist's own order (D-2).
+    """One page of a playlist's tracks, in the playlist's own order (D-2, **D-4**).
 
     The ordering is ``(pt.position, pt.id)`` and the cursor is the same pair
     compared with ``>`` — keyset, not ``OFFSET``, which is what "paging is
@@ -1905,6 +2157,13 @@ def playlist_tracks_page(
     :func:`playlist_header` counts over the same join so the header's track
     count and the pages agree by construction.
 
+    *filters* is a resolved D-4 filter set and narrows the page to the tracks in
+    this playlist that match it — the playlist half of D-4's "applied to a
+    playlist or to the library".  Paging stays keyset over the *filtered* order,
+    so a cursor is still a position in the playlist's own sequence and the pages
+    cannot overlap or skip: the filter only decides which rows are eligible.
+    ``track_features`` is joined only when a predicate reads it.
+
     Parameters:
         limit: page size.
         after_position, after_id: the last row already delivered.  Both are
@@ -1913,7 +2172,10 @@ def playlist_tracks_page(
             NULL comparison semantics, and both halves carry an explicit cast
             because a castless ``:p IS NULL`` reaches asyncpg without a type
             (D-1's measured ``AmbiguousParameterError``).
+        filters: a resolved filter set, or ``None`` for the whole playlist.
     """
+    track_filters = track_filter_sql(filters)
+    filter_ = f"AND {track_filters.where}" if track_filters.active else ""
     return text(
         f"""
         SELECT
@@ -1929,8 +2191,10 @@ def playlist_tracks_page(
             {_ARTIST_GENRE_TAG} AS genre
         FROM playlist_tracks pt
         JOIN tracks t ON t.id = pt.track_id
+        {track_filters.tf_join}
         LEFT JOIN artists a ON a.id = t.artist_id
         WHERE pt.playlist_id = :playlist_id
+          {filter_}
           AND (
               CAST(:after_position AS integer) IS NULL
               OR (pt.position, pt.id) > (
@@ -1945,7 +2209,41 @@ def playlist_tracks_page(
         limit=int(limit),
         after_position=after_position,
         after_id=after_id,
+        **track_filters.params,
     )
+
+
+def playlist_filtered_track_count(playlist_id: int, filters: Any) -> TextClause:
+    """How many of a playlist's tracks match a D-4 filter set.
+
+    The page's rows cannot carry this count: a cursor past the end of the
+    filtered list returns no rows at all, and a count that only exists when there
+    is something to count is the trap D-1's empty grid already documented.  So
+    the header's "N of M tracks match" is this statement, run only when a filter
+    is applied — with no filter the count *is* the header's ``track_count`` and
+    no second read happens.
+
+    Counted over the same join as :func:`playlist_tracks_page` and the same
+    predicate fragment (:func:`track_filter_sql`), so the number the header
+    states and the rows the page renders cannot disagree.
+
+    Refuses an empty filter set: with nothing to apply, this would be a second
+    read of a number the header already carries.
+    """
+    track_filters = track_filter_sql(filters)
+    if not track_filters.active:
+        raise ValueError("playlist_filtered_track_count needs at least one filter")
+    return text(
+        f"""
+        SELECT count(*) AS matched_tracks
+        FROM playlist_tracks pt
+        JOIN tracks t ON t.id = pt.track_id
+        {track_filters.tf_join}
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE pt.playlist_id = :playlist_id
+          AND {track_filters.where}
+        """
+    ).bindparams(playlist_id=int(playlist_id), **track_filters.params)
 
 
 # ---------------------------------------------------------------------------
