@@ -81,6 +81,15 @@
        just made.  Without it the toggle still switches the theme for the page
        it lands on. #}
   <script src="/static/js/theme.js" defer></script>
+  {# B-4 · the visible connection state: the server renders it, this keeps it
+       true after the page has been delivered (navigator.onLine + the
+       online/offline events, and a stale mark on every data surface while the
+       radio is down).  Deferred, so it runs after the shell exists. #}
+  <script src="/static/js/connection.js" defer></script>
+  {# B-4 · the client half of the four-state contract: `loading` while a
+       fragment request is in flight, `error` when one fails.  Neither is
+       something a response that was never rendered can carry. #}
+  <script src="/static/js/surface-state.js" defer></script>
   {# E-10 · every external Spotify action on the page carries the URI scheme as
        ``data-spotify-uri`` beside its web ``href``; this is the one script that
        hands the click to the app and falls back to the ``href`` when the device
@@ -368,6 +377,11 @@
         {% endif %}
       </div>
       {% endif %}
+      {# B-4 · the connection state, named on every page.  It sits above the
+         ingest mark and the page's own content because it is a statement about
+         *all* of them: while it says offline, everything below is as old as the
+         moment the radio dropped. #}
+      {% include "partials/_connection_status.html" %}
       {# G-7 · ingest staleness, on every surface that shows ingested data. The
          mark is fetched from /ingest-health/banner rather than passed in by each
          page route, so a page added later cannot forget it; the body is empty
