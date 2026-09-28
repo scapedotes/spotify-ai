@@ -36,7 +36,7 @@ from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.schemas import StreakCalendar, StreakCalendarDay
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.analytics.telemetry import global_telemetry
-from spotify_ai.analytics.streak import Calendar
+from spotify_ai.analytics.streak import Calendar, streak_sentence
 from spotify_ai.db.queries import get_streak_calendar
 from spotify_ai.web import pages
 
@@ -871,3 +871,60 @@ class TestStreakCalendarLiveDatabase:
         assert html.count("data-date=") == 365
         assert calendar.headline_sentence in html
         assert str(calendar.current_streak_days) in html
+
+    def test_the_stats_home_draws_the_heatmap_from_the_live_database(self) -> None:
+        """The acceptance criterion end to end: page → service → ``daily_listening``."""
+        import socket
+
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+        from sqlalchemy.pool import NullPool
+
+        from spotify_ai.config.settings import Settings, dsn_for
+
+        try:
+            socket.create_connection(("127.0.0.1", 5432), timeout=5).close()
+        except OSError as exc:  # noqa: BLE001
+            pytest.skip(f"Cloud SQL proxy not listening: {exc}")
+
+        app = FastAPI()
+        app.state.db_available = True
+        app.state.session_settings = object()
+        app.include_router(pages.router)
+
+        async def real_service():
+            # A private engine with ``NullPool``: the shared factory's pooled
+            # connections belong to the loop a previous ``asyncio.run`` closed,
+            # and this request runs in the TestClient's own loop.
+            dsn = dsn_for(Settings(), async_driver=True)
+            engine = create_async_engine(dsn, poolclass=NullPool)
+            factory = async_sessionmaker(engine, expire_on_commit=False)
+            try:
+                async with factory() as session:
+                    yield AnalyticsService(session)
+            finally:
+                await engine.dispose()
+
+        db = MagicMock()
+        db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: None))
+        app.dependency_overrides[pages.get_service] = real_service
+        app.dependency_overrides[pages.get_db] = lambda: db
+
+        with _quiet_telemetry():
+            response = TestClient(app).get("/insights")
+
+        assert response.status_code == 200
+        body = response.text
+        assert "Streak Calendar" in body
+        assert 'data-testid="streak-calendar-grid"' in body
+        # A year of squares, drawn from the matview's one-row-per-day rows.
+        assert body.count("data-date=") == 365
+        # The current streak is stated in words on the stats home, and the number
+        # inside the sentence is the number the panel prints beside it.
+        current = int(re.search(r'data-current-streak="(\d+)"', body).group(1))
+        sentence = re.search(
+            r'data-testid="streak-calendar-sentence"[^>]*>([^<]*)', body
+        ).group(1)
+        assert sentence.strip() == streak_sentence(current)
+        assert re.search(
+            rf'data-testid="streak-calendar-current"[^>]*>{current}<', body
+        ), "the sentence and the figure beside it disagree"
