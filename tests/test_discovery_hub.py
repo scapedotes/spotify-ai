@@ -52,12 +52,15 @@ ROADMAP_LABELS: tuple[str, ...] = (
 #: is asserted the other way round: the placeholder is **gone** and the item's
 #: own result list is **there**, which is what stops a later edit from quietly
 #: reverting a delivered surface to the placeholder.
-DELIVERED: dict[str, str] = {"discography": "E-3"}
+DELIVERED: dict[str, str] = {"discography": "E-3", "similar": "E-2"}
 
 #: The attribute a delivered surface's own screen is recognised by — one that is
 #: rendered whether or not the database answered, so this stays a statement
 #: about the route rather than about the data.
-DELIVERED_MARKERS: dict[str, str] = {"discography": "data-discography-picker"}
+DELIVERED_MARKERS: dict[str, str] = {
+    "discography": "data-discography-picker",
+    "similar": 'data-testid="similar-seed-picker"',
+}
 
 COMPONENTS_CSS = (
     Path(__file__).resolve().parents[1]
@@ -321,6 +324,14 @@ class TestTheEntryScreens:
             assert "Results are not built yet" in body, entry.slug
             # Honest, not a simulation: no result row of any kind.
             assert "ui-track-actions" not in body, entry.slug
+
+    def test_the_surface_e_2_owns_is_no_longer_the_placeholder(
+        self, client: TestClient
+    ) -> None:
+        """The door E-2 fills states the item that filled it, not a promise."""
+        body = _get(client, f"{HUB_PATH}/similar")
+        assert "Results are not built yet" not in body
+        assert 'data-testid="similar-seed-picker"' in body
 
     def test_the_screens_are_reached_from_the_hub_not_the_bar(
         self, client: TestClient

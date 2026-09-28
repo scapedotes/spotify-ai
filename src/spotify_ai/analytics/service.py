@@ -23,6 +23,14 @@ from spotify_ai.analytics.cursor import (
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
+from spotify_ai.services.similar_songs import (
+    DEFAULT_LIMIT,
+    DEFAULT_MOOD,
+    MAX_LIMIT,
+    explain,
+    mood_evidence,
+    mood_filter,
+)
 from spotify_ai.analytics.streak import (
     YEAR_DAYS,
     build_calendar,
@@ -74,6 +82,11 @@ from spotify_ai.analytics.schemas import (
     PlaylistTrackRow,
     RediscoveryTrack,
     SearchResult,
+    SeedPick,
+    SeedPicks,
+    SimilarSeedTrack,
+    SimilarSongs,
+    SimilarTrack,
     StatsHome,
     StreakCalendar,
     StreakCalendarDay,
@@ -86,6 +99,7 @@ from spotify_ai.analytics.schemas import (
     TrackContext,
     TrackFeatureSet,
     TrackMemory,
+    VibeCoverage,
 )
 from spotify_ai.db.queries import (
     ALBUM_RELEASE_DATE_AVAILABLE,
@@ -105,6 +119,7 @@ from spotify_ai.db.queries import (
     REDISCOVERY_LIMIT_DEFAULT,
     REDISCOVERY_LIMIT_MAX,
     REDISCOVERY_YEARS_DEFAULT,
+    SEED_PICK_LIMIT,
     TEMPO_EDGES,
     TIME_MACHINE_WINDOW_DEFAULT,
     TIME_MACHINE_WINDOW_MAX,
@@ -154,6 +169,7 @@ from spotify_ai.db.queries import (
     library_counts,
     library_grid,
     playlist_artist_concentration,
+    most_played_seed_tracks,
     playlist_feature_averages,
     playlist_header,
     playlist_mood_distribution,
@@ -163,6 +179,9 @@ from spotify_ai.db.queries import (
     playlist_track_plays,
     playlist_tracks_page,
     search_catalog,
+    similar_seed,
+    similar_tracks,
+    vibe_vector_coverage,
 )
 
 log = logging.getLogger(__name__)
@@ -1886,6 +1905,177 @@ class AnalyticsService:
                     created_at_label=relative_time(r["created_at"], reference),
                 )
                 for r in memories
+            ],
+        )
+
+    async def similar_songs(
+        self,
+        seed_track_id: int,
+        *,
+        mood: str = DEFAULT_MOOD.slug,
+        limit: int = DEFAULT_LIMIT,
+    ) -> SimilarSongs | None:
+        """E-2's ranked *Similar songs* list for one seed and one mood.
+
+        ``None`` means "there is no such track" and only that — the page answers
+        404, exactly as C-5's track page does.  A track that exists but cannot
+        seed a list (no normalised 12-d vector) and a mood whose cut-off leaves
+        nothing both return a ``SimilarSongs`` with ``rows == []`` and the
+        reason stated: those are different absences from a missing track, and
+        the third one — a read that failed — is neither, which is why this
+        method raises rather than answering "nothing" (the page renders its
+        degraded state for that).
+
+        **Not cached**, for the reason E-9's search is not: the key space is one
+        entry per track in the library (54,091 played, 84,205 catalogued), and a
+        300 s cache over an unbounded key space only evicts the dashboard's own
+        keys (I-10's list of named caches does not grow one).  The query itself
+        is measured at 63–889 ms depending on the mood (see
+        :func:`spotify_ai.db.queries.similar_tracks`).
+        """
+        chosen = mood_filter(mood)
+        size = max(1, min(int(limit), MAX_LIMIT))
+        seed_row = await self._fetch_one(similar_seed(seed_track_id))
+        if seed_row is None:
+            return None
+
+        seed = SimilarSeedTrack(
+            track_id=self._coerce_int(seed_row["track_id"]),
+            name=seed_row["name"],
+            artist_name=seed_row["artist_name"] or "",
+            spotify_id=spotify_track_id(seed_row["spotify_uri"]),
+            spotify_uri=seed_row["spotify_uri"],
+            duration_ms=seed_row["duration_ms"],
+            has_features=bool(seed_row["has_features"]),
+            has_vibe=bool(seed_row["has_vibe"]),
+        )
+        coverage = await self._fetch_one(vibe_vector_coverage())
+        coverage_model = VibeCoverage(
+            with_vectors=self._coerce_int((coverage or {}).get("with_vectors")),
+            tracks=self._coerce_int((coverage or {}).get("tracks")),
+        )
+
+        if not seed.has_features:
+            return SimilarSongs(
+                seed=seed,
+                mood=chosen.slug,
+                mood_label=chosen.label,
+                mood_predicate=chosen.predicate_label,
+                rows=[],
+                empty_reason=(
+                    "This track cannot seed a list: the library holds no usable "
+                    "12-d feature vector for it (no features row, or a "
+                    "degenerate all-zero one), so there is nothing to measure "
+                    "other tracks against."
+                ),
+                coverage=coverage_model,
+                limit=size,
+            )
+
+        rows = await self._fetch_all(
+            similar_tracks(
+                seed.track_id,
+                mood_column=chosen.column,
+                mood_threshold=chosen.threshold,
+                limit=size,
+            )
+        )
+        ranked = [
+            SimilarTrack(
+                track_id=self._coerce_int(row["track_id"]),
+                name=row["name"],
+                artist_name=row["artist_name"] or "",
+                spotify_id=spotify_track_id(row["spotify_uri"]),
+                spotify_uri=row["spotify_uri"],
+                duration_ms=row["duration_ms"],
+                feature_similarity=self._coerce_float(row["feature_similarity"]),
+                vibe_similarity=(
+                    None
+                    if row["vibe_similarity"] is None
+                    else self._coerce_float(row["vibe_similarity"])
+                ),
+                score=self._coerce_float(row["score"]),
+                why=explain(
+                    feature_similarity=self._coerce_float(row["feature_similarity"]),
+                    vibe_similarity=(
+                        None
+                        if row["vibe_similarity"] is None
+                        else self._coerce_float(row["vibe_similarity"])
+                    ),
+                    mood=chosen,
+                    mood_value=mood_evidence(row, chosen),
+                ),
+                energy=row["energy"],
+                valence=row["valence"],
+                danceability=row["danceability"],
+                instrumentalness=row["instrumentalness"],
+            )
+            for row in rows
+        ]
+        return SimilarSongs(
+            seed=seed,
+            mood=chosen.slug,
+            mood_label=chosen.label,
+            mood_predicate=chosen.predicate_label,
+            rows=ranked,
+            empty_reason=(
+                None
+                if ranked
+                else (
+                    f"Nothing in the library passes {chosen.label} "
+                    f"({chosen.predicate_label}), so this mood has no rows to "
+                    "rank. Try ANY."
+                )
+            ),
+            coverage=coverage_model,
+            limit=size,
+        )
+
+    async def similar_seed_picks(
+        self, query: str = "", *, limit: int = SEED_PICK_LIMIT
+    ) -> SeedPicks:
+        """The seeds the chooser offers: a search's matches, or the most played.
+
+        IMG-11 is entered with nothing chosen, so the screen offers the owner's
+        most-played tracks — the ones "you love" the seed is supposed to be —
+        and a name lookup for anything else.  The search reuses E-9's one
+        catalogue search restricted to tracks, so the app grows no second search
+        field.  Nothing here is cached (E-9's keystroke reason applies verbatim).
+        """
+        term = (query or "").strip()
+        if not term:
+            rows = await self._fetch_all(most_played_seed_tracks(limit=limit))
+            return SeedPicks(
+                query="",
+                picks=[
+                    SeedPick(
+                        track_id=self._coerce_int(row["track_id"]),
+                        name=row["name"],
+                        artist_name=row["artist_name"] or "",
+                        spotify_id=spotify_track_id(row["spotify_uri"]),
+                        spotify_uri=row["spotify_uri"],
+                        duration_ms=row["duration_ms"],
+                        plays=self._coerce_int(row["plays"]),
+                    )
+                    for row in rows
+                ],
+            )
+        rows = await self._fetch_all(
+            search_catalog(query=term, limit=limit, kinds=("track",))
+        )
+        return SeedPicks(
+            query=term,
+            picks=[
+                SeedPick(
+                    track_id=self._coerce_int(row["id"]),
+                    name=row["name"],
+                    artist_name=row["subtitle"] or "",
+                    spotify_id=search_entity_id(row["spotify_uri"]),
+                    spotify_uri=row["spotify_uri"],
+                    duration_ms=row["duration_ms"],
+                    plays=None,
+                )
+                for row in rows
             ],
         )
 

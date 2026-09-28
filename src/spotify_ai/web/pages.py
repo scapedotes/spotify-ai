@@ -112,6 +112,12 @@ from spotify_ai.services.insight_service import (
     configured_gap_minutes,
 )
 from spotify_ai.web import discography as discography_copy
+from spotify_ai.services.similar_songs import (
+    MOODS,
+    SURFACE_SLUG,
+    create_playlist_handoff,
+    mood_filter,
+)
 from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.discovery import (
@@ -1287,6 +1293,151 @@ async def page_discover(request: Request) -> HTMLResponse:
             "hub_subtitle": HUB_SUBTITLE,
         },
     )
+
+
+# ── E-2 · Similar songs — the surface E-1's first card opens ──────────────────
+# Registered *above* ``HUB_PATH/{slug}`` on purpose: FastAPI matches in
+# registration order, so this exact path is E-2's screen and the door below keeps
+# serving the four entry points whose results are still E-3…E-6's work.  A test
+# pins that order — moving these two blocks silently returns the placeholder.
+
+SIMILAR_PATH = f"{HUB_PATH}/{SURFACE_SLUG}"
+
+
+@router.get(SIMILAR_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_similar(
+    request: Request,
+    q: str | None = None,
+    seed: int | None = None,
+    mood: str | None = None,
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """Similar songs: seeded by one track, pre-filtered by one mood (E-2).
+
+    Three stages on one route, because IMG-11 and IMG-12 are one flow: no seed
+    is the chooser, a ``seed`` is the ranked list and the mood list above it.
+    A missing track is a 404; a read that failed is *not* (that is C-5's rule,
+    applied here) — it renders the surface's degraded state instead.
+    """
+    entry = entry_point(SURFACE_SLUG)
+    chosen = mood_filter(mood)
+    offline = _db_offline(request)
+
+    if seed is None:
+        return _render(
+            request,
+            "similar.html",
+            await _similar_chooser_context(
+                request, service, entry=entry, q=q or "", mood=chosen
+            ),
+        )
+
+    similar = None
+    read_failed = False
+    if not offline:
+        try:
+            similar = await service.similar_songs(seed, mood=chosen.slug)
+        except Exception as exc:  # noqa: BLE001
+            read_failed = True
+            log.warning("page query similar_songs failed (%s) — rendering empty", exc)
+    if similar is None and not offline and not read_failed:
+        raise HTTPException(status_code=404, detail=f"no track {seed}")
+
+    return _render(
+        request,
+        "similar.html",
+        await _similar_result_context(
+            request,
+            entry=entry,
+            similar=similar,
+            mood=chosen,
+            read_failed=read_failed,
+        ),
+    )
+
+
+async def _similar_chooser_context(
+    request: Request,
+    service: AnalyticsService,
+    *,
+    entry: Any,
+    q: str,
+    mood: Any,
+) -> dict[str, Any]:
+    """The chooser stage: E-9's track search, or the most-played tracks.
+
+    A lookup that failed is stated on the page rather than raised: the chooser
+    is reachable with the database down (E-1's test walks every card), so it has
+    to render an answer either way.
+    """
+    term = q.strip()
+    picks: list[Any] = []
+    error: str | None = None
+    if not _db_offline(request):
+        try:
+            page = await service.similar_seed_picks(term)
+            picks = list(page.picks)
+            term = page.query
+        except Exception as exc:  # noqa: BLE001
+            error = "The track lookup could not be read just now."
+            log.warning("page query similar_seed_picks failed (%s)", exc)
+    return {
+        "entry": entry,
+        "surface_path": SIMILAR_PATH,
+        "stage": "pick",
+        "mood": mood,
+        "moods": MOODS,
+        "picks": {"query": term, "picks": picks, "error": error},
+        "similar": None,
+        "handoff": None,
+    }
+
+
+async def _similar_result_context(
+    request: Request,
+    *,
+    entry: Any,
+    similar: Any,
+    mood: Any,
+    read_failed: bool,
+) -> dict[str, Any]:
+    """The results stage, including the *Create playlist* handoff (D-3).
+
+    ``db_offline`` is widened to cover a read that failed: the surface must say
+    it could not look rather than that there was nothing to find, and a failed
+    read is not proof the seed's list is empty.
+    """
+    handoff: dict[str, Any] | None = None
+    if similar is not None:
+        rows = list(similar.rows)
+        handoff = (
+            create_playlist_handoff(
+                request.app,
+                seed_track_id=similar.seed.track_id,
+                mood=mood,
+                track_ids=[row.track_id for row in rows],
+            )
+            if rows
+            else {
+                "available": False,
+                "url": None,
+                "reason": (
+                    "There is no list to hand over yet: this seed and mood "
+                    "produced no rows."
+                ),
+            }
+        )
+    return {
+        "entry": entry,
+        "surface_path": SIMILAR_PATH,
+        "stage": "result",
+        "mood": mood,
+        "moods": MOODS,
+        "picks": None,
+        "similar": similar,
+        "handoff": handoff,
+        "db_offline": _db_offline(request) or read_failed,
+    }
 
 
 @router.get(HUB_PATH + "/{slug}", response_class=HTMLResponse, include_in_schema=False)

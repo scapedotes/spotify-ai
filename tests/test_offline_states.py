@@ -97,6 +97,7 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     "explore-chart": {"chart_data": [], "chart_type": "bar", "period": 30},
     "history": {"history": _history([])},
     "ingest-health": {"health": []},
+    "similar-songs": {"similar": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -230,6 +231,23 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
                 overdue_label="",
             )
         ]
+    },
+    "similar-songs": {
+        "similar": SimpleNamespace(
+            rows=[
+                SimpleNamespace(
+                    track_id=7,
+                    name="Roof Garden",
+                    artist_name="DJ Roxx",
+                    spotify_id=None,
+                    spotify_uri=None,
+                    score=1.25,
+                    why="12-d feature cosine 0.97 to the seed.",
+                )
+            ],
+            empty_reason=None,
+            limit=25,
+        )
     },
 }
 

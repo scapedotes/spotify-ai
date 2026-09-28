@@ -116,6 +116,7 @@ const OFFLINE_SURFACES = [
   { name: 'explore-chart', label: 'Explorer chart' },
   { name: 'history', label: 'Playback history' },
   { name: 'ingest-health', label: 'Ingest health' },
+  { name: 'similar-songs', label: 'Similar songs' },
 ];
 
 function isNeverCached(pathname) {

@@ -1,0 +1,132 @@
+{#
+  E-2 · Similar songs — the surface E-1's *Similar songs* card opens.
+
+  Two stages on one route, because IMG-11 and IMG-12 are one flow:
+
+  * **no ``seed``** — the chooser: a name lookup (E-9's one search, restricted
+    to tracks) and, when nothing is typed, the owner's most-played tracks.  A
+    pick is a link to ``?seed=<track id>``, so the screen needs no script.
+  * **``seed``** — the seed's ranked list: the IMG-12 mood list above it
+    (single-select links), the B-6 rows, the coverage reading, and *Create
+    playlist*.
+
+  Every number this page prints is the row's own evidence or a live count; the
+  only constants it states are roadmap item names.
+#}
+{% extends "base.html" %}
+{% from "_macros.html" import track_actions with context %}
+{% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ entry.label }}</h1>
+    <p class="page-subtitle">{{ entry.summary }}</p>
+  </div>
+</header>
+
+{% if stage == "pick" %}
+<section class="ui-card" aria-labelledby="similar-pick-heading" data-testid="similar-seed-picker">
+  <h2 class="ui-card-title" id="similar-pick-heading">
+    {% if picks.query %}Tracks matching &ldquo;{{ picks.query }}&rdquo;{% else %}Your most-played tracks{% endif %}
+  </h2>
+  <form class="similar-seed-search" method="get" action="{{ surface_path }}" role="search">
+    <input class="search-input" type="search" name="q" value="{{ picks.query }}"
+           placeholder="Search a track to seed from"
+           aria-label="Search a track to seed the similar-songs list from"
+           autocomplete="off" autocapitalize="off" spellcheck="false" data-similar-search>
+    <input type="hidden" name="mood" value="{{ mood.slug }}">
+    <button class="ui-btn ui-btn-secondary" type="submit">Search</button>
+  </form>
+  {% if picks.error %}
+  <p class="ui-text-muted" data-testid="similar-picks-error">{{ picks.error }}</p>
+  {% elif not picks.picks %}
+  <p class="ui-text-muted" data-testid="similar-picks-empty">
+    No track in the library matches &ldquo;{{ picks.query }}&rdquo;. Try a shorter name.
+  </p>
+  {% else %}
+  <ul class="ranked-list" data-testid="similar-seed-picks">
+    {% for pick in picks.picks %}
+    <li class="ranked-item similar-pick" data-similar-pick="{{ pick.track_id }}">
+      <div class="ranked-info">
+        <a class="ranked-name" data-seed-link
+           href="{{ surface_path }}?seed={{ pick.track_id }}&amp;mood={{ mood.slug }}">{{ pick.name }}</a>
+        <span class="ranked-sub">{{ pick.artist_name }}</span>
+        {% if pick.plays %}<span class="ui-text-muted" data-pick-plays="{{ pick.plays }}">{{ pick.plays }} plays</span>{% endif %}
+        {{ track_actions(pick) }}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p class="ui-text-muted">
+    Only tracks the library holds audio features for can seed a list; every row
+    here has them. The ranked screen is roadmap item <strong>E-2</strong>.
+  </p>
+</section>
+{% endif %}
+
+{% if stage == "result" %}
+{% if similar %}
+<section class="ui-card" data-testid="similar-seed" aria-labelledby="similar-seed-heading">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="similar-seed-heading">Seeded by {{ similar.seed.name }}</h2>
+    <a class="ui-btn ui-btn-secondary" href="{{ surface_path }}" data-change-seed>Change seed</a>
+  </div>
+  <p class="ui-text-muted" data-testid="similar-seed-facts">
+    {{ similar.seed.artist_name }} ·
+    {% if similar.seed.has_vibe %}the seed has a 128-d vibe vector, so the vibe term applies{% else %}the seed has no vibe vector, so its list is ranked on the 12-d features alone (roadmap B-10 backfills them){% endif %}
+    · <a href="/track/{{ similar.seed.track_id }}">Open context</a>
+  </p>
+</section>
+
+<section class="ui-card" aria-labelledby="similar-mood-heading" data-testid="similar-moods">
+  <h2 class="ui-card-title" id="similar-mood-heading">Mood pre-filter</h2>
+  <ul class="ui-stack ui-stack-gap-xs">
+    {% for option in moods %}
+    <li>
+      <a class="ui-row ui-row-wrap" data-mood="{{ option.slug }}"
+         href="{{ surface_path }}?seed={{ similar.seed.track_id }}&amp;mood={{ option.slug }}"
+         {% if option.slug == similar.mood %}aria-current="true"{% endif %}>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="{{ option.icon }}"/></svg>
+        <span class="ui-text-secondary">{{ option.label }}</span>
+        {% if option.slug == similar.mood %}<span class="ui-badge ui-badge-accent" data-mood-selected>selected</span>{% endif %}
+        <span class="ui-text-muted">{{ option.summary }}</span>
+        <span class="ui-text-muted" data-mood-predicate>{{ option.predicate_label }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="ui-card" aria-labelledby="similar-rows-heading">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="similar-rows-heading">{% if similar %}{{ similar.mood_label }} · similar songs{% else %}Similar songs{% endif %}</h2>
+    {% if similar %}<span class="ui-text-muted" data-testid="similar-count">{{ similar.rows|length }} rows, best first</span>{% endif %}
+  </div>
+  <ol class="ranked-list" data-ranked-list="similar">
+    {% include "partials/_similar_rows.html" %}
+  </ol>
+  {% if similar %}
+  <p class="ui-text-muted" data-testid="similar-coverage">
+    Vibe vectors cover {{ similar.coverage.with_vectors }} of {{ similar.coverage.tracks }}
+    tracks ({{ similar.coverage.percentage }} %) — roadmap B-10's backfill raises that; a row
+    with no vector is ranked on the 12-d feature distance alone, and says so.
+  </p>
+  <div class="ui-stack ui-stack-gap-xs" data-testid="similar-handoff">
+    {% if handoff.available %}
+    <a class="ui-btn ui-btn-primary" href="{{ handoff.url }}" data-create-playlist>Create playlist</a>
+    <span class="ui-text-muted">{{ handoff.reason }}</span>
+    {% else %}
+    <button class="ui-btn ui-btn-primary" type="button" disabled aria-disabled="true"
+            data-create-playlist>Create playlist</button>
+    <span class="ui-text-muted" data-testid="similar-handoff-blocked">{{ handoff.reason }}</span>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -37,11 +37,15 @@ from jinja2 import Environment, FileSystemLoader
 from spotify_ai.analytics.schemas import (
     DashboardSummary,
     InsightsSummary,
+    SimilarSeedTrack,
+    SimilarSongs,
+    SimilarTrack,
     TopArtistResponse,
     TopTrackResponse,
     TotalStats,
 )
 from spotify_ai.analytics.service import spotify_track_id
+from spotify_ai.services.similar_songs import explain, mood_filter
 from spotify_ai.web import pages
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 
@@ -398,6 +402,44 @@ class StubService:
         """C-8's tempo widget: the stub renders the empty state."""
         return None
 
+    async def similar_songs(
+        self, seed_track_id: int, *, mood: str = "any", **_: Any
+    ) -> Any:
+        """E-2's ranked list — one row, so the row count stays checkable.
+
+        The row carries the injected track's own identity (KI-027), so the
+        fallback tests see the id the page would really be handed.
+        """
+        return SimilarSongs(
+            seed=SimilarSeedTrack(
+                track_id=seed_track_id,
+                name=self._track.name,
+                artist_name=self._track.artist_name,
+                spotify_id=self._track.spotify_id,
+                spotify_uri=self._track.spotify_uri,
+                duration_ms=180000,
+                has_features=True,
+                has_vibe=True,
+            ),
+            mood=mood,
+            mood_label=mood_filter(mood).label,
+            mood_predicate=mood_filter(mood).predicate_label,
+            rows=[
+                SimilarTrack(
+                    track_id=self._track.track_id or 7,
+                    name=self._track.name,
+                    artist_name=self._track.artist_name,
+                    spotify_id=self._track.spotify_id,
+                    spotify_uri=self._track.spotify_uri,
+                    duration_ms=180000,
+                    feature_similarity=0.97,
+                    vibe_similarity=0.4,
+                    score=1.07,
+                    why=explain(feature_similarity=0.97, vibe_similarity=0.4),
+                )
+            ],
+        )
+
 
 def client(
     *, app_state: dict[str, Any] | None = None, track: TopTrackResponse | None = None
@@ -418,6 +460,9 @@ TRACK_LIST_SURFACES = (
     "/dashboard/top-tracks?period=30",
     "/insights",
     "/explore?chart_type=bar&period=365",
+    # E-2's ranked list is a track list like any other, so B-6's row belongs on
+    # it.  The seed is 7: the stub answers it with one row whatever id it gets.
+    "/discover/similar?seed=7",
 )
 
 

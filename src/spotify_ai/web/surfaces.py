@@ -162,6 +162,17 @@ SURFACES: tuple[Surface, ...] = (
         "Ingest health",
         "No ingest categories are registered yet.",
     ),
+    # E-2 · the ranked similar-songs list.  Registered rather than excluded (the
+    # three surfaces the module docstring lists as outside the registry are ones
+    # the browser draws from JSON): this list is server-rendered HTML that can
+    # come back empty for four different reasons, so the offline shell has to be
+    # able to name it and the four-state contract has to hold on it.
+    Surface(
+        "similar-songs",
+        "partials/_similar_rows.html",
+        "Similar songs",
+        "No similar tracks to show for this seed.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

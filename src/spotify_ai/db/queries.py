@@ -1167,6 +1167,269 @@ def search_catalog(
 
 
 # ---------------------------------------------------------------------------
+# Similar songs (E-2) — the seed, the ranked candidates, the mood pre-filter
+# ---------------------------------------------------------------------------
+
+#: How many seeds the chooser offers when nothing has been typed, and the
+#: ceiling on a search's rows.
+SEED_PICK_LIMIT = 10
+
+#: How many ranked candidates one *Similar songs* list shows, and its ceiling.
+SIMILAR_DEFAULT_LIMIT = 25
+SIMILAR_MAX_LIMIT = 50
+
+#: E-2's documented default for the vibe term's weight in the ranking score
+#: (``feature_similarity + VIBE_WEIGHT * vibe_similarity``).  The roadmap does
+#: not name one, so the item states its own: the 128-d vibe cosine is a much
+#: narrower signal than the crowded 12-d feature cosine (measured over the
+#: campaign's data on 2026-09-28: vibe similarity −0.14…0.63, mean 0.16, against
+#: feature similarity 0.39…0.998, mean 0.83), so it enters as a bounded bonus
+#: that reorders the near-identical feature plateau rather than running the list.
+#: ``similar_songs.combined_score`` recomputes the same expression in Python and
+#: ``tests/test_similar_songs.py`` pins the two together on live rows.
+SIMILAR_VIBE_WEIGHT = 0.25
+
+#: The columns IMG-12's mood list filters on.  A mood is a column and a
+#: threshold; nothing else about it reaches SQL, and the column is chosen from
+#: *this* tuple — never interpolated from a request — so the predicate below has
+#: no injection surface.  ``services.similar_songs`` names the five moods and
+#: its test asserts every one of their columns is in here.
+SIMILAR_MOOD_COLUMNS: tuple[str, ...] = (
+    "instrumentalness",
+    "energy",
+    "valence",
+    "danceability",
+)
+
+#: A cosine similarity lives in [-1, 1].  Anything outside that band is not a
+#: similarity: pgvector answers *NaN* for a vector with no direction, and
+#: PostgreSQL orders ``NaN`` **above** every number — so without the band one
+#: all-zero ``feature_vector_norm`` (measured 2026-09-28: exactly one row of the
+#: 79,560, ``tracks.id`` 37937) would sort to the top of every list.  The band
+#: filters it by construction, and does the same job for the vibe term.
+SIMILAR_COSINE_BAND = (-1.001, 1.001)
+
+
+def similar_seed(track_id: int) -> TextClause:
+    """The seed track's own row: its names, and which vectors the ranking has.
+
+    ``has_features`` is what the ranking needs (the normalised 12-d
+    ``feature_vector_norm``, migration 011), not the mere presence of a
+    ``track_features`` row — a degenerate all-zero vector measures nothing and
+    makes every cosine NaN, so the self-cosine being 1 is the test, not the
+    column being non-NULL.  ``has_vibe`` is the 128-d ``semantic_vibe_vectors``
+    row B-10's backfill writes.  A seed without usable features cannot seed
+    anything, and the surface says so instead of showing an empty list.
+
+    The self-cosine costs one extra distance on a single row, which is why it
+    is affordable here and not on the candidate scan (that one uses the band in
+    :func:`similar_tracks` instead).
+    """
+    low, high = SIMILAR_COSINE_BAND
+    return text(
+        f"""
+        SELECT
+            t.id                                        AS track_id,
+            t.name                                      AS name,
+            COALESCE(ar.name, '')                       AS artist_name,
+            t.spotify_uri                               AS spotify_uri,
+            t.duration_ms                               AS duration_ms,
+            (tf.feature_vector_norm IS NOT NULL
+             AND 1 - (tf.feature_vector_norm <=> tf.feature_vector_norm)
+                 BETWEEN {low} AND {high})              AS has_features,
+            (sv.track_id IS NOT NULL)                   AS has_vibe
+        FROM tracks t
+        LEFT JOIN artists ar                ON ar.id = t.artist_id
+        LEFT JOIN track_features tf         ON tf.track_id = t.id
+        LEFT JOIN semantic_vibe_vectors sv  ON sv.track_id = t.id
+        WHERE t.id = :track_id
+        """
+    ).bindparams(track_id=int(track_id))
+
+
+def similar_tracks(
+    seed_track_id: int,
+    *,
+    mood_column: str | None = None,
+    mood_threshold: float | None = None,
+    limit: int = SIMILAR_DEFAULT_LIMIT,
+) -> TextClause:
+    """The ranked *Similar songs* list for one seed (roadmap **E-2**).
+
+    Two terms, both cosines, added into one score:
+
+    ``feature_similarity``
+        ``1 - (candidate.feature_vector_norm <=> seed.feature_vector_norm)`` —
+        the 12-d normalised space migration 011 added, where a distance is
+        meaningful (the raw vector's loudness/tempo magnitudes make every pair
+        look parallel).
+    ``vibe_similarity``
+        ``1 - (candidate.semantic_vibe_vector <=> seed.semantic_vibe_vector)`` —
+        the pgvector query over B-10's 128-d semantic vectors.  It is ``NULL``
+        for the candidate when either side has no vector (measured 2026-09-28:
+        **497 of 84,205** tracks carry one), and then the term contributes 0 —
+        cosine similarity's own neutral — rather than failing the row.
+
+    The statement is deterministic for a fixed seed: no ``random()``, no
+    sampled pool, and ``ORDER BY score DESC, track_id ASC`` is a total order, so
+    the same seed and mood give the same list in the same order on every run.
+    ``t.id <> :seed_track_id`` keeps the seed out of its own list, and the
+    cosine band (:data:`SIMILAR_COSINE_BAND`) excludes the one direction-less
+    vector that would otherwise sort first.
+
+    *mood_column* and *mood_threshold* are IMG-12's pre-filter: a ``WHERE``
+    clause **before** the ranking, so a mood changes the candidate set rather
+    than re-ordering the same rows.  ``None`` is the ``ANY`` mood.
+
+    **Cost (measured 2026-09-28, server-side ``EXPLAIN (ANALYZE)`` through the
+    campaign's read-only proxy, ~79.5k candidates, warm): 889 ms with no mood,
+    116 ms at ``energy >= 0.7``, 63 ms at ``instrumentalness >= 0.5``.**  The
+    work is one distance per candidate plus a top-N sort; the mood's predicate
+    is what makes it cheap, and an HNSW shortlist on
+    ``feature_vector_norm`` (the taste engine's own pattern) is the documented
+    way to make the un-filtered case cheaper if a page budget ever needs it —
+    it is not used here because an approximate shortlist can move tied rows
+    across its own boundary, and E-2's first criterion is stability.
+    """
+    if mood_column is not None and mood_column not in SIMILAR_MOOD_COLUMNS:
+        msg = (
+            f"unknown mood column {mood_column!r}; "
+            f"expected one of {SIMILAR_MOOD_COLUMNS}"
+        )
+        raise ValueError(msg)
+    mood_predicate = ""
+    mood_params: dict[str, float] = {}
+    if mood_column is not None:
+        if mood_threshold is None:
+            msg = f"mood column {mood_column!r} needs a threshold"
+            raise ValueError(msg)
+        mood_predicate = f"AND tf.{mood_column} >= :mood_threshold"
+        mood_params = {"mood_threshold": float(mood_threshold)}
+    low, high = SIMILAR_COSINE_BAND
+    return text(
+        f"""
+        WITH seed AS (
+            SELECT
+                tf.feature_vector_norm     AS feature_vector,
+                sv.semantic_vibe_vector    AS vibe_vector
+            FROM track_features tf
+            LEFT JOIN semantic_vibe_vectors sv ON sv.track_id = tf.track_id
+            WHERE tf.track_id = :seed_track_id
+              AND tf.feature_vector_norm IS NOT NULL
+        ),
+        candidate AS (
+            SELECT
+                t.id                            AS track_id,
+                t.name                          AS name,
+                COALESCE(ar.name, '')           AS artist_name,
+                t.spotify_uri                   AS spotify_uri,
+                t.duration_ms                   AS duration_ms,
+                tf.energy                       AS energy,
+                tf.valence                      AS valence,
+                tf.danceability                 AS danceability,
+                tf.instrumentalness             AS instrumentalness,
+                1 - (tf.feature_vector_norm <=> seed.feature_vector)
+                                                AS feature_similarity,
+                CASE
+                    WHEN sv.semantic_vibe_vector IS NOT NULL
+                     AND seed.vibe_vector IS NOT NULL
+                     AND (1 - (sv.semantic_vibe_vector <=> seed.vibe_vector))
+                         BETWEEN {low} AND {high}
+                    THEN 1 - (sv.semantic_vibe_vector <=> seed.vibe_vector)
+                END                             AS vibe_similarity
+            FROM track_features tf
+            JOIN tracks t                       ON t.id = tf.track_id
+            LEFT JOIN artists ar                ON ar.id = t.artist_id
+            LEFT JOIN semantic_vibe_vectors sv  ON sv.track_id = tf.track_id
+            CROSS JOIN seed
+            WHERE tf.feature_vector_norm IS NOT NULL
+              AND t.id <> :seed_track_id
+              {mood_predicate}
+        )
+        SELECT
+            track_id,
+            name,
+            artist_name,
+            spotify_uri,
+            duration_ms,
+            energy,
+            valence,
+            danceability,
+            instrumentalness,
+            feature_similarity,
+            vibe_similarity,
+            feature_similarity
+                + {SIMILAR_VIBE_WEIGHT} * COALESCE(vibe_similarity, 0) AS score
+        FROM candidate
+        WHERE feature_similarity BETWEEN {low} AND {high}
+        ORDER BY score DESC, track_id ASC
+        LIMIT :limit
+        """
+    ).bindparams(
+        seed_track_id=int(seed_track_id),
+        limit=int(limit),
+        **mood_params,
+    )
+
+
+def most_played_seed_tracks(limit: int = SEED_PICK_LIMIT) -> TextClause:
+    """The seeds the chooser offers when nothing has been typed (roadmap E-2).
+
+    The owner's most-played tracks, most played first: the IMG-11 screen is
+    entered from the discovery hub with nothing chosen, and "a song you love"
+    is what the owner's own play counts already answer.
+
+    Only tracks the ranking can actually rank are offered — the seed needs a
+    normalised 12-d ``feature_vector_norm`` (migration 011) or the list behind
+    it would be empty.  The aggregate is taken over ``listening_history`` first
+    and joined afterwards, so the vector columns are read for ten rows rather
+    than for 271,650 plays.
+    """
+    return text(
+        """
+        WITH played AS (
+            SELECT track_id, count(*) AS plays
+            FROM listening_history
+            GROUP BY track_id
+            ORDER BY plays DESC, track_id ASC
+            LIMIT :limit
+        )
+        SELECT
+            p.plays                                     AS plays,
+            t.id                                        AS track_id,
+            t.name                                      AS name,
+            COALESCE(ar.name, '')                       AS artist_name,
+            t.spotify_uri                               AS spotify_uri,
+            t.duration_ms                               AS duration_ms
+        FROM played p
+        JOIN tracks t                       ON t.id = p.track_id
+        LEFT JOIN artists ar                ON ar.id = t.artist_id
+        JOIN track_features tf              ON tf.track_id = t.id
+        WHERE tf.feature_vector_norm IS NOT NULL
+        ORDER BY p.plays DESC, t.id ASC
+        LIMIT :limit
+        """
+    ).bindparams(limit=int(limit))
+
+
+def vibe_vector_coverage() -> TextClause:
+    """How many tracks carry a 128-d vibe vector, and how many tracks exist.
+
+    The surface states its own coverage instead of implying that every row was
+    ranked on both terms: B-10's backfill is the roadmap item that raises it
+    (KI-009), and its progress is a number this query reports rather than one a
+    template hard-codes.
+    """
+    return text(
+        """
+        SELECT
+            (SELECT count(*) FROM semantic_vibe_vectors)    AS with_vectors,
+            (SELECT count(*) FROM tracks)                   AS tracks
+        """
+    )
+
+
+# ---------------------------------------------------------------------------
 # Library grid (D-1) — the playlist shelf, its sorts, its filters and its counts
 # ---------------------------------------------------------------------------
 

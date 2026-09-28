@@ -1535,3 +1535,138 @@ class Discography(BaseModel):
     coverage: DiscographyCoverage = Field(description="What is held and what is not")
     playlist: DiscographyPlaylist = Field(description="The list a playlist would take")
     limit: int = Field(ge=1, description="Row limit that produced ``rows``")
+
+
+# ---------------------------------------------------------------------------
+# Similar songs (E-2) — the seed, its ranked candidates, the chooser
+# ---------------------------------------------------------------------------
+
+
+class SimilarSeedTrack(BaseModel):
+    """The track a *Similar songs* list hangs off (IMG-11), and what it can seed.
+
+    ``has_features`` is the ranking prerequisite — a normalised 12-d
+    ``feature_vector_norm`` (migration 011) — and ``has_vibe`` says whether the
+    seed itself carries one of B-10's 128-d vectors.  Both are stated on the
+    screen: a seed without features cannot produce a list, and a seed without a
+    vector is ranked on features alone, which is a different claim from a
+    failed query.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(default="", description="Primary artist name")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    has_features: bool = Field(
+        default=False,
+        description=(
+            "Whether a usable 12-d feature vector exists (not NULL and not "
+            "degenerate), which is what the ranking needs"
+        ),
+    )
+    has_vibe: bool = Field(
+        default=False, description="Whether a 128-d vibe vector exists"
+    )
+
+
+class SimilarTrack(BaseModel):
+    """One ranked row of the *Similar songs* list, with the reason it is there.
+
+    The projection is what :func:`track_actions` (B-6) reads — ``name``,
+    ``artist_name``, ``track_id``, ``spotify_id``, ``spotify_uri`` — plus the
+    two terms that ranked it (``feature_similarity``, ``vibe_similarity``), the
+    four audio features the mood list filters on, and ``why``: the row's own
+    sentence naming the evidence (E-2's third criterion).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(default="", description="Primary artist name")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    feature_similarity: float = Field(
+        description="Cosine between the two 12-d normalised feature vectors"
+    )
+    vibe_similarity: float | None = Field(
+        default=None,
+        description="Cosine between the two 128-d vectors, when both exist",
+    )
+    score: float = Field(description="Ranking score: feature + weight * vibe")
+    why: str = Field(description="Why this row is here, naming its evidence")
+    energy: float | None = Field(default=None, description="energy, when stored")
+    valence: float | None = Field(default=None, description="valence, when stored")
+    danceability: float | None = Field(
+        default=None, description="danceability, when stored"
+    )
+    instrumentalness: float | None = Field(
+        default=None, description="instrumentalness, when stored"
+    )
+
+
+class VibeCoverage(BaseModel):
+    """How much of the catalogue the vibe term could speak about (B-10, KI-009)."""
+
+    with_vectors: int = Field(default=0, ge=0, description="Tracks with a vibe vector")
+    tracks: int = Field(default=0, ge=0, description="Tracks in the catalogue")
+
+    @property
+    def percentage(self) -> float:
+        """The share of the catalogue B-10's backfill has reached."""
+        return round(100.0 * self.with_vectors / self.tracks, 2) if self.tracks else 0.0
+
+
+class SimilarSongs(BaseModel):
+    """The whole answer behind ``/discover/similar`` for one seed and mood.
+
+    ``rows`` empty is a state, not a failure: ``empty_reason`` says which of the
+    two absences it is (the seed has no features, or the mood's cut-off left
+    nothing), and a *read* that failed is neither — the page renders its
+    degraded state for that (``db_offline``), as every B-4 surface does.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    seed: SimilarSeedTrack = Field(description="The track the list is seeded by")
+    mood: str = Field(description="The mood slug this list was filtered by")
+    mood_label: str = Field(description="The mood's name, as IMG-12 spells it")
+    mood_predicate: str = Field(description="The cut-off, in the screen's own words")
+    rows: list[SimilarTrack] = Field(
+        default_factory=list, description="Ranked rows, best first"
+    )
+    empty_reason: str | None = Field(
+        default=None, description="Why there are no rows, when there are none"
+    )
+    coverage: VibeCoverage = Field(
+        default_factory=VibeCoverage, description="B-10's reach, as a live count"
+    )
+    limit: int = Field(default=25, ge=1, description="How many rows were asked for")
+
+
+class SeedPick(BaseModel):
+    """One track the chooser offers as a seed, and why it is offered."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, the seed value in the URL")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(default="", description="Primary artist name")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    plays: int | None = Field(
+        default=None, description="Lifetime plays, for the most-played list"
+    )
+
+
+class SeedPicks(BaseModel):
+    """The chooser's rows: a search's matches, or the most-played tracks."""
+
+    query: str = Field(default="", description="What was typed, verbatim")
+    picks: list[SeedPick] = Field(default_factory=list, description="Seeds to choose")
