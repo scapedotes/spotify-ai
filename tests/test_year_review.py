@@ -986,7 +986,8 @@ class TestTheExportEntryPoint:
 
 class TestTheExportRoutes:
     def test_the_svg_route_is_a_real_download(self) -> None:
-        response = _client(real_review()).get("/year-in-review/export.svg?year=2024")
+        review = real_review()
+        response = _client(review).get("/year-in-review/export.svg?year=2024")
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("image/svg+xml")
         assert response.headers["content-disposition"] == (
@@ -995,9 +996,14 @@ class TestTheExportRoutes:
         assert len(response.content) > 1000
         assert response.content.startswith(b"<svg")
         assert REAL_ARTIST in response.text
+        # Byte-for-byte the file the renderer draws from this payload: a length
+        # check alone would pass a served *empty* poster, which shows the wrong
+        # thing entirely while being comfortably non-empty.
+        assert response.content == render_year_svg(review).encode("utf-8")
 
     def test_the_pdf_route_is_a_real_download(self) -> None:
-        response = _client(real_review()).get("/year-in-review/export.pdf?year=2024")
+        review = real_review()
+        response = _client(review).get("/year-in-review/export.pdf?year=2024")
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("application/pdf")
         assert response.headers["content-disposition"] == (
@@ -1005,6 +1011,15 @@ class TestTheExportRoutes:
         )
         assert response.content.startswith(b"%PDF-")
         assert len(response.content) > 1000
+        assert response.content == render_year_pdf(review)
+
+    def test_the_two_routes_cannot_disagree_about_the_year(self) -> None:
+        """Same payload, both media: neither file can name another year."""
+        client = _client(real_review())
+        svg = client.get("/year-in-review/export.svg?year=2024").content.decode("utf-8")
+        pdf = client.get("/year-in-review/export.pdf?year=2024").content
+        assert "2024" in svg and "25,113" in svg
+        assert b"2024" in pdf and b"25,113" in pdf
 
     def test_a_repeat_request_is_a_304_against_the_same_validator(self) -> None:
         client = _client(real_review())

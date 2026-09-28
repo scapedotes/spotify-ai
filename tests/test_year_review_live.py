@@ -245,17 +245,28 @@ class TestLiveYearInReview:
         assert review.top_artists[0].name.split("(")[0][:12] in svg.decode("utf-8")
 
     def test_the_export_routes_serve_those_files_over_http(self) -> None:
+        """The route's bytes are *the* file — not a fallback drawing."""
+
+        async def check(service: AnalyticsService, _session: Any) -> Any:
+            # The route's own call: same year, same default limit, so the two
+            # payloads are the same object by construction.
+            return await service.year_in_review(CHECKED_YEAR)
+
+        review = _live(check)
         client = _live_page_client()
         svg = client.get(f"/year-in-review/export.svg?year={CHECKED_YEAR}")
         pdf = client.get(f"/year-in-review/export.pdf?year={CHECKED_YEAR}")
         assert svg.status_code == 200 and pdf.status_code == 200
         assert svg.headers["content-type"].startswith("image/svg+xml")
         assert pdf.headers["content-type"].startswith("application/pdf")
-        assert len(svg.content) > 1000 and svg.content.startswith(b"<svg")
-        assert len(pdf.content) > 1000 and pdf.content.startswith(b"%PDF-")
-        assert client.get(
-            f"/year-in-review/export.svg?year={CHECKED_YEAR}"
-        ).headers.get("etag")
+        # Byte-for-byte the file the renderer draws from this payload.  A
+        # length check alone would pass a served *empty* poster, which is what
+        # this assertion is here to catch.
+        assert svg.content == render_year_svg(review).encode("utf-8")
+        assert pdf.content == render_year_pdf(review)
+        again = client.get(f"/year-in-review/export.svg?year={CHECKED_YEAR}")
+        assert again.headers.get("etag")
+        assert again.content == svg.content
 
     def test_a_year_the_data_does_not_hold_is_an_honest_empty_state(self) -> None:
         """1999 is outside the range: the answer says so, and draws nothing."""
