@@ -21,6 +21,23 @@ a released section is what marks that it shipped.
 Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
 revision is still `spotify-ai-00010-2ff`.
 
+- **`D-7` — bulk like / follow sync: IMG-7's six syncing tools, preview-first** (`535929c`).
+  `GET /playlist/<id>/sync` renders all six — *Like all songs*, *Unlike all songs*,
+  *Remove liked songs*, *Remove unliked songs*, *Follow all artists*, *Unfollow all artists* —
+  each with **the exact number of items it would affect** before anything happens, a sample of
+  them, the membership rows it cannot touch (KI-027's synthetic `local:` identities, reported
+  with their reason and never silently dropped), and the A-11 capability that gates its write.
+  `POST /playlist/<id>/sync/run` runs one operation: **the dry run is the default and sends
+  nothing**, a real write must hand back the count the preview stated as its confirmation, and
+  the plan is chunked to Spotify's documented ceilings (50 for `/me/tracks` and `/me/following`,
+  100 for a playlist's tracks) with exponential backoff that honours `Retry-After`. **Every
+  batch writes one `learning_runs` audit row** — success or failure; a batch whose row cannot be
+  written degrades the run to `partial` instead of being swallowed. A-11 pins `library_write`
+  and `follow_write` to this item and `playlist_write` to `D-9`, so the two playlist operations
+  are planned and previewed but refused while that scope is measurably missing. The owner's
+  token carries none of the write scopes, so **the deployed half stays open** until the one
+  re-consent plus a scratch playlist — nothing here has been exercised against the real account.
+
 - **CI — the gates now run in the environment they declare** (`c10acd5`, `001446f`, `68fdc92`,
   `cb7cd24`, orchestrator work on `I-1`'s runner). GitLab gives **project CI/CD variables higher
   precedence than a job's own `variables:` block**, so the `pytest` job's declared AWS-shaped
