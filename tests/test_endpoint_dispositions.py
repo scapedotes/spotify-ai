@@ -27,7 +27,7 @@ What is asserted, and why each assertion is the one that matters:
    fails here with the path in the message.
 
 The dispositions themselves live next to the issue (``docs/known-issues.md``,
-KI-017) and in [`docs/api.md`](../../docs/api.md) — the file that makes the
+KI-017) and in [`docs/api.md`](../docs/api.md) — the file that makes the
 *documented admin API* verdict true.  ``scripts/check_doc_refs.py`` check 7 asserts
 the register table and the record agree; this module asserts the record and the code
 agree.
@@ -153,6 +153,25 @@ class TestTheRecordCoversTheSweep:
     def test_every_verdict_states_its_evidence(self) -> None:
         empty = [e["path"] for e in ENTRIES if not e.get("evidence", "").strip()]
         assert not empty, f"verdict without evidence: {empty}"
+
+    def test_the_api_document_names_every_decided_path(self) -> None:
+        """*Documented admin API* is only true while the document says so.
+
+        ``docs/api.md`` is what makes the verdict more than a restatement, so every
+        path in the record — and every key-protected path that arrived after the
+        sweep — has to be in it.  The longer report per path is prose; this is the
+        mechanical half, and ``scripts/check_doc_refs.py`` check 7 asserts the same
+        two things from the document side.
+        """
+        assert API_DOC_PATH.exists(), "docs/api.md is missing"
+        text = API_DOC_PATH.read_text()
+        missing = [e["path"] for e in ENTRIES if e["path"] not in text]
+        missing += [
+            later["path"]
+            for later in RECORD["key_protected_out_of_sweep"]
+            if later["path"] not in text
+        ]
+        assert not missing, f"docs/api.md never names: {sorted(set(missing))}"
 
 
 # =========================================================================
