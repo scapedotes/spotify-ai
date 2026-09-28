@@ -242,13 +242,21 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   the run summary plus an artifact, and runs `tests/e2e` in its own job with Chromium installed;
   `scripts/ci.sh` mirrors the same gates for local use — measured against it 2026-09-26:
   `1246 passed, 13 skipped` (127 s, coverage 71 %) plus `46 passed` for `tests/e2e`, exit 0.
-  **Still blocking a green run: the account's GitHub Actions billing** — a payment / spending-limit
-  problem only the account owner can clear. Until then a green run is unprovable, and
-  `scripts/ci.sh` is the substitute (verified by running it, not by reading the workflow).
+  **Still the owner's: the account's GitHub Actions billing** — a payment / spending-limit problem
+  only the account owner can clear (the budget is $0 with *Stop usage* on, so every Actions run is
+  still refused before its first step). The GitHub workflow is evidence of intent, not of a run.
   **Also blocking the third criterion of P0-9:** "the branch is protected by the check" is
   unavailable on this repository — `gh api repos/devcloner/my-spotify-app/branches/master/protection`
   returns *"Upgrade to GitHub Pro or make this repository public"*, and the account is on the free
   plan with a private repo. That is a spending/visibility decision for the owner, not a task.
+- **Resolved on the runner half (2026-09-28, item I-1).** The same four gates — `ruff-format`,
+  `ruff-check`, `pytest`, `e2e` — now run on **GitLab CI**, which is the runner of record:
+  <https://gitlab.com/n01005459-group1/spotify-ai/-/pipelines>. The ported pipeline's first run
+  (id `2889011727`, sha `790be62`) **executed a job for the first time in this repository's CI**:
+  `ruff-check` succeeded, and `ruff-format` failed naming two real files — a gate working, not a
+  gate missing. The gates' equivalence across the two runners is machine-checked by
+  `scripts/ci_gate_contract.py`, and [`ci.md`](ci.md) documents the fallback either way;
+  `scripts/ci.sh` remains the local mirror.
 - **Same session, a third defect: the workflow installed the wrong environment.** `uv sync` with no
   flags installs neither the provider SDKs nor the sentiment stack, so **115 of the suite's tests
   cannot even import**: measured 2026-09-26 after a plain `uv sync`, `49 failed, 1131 passed, 13

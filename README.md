@@ -460,6 +460,7 @@ shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 | [`docs/personalization-learning-loop.md`](docs/personalization-learning-loop.md) | The learning loop: rails, ingest, taste model, recommendations, insights, enrichment |
 | [`docs/image-inspiration-inventory.md`](docs/image-inspiration-inventory.md) | Visual inspirations the UI work draws on |
 | [`docs/image-and-pool-hygiene.md`](docs/image-and-pool-hygiene.md) | Pinned base images, the image-hygiene scan and its policy, and the derived connection pool (roadmap I-6) |
+| [`docs/ci.md`](docs/ci.md) | Where the four gates run and what a green run means: GitLab CI is the runner of record, GitHub Actions is blocked by the account's $0 budget (KI-013), `scripts/ci.sh` is the local fallback (roadmap I-1) |
 | [`docs/secret-rotation.md`](docs/secret-rotation.md) | The three credentials the leaked-secret task names: what the history holds, and the owner's rotation procedure |
 | [`deploy/gcp/README.md`](deploy/gcp/README.md) | Deploy runbook and the known gaps after the first deploy |
 | [`docs/superpowers/plans/`](docs/superpowers/plans/2026-07-16-subproject3-continuous-learning-memory.md) | Design specs and plans for the memory/learning subprojects |

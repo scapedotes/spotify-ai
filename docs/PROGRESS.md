@@ -6,6 +6,57 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-28 · `I-1` — CI that runs: the gates moved to a runner that starts, and the move is a checked contract
+
+**What changed.** The four gates the roadmap names (`ruff-format`, `ruff-check`, `pytest`, `e2e`)
+now run on **GitLab CI**, which is the runner of record, and the claim is a test rather than a
+sentence. `docs/ci.md` (new) records where the gates run, the two real pipelines that prove it, the
+failure taxonomy behind the red run, and the fallback either way. `scripts/ci_gate_contract.py`
+(new) parses `.gitlab-ci.yml` and `.github/workflows/tests.yml` and fails when the gate lists, the
+gate commands, the dependency extras or the checkout depth diverge, when a gate is added to one
+runner without the other, when `scripts/ci.sh` stops running the gates, or when `docs/ci.md` stops
+naming the runner of record and the Actions billing fact; `tests/test_ci_gate_contract.py` (new, 31
+tests) runs it against this checkout and against fixture trees carrying each defect, so the guard is
+proved to bite rather than assumed to. Two real divergences it found are fixed here: the GitLab
+`pytest` job published coverage but carried no floor (the GitHub job gates at
+`--cov-fail-under=65`), and both runners checked out history-shallow — `GIT_DEPTH: "0"` on GitLab
+and `fetch-depth: 0` on the GitHub `pytest` job, because `tests/test_changelog.py` resolves every
+cited commit and `scripts/image_scan.py` walks the history for secrets. Evidence for that second one
+is a log line, not a suspicion: on pipeline `2889074372` the depth-50 clone reddened both suites with
+`cited commits that do not exist`. `.gitlab/merge_request_templates/default.md` (new) puts the
+green-run precondition in front of the reviewer, `KI-013` in `docs/known-issues.md` records the
+resolution, and `README.md`'s doc index points at `docs/ci.md`.
+
+**Measured** (from this worktree, `PYTHONPATH=$PWD/src`):
+
+* `uv run python scripts/ci_gate_contract.py` → `RESULT: PASS`, printing each of the four gates'
+  commands for both runners; before the two fixes above it exits **1** with
+  `GitLab CI: the unit gate carries no --cov-fail-under floor`.
+* `uv run pytest -q -p no:cacheprovider tests/test_ci_gate_contract.py` → `31 passed`; with
+  `tests/test_image_hygiene.py tests/test_changelog.py` (the suites that read the files changed) →
+  `70 passed`.
+* `uv run python scripts/check_doc_refs.py` → `RESULT: PASS` (`29` issues cited by `ROADMAP.md`,
+  brief table `malformed: 0`).
+* Read-only `glab` against the GitLab project: pipeline #5 (`2889011727`, sha `790be62`) →
+  `ruff-check success`, `ruff-format failed`, `pytest skipped`, `e2e skipped` — the first gate ever
+  to execute in this repository's CI. The next (`2889074372`, sha `83822811`) ran all four:
+  `ruff-check`/`ruff-format` **success**, `pytest` `40 failed, 3058 passed, 126 skipped, 1 xfailed,
+  7 errors in 182.65s`, `e2e` `16 failed, 38 passed, 19 skipped, 51 errors in 48.76s`.
+
+**Unverified.** (1) **A green run.** The gates execute, but the run is red on ~50 tests that reach
+for a live seeded database the CI service container does not have (57 × `ConnectionRefusedError …
+('[MASKED]', 5432)`, 32 × `relation "tracks"` / `"listening_history"` / `"daily_listening" does not
+exist`), on one browser-launching test inside the unit selection, and on a Playwright-sync-inside-
+asyncio defect across `tests/e2e`. All four causes are itemised in `docs/ci.md` beside their log
+lines; making the run green is `I-2`, whose ROADMAP row lists `I-1` as its dependency. (2)
+**Resolving the account's GitHub Actions billing** — a $0 budget with *Stop usage* — is a payment
+decision only the owner can take, and this item may not touch it; the GitHub workflow is
+configuration evidence, not a run. (3) **The GitLab project-level merge check** is a project setting
+this item must not change; the repository's half is the MR template plus the contract script. (4)
+Nothing was pushed: the pipeline ids above are the ones already on the branch.
+
+---
+
 ## 2026-09-28 · `H-8` — cost guardrails: alerts at 50/80/100 %, and the spend brake
 
 **What changed.** `src/spotify_ai/services/cost_guardrails.py` (new) owns the month's cost, the

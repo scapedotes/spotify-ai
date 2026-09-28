@@ -31,6 +31,16 @@ variables:
   POSTGRES_PASSWORD: test_password
   POSTGRES_DB: spotify
   UV_CACHE_DIR: .uv-cache
+  # ── The checkout the suite needs ─────────────────────────────────────
+  # The unit selection reads the repository's history: tests/test_changelog.py
+  # resolves every commit the changelog cites, and scripts/image_scan.py walks
+  # the history for secrets.  GitLab clones 50 commits by default, and measured
+  # on pipeline 2889074372 that shallow clone turned those gates red for a
+  # defect that was not in the code ("cited commits that do not exist", and the
+  # scan's `secrets` step failing).  The GitHub workflow sets `fetch-depth: 0`
+  # on its pytest job for the same reason; scripts/ci_gate_contract.py fails if
+  # either runner goes back to a shallow checkout.
+  GIT_DEPTH: "0"
 
 default:
   image: python:3.14-slim-bookworm
@@ -80,9 +90,14 @@ pytest:
   timeout: 30m
   script:
     # tests/e2e has its own job: it needs a browser and a live server.
+    # The --cov-fail-under floor is the same number as the GitHub job's, which
+    # scripts/ci.sh also enforces locally.  Without it the two runners would
+    # publish coverage but gate on it differently, which is the divergence
+    # scripts/ci_gate_contract.py (item I-1) exists to catch.
     - >
       uv run pytest -q --tb=short --ignore=tests/e2e
       --cov=spotify_ai --cov-report=term-missing --cov-report=xml --cov-report=html
+      --cov-fail-under=65
   coverage: '/^TOTAL.+?(\d+\%)$/'
   artifacts:
     when: always

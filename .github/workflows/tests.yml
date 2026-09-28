@@ -80,7 +80,14 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      # The unit selection reads the repository's history — test_changelog.py
+      # resolves every commit the changelog cites and scripts/image_scan.py walks
+      # the history for secrets — so a shallow checkout turns those gates red for
+      # a defect that is not in the code.  The GitLab job sets GIT_DEPTH: "0" for
+      # the same reason, and scripts/ci_gate_contract.py fails if either drifts.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v3
       # Not a bare `uv sync`: the suite covers every cloud provider adapter and
       # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
