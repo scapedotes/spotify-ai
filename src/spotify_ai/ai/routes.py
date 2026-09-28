@@ -20,6 +20,7 @@ and stored at ``app.state.chat_services``.  Endpoints retrieve them via the
 
 import json
 import logging
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +44,14 @@ from spotify_ai.api.streaming import (
     REASON_DEADLINE,
     REASON_ERROR,
     StreamLifecycle,
+)
+from spotify_ai.observability.correlation import ensure_correlation_id
+from spotify_ai.observability.instruments import chat_turn_span
+from spotify_ai.observability.tracing import (
+    STATUS_CANCELLED,
+    STATUS_DEADLINE,
+    STATUS_ERROR,
+    SpanHandle,
 )
 
 logger = logging.getLogger(__name__)
@@ -263,11 +272,28 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
     router_inst = svc.router
     conversation = svc.conversation
 
+    # I-13: the id this request arrived with — taken here, in the request's own
+    # context, and handed to the turn span below, because the stream generator
+    # runs in a copied context and the id it *was called with* is the one the
+    # response header names.  That is what makes `http.request` and everything
+    # the turn does the same trace.
+    correlation_id = ensure_correlation_id()
+
     # Per-response streaming policy: heartbeat interval, the deadline that keeps
     # us inside the Cloud Run request ceiling, and the accounting record.
     lifecycle = StreamLifecycle(session_id=body.session_id)
 
     async def _event_stream() -> Any:
+        """The whole chat turn as one traced span (roadmap I-13)."""
+        with chat_turn_span(
+            correlation_id=correlation_id,
+            session_id=body.session_id,
+            question=body.question,
+        ) as turn:
+            async for event in _event_stream_inner(turn):
+                yield event
+
+    async def _event_stream_inner(turn: SpanHandle) -> AsyncGenerator[Any]:
         lifecycle.open_connection()
         global_telemetry.track_sse_connect()
         close_reason = REASON_COMPLETE
@@ -281,6 +307,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     body.session_id,
                 )
                 close_reason = REASON_CLIENT_ABORT
+                turn.set_status(STATUS_CANCELLED)
                 return
 
             with anyio.fail_after(lifecycle.seconds_remaining()):
@@ -296,6 +323,10 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     context=context,
                     session_id=body.session_id,
                 )
+                # I-13: what the trace says this turn turned out to be — the
+                # first thing a person diagnosing a chat complaint wants.
+                turn.set_attribute("intent", intent_result.intent.value)
+                turn.set_attribute("tool_calls", len(handler_result.tool_calls or []))
 
                 # Emit intent event (always, regardless of show_sql)
                 lifecycle.record_message()
@@ -352,7 +383,9 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                         sources=handler_result.memory_entries or [],
                     )
                 except Exception:  # noqa: BLE001 — persistence must never break a reply
-                    logger.warning("Failed to persist chat turn for %s", body.session_id)
+                    logger.warning(
+                        "Failed to persist chat turn for %s", body.session_id
+                    )
 
                 # Extract and persist memories from this turn
                 extractor = svc.memory_extractor
@@ -367,6 +400,8 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             # The deadline, not the platform, ends the stream — and the client is
             # told so in a well-formed terminal event (see the docstring above).
             close_reason = REASON_DEADLINE
+            # I-13: a turn that ran out of budget is not a clean run.
+            turn.set_status(STATUS_DEADLINE)
             logger.warning(
                 "stream.deadline.reached session=%s max_seconds=%g ceiling_seconds=%g",
                 body.session_id,
@@ -379,6 +414,12 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
 
         except Exception as exc:
             close_reason = REASON_ERROR
+            # I-13: the handler catches the failure, so only the turn can say it
+            # failed — the trace carries the error's type, never its message
+            # (I-5 owns what a caller is told; a span is not a place to leak a
+            # DSN out of an exception string).
+            turn.set_status(STATUS_ERROR)
+            turn.set_attribute("error", type(exc).__name__)
             logger.exception("Unhandled error in chat query stream")
             lifecycle.record_message()
             global_telemetry.track_sse_message()

@@ -30,6 +30,7 @@ from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.abstract.service import UniversalLLMService
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.config.settings import Settings
+from spotify_ai.observability.instruments import llm_span
 
 logger = logging.getLogger(__name__)
 
@@ -224,6 +225,24 @@ class LLMClient:
             The text from all text content blocks, joined with newlines.
             If no text block is present, falls back to thinking content.
         """
+        # I-13: one span, one counter, one histogram per LLM call, on whatever
+        # rail the call actually took — including a call a failover produced,
+        # which is its own (nested) span on its own rail.
+        with llm_span(self, operation="invoke") as handle:
+            text = await self._invoke_inner(
+                system_prompt, messages, max_tokens, **kwargs
+            )
+            handle.set_attribute("response_chars", len(text))
+            return text
+
+    async def _invoke_inner(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int = 4096,
+        **kwargs: Any,
+    ) -> str:
+        """The provider dispatch behind :meth:`invoke` (I-13 instruments it)."""
         kwargs.setdefault("thinking", {"type": "disabled"})
         provider = self._rail_provider
 
@@ -476,6 +495,26 @@ class LLMClient:
         Yields:
             Text string chunks as produced by the model.
         """
+        # I-13: the span closes when the stream ends — or, if the caller stops
+        # consuming, with status "cancelled", which is what a client walking away
+        # from a chat turn looks like from here (roadmap I-12).
+        with llm_span(self, operation="stream") as handle:
+            chunks = 0
+            async for chunk in self._stream_inner(
+                system_prompt, messages, max_tokens, **kwargs
+            ):
+                chunks += 1
+                yield chunk
+            handle.set_attribute("chunks", chunks)
+
+    async def _stream_inner(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int = 4096,
+        **kwargs: Any,
+    ) -> AsyncGenerator[str]:
+        """The provider dispatch behind :meth:`stream` (I-13 instruments it)."""
         provider = self._rail_provider
         if self.rail == "chat" and provider == "bedrock":
             # Non-streaming fallback via Bedrock Converse — yield the complete

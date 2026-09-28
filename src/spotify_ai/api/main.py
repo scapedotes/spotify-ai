@@ -215,6 +215,22 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
     add_correlation_middleware(app)
 
+    # I-13: structured logs, a scrapeable /metrics and a per-request trace.
+    # Logging is configured before the app serves anything (LOG_FORMAT=json
+    # selects JSON lines; the text default is left exactly as it was), and the
+    # observability middleware is added *after* the correlation layer so it is
+    # the outermost one — it counts every request, including the ones the
+    # session gate turns away, and reads the correlation id off the response
+    # header I-5 stamps rather than minting a second one of its own.
+    from spotify_ai.observability import (
+        add_request_observability,
+        configure_structured_logging,
+    )
+    from spotify_ai.observability.routes import router as observability_router
+
+    configure_structured_logging()
+    add_request_observability(app)
+
     # ── Static files ──────────────────────────────────────────────────────
     _static_dir = Path(__file__).resolve().parent.parent / "web" / "static"
     if _static_dir.is_dir():

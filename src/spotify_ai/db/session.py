@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from spotify_ai.config.settings import Settings, dsn_for
 from spotify_ai.db.abstract.service import UniversalDatabaseService
+from spotify_ai.observability.instruments import instrument_engine
 
 __all__ = [
     "async_engine",
@@ -137,6 +138,13 @@ def get_universal_db_service() -> UniversalDatabaseService:
 
 async_engine = _build_async_engine()
 sync_engine = _build_sync_engine()
+
+# I-13: every statement these engines run is timed, counted and traced, through
+# SQLAlchemy's own cursor events.  Done here — once, at the engines — so the ORM,
+# the raw text() queries and the generated NL→SQL all get one treatment, and
+# idempotent, so importing this module twice cannot double-count anything.
+instrument_engine(async_engine)
+instrument_engine(sync_engine)
 
 async_session_factory = async_sessionmaker(
     async_engine,
