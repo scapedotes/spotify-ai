@@ -458,6 +458,8 @@ shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 | [`docs/gcp-deployment-plan.md`](docs/gcp-deployment-plan.md) | Google Cloud plan and runbook |
 | [`docs/personalization-learning-loop.md`](docs/personalization-learning-loop.md) | The learning loop: rails, ingest, taste model, recommendations, insights, enrichment |
 | [`docs/image-inspiration-inventory.md`](docs/image-inspiration-inventory.md) | Visual inspirations the UI work draws on |
+| [`docs/image-and-pool-hygiene.md`](docs/image-and-pool-hygiene.md) | Pinned base images, the image-hygiene scan and its policy, and the derived connection pool (roadmap I-6) |
+| [`docs/secret-rotation.md`](docs/secret-rotation.md) | The three credentials the leaked-secret task names: what the history holds, and the owner's rotation procedure |
 | [`deploy/gcp/README.md`](deploy/gcp/README.md) | Deploy runbook and the known gaps after the first deploy |
 | [`docs/superpowers/plans/`](docs/superpowers/plans/2026-07-16-subproject3-continuous-learning-memory.md) | Design specs and plans for the memory/learning subprojects |
 | [`AGENTS.md`](AGENTS.md) | Working agreements for this repository |
@@ -465,7 +467,13 @@ shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 ## Security
 
 - All credentials come from the environment or Secret Manager; `.env` is gitignored and no secret
-  belongs in the tree.
+  belongs in the tree. **Asserted, not just asked for**: `scripts/image_scan.py` scans the working
+  tree and the whole git history for credentials, `scripts/check_image_hygiene.py` scans every file
+  the Dockerfiles copy into an image, and both run in the harness (`scripts/ci.sh scan`, the
+  workflow's `image-hygiene` job). What the history holds — and the rotation only the owner can
+  run — is recorded in [`docs/secret-rotation.md`](docs/secret-rotation.md).
+- Base images are pinned by digest, and the images the service ships are scanned for
+  vulnerabilities on every run (`docs/image-and-pool-hygiene.md`).
 - `API_KEY` guards `/api/*`. Browser calls from the app's own pages are exempted per-endpoint
   (`UI_API_PREFIXES` / `UI_ACTION_API_PATHS` in `src/spotify_ai/api/security.py`) and must prove they
   are same-origin via `Sec-Fetch-Site`; `tests/test_api_security.py` scans the templates and scripts
