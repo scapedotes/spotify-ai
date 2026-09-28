@@ -2639,3 +2639,325 @@ def get_rediscovery_queue(
         ORDER BY played.last_played_at ASC, t.id
         """
     ).bindparams(cutoff=cutoff, limit=limit)
+# Artist discography (E-3) — one artist's whole list, and what is already ours
+# ---------------------------------------------------------------------------
+# The four statements below are the *whole* source of the discography surface:
+# ``tracks``, ``albums``, ``listening_history``, ``saved_tracks``,
+# ``saved_albums``, ``track_features`` and ``playlist_tracks``, all ours.  No
+# statement here calls Spotify, which is E-3's first acceptance criterion stated
+# as a property of the SQL rather than as a promise about the caller.
+#
+# The three marks a row carries are three different facts from three different
+# tables and are deliberately not derived from one another:
+#
+# * **owned** — the track is a member of a playlist the account *owns*, by the
+#   same classification the library grid (D-1) and the playlist page (D-2) use
+#   (:data:`_OWNERSHIP_CTES`), so the three surfaces cannot disagree about what
+#   "owned" means;
+# * **liked** — the track is in ``saved_tracks`` (Spotify's *Liked Songs*);
+# * **played** — the track has at least one row in ``listening_history``, whose
+#   count and first/last play travel with the mark.
+#
+# An album is marked too (``saved_albums``), because "already owned" is asked
+# about albums as often as about tracks.
+
+#: Whether this catalogue can order a discography by release date.
+#:
+#: **Measured 2026-09-28, and this is the item's one real coverage gap.**  E-3's
+#: third criterion is *"ordering is by `release_date` with a documented
+#: tie-break"*, and no relation in this database has a column named
+#: ``release_date``: ``information_schema.columns`` across every schema returns
+#: none (the near-misses are ``updated_at`` timestamps and
+#: ``datetime_precision``).  ``albums`` is ``(id, spotify_uri, name)`` and
+#: ``tracks`` carries no album date, so ``ARCHITECTURE.md``'s
+#: ``tracks.album_release_date`` and ``D-4``'s "we already hold `release_date`"
+#: both describe the **v2** schema, not this one.
+#:
+#: This is a flag and not a silent ``COALESCE`` for two reasons: an invented
+#: release order would be a lie about data we do not hold, and the backfill that
+#: would fill it needs Spotify's artist-albums endpoint, which is **E-6**'s
+#: ingest and — at 44,580 albums — is exactly the "N API calls" E-3's first
+#: criterion forbids.  Both orderings are implemented, unit-tested and
+#: documented; the flag picks which one the statement emits, the surface says
+#: which one is in use, and flipping it is the owner's change to make once the
+#: column and its data exist.
+ALBUM_RELEASE_DATE_AVAILABLE = False
+
+#: The ``ORDER BY`` keys when a release date exists, oldest first — a
+#: discography reads forwards in time.
+#:
+#: The tie-break is the criterion's own requirement and is total, so the same
+#: URL renders the same list twice: ``release_date`` ascending with undated
+#: albums **last** (``NULLS LAST`` — an album with no date is not "released at
+#: the beginning of time"), then the album name, then ``tracks.id``, which is
+#: the order the album's tracks were ingested in and the only per-track order
+#: this schema holds (there is no track number column).
+DISCOGRAPHY_ORDER_WITH_RELEASE_DATE: tuple[str, ...] = (
+    "al.release_date ASC NULLS LAST",
+    "al.name ASC",
+    "t.id ASC",
+)
+
+#: The ``ORDER BY`` keys this catalogue can honour today: the same tie-break,
+#: with the key we do not have dropped.  The page says so in those words.
+DISCOGRAPHY_ORDER_CATALOGUE: tuple[str, ...] = ("al.name ASC", "t.id ASC")
+
+#: How many of an artist's tracks the surface lists by default, and the ceiling
+#: a caller may ask for.  The widest discography this catalogue holds is 357
+#: tracks (measured 2026-09-28), so nothing is truncated today; the limit exists
+#: so a future ingest cannot turn the page into an unbounded read, and the
+#: surface **states** the truncation when it happens instead of hiding it.
+DISCOGRAPHY_TRACKS_LIMIT_DEFAULT = 500
+DISCOGRAPHY_TRACKS_LIMIT_MAX = 1000
+
+#: How many artists the picker offers, and the ceiling it clamps to.
+DISCOGRAPHY_ARTIST_LIMIT_DEFAULT = 20
+DISCOGRAPHY_ARTIST_LIMIT_MAX = 100
+
+
+def _clamped(value: int, ceiling: int) -> int:
+    """*value* held inside ``1 … ceiling``.
+
+    A limit is a bound, and a bound a caller can exceed is not one: the surface
+    may ask for its own page size, but an unbounded read of a table we do not
+    control the size of is exactly what the ceiling exists to stop.  ``int()``
+    as well as ``min()`` so a string from a query parameter cannot reach the
+    driver as one (the D-1 cast rule, applied at the same boundary).
+    """
+    return max(1, min(int(value), int(ceiling)))
+
+
+def discography_order_keys(has_release_date: bool) -> tuple[str, ...]:
+    """The ``ORDER BY`` keys for a discography, leading key first.
+
+    One function so the statement, the sentence the page renders and the tests
+    all read the same tuple: the page cannot describe an order the SQL does not
+    apply.  See :data:`ALBUM_RELEASE_DATE_AVAILABLE` for why the release-date
+    branch is not the one this catalogue is on.
+    """
+    return (
+        DISCOGRAPHY_ORDER_WITH_RELEASE_DATE
+        if has_release_date
+        else DISCOGRAPHY_ORDER_CATALOGUE
+    )
+
+
+def discography_order_clause(
+    has_release_date: bool = ALBUM_RELEASE_DATE_AVAILABLE,
+) -> str:
+    """The ``ORDER BY`` clause itself, comma-joined, key by key."""
+    return ", ".join(discography_order_keys(has_release_date))
+
+
+def discography_artists(
+    query: str | None = None, limit: int = DISCOGRAPHY_ARTIST_LIMIT_DEFAULT
+) -> TextClause:
+    """The artists a discography can be asked for, most played first (E-3).
+
+    A discography needs an artist to be *about*, and this is where the owner
+    picks one: the artists of this catalogue, each row carrying what the choice
+    needs — how many tracks and albums we hold, how many plays, and when the
+    artist was last heard — so no second read is needed to render the list.
+
+    ``query`` is a name filter (``ILIKE``, wildcards escaped by
+    :func:`_like_term`), because an artist the owner has never played is
+    otherwise unreachable; it is **not** the catalogue-wide search field
+    (E-9 owns that one) and it searches one column of one table.
+
+    Two aggregates, not a lateral per artist: the catalogue and play totals are
+    grouped once and joined, because a ``LEFT JOIN LATERAL`` here would run the
+    ``tracks`` aggregate once per artist row.  Only artists we hold at least one
+    track for are listed — an artist with no track cannot have a discography,
+    and the surface says so rather than padding the list.
+
+    Latency, stated rather than hidden: the catalogue half is one pass over
+    ``tracks`` and the heard half one pass over ``listening_history`` with an
+    indexed lookup per play.  Measured 2026-09-28 against the campaign's
+    read-only proxy (three warm runs on the live catalogue, which then held
+    84,207 tracks and 271,652 plays — these counts move, the surface never
+    reads them): **218–305 ms**.  ``tracks.artist_id`` has no index, which is
+    what makes the first half a scan rather than a lookup; the fix is an index
+    the owner applies, and this item may not create it.
+    """
+    pattern = f"%{_like_term(query.strip())}%" if query and query.strip() else None
+    where = "AND a.name ILIKE :pattern ESCAPE '\\'" if pattern is not None else ""
+    stmt = text(
+        f"""
+        WITH catalogue AS (
+            SELECT t.artist_id AS artist_id,
+                   count(*)      AS tracks,
+                   count(DISTINCT t.album_id) AS albums
+            FROM tracks t
+            WHERE t.artist_id IS NOT NULL
+            GROUP BY 1
+        ),
+        heard AS (
+            SELECT t.artist_id AS artist_id,
+                   count(*)    AS plays,
+                   max(lh.ts)  AS last_played_at
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            WHERE t.artist_id IS NOT NULL
+            GROUP BY 1
+        )
+        SELECT
+            a.id                        AS artist_id,
+            a.name                      AS name,
+            a.spotify_id                AS spotify_id,
+            a.spotify_uri               AS spotify_uri,
+            {_ARTIST_GENRE_LIST}        AS genres,
+            cat.tracks                  AS tracks,
+            cat.albums                  AS albums,
+            COALESCE(heard.plays, 0)    AS plays,
+            heard.last_played_at        AS last_played_at,
+            :limit                      AS row_limit
+        FROM artists a
+        JOIN catalogue cat ON cat.artist_id = a.id
+        LEFT JOIN heard ON heard.artist_id = a.id
+        WHERE TRUE {where}
+        ORDER BY COALESCE(heard.plays, 0) DESC, a.name ASC, a.id ASC
+        LIMIT :limit
+        """
+    ).bindparams(limit=_clamped(limit, DISCOGRAPHY_ARTIST_LIMIT_MAX))
+    if pattern is not None:
+        stmt = stmt.bindparams(pattern=pattern)
+    return stmt
+
+
+def discography_header(artist_id: int) -> TextClause:
+    """One artist's identity and what the catalogue holds for them (E-3).
+
+    **This absence is the 404.**  No row means the catalogue has no such artist;
+    an artist we hold no track for still returns a row with ``tracks = 0``, and
+    the surface says *that* in its own words — "we hold nothing by this artist"
+    and "there is no such artist" are different answers, the rule C-6 already
+    follows.
+
+    The totals are the exhaustive ones (every track of the artist, every album
+    we hold a track from, every play), because they are what the coverage
+    statement is measured against; the per-row marks are the statement below.
+    ``count(DISTINCT t.album_id)`` excludes the artist's album-less tracks and
+    the count of those travels separately, so a track with no album is stated
+    rather than silently folded into an album that is not its own.
+
+    The two ``LEFT JOIN LATERAL``s run once, for the one artist this statement
+    is about.
+    """
+    return text(
+        f"""
+        SELECT
+            a.id                        AS artist_id,
+            a.name                      AS name,
+            a.spotify_uri               AS spotify_uri,
+            a.spotify_id                AS spotify_id,
+            {_ARTIST_GENRE_LIST}        AS genres,
+            cat.tracks                  AS tracks,
+            cat.albums                  AS albums,
+            cat.tracks_without_album    AS tracks_without_album,
+            cat.duration_ms             AS duration_ms,
+            COALESCE(heard.plays, 0)    AS plays,
+            heard.first_played_at       AS first_played_at,
+            heard.last_played_at        AS last_played_at
+        FROM artists a
+        LEFT JOIN LATERAL (
+            SELECT
+                count(*)                                        AS tracks,
+                count(DISTINCT t.album_id)                      AS albums,
+                count(*) FILTER (WHERE t.album_id IS NULL)      AS tracks_without_album,
+                COALESCE(sum(t.duration_ms), 0)                 AS duration_ms
+            FROM tracks t
+            WHERE t.artist_id = a.id
+        ) AS cat ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT
+                count(*)    AS plays,
+                min(lh.ts)  AS first_played_at,
+                max(lh.ts)  AS last_played_at
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            WHERE t.artist_id = a.id
+        ) AS heard ON TRUE
+        WHERE a.id = :artist_id
+        """
+    ).bindparams(artist_id=int(artist_id))
+
+
+def discography_tracks(
+    artist_id: int,
+    has_release_date: bool = ALBUM_RELEASE_DATE_AVAILABLE,
+    limit: int = DISCOGRAPHY_TRACKS_LIMIT_DEFAULT,
+) -> TextClause:
+    """One artist's whole catalogue, in release order, with its marks (E-3).
+
+    The order is :func:`discography_order_clause` and nothing else here decides
+    it: the SQL, the sentence the page renders and the tests all read the same
+    tuple.  Two consequences worth stating, because both are visible on the
+    page: an artist's tracks that carry no album sort **last** (``NULLS LAST``
+    is the documented behaviour of the album-name key, and they are grouped
+    under their own heading), and tracks inside one album are ordered by
+    ``tracks.id`` — the ingestion order, the only per-track order this schema
+    holds (there is no track-number column).
+
+    ``owned`` is decided by the *same* ``_OWNERSHIP_CTES`` pair the library grid
+    (D-1) and the playlist page (D-2) classify with, so a playlist that grid
+    calls the account's own contributes its tracks here as owned and not
+    somewhere else.  That classification is the one expensive thing on this
+    page: ``playlist_tracks`` has no index on ``track_id``, so the ``pairs`` CTE
+    is a pass over all 636,229 rows (the cost D-1 documented at 983–1,967 ms for
+    its grid).  Measured 2026-09-28 with three warm runs on the live catalogue:
+    **344–488 ms** for the widest discography this catalogue holds (357 rows,
+    artist 14732), against 36–153 ms for the header's own LATERAL counts.  The
+    fix for the expensive half is an index on ``playlist_tracks.track_id`` — the
+    owner's migration, not this item's.
+
+    ``total_tracks`` is a window count, so it is the artist's true catalogue
+    size *before* the ``LIMIT`` while the rows are the page: the surface can
+    state a truncation without a second count.
+    """
+    return text(
+        f"""
+        WITH {_OWNERSHIP_CTES},
+        owned_tracks AS (
+            SELECT DISTINCT pt.track_id AS track_id
+            FROM playlist_tracks pt
+            LEFT JOIN followed_playlists f ON f.playlist_id = pt.playlist_id
+            WHERE f.playlist_id IS NULL AND pt.track_id IS NOT NULL
+        )
+        SELECT
+            al.id                       AS album_id,
+            al.name                     AS album_name,
+            al.spotify_uri              AS album_spotify_uri,
+            (sa.album_id IS NOT NULL)   AS album_saved,
+            t.id                        AS track_id,
+            t.name                      AS track_name,
+            t.spotify_uri               AS track_spotify_uri,
+            t.duration_ms               AS duration_ms,
+            (st.track_id IS NOT NULL)   AS liked,
+            (ot.track_id IS NOT NULL)   AS owned,
+            (tf.track_id IS NOT NULL)   AS has_features,
+            COALESCE(plays.plays, 0)    AS plays,
+            plays.first_played_at       AS first_played_at,
+            plays.last_played_at        AS last_played_at,
+            count(*) OVER ()            AS total_tracks,
+            :limit                      AS row_limit
+        FROM tracks t
+        LEFT JOIN albums al ON al.id = t.album_id
+        LEFT JOIN saved_tracks st ON st.track_id = t.id
+        LEFT JOIN saved_albums sa ON sa.album_id = t.album_id
+        LEFT JOIN track_features tf ON tf.track_id = t.id
+        LEFT JOIN owned_tracks ot ON ot.track_id = t.id
+        LEFT JOIN LATERAL (
+            SELECT
+                count(*)    AS plays,
+                min(lh.ts)  AS first_played_at,
+                max(lh.ts)  AS last_played_at
+            FROM listening_history lh
+            WHERE lh.track_id = t.id
+        ) AS plays ON TRUE
+        WHERE t.artist_id = :artist_id
+        ORDER BY {discography_order_clause(has_release_date)}
+        LIMIT :limit
+        """
+    ).bindparams(
+        artist_id=int(artist_id), limit=_clamped(limit, DISCOGRAPHY_TRACKS_LIMIT_MAX)
+    )

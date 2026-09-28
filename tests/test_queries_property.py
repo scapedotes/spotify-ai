@@ -1618,6 +1618,186 @@ class TestTimeMachineBuilders:
             ),
         ):
             assert str(again) == str(first)
+# The artist discography (E-3): the picker, the header and the whole list
+# ---------------------------------------------------------------------------
+
+
+class TestDiscographyBuilders:
+    """``discography_artists`` / ``discography_header`` / ``discography_tracks``."""
+
+    def test_the_picker_only_offers_artists_the_catalogue_holds(self) -> None:
+        """An inner join on the catalogue, so a name with no tracks is absent.
+
+        The picker's whole promise is that choosing a row produces a list, so
+        the group-by over ``tracks`` is a join and not a filter applied later.
+        """
+        stmt = queries.discography_artists()
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt)
+        assert "JOIN catalogue cat ON cat.artist_id = a.id" in sql
+        assert "count(*)      AS tracks" in sql
+        assert "count(DISTINCT t.album_id) AS albums" in sql
+        assert "WHERE t.artist_id IS NOT NULL" in sql
+        # Most played first, then a stable name/id tail so paging cannot shuffle.
+        assert "ORDER BY COALESCE(heard.plays, 0) DESC, a.name ASC, a.id ASC" in sql
+        assert (
+            stmt._bindparams["limit"].value == queries.DISCOGRAPHY_ARTIST_LIMIT_DEFAULT
+        )
+
+    def test_the_picker_limit_is_a_ceiling_not_a_promise(self) -> None:
+        """Whatever a caller asks for, the catalogue is not handed over whole."""
+        for asked in (0, -5, 1, queries.DISCOGRAPHY_ARTIST_LIMIT_MAX, 10**9):
+            stmt = queries.discography_artists(limit=asked)
+            assert stmt._bindparams["limit"].value == min(
+                max(asked, 1), queries.DISCOGRAPHY_ARTIST_LIMIT_MAX
+            )
+        # The name filter binds a *pattern*; an empty one binds nothing at all.
+        assert queries.discography_artists()._bindparams.get("pattern") is None
+        assert (
+            queries.discography_artists(query="   ")._bindparams.get("pattern") is None
+        )
+
+    @given(term=wildcard_text)
+    @settings(max_examples=50)
+    def test_a_typed_name_cannot_widen_the_match(self, term: str) -> None:
+        """E-3's name filter escapes like every other LIKE in this module."""
+        pattern = queries.discography_artists(query=term)._bindparams.get("pattern")
+        if pattern is None:
+            assert term.strip() == ""
+            return
+        assert str(pattern.value) == f"%{queries._like_term(term.strip())}%"
+        # The wrapper's own two wildcards, and nothing the term contributed.
+        assert _unescaped_wildcards(str(pattern.value)) == 2
+
+    @given(artist_id=positive_ints, limit=small_ints)
+    @settings(max_examples=50)
+    def test_every_argument_is_bound_not_interpolated(
+        self, artist_id: int, limit: int
+    ) -> None:
+        # a URL path segment arrives as text; the builders are the boundary
+        header = queries.discography_header(artist_id=str(artist_id))
+        tracks = queries.discography_tracks(artist_id=str(artist_id), limit=limit)
+        for stmt in (header, tracks):
+            assert stmt._bindparams["artist_id"].value == artist_id
+        assert tracks._bindparams["limit"].value == limit
+        _assert_textclause(tracks, "LIMIT :limit")
+        _assert_textclause(tracks, ":limit                      AS row_limit")
+
+    def test_the_header_counts_the_catalogue_without_a_limit(self) -> None:
+        """The heading's numbers are the artist's, never the page's."""
+        sql = str(queries.discography_header(artist_id=1))
+        assert "t.artist_id = a.id" in sql
+        assert "count(*) FILTER (WHERE t.album_id IS NULL)" in sql
+        assert "COALESCE(sum(t.duration_ms), 0)" in sql
+        assert "LIMIT" not in sql.upper()
+        # One row for an artist nobody has played, so the page can say "never".
+        assert "LEFT JOIN LATERAL" in sql
+        assert "COALESCE(heard.plays, 0)" in sql
+
+    def test_the_list_count_survives_the_limit(self) -> None:
+        """The truncation is stated from one statement, not a second count."""
+        sql = str(queries.discography_tracks(artist_id=1, limit=2))
+        assert "count(*) OVER ()" in sql
+        assert "WHERE t.artist_id = :artist_id" in sql
+        assert "LIMIT :limit" in sql
+        # The window (the true total) is in the same SELECT as the limited rows.
+        assert sql.index("count(*) OVER ()") < sql.index("LIMIT :limit")
+
+    def test_the_order_clause_is_the_tuple_the_page_reads(self) -> None:
+        """One rule: the statement, the sentence and the tests share the tuple."""
+        for has_release_date in (False, True):
+            clause = queries.discography_order_clause(has_release_date)
+            assert clause == ", ".join(queries.discography_order_keys(has_release_date))
+            sql = str(
+                queries.discography_tracks(
+                    artist_id=1, has_release_date=has_release_date
+                )
+            )
+            assert f"ORDER BY {clause}" in sql
+        # The key this catalogue does not have is the *leading* one: without a
+        # release date the rule is the full rule with that key dropped, not a
+        # different rule invented for the shortfall.
+        full = queries.discography_order_keys(True)
+        assert queries.discography_order_keys(False) == full[1:]
+        assert queries.ALBUM_RELEASE_DATE_AVAILABLE is False
+
+    def test_the_album_key_sorts_albumless_tracks_last(self) -> None:
+        """Stated behaviour, not an accident of NULL ordering."""
+        sql = str(queries.discography_tracks(artist_id=1, has_release_date=False))
+        assert "ORDER BY al.name ASC, t.id ASC" in sql
+        # Under the release-date rule the same NULLS LAST rule applies to it,
+        # and the album-name key is still there for the albums that tie.
+        full = str(queries.discography_tracks(artist_id=1, has_release_date=True))
+        assert "al.release_date ASC NULLS LAST" in full
+        assert "al.release_date ASC NULLS LAST, al.name ASC, t.id ASC" in full
+
+    def test_the_marks_are_three_different_sources(self) -> None:
+        """Owned, liked and played are three tables, never one proxying another."""
+        sql = str(queries.discography_tracks(artist_id=1))
+        assert "(st.track_id IS NOT NULL)   AS liked" in sql
+        assert "LEFT JOIN saved_tracks st ON st.track_id = t.id" in sql
+        assert "(ot.track_id IS NOT NULL)   AS owned" in sql
+        assert "FROM playlist_tracks pt" in sql
+        assert "LEFT JOIN followed_playlists f ON f.playlist_id = pt.playlist_id" in sql
+        assert "COALESCE(plays.plays, 0)    AS plays" in sql
+        assert "FROM listening_history lh" in sql
+        # "Played" carries its evidence: when, and how often.
+        assert "min(lh.ts)  AS first_played_at" in sql
+        assert "max(lh.ts)  AS last_played_at" in sql
+        assert "al.spotify_uri              AS album_spotify_uri" in sql
+        assert "(sa.album_id IS NOT NULL)   AS album_saved" in sql
+        assert "LEFT JOIN saved_albums sa ON sa.album_id = t.album_id" in sql
+
+    @given(artist_id=positive_ints)
+    @settings(max_examples=20)
+    def test_no_discography_query_reads_the_wall_clock(self, artist_id: int) -> None:
+        """The list is the catalogue's, not a window ending today."""
+        for stmt in (
+            queries.discography_artists(),
+            queries.discography_header(artist_id=artist_id),
+            queries.discography_tracks(artist_id=artist_id),
+        ):
+            sql = str(stmt).upper()
+            for wall_clock in (
+                "NOW()",
+                "CURRENT_DATE",
+                "CURRENT_TIMESTAMP",
+                "INTERVAL",
+            ):
+                assert wall_clock not in sql, wall_clock
+
+    def test_no_discography_query_leaves_the_database(self) -> None:
+        """E-3's first acceptance criterion, at the SQL level.
+
+        "The list comes from our own tables, not from N API calls": not one
+        statement here can reach a network — no endpoint, no URL, no function
+        that would issue a request.
+        """
+        for stmt in (
+            queries.discography_artists(),
+            queries.discography_header(artist_id=1),
+            queries.discography_tracks(artist_id=1),
+        ):
+            sql = str(stmt).lower()
+            assert "http" not in sql
+            assert "spotify.com" not in sql
+            for egress in ("dblink", "postgres_fdw", "http_get"):
+                assert egress not in sql
+        # And the tables it reads are the ones the surface claims to read.
+        sql = str(queries.discography_tracks(artist_id=1))
+        for table in ("tracks", "albums", "playlist_tracks", "listening_history"):
+            assert f"FROM {table}" in sql or f"JOIN {table} " in sql, table
+
+    @given(artist_id=positive_ints)
+    @settings(max_examples=20)
+    def test_each_builder_is_pure(self, artist_id: int) -> None:
+        for builder in (
+            lambda: queries.discography_artists(),
+            lambda: queries.discography_header(artist_id=artist_id),
+            lambda: queries.discography_tracks(artist_id=artist_id),
+        ):
+            first = str(builder())
+            assert str(builder()) == first
 
 
 # ---------------------------------------------------------------------------
@@ -1630,11 +1810,14 @@ class TestTimeMachineBuilders:
 #: track-context three, ``get_related_memories``, C-6's artist three, D-2's
 #: three playlist builders (a playlist id is the whole subject of each) and
 #: C-11's two anniversary reads and its queue (a month/day is the window).
+#: E-3's header and list (an artist id is the whole subject of those).
 BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
     {
         "search_catalog",
         "upsert_track_audio_features_stmt",
         "get_related_memories",
+        "discography_header",
+        "discography_tracks",
         "get_track_audio_features",
         "get_track_header",
         "get_track_play_history",
