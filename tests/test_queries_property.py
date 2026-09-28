@@ -1007,6 +1007,124 @@ class TestLibraryCounts:
 
 
 # ---------------------------------------------------------------------------
+# The playlist detail builders (D-2)
+# ---------------------------------------------------------------------------
+
+
+class TestPlaylistHeader:
+    """``playlist_header`` — the grid's classification, and real durations."""
+
+    def test_returns_textclause_with_the_shared_classification(self) -> None:
+        stmt = queries.playlist_header(7)
+        _assert_textclause(stmt, "SELECT")
+        # The same CTE text D-1's grid uses: the header and the grid cannot
+        # call one playlist two different things.
+        assert queries._OWNERSHIP_CTES in str(stmt)
+        sql = str(stmt).upper()
+        assert " AS OWNERSHIP" in sql
+        assert " AS TRACK_COUNT" in sql
+
+    def test_the_total_is_summed_from_the_tracks_not_the_stored_column(self) -> None:
+        sql = str(queries.playlist_header(7))
+        assert "COALESCE(sum(t.duration_ms), 0)" in sql
+        assert "p.total_duration_ms" not in sql
+
+    def test_the_header_carries_the_first_and_last_addition(self) -> None:
+        sql = str(queries.playlist_header(7))
+        assert "AS first_added_at" in sql
+        assert "AS last_added_at" in sql
+
+    def test_the_playlist_id_is_the_single_bound_parameter(self) -> None:
+        stmt = queries.playlist_header(7)
+        assert set(stmt._bindparams) == {"playlist_id"}
+        assert stmt._bindparams["playlist_id"].value == 7
+
+    @given(playlist_id=integers(min_value=1, max_value=2**31 - 1))
+    @settings(max_examples=50)
+    def test_every_playlist_id_is_pure(self, playlist_id: int) -> None:
+        first = str(queries.playlist_header(playlist_id))
+        assert str(queries.playlist_header(playlist_id)) == first
+
+
+class TestPlaylistTracksPage:
+    """``playlist_tracks_page`` — the playlist's own order, paged by keyset."""
+
+    def test_returns_textclause_in_playlist_order(self) -> None:
+        stmt = queries.playlist_tracks_page(7)
+        _assert_textclause(stmt, "SELECT")
+        assert "ORDER BY pt.position, pt.id" in str(stmt)
+
+    def test_the_keyset_is_a_cast_pair_and_never_an_offset(self) -> None:
+        sql = re.sub(r"\s+", " ", str(queries.playlist_tracks_page(7)))
+        assert "OFFSET" not in sql.upper()
+        assert "CAST(:after_position AS integer) IS NULL" in sql
+        assert (
+            "(pt.position, pt.id) > ( CAST(:after_position AS integer),"
+            " CAST(:after_id AS bigint) )" in sql
+        )
+
+    def test_the_first_page_binds_typed_nulls(self) -> None:
+        stmt = queries.playlist_tracks_page(7, limit=25)
+        assert set(stmt._bindparams) == {
+            "playlist_id",
+            "limit",
+            "after_position",
+            "after_id",
+        }
+        assert stmt._bindparams["after_position"].value is None
+        assert stmt._bindparams["after_id"].value is None
+        assert stmt._bindparams["limit"].value == 25
+
+    @given(
+        playlist_id=integers(min_value=1, max_value=2**31 - 1),
+        limit=integers(min_value=1, max_value=200),
+        position=integers(min_value=0, max_value=10**6),
+        row_id=integers(min_value=0, max_value=10**12),
+    )
+    @settings(max_examples=50)
+    def test_every_cursor_page_is_pure(
+        self, playlist_id: int, limit: int, position: int, row_id: int
+    ) -> None:
+        first = str(
+            queries.playlist_tracks_page(
+                playlist_id, limit=limit, after_position=position, after_id=row_id
+            )
+        )
+        assert (
+            str(
+                queries.playlist_tracks_page(
+                    playlist_id, limit=limit, after_position=position, after_id=row_id
+                )
+            )
+            == first
+        )
+
+
+class TestPlaylistFeatureAverages:
+    """``playlist_feature_averages`` — means over the measured tracks only."""
+
+    def test_returns_textclause_over_the_feature_rows(self) -> None:
+        stmt = queries.playlist_feature_averages(7)
+        _assert_textclause(stmt, "SELECT")
+        sql = re.sub(r"\s+", " ", str(stmt))
+        assert "JOIN track_features tf ON tf.track_id = pt.track_id" in sql
+        assert "count(*) AS tracks_with_features" in sql
+        for feature in ("danceability", "energy", "valence", "tempo", "loudness"):
+            assert f"avg(tf.{feature})" in sql, feature
+
+    def test_the_playlist_id_is_the_single_bound_parameter(self) -> None:
+        stmt = queries.playlist_feature_averages(7)
+        assert set(stmt._bindparams) == {"playlist_id"}
+        assert stmt._bindparams["playlist_id"].value == 7
+
+    @given(playlist_id=integers(min_value=1, max_value=2**31 - 1))
+    @settings(max_examples=50)
+    def test_every_playlist_id_is_pure(self, playlist_id: int) -> None:
+        first = str(queries.playlist_feature_averages(playlist_id))
+        assert str(queries.playlist_feature_averages(playlist_id)) == first
+
+
+# ---------------------------------------------------------------------------
 # The playback history and the track-context builders (C-5)
 # ---------------------------------------------------------------------------
 
@@ -1278,7 +1396,8 @@ class TestArtistContextBuilders:
 #: Builders whose signature *requires* an argument, so the zero-argument sweep
 #: below cannot call them.  Each has explicit tests above —
 #: ``search_catalog`` and ``upsert_track_audio_features_stmt`` besides the
-#: track-context three, ``get_related_memories`` and C-6's artist three.
+#: track-context three, ``get_related_memories``, C-6's artist three and D-2's
+#: three playlist builders (a playlist id is the whole subject of each).
 BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
     {
         "search_catalog",
@@ -1290,6 +1409,9 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_artist_header",
         "get_artist_top_tracks",
         "get_artist_window",
+        "playlist_header",
+        "playlist_tracks_page",
+        "playlist_feature_averages",
     }
 )
 
