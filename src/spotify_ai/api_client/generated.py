@@ -274,8 +274,9 @@ class StoredTurn(TypedDict):
 
 
 class TopArtistResponse(TypedDict):
-    """A single artist entry in the top-artists leaderboard."""
+    """A single artist entry in the top-artists leaderboard. ``artist_id`` is ``artists.id`` — the row's own page (C-6). It is optional only for backwards compatibility with a payload built by hand; the query always selects it, because without it a leaderboard row would have no destination."""
 
+    artist_id: NotRequired[int | None]
     genre_hint: NotRequired[str | None]
     hours: Required[float]
     name: Required[str]
@@ -283,7 +284,7 @@ class TopArtistResponse(TypedDict):
 
 
 class TopTrackResponse(TypedDict):
-    """A single track entry in the top-tracks leaderboard. ``spotify_id``/``spotify_uri`` are what the dual-action row needs to link the official ``open.spotify.com/track/<id>`` URL instead of Spotify's search page (KI-027). Both are optional and default to ``None``: imported history can identify a track only by a synthetic local URI, and a row with no real id must keep the documented search fallback rather than point at a page Spotify will 404."""
+    """A single track entry in the top-tracks leaderboard. ``spotify_id``/``spotify_uri`` are what the dual-action row needs to link the official ``open.spotify.com/track/<id>`` URL instead of Spotify's search page (KI-027). Both are optional and default to ``None``: imported history can identify a track only by a synthetic local URI, and a row with no real id must keep the documented search fallback rather than point at a page Spotify will 404. ``track_id`` is ``tracks.id`` — our own track page (C-5). The artist page's rows carry it so each one opens the same context page a history row does."""
 
     artist_name: Required[str]
     hours: Required[float]
@@ -291,6 +292,7 @@ class TopTrackResponse(TypedDict):
     plays: Required[int]
     spotify_id: NotRequired[str | None]
     spotify_uri: NotRequired[str | None]
+    track_id: NotRequired[int | None]
 
 
 class TotalStats(TypedDict):
