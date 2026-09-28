@@ -1,11 +1,15 @@
 # ──────────────────────────────────────────────────────────────────────
-# Spotify AI — Docker image (multi-stage, ~190 MB final)
+# Spotify AI — Docker image (multi-stage)
 #
 # Build:
 #   docker build -t spotify-ai .
 #
 # Run:
 #   docker run -p 8000:8000 --env-file .env spotify-ai
+#
+# Measured size: 973 MB (`--extra aws` plus the venv; the "~190 MB" this
+# comment used to claim was never true of a build of this file — roadmap I-6
+# recorded the measurement).
 # ──────────────────────────────────────────────────────────────────────
 
 # ── Pinned base images (roadmap I-6) ────────────────────────────────────────
@@ -27,6 +31,14 @@ WORKDIR /app
 
 # Copy dependency metadata first (cache-friendly)
 COPY pyproject.toml uv.lock ./
+
+# `src/` must exist *before* the sync: `pyproject.toml` installs this project as
+# an editable package with `egg_base = src`, so uv builds the editable wheel
+# during `uv sync` and setuptools fails with "'src' does not exist or is not a
+# directory" without it.  Measured: this Dockerfile did not build at all with the
+# metadata-only order (roadmap I-6); `deploy/gcp/Dockerfile` already copied the
+# source first, which is why the deployed image built and this one never had.
+COPY src/ ./src/
 
 # Install project dependencies (no dev, no all-extras — add per provider)
 RUN uv sync --frozen --no-dev --extra aws

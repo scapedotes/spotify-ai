@@ -46,6 +46,25 @@ tag-referenced; this item is about images, and the trivy install inside the new
 job is pinned by version (`v0.73.0`, the release everything here was verified
 with).
 
+### The root `Dockerfile` did not build at all
+
+Found by actually building it (`docker build -f Dockerfile .`, context streamed
+out of WSL the way `deploy/gcp/build-local.sh` does):
+
+```text
+error: error in 'egg_base' option: 'src' does not exist or is not a directory
+ERROR: failed to build: failed to solve: process "/bin/sh -c uv sync --frozen
+--no-dev --extra aws" did not complete successfully: exit code: 1
+```
+
+`pyproject.toml` installs this project as an **editable** package with
+`egg_base = src`, so `uv sync` builds the editable wheel and fails without
+`src/` — and the builder stage copied only `pyproject.toml` and `uv.lock` before
+syncing. `deploy/gcp/Dockerfile` already copies `src/` first, which is why the
+deployed image built and this one never had. Fixed here, and the ordering is now
+asserted by `tests/test_image_hygiene.py` so a cache-friendly reordering cannot
+quietly break it again.
+
 ### No secrets in the image
 
 Three separate guarantees, because one is not enough:
@@ -117,6 +136,18 @@ Measured 2026-09-28, trivy v0.73.0, images already local:
 | `image` `python:3.14-slim-bookworm` (runtime base) | HIGH 57, CRITICAL 5, **fixable CRITICAL 0** |
 | `image` `ghcr.io/astral-sh/uv:…` (builder, not gated) | HIGH 72, CRITICAL 9, fixable CRITICAL **4** (`libgnutls30` CVE-2026-33845, CVE-2026-42010; `libssl3`/`openssl` CVE-2026-31789) |
 | `image` `spotify-ai:gcp` (the built app image, 2.1 GB) | HIGH 61, CRITICAL 5, **fixable CRITICAL 0** |
+| `image` `spotify-ai:i6-pinned` (the root `Dockerfile`, built for this item) | HIGH 55 + 5, CRITICAL 5, **fixable CRITICAL 0**; 973 MB |
+
+Both `Dockerfile`s were **built** for this item, not just linted — the context
+streamed out of WSL the way `deploy/gcp/build-local.sh` does. `docker build
+--check` reports "no warnings found", and the full build of the root file
+succeeded once the `src/` ordering above was fixed. The result runs:
+`docker run --rm spotify-ai:i6-pinned sh -c 'id -u; whoami'` → `1000`, `app`,
+`python -c "import spotify_ai"` resolves to `/app/src/spotify_ai/__init__.py`
+(the editable install survives the copy out of the builder stage), and uvicorn
+starts and answers `/health` — with a 503 `{"status": "degraded",
+"db_available": false}` because that container was given no database, which is
+the endpoint behaving correctly rather than failing.
 
 The four fixable CRITICALs live in the discarded builder stage: the tag
 `ghcr.io/astral-sh/uv:python3.14-bookworm-slim` currently resolves to a Debian

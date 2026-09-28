@@ -468,6 +468,39 @@ class TestScanRunner:
         assert report["steps"]["static"]["exit_code"] == 0
 
 
+class TestDockerfileBuildOrder:
+    """The ordering that made the root `Dockerfile` unbuildable."""
+
+    @pytest.mark.parametrize("dockerfile", ["Dockerfile", "deploy/gcp/Dockerfile"])
+    def test_src_is_copied_before_uv_sync(self, dockerfile: str) -> None:
+        # Instruction lines only: two comments in these files mention `uv sync`,
+        # and the first of them sits above the COPY it is explaining.
+        instructions = [
+            line.strip()
+            for line in (ROOT / dockerfile).read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        copy_at = next(
+            (i for i, line in enumerate(instructions) if line.startswith("COPY src/")),
+            None,
+        )
+        sync_at = next(
+            (
+                i
+                for i, line in enumerate(instructions)
+                if line.startswith("RUN uv sync")
+            ),
+            None,
+        )
+        assert copy_at is not None, f"{dockerfile}: no `COPY src/` instruction"
+        assert sync_at is not None, f"{dockerfile}: no `RUN uv sync` instruction"
+        assert copy_at < sync_at, (
+            f"{dockerfile}: `uv sync` runs before `src/` is copied — pyproject "
+            "installs this project editable with egg_base=src, so the build dies "
+            "with 'src' does not exist or is not a directory"
+        )
+
+
 class TestHarnessWiring:
     """A scan nobody runs is what this item exists to stop."""
 

@@ -76,7 +76,12 @@ DEFAULT_REPORT_DIR = REPO / ".image-scan"
 SEVERITIES = "HIGH,CRITICAL"
 
 #: Directories no step should waste time in.
-SKIP_DIRS = ".venv,.venv-bak,node_modules,.ruff_cache,.pytest_cache,.hypothesis,htmlcov"
+SKIP_DIRS = (
+    ".venv,.venv-bak,node_modules,.ruff_cache,.pytest_cache,.hypothesis,htmlcov,"
+    # The scan's own report directory: the history dump lives there, and the
+    # secrets step would otherwise re-scan the history it just dumped.
+    ".image-scan"
+)
 
 STEPS = ("static", "history", "secrets", "config", "image")
 

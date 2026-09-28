@@ -77,6 +77,8 @@ SKIP_DIRS = {
     "node_modules",
     ".ruff_cache",
     ".pytest_cache",
+    # This script's own scan output (scripts/image_scan.py writes it).
+    ".image-scan",
 }
 
 #: A pinned reference: a name, a tag, and an immutable digest.
