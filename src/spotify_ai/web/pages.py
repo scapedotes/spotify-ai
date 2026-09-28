@@ -18,6 +18,7 @@ Layout::
     GET /history                   playback history, newest first (C-5)
     GET /track/<track_id>           one track: features, plays, memories (C-5)
     GET /playlist/<playlist_id>     one playlist: metadata, ordered tracks (D-2)
+    GET /insights/session           one listening session: its plays in order (C-10)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -35,6 +36,7 @@ the database is unreachable, matching the API's degrade policy.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -58,6 +60,7 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
+from spotify_ai.analytics.cursor import InvalidCursor, decode_session_address
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.caching import data_generation, invalidate_on_write
 from spotify_ai.services import job_runs
@@ -85,8 +88,15 @@ from spotify_ai.db.queries import (
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
 )
-from spotify_ai.db.session import get_db
+from spotify_ai.db.session import get_db, sync_session_factory
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
+from spotify_ai.services.insight_service import (
+    SESSION_GAP_CEILING,
+    SESSION_GAP_FLOOR,
+    SESSION_PLAYS_LIMIT,
+    InsightService,
+    configured_gap_minutes,
+)
 from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.discovery import (
@@ -876,6 +886,103 @@ async def page_insights(
             "streak_calendar": streak_calendar,
             **context,
         },
+    )
+
+
+#: C-10 · "the read failed", which is not "there is no such session": the page
+#: renders the degraded banner for the first and 404s the second, the same
+#: three-way distinction ``/playlist/<id>`` makes (D-2).
+_SESSION_READ_FAILED = object()
+
+
+async def load_session_detail(
+    address: str,
+    *,
+    days: int,
+    gap_minutes: int,
+    limit: int = SESSION_PLAYS_LIMIT,
+) -> dict[str, Any] | None:
+    """Read one listening session, off the event loop (C-10).
+
+    The session analyses live in :mod:`spotify_ai.services.insight_service` —
+    sync SQL over a sync session, which is what the insight routes already run in
+    a worker thread — and a session's plays are one of them.  Reading them
+    *through* that service rather than re-deriving the islands here is what keeps
+    the detail page and the summary that links to it delimited by one rule.
+
+    ``None`` means "this page has no session to show", which is two cases that
+    are answered the same way: no session starts at the address in the ``days``
+    window, and an address this app never minted (a truncated or hand-edited
+    token).  Neither is a *failed read* — that is the caller's ``_safe``
+    fallback — and neither may quietly render some other session.
+    """
+    try:
+        started_at = decode_session_address(address)
+    except InvalidCursor:
+        return None
+    if started_at is None:
+        return None
+
+    def _run() -> dict[str, Any] | None:
+        with sync_session_factory() as db:
+            return InsightService.session_detail(
+                db, started_at, days=days, gap_minutes=gap_minutes, limit=limit
+            )
+
+    return await asyncio.to_thread(_run)
+
+
+@router.get("/insights/session", response_class=HTMLResponse, include_in_schema=False)
+async def page_session(
+    request: Request,
+    session: str = Query(
+        ...,
+        description=(
+            "The session's address, as the insight card's links carry it "
+            "(an opaque token for its start instant)"
+        ),
+    ),
+    days: int = Query(90, ge=1, le=3650),
+    gap_minutes: int = Query(
+        configured_gap_minutes(), ge=SESSION_GAP_FLOOR, le=SESSION_GAP_CEILING
+    ),
+) -> HTMLResponse:
+    """One listening session: its tracks, in order (C-10).
+
+    The session is a *sitting*, and the page is what makes the summary's numbers
+    checkable: the plays come back in the order they were heard, each with the
+    clock time it started, and the tracks played more than once inside the
+    session are called out — the "what gets repeated inside one" half of the
+    item.  The header states the definition the sessions were cut with (the gap
+    in minutes) and the window they were cut from, because a session's length is
+    a function of both.
+
+    A window and gap that no longer produce this session is a 404 — the address
+    names the session by its start instant, and a *database* that could not be
+    read is not a 404: it renders the degraded banner, because "we could not
+    look" and "it is not there" are different answers (the rule every page here
+    follows).
+    """
+    if _db_offline(request):
+        detail: Any = _SESSION_READ_FAILED
+    else:
+        detail = await _safe(
+            request,
+            lambda: load_session_detail(session, days=days, gap_minutes=gap_minutes),
+            _SESSION_READ_FAILED,
+            what="session_detail",
+        )
+    return _render(
+        request,
+        "session.html",
+        {
+            "session": detail if detail is not _SESSION_READ_FAILED else None,
+            "session_read_failed": detail is _SESSION_READ_FAILED,
+            "address": session,
+            "days": days,
+            "gap_minutes": gap_minutes,
+        },
+        status_code=404 if detail is None else 200,
     )
 
 
