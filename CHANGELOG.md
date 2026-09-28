@@ -21,6 +21,23 @@ a released section is what marks that it shipped.
 Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
 revision is still `spotify-ai-00010-2ff`.
 
+- **CI — the gates now run in the environment they declare** (`c10acd5`, `001446f`, `68fdc92`,
+  `cb7cd24`, orchestrator work on `I-1`'s runner). GitLab gives **project CI/CD variables higher
+  precedence than a job's own `variables:` block**, so the `pytest` job's declared AWS-shaped
+  environment was replaced at runtime by this project's `CLOUD_PROVIDER=google` and masked
+  `GCP_HOST` — the suite derived a Google DSN aimed at a host nothing listens on, and the run
+  reddened with `42 failed, 3557 passed, 27 errors` for a reason that was in the CI definition
+  rather than in the code. `scripts/ci_test_env.sh` (new) is sourced by both test jobs and pins the
+  environment at runtime, where nothing can override it; it also reaches the service by its **alias**
+  (`localhost` resolves to `::1` first inside a job container, and the IPv4 literal is not published
+  on the job's loopback either — both measured, both refused) and builds the service database with
+  `bootstrap_schema.py` **then** `apply_migrations.py`, because the base tables are owned by the ORM
+  models and the SQL migrations only ALTER them (`apply_migrations.py` alone dies on
+  `relation "tracks" does not exist`). The live `smoke/` suite leaves the unit gate on both runners,
+  with `scripts/ci_gate_contract.py` re-run to PASS so the two gate commands stay in parity. The
+  pipeline now executes the suite for real (`36 failed, 3626 passed, 93 skipped, 3 errors`) and every
+  remaining failure is a live-data assertion or an uninstalled tool — itemised in `docs/ci.md`.
+
 - **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
   `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
   discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says

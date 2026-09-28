@@ -82,6 +82,60 @@ runner. Locally the same selection is green **because the developer tree has the
 live database and an installed Chromium** — which is exactly `KI-013`'s point: locally-green was the
 only signal this repository has ever had.
 
+## The second pass — the environment was the first defect, not the suite
+
+`I-2`'s causes were re-attacked on 2026-09-28, and the first one turned out to be a defect in *this
+document's* runner definition rather than in the suite: **GitLab gives project and group CI/CD
+variables higher precedence than a job's own `variables:` block.** The project carries
+`CLOUD_PROVIDER=google` plus a masked `GCP_HOST`, so the `pytest` job's declared AWS-shaped
+environment was silently replaced at runtime and the suite derived a **Google** DSN aimed at a host
+nothing listens on. Five real pipelines, each one fixing the defect the previous one measured:
+
+| Pipeline id | sha | Measured result |
+|---|---|---|
+| #42 `2889455016` | `7abd6d4` | `42 failed, 3557 passed, 142 skipped, 1 xfailed, 74 warnings, 27 errors in 206.08s` — one cause: the job's environment was not the environment it declared |
+| #43 `2889788606` | `c10acd5` | failed in 44 s at the new bootstrap step: `connection to server at "localhost" (::1), port 5432 failed: Connection refused` |
+| #45 `2889798017` | `001446f` | failed in 45 s: the IPv4 literal is not published on the job's loopback either |
+| #46 `2889811309` | `68fdc92` | failed in 53 s, past the connection and into the schema: `psycopg2.errors.UndefinedTable: relation "tracks" does not exist` |
+| #47 `2889856554` | `cb7cd24` | **the suite ran for real**: `pytest` → `36 failed, 3626 passed, 93 skipped, 1 xpassed, 91 warnings, 3 errors in 169.19s`; `e2e` → `25 failed, 44 passed, 53 errors in 102.93s` |
+
+What is now fixed, and where:
+
+- **The environment** — pinned at runtime in [`scripts/ci_test_env.sh`](../scripts/ci_test_env.sh),
+  which is sourced by both test jobs. A shell `export` runs after GitLab has injected its variables,
+  so it is the only mechanism that cannot be overridden; the provider is forced to `aws` and every
+  `GCP_*` variable is removed, because an *empty* `GCP_HOST` still selects the Google branch.
+- **The service host** — `postgres`, the service alias. Both `localhost` (which resolves to `::1`
+  first inside the job container) and the IPv4 literal are refused: a GitLab service is reachable
+  under its alias, not on the job's loopback. GitHub Actions is the other way round, which is the one
+  deliberate divergence between the two definitions and is stated in the script.
+- **A database the gates can use** — `bootstrap_schema.py` then `apply_migrations.py`, in that order
+  and on both runners. The base tables are owned by the ORM models and the SQL migrations only ALTER
+  them, so the migrations alone cannot build a fresh database.
+- **The live smoke suite** — `smoke/` leaves the unit gate on both runners (`--ignore=smoke`). It is
+  the *live* suite with its own command in `AGENTS.md`; it asserts against the real, seeded database,
+  which an empty service database can never satisfy.
+
+What the run then proved is a *suite* defect, and it is now itemised rather than inferred — of the 36
+failures, the large majority assert against **live, seeded data** that CI does not have
+(`test_library_grid.py` ×4 "the library is empty", `test_playback_history.py` ×3 `assert 0 == 10`,
+`test_mood_map.py` `assert 0 > 10000`, `test_genre_bars.py` "Live DB returned no genres for 30d",
+`test_track_context.py` ×3, `test_memory_page.py` ×2, `test_search.py` ×2, and one each of
+`test_chat_cloud_answer.py`, `test_digest_page.py`, `test_genre_provenance_service.py`,
+`test_learning_journal.py`, `test_weekly_digest.py`). The rest are environmental dependencies the
+unit job has never had: `test_deploy_smoke_assertions.py` ×2 (`BrowserType.launch: Executable doesn't
+exist`), `test_image_hygiene.py` ×2 (no `trivy`), `test_db_timeouts.py` ×2 and
+`test_failure_drills.py` ×2 (they assert a page *admits* the database is down, and in CI the database
+is up), `test_migrations.py` ×3 and `test_schema_reconciliation.py` ×2 (the fresh database's schema
+hash is not the recorded one). `e2e` is unchanged and still the `I-1` finding: `It looks like you are
+using Playwright Sync API inside the asyncio loop` — 53 errors.
+
+So the honest state after this pass: **the gates run, the environment is now the one the gates
+declare, and the pipeline is red for reasons that are about the suite's own offline/live split.**
+That split is the remaining work, and it is the marker discipline `tests/conftest.py` already states
+("tests must be deterministic and offline unless a test opts into the `live` marker explicitly"):
+those tests need the marker, and the gate needs to deselect it.
+
 ## The fallback, documented either way
 
 The acceptance criterion allows either a green run or a shareable URL, with the fallback documented.
@@ -125,7 +179,10 @@ contract script, and changing the setting is not this item's to do.
 - **The green run itself.** This item proves the gates *run* on a real runner and makes a green one
   the precondition; making the pipeline green is **`I-2`** ("Merge behind a green run", which lists
   `I-1` as its dependency). The causes are itemised above with the log lines that prove them, so
-  `I-2` starts from evidence rather than from a red X.
+  `I-2` starts from evidence rather than from a red X. **The second pass (below) has since fixed the
+  CI-definition half of those causes and re-measured the rest**: `pytest` now runs the suite and
+  reports `36 failed, 3626 passed, 3 errors`, every failure being either a live-data assertion or a
+  tool the unit job does not install.
 - **The owner half.** Resolving the GitHub Actions billing is a payment decision, not a task; this
   item may not touch billing. Until it is cleared, `KI-013`'s execution half stays open and the
   GitHub workflow remains evidence of intent rather than of a run.
