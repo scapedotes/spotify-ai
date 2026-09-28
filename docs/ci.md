@@ -213,3 +213,47 @@ Postgres major version (pg16 in CI against pg17 in dev and prod) and the duplica
 - **The MR description still says it is not meant to be merged.** That is correct: merging is the
   owner's half of `I-2`, and it is a deliberate precondition (`master` is `88c2e92`, the branch is
   ahead of it, and the merge request reports conflicts).
+
+## The quota ran out, and the burn was ours (2026-09-28 20:00Z)
+
+The pipeline for `820dc4d` never ran. All four jobs went `failed` with
+`failure_reason: ci_quota_exceeded`, zero duration, no runner, and an **empty trace** — the jobs were
+refused before their first step, not run and failed. GitLab Duo's Code Review Flow opened the matching
+thread on MR !1 within the same minute: *"Code Review Flow could not start because the namespace has
+run out of compute minutes. Ask someone with billing access to add compute minutes before trying
+again. Error code: DCR4012"*.
+
+One day of campaign history produced **96 pipelines** on this ref name — measured by paging
+`/pipelines` (`77 failed, 11 success, 8 canceled`). The refs explain it:
+
+| ref | pipelines |
+| --- | --- |
+| `feat/personalization-learning-loop` | 18 |
+| `wip/E-6`, `wip/E-4`, `wip/D-5`, `wip/D-10` (3 each), 21 further `wip/*` | ~60 |
+
+`bin/spotify-gitlab-sync.sh` publishes **every** local branch, and the campaign keeps one branch per
+in-flight item; each of the ~25 worktree branches therefore created its own four-job pipeline (lint
+×2, the 4,300-test `pytest`, the browser `e2e`). At roughly six runner-minutes per pipeline that is
+well past the namespace's monthly allowance, and the last 20 % of the month is exactly when the gate
+that matters is needed.
+
+**The fix is in `.gitlab-ci.yml`, not in billing.** A `workflow: rules:` block now creates a pipeline
+for merge requests, for the default branch, and for any branch **except `wip/*`**; web and scheduled
+pipelines are kept. The `wip/<ID>` branches are a child's private worktree — cherry-picked into the
+feature branch and deleted, read by nobody — so excluding them costs no coverage and removes ~60 of
+those 96 pipelines. The branch a human reads, `feat/personalization-learning-loop`, and MR !1 against
+it, are untouched: KI-013's rule was that the suite must not be invisible on a *feature* branch, and
+it still is not. The fourth rule is GitLab's documented guard against double-running a commit
+(`$CI_COMMIT_BRANCH !~ /^wip\// && $CI_OPEN_MERGE_REQUESTS == null`), which stops the branch pipeline
+when an open merge request already produced one for the same push.
+
+`scripts/ci_gate_contract.py` still exits `PASS` and `tests/test_ci_gate_contract.py` is **31
+passed** with the block in place — the contract checks the gates, their commands, their extras and the
+checkout depth, and none of those changed.
+
+**Not verifiable yet, and stated as such:** whether the next pipeline is green. The quota is spent,
+so the next four-job run — the first that can confirm the nine fixed tests are nine fewer failures in
+CI rather than only on this tree — happens when the namespace's minutes reset or the owner adds them.
+What *is* verifiable is the rule itself: a push to a `wip/*` branch must produce **no** pipeline, and
+a push to the feature branch must produce **exactly one**. GitLab still records refused pipelines, so
+the absence is observable even while the quota is out.

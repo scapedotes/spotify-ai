@@ -8,6 +8,41 @@
 # ═══════════════════════════════════════════════════════════════════════
 stages: [lint, test]
 
+# ── When a pipeline is created ─────────────────────────────────────────
+# KI-013's rule is that the suite must never be invisible on a feature
+# branch, and every deliverable branch and every merge request still runs
+# all four gates below.  What is excluded is `wip/*`.
+#
+# Measured 2026-09-28, and this is why: **96 pipelines were created in one
+# day** (77 failed, 11 passed, 8 canceled) across ~30 refs, because the GitLab
+# mirror publishes every local branch and each of the ~25 `wip/<ID>` worktree
+# branches creates its own four-job pipeline.  At roughly six runner-minutes
+# each that is more than the namespace's entire monthly compute-minutes
+# allowance — the namespace ran out, every job began failing
+# `ci_quota_exceeded` before its first step, and from 20:00Z the gate that
+# matters went dark: the pipeline for the feature branch never ran at all, and
+# GitLab Duo's Code Review Flow opened a thread to say the same thing
+# (`code DCR4012`).  A quota cannot be spent back, so the burn has to stop
+# before it can be re-measured.
+#
+# A `wip/<ID>` branch is a child's private worktree.  It is cherry-picked into
+# the feature branch and deleted; nothing reads its pipeline, and its red jobs
+# are noise in a pipeline list a human has to scan.  The ref a human reads —
+# `feat/personalization-learning-loop` and MR !1 against it — is unaffected.
+#
+# The last two rules are GitLab's documented guard against running the same
+# commit twice: with an open merge request, the push gets a merge-request
+# pipeline and the branch pipeline is skipped (`$CI_OPEN_MERGE_REQUESTS` is
+# only set on branch pipelines).  One pipeline per push instead of two halves
+# the cost of the ref that runs most often.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH !~ /^wip\// && $CI_OPEN_MERGE_REQUESTS == null
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
 variables:
   # ── Service container + checkout ─────────────────────────────────────
   POSTGRES_USER: spotify_admin
