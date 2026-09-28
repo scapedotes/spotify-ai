@@ -33,6 +33,7 @@ from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.ai.context import ConversationManager
 from spotify_ai.ai.embedding import EmbeddingService
 from spotify_ai.ai.memory import MemoryExtractor, MemoryInjector, MemoryStore
+from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
 from spotify_ai.ai.sql_engine import NaturalLanguageQueryEngine
@@ -92,6 +93,19 @@ class ChatServices:
     memory_injector: MemoryInjector
 
 
+async def _read_retired_memories() -> dict[int, str]:
+    """Read the owner's retirement flags on a short-lived session of its own.
+
+    The injector runs inside a chat turn and the store it borrows owns its own
+    sessions; reading the flag on the same short-lived pattern keeps the two from
+    sharing a connection, and a chat turn never holds the flag query open.
+    """
+    from spotify_ai.db.session import async_session_factory
+
+    async with async_session_factory() as session:
+        return await memory_lifecycle.read_retired(session)
+
+
 def create_chat_services() -> ChatServices:
     """Construct all AI services, respecting the dependency chain.
 
@@ -100,7 +114,9 @@ def create_chat_services() -> ChatServices:
     1. ``LLMClient()``, ``ConversationManager()``
     2. ``EmbeddingService()``
     3. ``MemoryStore(embed_service)``
-    4. ``MemoryExtractor(llm, memory_store)``, ``MemoryInjector(memory_store)``
+    4. ``MemoryExtractor(llm, memory_store)``, ``MemoryInjector(memory_store,
+       retirement)`` — the injector is handed a reader for the owner's retirement
+       flags so a retired memory never reaches the model (F-11)
     5. ``NaturalLanguageQueryEngine(llm)``, ``HybridRecommender(llm)``,
        ``Router(llm)`` — ``router.post_process`` is wired to
        ``memory_extractor.extract`` on construction.
@@ -115,7 +131,10 @@ def create_chat_services() -> ChatServices:
     memory_extractor = MemoryExtractor(
         llm=build_background_client(), memory_store=memory_store
     )
-    memory_injector = MemoryInjector(memory_store=memory_store)
+    memory_injector = MemoryInjector(
+        memory_store=memory_store,
+        retirement=_read_retired_memories,
+    )
 
     engine = NaturalLanguageQueryEngine(llm=llm)
     recommender = HybridRecommender(llm=llm)

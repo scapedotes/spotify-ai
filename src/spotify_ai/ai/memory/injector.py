@@ -6,7 +6,10 @@ the LLM to reference them during response generation.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
+
+from spotify_ai.ai.memory.lifecycle import filter_unretired
 
 logger = logging.getLogger(__name__)
 
@@ -16,10 +19,46 @@ class MemoryInjector:
 
     Args:
         memory_store: A ``MemoryStore`` instance for memory recall.
+        retirement: Optional async reader returning the retired memory ids
+            (``{id: retired_at}``).  When given, a retired memory is dropped from
+            the recall result before it is handed to the model, which is what
+            "a retired memory stops being recalled" means in practice (F-11).
+            When omitted, no filtering happens — the injector is usable with a
+            store alone, which is how the unit tests drive it.
     """
 
-    def __init__(self, memory_store: Any) -> None:
+    def __init__(
+        self,
+        memory_store: Any,
+        retirement: Callable[[], Awaitable[dict[int, str]]] | None = None,
+    ) -> None:
         self._store = memory_store
+        self._retirement = retirement
+
+    async def _without_retired(
+        self, memories: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Drop memories the owner has retired, failing open if the flag is unreadable.
+
+        A flag store that cannot be read is not evidence that nothing is retired,
+        but the alternative — blanking recall entirely — is worse for the owner
+        than recalling a memory they had retired (the same reasoning KI-026 records
+        for the first-run gate).  So the failure is logged and recall proceeds
+        unfiltered, which the owner can see and correct.
+        """
+        if not memories or self._retirement is None:
+            return memories
+        try:
+            retired = await self._retirement()
+        except Exception:  # noqa: BLE001
+            logger.exception("retirement flags unreadable — recalling unfiltered")
+            return memories
+        kept = filter_unretired(memories, retired)
+        if len(kept) != len(memories):
+            logger.debug(
+                "dropped %d retired memory(ies) from recall", len(memories) - len(kept)
+            )
+        return kept
 
     async def inject(
         self,
@@ -93,6 +132,7 @@ class MemoryInjector:
             logger.exception("Memory recall failed for session %s", session_id)
             return context
 
+        memories = await self._without_retired(memories)
         if not memories:
             return context
 
