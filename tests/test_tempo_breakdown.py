@@ -5,9 +5,11 @@ Roadmap acceptance:
 feature-bearing tracks, using the same explicit denominator rule as C-3"
 """
 
+import asyncio
 import pytest
 from unittest.mock import AsyncMock
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -313,23 +315,43 @@ class TestTempoBreakdownWebSurfaces:
 class TestLiveDatabaseTempoBreakdown:
     """Verify live database tempo breakdown invariants."""
 
-    @pytest.mark.asyncio
-    async def test_live_data_satisfies_all_invariants(self) -> None:
-        from spotify_ai.db.session import async_session_factory
-        from spotify_ai.config.settings import Settings
+    def test_live_data_satisfies_all_invariants(self) -> None:
+        """The four buckets partition the period's plays, against the real data.
 
-        settings = Settings()
-        async with async_session_factory() as session:
-            service = AnalyticsService(
-                session, data_anchor_date=settings.effective_data_anchor_date()
-            )
-            for period in PERIODS:
-                res = await service.tempo_breakdown(period_days=period.days)
-                assert len(res.buckets) == 4
-                # Invariant 1: bucket counts sum to mapped_tracks
-                assert sum(b.track_count for b in res.buckets) == res.mapped_tracks
-                # Invariant 2: total plays matches sum of bucket plays
-                assert sum(b.play_count for b in res.buckets) == res.total_plays
-                # Invariant 3: played_tracks == mapped_tracks + excluded_tracks
-                assert res.played_tracks == res.mapped_tracks + res.excluded_tracks
-                assert res.mapped_tracks <= res.played_tracks
+        Synchronous on purpose, the same ``asyncio.run`` pattern the neighbouring
+        analytics suites use: an async engine is bound to the loop that opened it, so
+        the app's module-global ``async_session_factory`` hands a later test's loop a
+        connection from an earlier one and the whole file dies with "got Future
+        attached to a different loop".  A throwaway engine with no pool, disposed here,
+        keeps the coupling inside this single test.
+        """
+
+        async def check() -> None:
+            from spotify_ai.config.settings import Settings
+            from spotify_ai.db.session import async_engine
+
+            engine = create_async_engine(async_engine.url, poolclass=NullPool)
+            try:
+                async with AsyncSession(engine) as session:
+                    service = AnalyticsService(
+                        session,
+                        data_anchor_date=Settings().effective_data_anchor_date(),
+                    )
+                    for period in PERIODS:
+                        res = await service.tempo_breakdown(period_days=period.days)
+                        assert len(res.buckets) == 4
+                        # Invariant 1: bucket counts sum to mapped_tracks
+                        assert (
+                            sum(b.track_count for b in res.buckets) == res.mapped_tracks
+                        )
+                        # Invariant 2: total plays matches sum of bucket plays
+                        assert sum(b.play_count for b in res.buckets) == res.total_plays
+                        # Invariant 3: played_tracks == mapped_tracks + excluded_tracks
+                        assert (
+                            res.played_tracks == res.mapped_tracks + res.excluded_tracks
+                        )
+                        assert res.mapped_tracks <= res.played_tracks
+            finally:
+                await engine.dispose()
+
+        asyncio.run(check())
