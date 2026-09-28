@@ -31,6 +31,10 @@ Layout::
     POST /playlist/<playlist_id>/sync/run  run one of them — a dry run by default
     GET /recommend/similar                 a proposed playlist from one track or a
                                            playlist, with a reason per row (D-3)
+    GET /playlist/<playlist_id>/copy       a copy's preview — nothing is written (D-8)
+    POST /playlist/<playlist_id>/copy      the confirmed copy, with its provenance (D-8)
+    GET /playlist/<playlist_id>/export     one playlist as csv | m3u | json, into
+                                           the export bucket (D-8)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -101,13 +105,35 @@ from spotify_ai.bulk_sync import preview as bulk_preview
 from spotify_ai.bulk_sync import schemas as bulk_schemas
 from spotify_ai.bulk_sync import scope as bulk_scope
 from spotify_ai.bulk_sync.client import build_client as build_bulk_client
+from spotify_ai.db.playlist_copies import (
+    COPY_READ_LIMIT_MAX,
+    CopySourceMissing,
+    copy_provenance,
+    copy_source,
+    create_copy,
+    existing_names as playlist_names,
+)
+from spotify_ai.playlist_studio.exports import (
+    EXPORT_CSV,
+    EXPORT_FORMATS,
+    is_export_format,
+)
 from spotify_ai.playlist_studio.preview import (
     STATUS_MISSING_PLAYLIST,
     request_for_path,
     studio_links,
 )
+from spotify_ai.playlist_studio.transfer import (
+    copy_name,
+    copy_preview,
+    spotify_transfer_state,
+)
 from spotify_ai.services import job_runs
 from spotify_ai.services import releases as releases_surface
+from spotify_ai.services.playlist_export import (
+    ExportStorageError,
+    export_playlist,
+)
 from spotify_ai.services.learning_journal import (
     DEFAULT_DAYS as JOURNAL_DAYS,
     MAX_DAYS as JOURNAL_MAX_DAYS,
@@ -3512,6 +3538,259 @@ async def run_playlist_sync(
     if run.status == "ok" and not run.batches:
         return _sync_redirect(playlist_id, "nothing-to-do", op=op, applied=0)
     return _sync_redirect(playlist_id, run.status, op=op, applied=run.applied)
+# Duplicate / transfer / export — the copy, and the file (D-8)
+# ---------------------------------------------------------------------------
+#
+# Two affordances, and one rule: the copy is **preview-first**.  The GET states
+# exactly what would be written (the source, the name the copy takes, the row
+# count) and writes nothing; the POST is the confirmation and is the only place a
+# copy exists.  The export is a GET because producing a file is what a download
+# is — it writes to the bucket, never to a temp directory, and it refuses with a
+# stated reason when the bucket is not there.
+
+
+def _playlist_write_state(request: Request) -> tuple[bool, bool, str]:
+    """A-11's measured verdict for ``playlist_write``, from the startup probe.
+
+    The report is the one ``api/main.py`` stored on the app after probing the
+    broker, so the page states what was **measured** rather than what we hope.
+    No report at all (a local checkout with no broker) is "not measured", which
+    :func:`spotify_transfer_state` renders as not offered.
+    """
+    report = getattr(request.app.state, "spotify_scope_report", None)
+    if not isinstance(report, dict):
+        return False, False, ""
+    capabilities = report.get("capabilities")
+    if not isinstance(capabilities, dict):
+        return False, False, ""
+    capability = capabilities.get("playlist_write")
+    if not isinstance(capability, dict):
+        return False, False, ""
+    return (
+        bool(capability.get("measured")),
+        bool(capability.get("enabled")),
+        str(capability.get("reason") or ""),
+    )
+
+
+def _transfer_spotify_note(request: Request) -> tuple[bool, str]:
+    """Whether a copy *to Spotify* is offered here, and the sentence why not."""
+    measured, enabled, reason = _playlist_write_state(request)
+    return spotify_transfer_state(measured=measured, enabled=enabled, reason=reason)
+
+
+def _export_storage() -> Any:
+    """The bucket's storage client, or raise :class:`ExportStorageError`.
+
+    Constructing the facade is where a missing bucket or missing credentials
+    shows up, and it becomes the same error the writer raises so the route has one
+    failure to report.  There is deliberately no fallback to a local path:
+    KI-005 was exports having nowhere to go, and the fix was the bucket.
+    """
+    from spotify_ai.cloud.s3 import CloudStorageFacade
+
+    try:
+        return CloudStorageFacade()
+    except Exception as exc:  # noqa: BLE001 — every provider's own init failure
+        raise ExportStorageError(
+            f"the export bucket is not reachable from this instance ({exc})"
+        ) from exc
+
+
+@router.get(
+    "/playlist/{playlist_id}/copy", response_class=HTMLResponse, include_in_schema=False
+)
+async def page_playlist_copy(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> HTMLResponse:
+    """The copy's preview — and nothing else (D-8, preview-first).
+
+    Three outcomes, told apart the way D-2's page tells them apart: a preview
+    (200), a playlist the library does not hold (404, ``missing``), and a read
+    that failed (200 with the degraded banner and no numbers).  **No branch here
+    writes**: the confirm is ``POST /playlist/<id>/copy``, and this page's whole
+    job is to make that button's effect knowable before it is pressed.
+    """
+    try:
+        source = await copy_source(db, playlist_id, limit=COPY_READ_LIMIT_MAX)
+    except CopySourceMissing:
+        return _render(
+            request,
+            "playlist_transfer.html",
+            {"missing": True, "playlist_id": playlist_id, "preview": None},
+            status_code=404,
+        )
+    except Exception as exc:  # noqa: BLE001 — the read's own failure modes
+        log.warning("playlist copy %s: source read failed (%s)", playlist_id, exc)
+        return _render(
+            request,
+            "playlist_transfer.html",
+            {
+                "missing": False,
+                "playlist_id": playlist_id,
+                "preview": None,
+                "transfer_read_failed": True,
+            },
+        )
+    try:
+        names = await playlist_names(db)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("playlist copy %s: name read failed (%s)", playlist_id, exc)
+        names = []
+    try:
+        provenance = await copy_provenance(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("playlist copy %s: provenance read failed (%s)", playlist_id, exc)
+        provenance = None
+    preview = copy_preview(
+        source_playlist_id=playlist_id,
+        source_name=source.name,
+        rows=source.rows,
+        existing_names=names,
+        spotify=_transfer_spotify_note(request),
+    )
+    return _render(
+        request,
+        "playlist_transfer.html",
+        {
+            "missing": False,
+            "playlist_id": playlist_id,
+            "source": source,
+            "preview": preview,
+            "provenance": provenance,
+            "formats": EXPORT_FORMATS,
+            "export_format": EXPORT_CSV,
+        },
+    )
+
+
+@router.post("/playlist/{playlist_id}/copy", include_in_schema=False)
+async def page_playlist_copy_confirm(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """The confirmed copy: the one place a copy is written (D-8).
+
+    The source is read again rather than taken from the preview's form, because
+    the rows are the thing being copied and a stale form would copy a playlist
+    that has since changed.  A read that stopped short of the playlist's own
+    length refuses (409) instead of writing a partial copy — the copy's length
+    disagreeing with the source's is the one thing a copy may not do.
+
+    The write is one transaction (``create_copy``'s inserts share this request's
+    session), the provenance row goes with it, and the redirect names the new
+    playlist so the owner lands on what was made.
+    """
+    try:
+        source = await copy_source(db, playlist_id, limit=COPY_READ_LIMIT_MAX)
+    except CopySourceMissing as exc:
+        raise HTTPException(
+            status_code=404, detail=f"no playlist with id {playlist_id}"
+        ) from exc
+    if source.truncated:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"playlist {playlist_id} holds {source.rows_total} rows and only "
+                f"{source.rows_read} were read — a copy of part of a playlist is "
+                "not a copy of it, so nothing was written"
+            ),
+        )
+    names = await playlist_names(db)
+    new_id = await create_copy(
+        db,
+        source_playlist_id=playlist_id,
+        name=copy_name(source.name, names),
+        rows=source.rows,
+    )
+    await db.commit()
+    invalidate_on_write("playlist.copy")
+    return RedirectResponse(
+        f"/playlist/{new_id}?copied_from={playlist_id}", status_code=303
+    )
+
+
+@router.get(
+    "/playlist/{playlist_id}/export",
+    response_class=Response,
+    include_in_schema=False,
+)
+async def page_playlist_export(
+    request: Request,
+    playlist_id: int,
+    format: str = Query(default=EXPORT_CSV, description="csv | m3u | json"),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Write one playlist's rows to the export bucket, and hand the file over (D-8).
+
+    ``?format=`` picks one of the three, and anything else is a 400 naming them.
+    The rows are read from the library (never from a form), the file is rendered
+    and stored by :func:`spotify_ai.services.playlist_export.export_playlist` —
+    which parses it back before returning, so what is served is a file that has
+    been read — and the answer is:
+
+    * a 303 to the **signed URL** when the credentials can sign one (the only way
+      a file leaves a bucket with public access prevention enforced, KI-005);
+    * the bytes themselves, as an attachment, when they cannot — the same file,
+      from the instance that stored it;
+    * a 503 with the stated reason when the bucket is not configured or refused
+      the upload.  Never a temporary file: an export that "worked" into ``/tmp``
+      is the bug KI-005 recorded, not a fallback.
+
+    A playlist longer than ``COPY_READ_LIMIT_MAX`` refuses (409) rather than
+    exporting the part that fit: the file's row count has to be the playlist's
+    own length, and a file that silently held a third of a playlist would be a
+    wrong answer wearing the shape of a right one.
+    """
+    if not is_export_format(format):
+        raise HTTPException(
+            status_code=400,
+            detail=f"unsupported export format {format!r}; use one of "
+            + ", ".join(EXPORT_FORMATS),
+        )
+    try:
+        source = await copy_source(db, playlist_id, limit=COPY_READ_LIMIT_MAX)
+    except CopySourceMissing as exc:
+        raise HTTPException(
+            status_code=404, detail=f"no playlist with id {playlist_id}"
+        ) from exc
+    if source.truncated:
+        # An export of part of a playlist is not an export of it, and a file that
+        # says nothing about what it left out is a wrong answer (D-5's own rule).
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"playlist {playlist_id} holds {source.rows_total} rows and only "
+                f"{source.rows_read} could be read — an export of part of a "
+                "playlist is not an export of it, so no file was written"
+            ),
+        )
+    try:
+        storage = _export_storage()
+        result = await asyncio.to_thread(
+            export_playlist,
+            storage,
+            playlist_id=playlist_id,
+            playlist_name=source.name,
+            rows=list(source.rows),
+            fmt=format,
+        )
+    except ExportStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if result.signed_url:
+        return RedirectResponse(result.signed_url, status_code=303)
+    return Response(
+        content=result.content,
+        media_type=result.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{result.filename}"',
+            "X-Export-Key": result.key,
+            "X-Export-Read-Back": result.read_back,
+        },
+    )
 
 
 # ---------------------------------------------------------------------------

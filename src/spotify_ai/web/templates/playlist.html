@@ -79,6 +79,9 @@
     {# D-3 · *Create similar* — a new playlist generated from the taste model and
        the vibe vectors, previewed before anything is created. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-create-similar-link" href="/recommend/similar?playlist={{ playlist.id }}">Create similar</a>
+    {# D-8 · duplicate / transfer / export — the copy preview and the three file
+       exports.  A copy is preview-first; the page writes nothing until confirmed. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-transfer-link" href="/playlist/{{ playlist.id }}/copy">Copy or export</a>
     {% if playlist.spotify_url %}
     <a class="ui-btn ui-btn-secondary playlist-spotify" data-testid="playlist-spotify" href="{{ playlist.spotify_url }}" target="_blank" rel="noopener">Open on Spotify</a>
     {% endif %}

@@ -68,6 +68,9 @@
   </div>
   <div class="page-header-right">
     <a class="ui-btn ui-btn-secondary" data-testid="studio-back" href="/playlist/{{ playlist_id }}">Back to the playlist</a>
+    {# D-8 · the copy preview and the file exports, one step away from the
+       editing block whose result they can save or hand over. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="studio-transfer-link" href="/playlist/{{ playlist_id }}/copy">Copy or export</a>
     <a class="ui-btn ui-btn-ghost" href="/library">Library</a>
   </div>
 </header>

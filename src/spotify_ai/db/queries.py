@@ -4166,6 +4166,53 @@ def playlist_sync_rows(playlist_id: int, limit: int) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Duplicate / transfer / export (D-8) — one playlist's rows, as a file
+# ---------------------------------------------------------------------------
+
+
+def playlist_export_rows(playlist_id: int, limit: int) -> TextClause:
+    """One playlist's membership rows, with what a copy or an export carries.
+
+    Deliberately *not* :func:`playlist_edit_rows` plus a join: that query serves
+    D-5's preview, and its column list is what the editing block renders.  This
+    one asks a different question — "what would a copy hold, and what would a file
+    say?" — and the one field that differs is ``spotify_uri``, the per-track
+    address a transfer to Spotify needs and an M3U is built from.  ``tracks``
+    holds it (``tracks.spotify_uri``, ``NOT NULL``, unique), and nothing else in
+    this schema is a per-track address: there is no file path anywhere in it.
+
+    The joins are **LEFT** and the names are ``COALESCE`` d to ``'(unknown)'`` for
+    :func:`playlist_edit_rows`'s own reason: a membership row whose track is gone
+    is still one of the playlist's rows, so it is exported — with an empty
+    ``spotify_uri`` — rather than dropped, and the file's row count equals the
+    playlist's own length.  ``ORDER BY pt.position, pt.id`` is the same total
+    order, so an export and the playlist page list the same rows in the same
+    sequence, and ``LIMIT`` truncates rather than paginating for the same reason
+    the editing block's read does: a file assembled from a page boundary would be
+    a file of something nobody ever saw.
+    """
+    return text(
+        """
+        SELECT
+            pt.id                 AS playlist_track_id,
+            pt.playlist_id        AS playlist_id,
+            pt.position           AS position,
+            pt.track_id           AS track_id,
+            COALESCE(t.name, '(unknown)')  AS title,
+            COALESCE(a.name, '(unknown)')  AS artist,
+            t.duration_ms         AS duration_ms,
+            t.spotify_uri         AS spotify_uri
+        FROM playlist_tracks pt
+        LEFT JOIN tracks t ON t.id = pt.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE pt.playlist_id = :playlist_id
+        ORDER BY pt.position ASC, pt.id ASC
+        LIMIT :limit
+        """
+    ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
+
+
+# ---------------------------------------------------------------------------
 # Explore genres (E-4) — the genre list with the owner's plays, one genre's
 # top artists, the playlist's candidates, and the KI-011 exclusion count
 # ---------------------------------------------------------------------------

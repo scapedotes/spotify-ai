@@ -1267,3 +1267,99 @@ def _create_covers_schema(target: Any, connection: Any, **kwargs: Any) -> None:
     build this table, not fail on a schema it was never told to create.
     """
     connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {COVERS_SCHEMA}"))
+
+
+# ---------------------------------------------------------------------------
+# The provenance of an in-app copy (roadmap D-8)
+# ---------------------------------------------------------------------------
+#
+# One row per playlist this app *created by copying*: ``copy_playlist_id`` is the
+# new playlist, ``source_playlist_id`` the playlist it was copied from, and ``op``
+# which operation produced it (a plain duplicate, or the saved result of one of
+# D-5's edits).  D-8's acceptance names this row set exactly — *"a copy in-app is
+# a new row set with a provenance link to its source"* — so the link is the
+# feature: without it the new playlist is a look-alike, and nothing could tell
+# the two apart.
+#
+# The table lives in its own ``studio`` schema, for the reason 014's and 015's
+# live in ``genre`` and ``covers``: ``scripts/env_check.py``'s schema hash and the
+# drift guard cover ``public`` only, so an item landing beside three others on one
+# database cannot look like schema drift to them.  The migration
+# (``016_playlist_copies.sql``) creates the same schema, table and check
+# constraint, and the ``before_create`` hook below creates the schema, so
+# ``Base.metadata.create_all`` — the bootstrap and the drift guard's rebuild half
+# — and a migrated database still agree.
+
+STUDIO_SCHEMA = "studio"
+
+#: The operations that may have produced a copy.  ``copy`` is this item's; the
+#: rest are D-5's edit operations, because the *saved result* of a merge or a
+#: dedupe is the same kind of thing — a new row set with a provenance link.
+#: ``tests/test_playlist_transfer.py`` asserts this stays in step with
+#: :data:`spotify_ai.playlist_studio.edits.EDIT_OPS`.
+COPY_OPS: tuple[str, ...] = ("copy", "merge", "split", "order", "shuffle", "dedupe")
+
+#: The check constraint's name and shape, shared verbatim with the migration.
+COPY_OP_SHAPE = "op IN (" + ", ".join(f"'{op}'" for op in COPY_OPS) + ")"
+
+
+class PlaylistCopy(Base):
+    """The provenance of one in-app copy (roadmap **D-8**).
+
+    ``studio.playlist_copies``: ``copy_playlist_id`` is the primary key, so one
+    playlist carries one provenance row — the playlist it was copied from is a
+    fact about how it came to exist, not a history.  ``source_playlist_id`` is
+    ``ON DELETE SET NULL``: deleting the original must not delete the copy, and
+    the copy's rows are its own either way.  ``copied_rows`` is how many
+    membership rows the copy was written with, kept so a copy can be checked
+    against the row set it was made from without counting it again.
+    """
+
+    __tablename__ = "playlist_copies"
+    __table_args__ = (
+        CheckConstraint(COPY_OP_SHAPE, name="ck_playlist_copies_op"),
+        {"schema": STUDIO_SCHEMA},
+    )
+
+    copy_playlist_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("user_playlists.id", ondelete="CASCADE"),
+        primary_key=True,
+        doc="The playlist that was created by copying",
+    )
+    source_playlist_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("user_playlists.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="The playlist it was copied from; NULLed if the original is deleted",
+    )
+    op: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        doc="copy | merge | split | order | shuffle | dedupe",
+    )
+    copied_rows: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        doc="How many membership rows the copy was written with",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<PlaylistCopy copy={self.copy_playlist_id} "
+            f"source={self.source_playlist_id} op={self.op!r}>"
+        )
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _create_studio_schema(target: Any, connection: Any, **kwargs: Any) -> None:
+    """Create the ``studio`` schema before ``create_all`` targets its tables.
+
+    The same reason as the genre and covers hooks above: a from-scratch rebuild
+    (the drift guard's rebuild half, and ``scripts/bootstrap_schema.py``) must be
+    able to build this table, not fail on a schema it was never told to create.
+    """
+    connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {STUDIO_SCHEMA}"))
