@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
-from hypothesis.strategies import integers, sampled_from, text
+from hypothesis.strategies import integers, lists, sampled_from, text
 from spotify_ai.analytics.filters import TrackFilters, resolve_track_filters
 from spotify_ai.db import queries
 from spotify_ai.db.queries import (
@@ -66,6 +66,9 @@ from spotify_ai.db.queries import (
     get_unique_counts_range,
     playlist_edit_rows,
     playlist_edit_source,
+    playlist_export_rows,
+    create_similar_candidates,
+    create_similar_source_tracks,
     search_catalog,
     upsert_track_audio_features_stmt,
 )
@@ -2247,6 +2250,12 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # file can build.
         "unknown_artist_header",
         "unknown_artist_tracks",
+        # D-8's read: one playlist's rows, with the spotify_uri a transfer needs.
+        "playlist_export_rows",
+        # D-3's two: both are scoped by the source's own vectors, so neither
+        # has a meaningful no-argument call.
+        "create_similar_source_tracks",
+        "create_similar_candidates",
     }
 )
 
@@ -2671,6 +2680,91 @@ class TestPlaylistSyncRows:
     ) -> None:
         first = str(queries.playlist_sync_rows(playlist_id, limit))
         assert str(queries.playlist_sync_rows(playlist_id, limit)) == first
+
+
+class TestPlaylistTransferBuilders:
+    """D-8's one builder: a playlist's rows, with what a copy or a file carries."""
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        assert isinstance(playlist_export_rows(1, 10), TextClause)
+
+    def test_the_rows_keep_the_playlist_s_own_order_and_its_missing_tracks(
+        self,
+    ) -> None:
+        """The LEFT joins are the point: a membership whose track is gone is a row."""
+        sql = re.sub(r"\s+", " ", str(playlist_export_rows(1, limit=10)))
+        assert sql.count("LEFT JOIN") == 2
+        assert "COALESCE(t.name, '(unknown)')" in sql
+        assert "COALESCE(a.name, '(unknown)')" in sql
+        assert "ORDER BY pt.position ASC, pt.id ASC" in sql
+
+    def test_the_spotify_uri_is_selected_because_a_transfer_needs_it(self) -> None:
+        sql = re.sub(r"\s+", " ", str(playlist_export_rows(1, limit=10)))
+        assert "t.spotify_uri AS spotify_uri" in sql
+
+    def test_the_playlist_and_the_limit_are_bound_parameters(self) -> None:
+        stmt = playlist_export_rows(12, limit=34)
+        assert stmt._bindparams["playlist_id"].value == 12
+        assert stmt._bindparams["limit"].value == 34
+
+    @given(playlist_id=integers(min_value=1, max_value=2**31 - 1), limit=small_ints)
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_input(
+        self, playlist_id: int, limit: int
+    ) -> None:
+        first = str(playlist_export_rows(playlist_id, limit))
+        assert str(playlist_export_rows(playlist_id, limit)) == first
+
+
+
+class TestCreateSimilarBuilders:
+    """D-3's two builders: the source's own tracks and the ranked candidates.
+
+    The behaviour lives in ``tests/test_create_similar.py``; what this class adds
+    is the *property* half every builder here must carry — a ``TextClause``, a
+    bound parameter rather than an interpolated one, and purity under repetition —
+    so the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        assert isinstance(create_similar_source_tracks([1, 2]), TextClause)
+        assert isinstance(create_similar_candidates("[0.1,0.2]"), TextClause)
+
+    def test_the_source_ids_are_bound_and_the_joins_are_left(self) -> None:
+        """A source track with no features is still a source row."""
+        stmt = create_similar_source_tracks([7, 8, 9])
+        assert stmt._bindparams["track_ids"].value == [7, 8, 9]
+        sql = re.sub(r"\s+", " ", str(stmt))
+        assert "WHERE t.id = ANY(:track_ids)" in sql
+        assert sql.count("LEFT JOIN") == 3
+        assert "tf.feature_vector_norm::text" in sql
+
+    def test_the_candidates_bind_every_input_they_are_given(self) -> None:
+        stmt = create_similar_candidates(
+            "[0.1,0.2]", vibe_vector="[0.3,0.4]", exclude_ids=[5], limit=10
+        )
+        assert stmt._bindparams["feature_vector"].value == "[0.1,0.2]"
+        assert stmt._bindparams["vibe_vector"].value == "[0.3,0.4]"
+        assert stmt._bindparams["exclude_ids"].value == [5]
+        assert stmt._bindparams["limit"].value == 10
+
+    def test_a_mood_column_outside_the_known_set_is_refused(self) -> None:
+        """The column is interpolated, so the set has to be closed."""
+        try:
+            create_similar_candidates(
+                "[0.1,0.2]", mood_column="energy); DROP TABLE tracks; --", mood_threshold=0.5
+            )
+        except ValueError:
+            return
+        raise AssertionError("an unknown mood column was accepted")
+
+    @given(track_ids=lists(integers(min_value=1, max_value=2**31 - 1), max_size=5))
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_input(self, track_ids: list[int]) -> None:
+        first = str(create_similar_source_tracks(track_ids))
+        assert str(create_similar_source_tracks(track_ids)) == first
+        second = str(create_similar_candidates("[0.1,0.2]", exclude_ids=track_ids))
+        assert str(create_similar_candidates("[0.1,0.2]", exclude_ids=track_ids)) == second
 
 
 class TestEveryBuilderIsPropertyTested:
