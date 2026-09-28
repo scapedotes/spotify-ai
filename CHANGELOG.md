@@ -21,6 +21,15 @@ a released section is what marks that it shipped.
 Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
 revision is still `spotify-ai-00010-2ff`.
 
+- **`H-8` — cost guardrails: alerts at 50/80/100 %, a monthly cost line and a spend brake**
+  (`a99a5ac`). `spotify_ai.services.cost_guardrails` prices the month (the deployment doc's list
+  prices plus the measured `learning_runs.details->>'cost_usd'`), fires each threshold **once per
+  month** as a `learning_runs` row (`kind='cost.alert'`) and a `COST_ALERT` log line, and at 100 %
+  stops the scheduled LLM jobs (`enrich`, `vibe-backfill`) with `status="skipped"` instead of a
+  failure. Surfaces: `spotify-ai cost [--check]`, `spotify-ai job cost` (daily, via
+  `deploy/gcp/jobs.sh`), `GET /api/system/cost`. `docs/deployment-status.md` now states which
+  resources are free-tier and when that ends — including that the $300 credit's expiry date is not
+  recorded in this repository, so the owner reads it.
 - **`A-7` — the data anchor is derived from the newest play** (`3a954d6`, `b2c6f7d`, `c7da7d3`).
   `DATA_ANCHOR_DATE` when set, otherwise `MAX(listening_history.ts)`, drawn lazily so `Settings()`
   never opens a connection; `db.session` now builds both engines from the same `dsn_for()`.

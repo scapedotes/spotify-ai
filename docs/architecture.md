@@ -19,7 +19,7 @@ One Python package, `src/spotify_ai/`, with five entry points:
 |---|---|---|
 | Web application | `uv run uvicorn spotify_ai.api.main:create_app --factory` | The FastAPI app: Jinja2 pages, HTMX fragments, JSON/SSE APIs |
 | CLI | `uv run spotify-ai <command>` | Analytics, import, enrichment, cloud export and the headless job runner |
-| Cloud Run Jobs | `spotify-ai job {ingest,enrich,taste,snapshots}` | The same learning loop, one job per invocation, so background work does not need a live web instance |
+| Cloud Run Jobs | `spotify-ai job {ingest,enrich,taste,snapshots,vibe-backfill,cost}` | The same learning loop, one job per invocation, so background work does not need a live web instance. `cost` is the budget check (roadmap H-8) |
 | Importers | `uv run python scripts/*.py` | Archive import, backfills, reconciliation — operator-run, not scheduled |
 | Smoke tests | `uv run python smoke/test_deployed.py --tag <sha>` | Post-deploy checks against the live service |
 

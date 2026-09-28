@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 75 paths · 77 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 76 paths · 78 operations
 """
 
 from dataclasses import dataclass
@@ -438,6 +438,12 @@ class GetApiStatsQuery(TypedDict):
 
     from_date: NotRequired[str | None]
     to_date: NotRequired[str | None]
+
+
+class GetApiSystemCostQuery(TypedDict):
+    """Query parameters for ``GET /api/system/cost``."""
+
+    budget: NotRequired[float | None]
 
 
 class GetApiSystemTracesQuery(TypedDict):
@@ -979,6 +985,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "GET",
+        "/api/system/cost",
+        "get_api_system_cost",
+        "system",
+        "The month's cost, the budget alerts and the spend brake",
+        "get_cost_report_api_system_cost_get",
+    ),
+    ApiOperation(
+        "GET",
         "/api/system/learning",
         "get_api_system_learning",
         "system",
@@ -1217,6 +1231,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/stats": ("get",),
     "/api/summary": ("get",),
     "/api/system/cache/flush": ("post",),
+    "/api/system/cost": ("get",),
     "/api/system/learning": ("get",),
     "/api/system/learning/run/{job}": ("post",),
     "/api/system/scheduler": ("get",),
@@ -1592,6 +1607,12 @@ class Client:
         """``POST /api/system/cache/flush`` — Flush analytical query cache"""
         return self.request("POST", "/api/system/cache/flush")
 
+    def get_api_system_cost(
+        self, *, params: GetApiSystemCostQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/system/cost`` — The month's cost, the budget alerts and the spend brake"""
+        return self.request("GET", "/api/system/cost", params=params)
+
     def get_api_system_learning(self) -> httpx.Response:
         """``GET /api/system/learning`` — Get the continuous learning loop status"""
         return self.request("GET", "/api/system/learning")
@@ -1784,6 +1805,7 @@ __all__ = [
     "PostApiSpotifyPlaylistsTriggerSyncQuery",
     "GetApiSpotifyScopeProbeQuery",
     "GetApiStatsQuery",
+    "GetApiSystemCostQuery",
     "GetApiSystemTracesQuery",
     "GetApiTasteCandidatesQuery",
     "GetApiTasteProfileQuery",
