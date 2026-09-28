@@ -24,6 +24,7 @@ import re
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -46,6 +47,18 @@ _TEST_SESSION = "f-11-page-test"
 #: ``<strong>52</strong> memories stored`` and ``last write 2026-09-28 03:40 UTC``.
 _TOTAL_RE = re.compile(r"<strong>(\d+)</strong> memor(?:y|ies) stored")
 _LAST_WRITE_RE = re.compile(r"last write\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s+UTC")
+
+#: The stylesheet that sizes the inline editor.  It is one of B-1's two token
+#: files, which is why the page states no spacing of its own.
+_COMPONENTS_CSS = (
+    Path(__file__).resolve().parent.parent
+    / "src"
+    / "spotify_ai"
+    / "web"
+    / "static"
+    / "css"
+    / "components.css"
+)
 
 
 def _app(*, db_available: bool) -> FastAPI:
@@ -224,7 +237,7 @@ class TestJournalView:
     ) -> None:
         html = client.get("/memory", params={"view": "journal", "days": 7}).text
         # Seven nights, seven narratives: every night is its own entry.
-        assert html.count('class="journal-narrative"') == 7
+        assert html.count('class="ui-journal-narrative"') == 7
         # Every narrative names the tables it counted from.
         assert "taste_profiles.version" in html
         assert "conversation_memory.created_at" in html
@@ -412,3 +425,39 @@ class TestEditingAndRetiring:
         assert rows[memory_row].retired is True
         assert rows[memory_row].retired_at is not None
         assert page.retired >= 1
+
+
+class TestTheControlsThePhoneTaps:
+    """Every owner-facing field has a control, and the controls are full-width.
+
+    This is the markup a browser gets: the browser-side suite that proves the taps
+    work end to end is ``tests/e2e/test_memory_page_playwright.py``, which needs a
+    running server and is not part of the offline suite (see its module docstring).
+    """
+
+    @pytest.mark.live
+    def test_every_field_has_a_control_on_the_page(self, client: TestClient) -> None:
+        html = client.get("/memory").text
+
+        for field in ("content", "category", "sentiment", "mood"):
+            assert f"mem-{field}-" in html, field
+
+        # The three writes the phone performs, and the one it already had.
+        assert "saveMemory(" in html
+        assert "retireMemory(" in html
+        assert "restoreMemory(" in html
+        assert "deleteMemory(" in html
+
+    def test_the_editor_is_sized_for_a_thumb_by_the_stylesheet(self) -> None:
+        """The full-width rule is a class, not an inline style (B-1's ratchet).
+
+        The page template states no spacing of its own — B-1 counts a literal in a
+        page as restyling debt — so what makes the form usable with a thumb is a
+        rule in the token file, and that is what this asserts.
+        """
+        css = _COMPONENTS_CSS.read_text()
+        marker = ".ui-memory-editor textarea,"
+        assert marker in css
+        editor_rules = css[css.index(marker) :]
+        assert "width: 100%" in editor_rules
+        assert "box-sizing: border-box" in editor_rules

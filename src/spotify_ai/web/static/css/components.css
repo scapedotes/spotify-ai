@@ -471,3 +471,228 @@
 .feature-value {
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------------------------------------------------------------------------
+   Memory browser and learning journal — one page, two filters (F-11)
+
+   The page is rendered from `memory.html` plus the two panels: the journal,
+   server-rendered night by night, and the memory list, fetched from
+   `/api/memory`.  Everything here is built from the design tokens rather than
+   from literals in the template, because B-1's ratchet counts a spacing value
+   written in a page as restyling debt that can only be paid twice.
+
+   This file is one of the two token files the ratchet exempts, so the values
+   below are the single home for this page's spacing, size and colour.
+   --------------------------------------------------------------------------- */
+
+.ui-facts {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.ui-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: var(--space-md) 0;
+}
+
+/* ── The journal ──────────────────────────────────────────────────────────── */
+
+.ui-journal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.ui-journal-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.ui-journal-entry {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+}
+
+/* The night the per-day filter selected. */
+.ui-journal-entry[aria-current="true"] {
+  border-color: var(--color-accent);
+}
+
+.ui-journal-day {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.ui-journal-quiet {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.ui-journal-narrative {
+  margin: var(--space-xs) 0 var(--space-sm);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+}
+
+.ui-journal-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-journal-figures li {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.ui-journal-figures strong {
+  color: var(--color-text);
+}
+
+.ui-journal-figures code,
+.ui-journal-source {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+}
+
+.ui-journal-foot {
+  margin: var(--space-sm) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+/* ── A memory row ─────────────────────────────────────────────────────────── */
+
+.ui-memory-item {
+  padding: var(--space-md);
+}
+
+.ui-memory-body {
+  display: flex;
+  gap: var(--space-md);
+  align-items: flex-start;
+}
+
+.ui-memory-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-memory-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  margin-bottom: var(--space-xs);
+}
+
+.ui-memory-date {
+  margin-left: auto;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.ui-memory-text {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.ui-memory-provenance {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.ui-memory-meta {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.ui-memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+/* A retired memory stays on the page so it can be restored — dimmed, and the
+   badge beside it says what "dimmed" means. */
+.ui-memory-retired {
+  opacity: 0.62;
+}
+
+.ui-memory-delete {
+  flex-shrink: 0;
+  color: var(--color-danger);
+}
+
+/* One badge per memory type: the type is the per-type filter's vocabulary, so
+   its colour is a token here rather than a literal emitted by the script. */
+.ui-badge-type-preference { color: var(--color-accent); }
+.ui-badge-type-observation { color: var(--color-warning); }
+.ui-badge-type-behavioral-pattern { color: var(--color-purple); }
+
+/* ── The inline editor the row's Edit button opens ────────────────────────── */
+
+.ui-memory-editor {
+  display: none;
+  margin-top: var(--space-sm);
+}
+
+.ui-memory-editor-open {
+  display: block;
+}
+
+.ui-memory-editor-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+}
+
+.ui-memory-editor-field {
+  flex: 1 1 8rem;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+/* Full width, for a thumb: the textarea spans the card, and the three short
+   fields share a row and wrap to their own line on a phone. */
+.ui-memory-editor textarea,
+.ui-memory-editor input,
+.ui-memory-editor select {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: var(--space-2xs);
+  padding: var(--space-xs);
+  border-radius: var(--radius-sm);
+}
+
+.ui-memory-editor textarea {
+  resize: vertical;
+}
+
+.ui-memory-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+.ui-memory-editor-actions .ui-btn {
+  flex: 1 1 6rem;
+}
+
+.ui-memory-pager {
+  justify-content: center;
+  align-items: center;
+  margin-top: var(--space-lg);
+}

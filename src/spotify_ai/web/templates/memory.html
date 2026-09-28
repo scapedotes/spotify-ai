@@ -5,170 +5,162 @@
 {% block content %}
 <header class="page-header">
   <div class="page-header-left">
-    <h1 class="page-title">Memory &amp; Learning Journal</h1>
+    <h1 class="page-title">Memory &amp; Journal</h1>
     <p class="page-subtitle">What the app remembers about you, and what changed each night</p>
-  </div>
-  <div class="page-header-right">
-    <button class="btn btn-secondary" onclick="clearSearch()" style="font-size:0.85rem;">
-      Clear filter
-    </button>
   </div>
 </header>
 
 {# F-11 · the page states the total and the last write time.  Both are counted
    server-side on every request, so the figure a returning owner reads is the
    store's, not a cached one. #}
-<p class="page-subtitle" id="memory-facts" style="margin-top:-0.5rem;">
+<p class="ui-facts" id="memory-facts">
   {% if memory_total is not none %}
-    <strong>{{ memory_total }}</strong> memor{{ 'y' if memory_total == 1 else 'ies' }} stored
-    {% if memory_retired %} · <strong>{{ memory_retired }}</strong> retired{% endif %}
-    · last write
+    <strong>{{ memory_total }}</strong> memories stored
+    {%- if memory_retired %} · <strong>{{ memory_retired }}</strong> retired{% endif %}
+    ·
     {% if memory_last_write %}
-      {{ memory_last_write.strftime('%Y-%m-%d %H:%M') }} UTC
+      last write {{ memory_last_write.strftime('%Y-%m-%d %H:%M') }} UTC
     {% else %}
-      never
+      last write: none yet
     {% endif %}
   {% else %}
-    counts unavailable — the database did not answer this request
+    counts unavailable — the memory store did not answer this request
   {% endif %}
 </p>
 
 {% if db_offline %}
+<!-- Degraded-mode banner: database is unavailable -->
 <div class="degraded-banner" role="alert">
   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-  <div><strong>Database unavailable</strong><p>The memory browser and the journal both need a database connection.</p></div>
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The memory browser and the journal both need a database connection. Neither could be read, so neither is shown.</p>
+  </div>
 </div>
 {% else %}
 
 {# F-11 · one page, two filters.  A per-type filter browses memories with their
-   provenance; a per-day filter narrates what changed.  Two surfaces narrating
-   the same memories would have been one nav destination too many, so they are
-   the same destination with two ways in. #}
-<nav class="dashboard-section" aria-label="Memory page filters" style="margin-bottom:0; padding-bottom:0;">
-  <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-    <a class="period-btn {% if view != 'journal' %}active{% endif %}"
-       id="view-tab-memories" aria-current="{{ 'page' if view != 'journal' else 'false' }}"
-       href="/memory?view=memories{% if memory_type %}&amp;memory_type={{ memory_type }}{% endif %}">Memories</a>
-    <a class="period-btn {% if view == 'journal' %}active{% endif %}"
-       id="view-tab-journal" aria-current="{{ 'page' if view == 'journal' else 'false' }}"
-       href="/memory?view=journal&amp;days={{ journal_days }}{% if journal_selected_day %}&amp;day={{ journal_selected_day }}{% endif %}">Journal</a>
-  </div>
+   provenance; a per-day filter narrates what changed.  Two surfaces narrating the
+   same memories would have been one nav destination too many, so they are the
+   same destination with two ways in. #}
+<nav class="ui-filter-tabs" aria-label="Memory page filters">
+  <a class="period-btn {% if view != 'journal' %}active{% endif %}"
+     id="view-tab-memories"
+     {% if view != 'journal' %}aria-current="page"{% endif %}
+     href="/memory?view=memories{% if memory_type %}&amp;memory_type={{ memory_type }}{% endif %}">Memories</a>
+  <a class="period-btn {% if view == 'journal' %}active{% endif %}"
+     id="view-tab-journal"
+     {% if view == 'journal' %}aria-current="page"{% endif %}
+     href="/memory?view=journal&amp;days={{ journal_days }}{% if journal_selected_day %}&amp;day={{ journal_selected_day }}{% endif %}">Journal</a>
 </nav>
 
 {% if view == 'journal' %}
 <!-- ── Learning journal: one dated entry per night ─────────────────────────── -->
 <section class="dashboard-section" id="journal-panel">
-  <div class="card" style="padding:1.25rem;">
-    <div style="display:flex; justify-content:space-between; align-items:baseline; gap:1rem; flex-wrap:wrap;">
-      <h2 style="margin:0; font-size:1.05rem;">The last {{ journal_days }} nights</h2>
-      <span style="font-size:0.78rem; color:var(--color-text-muted);">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">The last {{ journal_days }} nights</h2>
+      <span class="ui-journal-source">
         plays counted through
         {% if journal_counted_through %}{{ journal_counted_through.isoformat() }}{% else %}—{% endif %}
-        (daily_listening)
+        <code>daily_listening</code>
       </span>
     </div>
-
-    {# The per-day filter: one link per night, the selected night marked. #}
-    <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin:0.9rem 0;">
-      {% for entry in journal %}
-      <a class="period-btn {% if entry.day.isoformat() == journal_selected_day %}active{% endif %}"
-         id="jday-{{ entry.day.isoformat() }}"
-         href="/memory?view=journal&amp;days={{ journal_days }}&amp;day={{ entry.day.isoformat() }}">{{ entry.day.strftime('%d %b') }}</a>
-      {% endfor %}
-    </div>
-
-    {% if journal_selected_day and not journal_entry %}
-    <p style="color:var(--color-text-muted);">
-      No entry for {{ journal_selected_day }} — it is outside the last {{ journal_days }} nights
-      the journal reads. Pick a night above.
-    </p>
-    {% endif %}
-
-    {% for entry in journal %}
-    <article id="night-{{ entry.day.isoformat() }}"
-             {% if entry.day.isoformat() == journal_selected_day %}aria-current="true"{% endif %}
-             style="padding:0.9rem 1rem; margin-bottom:0.6rem; border-radius:8px;
-                    border:1px solid {% if entry.day.isoformat() == journal_selected_day %}var(--color-accent){% else %}var(--color-border, rgba(255,255,255,0.08)){% endif %};
-                    background:rgba(255,255,255,0.02);">
-      <h3 style="margin:0 0 0.4rem; font-size:0.92rem;">
-        {{ entry.day.strftime('%a %d %b %Y') }}
-        {% if entry.is_quiet %}
-        <span style="font-weight:400; font-size:0.78rem; color:var(--color-text-muted);">— nothing changed</span>
-        {% endif %}
-      </h3>
-      <p class="journal-narrative" style="margin:0 0 0.55rem; font-size:0.88rem; line-height:1.55;">{{ entry.narrative() }}</p>
-      <div style="display:flex; gap:0.4rem; flex-wrap:wrap; font-size:0.72rem;">
-        <span style="padding:0.15rem 0.55rem; border-radius:999px; background:rgba(29,185,84,0.12);">
-          {{ entry.plays }} play{{ '' if entry.plays == 1 else 's' }} <code>daily_listening.plays</code>
-        </span>
-        <span style="padding:0.15rem 0.55rem; border-radius:999px; background:rgba(99,102,241,0.12);">
-          {{ entry.new_artists }} new artist{{ '' if entry.new_artists == 1 else 's' }} <code>listening_history &times; tracks</code>
-        </span>
-        <span style="padding:0.15rem 0.55rem; border-radius:999px; background:rgba(245,158,11,0.12);">
-          taste v{{ entry.taste_version if entry.taste_version is not none else '—' }} <code>taste_profiles.version</code>
-        </span>
-        <span style="padding:0.15rem 0.55rem; border-radius:999px; background:rgba(139,92,246,0.12);">
-          {{ entry.memories_added }} memor{{ 'y' if entry.memories_added == 1 else 'ies' }} <code>conversation_memory.created_at</code>
-        </span>
+    <div class="card-body ui-journal">
+      {# The per-day filter: one link per night, the selected night marked. #}
+      <div class="ui-journal-days" aria-label="Filter the journal by night">
+        {% for entry in journal %}
+        <a class="period-btn {% if entry.day.isoformat() == journal_selected_day %}active{% endif %}"
+           id="jday-{{ entry.day.isoformat() }}"
+           href="/memory?view=journal&amp;days={{ journal_days }}&amp;day={{ entry.day.isoformat() }}">{{ entry.day.strftime('%d %b') }}</a>
+        {% endfor %}
       </div>
-    </article>
-    {% else %}
-    <p style="color:var(--color-text-muted);">No nights recorded yet.</p>
-    {% endfor %}
 
-    {# G-6 owns the per-run job history; the journal links to it instead of
-       rendering a second copy of runs that could disagree with it. #}
-    <p style="margin:0.9rem 0 0; font-size:0.78rem; color:var(--color-text-muted);">
-      The runs behind these nights are the job audit trail —
-      <a href="{{ job_history_path }}"><code>learning_runs</code> (G-6)</a>, linked rather than repeated here.
-    </p>
+      {% if journal_selected_day and not journal_entry %}
+      <p class="ui-journal-narrative">
+        No entry for <strong>{{ journal_selected_day }}</strong> — it is outside the last {{ journal_days }} nights the journal reads. Pick a night above.
+      </p>
+      {% endif %}
+
+      {% for entry in journal %}
+      <article class="ui-journal-entry"
+               id="night-{{ entry.day.isoformat() }}"
+               {% if entry.day.isoformat() == journal_selected_day %}aria-current="true"{% endif %}>
+        <h3 class="ui-journal-day">
+          {{ entry.day.strftime('%a %d %b %Y') }}
+          {% if entry.is_quiet %}<span class="ui-journal-quiet">— nothing changed</span>{% endif %}
+        </h3>
+        {# The paragraph cites its evidence inline: every number in it is followed
+           by the table and column it was read from. #}
+        <p class="ui-journal-narrative">{{ entry.narrative() }}</p>
+        <ul class="ui-journal-figures">
+          <li>
+            <strong>{% if entry.plays_counted %}{{ entry.plays }}{% else %}—{% endif %}</strong>
+            play{{ '' if entry.plays == 1 else 's' }} <code>daily_listening.plays</code>
+          </li>
+          <li>
+            <strong>{{ entry.new_artists }}</strong>
+            new artist{{ '' if entry.new_artists == 1 else 's' }} <code>listening_history × tracks</code>
+          </li>
+          <li>
+            taste model
+            <strong>{% if entry.taste_version is not none %}v{{ entry.taste_version }}{% else %}unchanged{% endif %}</strong>
+            <code>taste_profiles.version</code>
+          </li>
+          <li>
+            <strong>{{ entry.memories_added }}</strong>
+            memor{{ 'y' if entry.memories_added == 1 else 'ies' }} <code>conversation_memory.created_at</code>
+          </li>
+        </ul>
+      </article>
+      {% else %}
+      <p class="ui-journal-narrative">No nights recorded yet.</p>
+      {% endfor %}
+
+      {# G-6 owns the per-run job history; the journal links to it instead of
+         rendering a second copy of runs that could disagree with it. #}
+      <p class="ui-journal-foot">
+        The runs behind these nights are the job audit trail —
+        <a href="{{ job_history_path }}"><code>learning_runs</code> (G-6)</a>, linked rather than repeated here.
+      </p>
+    </div>
   </div>
 </section>
 {% endif %}
 
 {% if view != 'journal' %}
 <!-- ── Memory browser: a per-type filter, with provenance ──────────────────── -->
-<section class="dashboard-section" style="margin-bottom:0;">
-  <div class="card" style="padding:1rem 1.25rem;">
-    <div style="display:flex; gap:0.75rem; align-items:center;">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input id="memory-search" type="text" placeholder="Search memories…"
-             style="flex:1; background:transparent; border:none; outline:none;
-                    color:var(--color-text); font-size:0.95rem;"
-             oninput="onSearchInput(this.value)">
-      <span id="memory-count" style="font-size:0.8rem; color:var(--color-text-muted);"></span>
+<section class="dashboard-section" id="memory-panel">
+  <div class="card">
+    <div class="card-body">
+      <div class="ui-row">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="ui-input" type="search" id="memory-search" placeholder="Search memories…"
+               aria-label="Search memories" oninput="onSearchInput(this.value)">
+        <span class="ui-memory-meta" id="memory-count"></span>
+      </div>
+
+      <!-- Per-type filter.  A link, not a client-side filter: filtering the page
+           you happen to be on would hide every match that fell on another page. -->
+      <div class="ui-filter-tabs" aria-label="Filter memories by type">
+        <a class="period-btn {% if not memory_type %}active{% endif %}" id="tab-all"
+           href="/memory?view=memories">All</a>
+        {% for name in memory_types %}
+        <a class="period-btn {% if memory_type == name %}active{% endif %}" id="tab-{{ name }}"
+           href="/memory?view=memories&amp;memory_type={{ name }}">{% if name == 'behavioral_pattern' %}Behavioral{% else %}{{ name|capitalize }}{% endif %}</a>
+        {% endfor %}
+      </div>
+
+      <div class="ui-journal" id="memory-list"></div>
+      <p class="ui-text-muted" id="memory-loading">Loading memories…</p>
+
+      <!-- Pagination -->
+      <div class="ui-memory-actions ui-memory-pager">
+        <button class="ui-btn ui-btn-secondary" type="button" id="btn-prev" onclick="changePage(-1)" disabled>← Prev</button>
+        <span class="ui-memory-meta" id="page-label">Page 1</span>
+        <button class="ui-btn ui-btn-secondary" type="button" id="btn-next" onclick="changePage(1)">Next →</button>
+      </div>
     </div>
-  </div>
-</section>
-
-<!-- Per-type filter.  A link, not a client-side filter: filtering the page you
-     happen to be on would hide every match that fell on another page. -->
-<section class="dashboard-section" style="margin-bottom:0; padding-top:0.5rem;">
-  <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-    <a class="period-btn {% if not memory_type %}active{% endif %}" id="tab-all"
-       href="/memory?view=memories">All</a>
-    {% for name in memory_types %}
-    <a class="period-btn {% if memory_type == name %}active{% endif %}" id="tab-{{ name }}"
-       href="/memory?view=memories&amp;memory_type={{ name }}">
-      {% if name == 'behavioral_pattern' %}Behavioral{% else %}{{ name|capitalize }}{% endif %}
-    </a>
-    {% endfor %}
-  </div>
-</section>
-
-<!-- Memory list -->
-<section class="dashboard-section">
-  <div id="memory-list" style="display:flex; flex-direction:column; gap:0.75rem;">
-    <div class="loading-placeholder" id="memory-loading">
-      Loading memories…
-    </div>
-  </div>
-
-  <!-- Pagination -->
-  <div style="display:flex; justify-content:center; gap:1rem; margin-top:1.5rem;">
-    <button class="btn btn-secondary" id="btn-prev" onclick="changePage(-1)" disabled>← Prev</button>
-    <span id="page-label" style="align-self:center; font-size:0.85rem; color:var(--color-text-muted);">Page 1</span>
-    <button class="btn btn-secondary" id="btn-next" onclick="changePage(1)">Next →</button>
   </div>
 </section>
 {% endif %}
@@ -177,9 +169,10 @@
 {% endblock %}
 
 {% block scripts %}
-{% if view != 'journal' %}
+{% if view != 'journal' and not db_offline %}
 <script>
   const PAGE_SIZE = 25;
+  let _total = 0;
   let _page = 0;
   let _search = '';
   // The per-type filter is server-side state (it is in the URL), so the JS only
@@ -201,7 +194,10 @@
 
     try {
       const resp = await fetch(buildUrl());
-      if (!resp.ok) { list.innerHTML = '<p style="color:var(--color-error);">Failed to load memories.</p>'; return; }
+      if (!resp.ok) {
+        list.innerHTML = '<p class="ui-text-muted">Failed to load memories.</p>';
+        return;
+      }
       const data = await resp.json();
       const memories = data.memories || [];
       _total = data.total || 0;
@@ -221,7 +217,7 @@
         // Enhanced empty state — no memories at all
         list.innerHTML = [
           '<div class="empty-state-full">',
-          '<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:var(--color-text-muted); opacity:0.5;">',
+          '<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="ui-text-muted">',
           '<path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/>',
           '</svg>',
           '<h2>No memories yet</h2>',
@@ -235,9 +231,9 @@
         ].join('');
       } else if (memories.length === 0 && _search) {
         // Empty search state
-        list.innerHTML = '<p style="color:var(--color-text-muted); padding:2rem 1rem; text-align:center;">No memories match &ldquo;' + escHtml(_search) + '&rdquo; &mdash; try different keywords</p>';
+        list.innerHTML = '<p class="ui-text-muted">No memories match &ldquo;' + escHtml(_search) + '&rdquo; &mdash; try different keywords</p>';
       } else if (memories.length === 0) {
-        list.innerHTML = '<p style="color:var(--color-text-muted); padding:2rem 0; text-align:center;">No memories of this type.</p>';
+        list.innerHTML = '<p class="ui-text-muted">No memories of this type.</p>';
       } else {
         list.innerHTML = memories.map(m => renderMemory(m)).join('');
       }
@@ -246,7 +242,7 @@
       document.getElementById('btn-next').disabled = (_page + 1) * PAGE_SIZE >= _total;
       document.getElementById('page-label').textContent = 'Page ' + (_page + 1) + ' of ' + Math.max(1, Math.ceil(_total / PAGE_SIZE));
     } catch (e) {
-      list.innerHTML = '<p style="color:var(--color-error);">Error: ' + e.message + '</p>';
+      list.innerHTML = '<p class="ui-text-muted">Error: ' + escHtml(e.message) + '</p>';
     } finally {
       if (loading) loading.style.display = 'none';
     }
@@ -254,8 +250,8 @@
 
   function moodBadgeHtml(mood) {
     if (!mood) return '';
-    const cls = 'mood-badge mood-' + mood.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    return '<span class="' + cls + '">' + escHtml(mood) + '</span>';
+    const name = String(mood).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    return '<span class="mood-badge mood-' + name + '">' + escHtml(mood) + '</span>';
   }
 
   // Provenance: where the memory came from and when recall last used it.  An
@@ -264,76 +260,78 @@
   function provenanceHtml(m) {
     const bits = [];
     if (m.session_id) bits.push('from session ' + escHtml(String(m.session_id).substring(0, 12)));
-    if (m.last_recalled_at) bits.push('last recalled ' + m.last_recalled_at.substring(0, 16).replace('T', ' '));
-    else bits.push('never recalled');
-    if (m.retired_at) bits.push('retired ' + String(m.retired_at).substring(0, 16).replace('T', ' '));
-    return '<p style="margin:0.45rem 0 0; font-size:0.72rem; color:var(--color-text-muted);">' + bits.join(' · ') + '</p>';
+    if (m.last_recalled_at) {
+      bits.push('last recalled ' + String(m.last_recalled_at).substring(0, 16).replace('T', ' '));
+    } else {
+      bits.push('never recalled');
+    }
+    if (m.retired_at) {
+      bits.push('retired ' + String(m.retired_at).substring(0, 16).replace('T', ' '));
+    }
+    return '<p class="ui-memory-provenance">' + bits.join(' · ') + '</p>';
   }
 
-  // The editor is a plain form: every field the owner controls, full-width so it
-  // is usable on a phone, and it posts only what it shows.
+  // The editor is a plain form: one control per field the owner controls, each
+  // sized by the stylesheet so it is usable on a phone, and it posts only what
+  // it shows.
   function editorHtml(m) {
     const options = ['preference', 'observation', 'behavioral_pattern'].map(function (name) {
       return '<option value="' + name + '"' + (m.category === name ? ' selected' : '') + '>' + name + '</option>';
     }).join('');
+    const sentiment = (m.sentiment_score != null ? m.sentiment_score : '');
     return [
-      '<div id="mem-editor-' + m.id + '" style="display:none; margin-top:0.75rem;">',
-      '<label style="display:block; font-size:0.72rem; color:var(--color-text-muted);">What the app should remember</label>',
-      '<textarea id="mem-content-' + m.id + '" rows="3" style="width:100%; box-sizing:border-box; font-size:0.9rem; padding:0.5rem; margin:0.25rem 0 0.6rem; border-radius:6px;">' + escHtml(m.content) + '</textarea>',
-      '<div style="display:flex; gap:0.6rem; flex-wrap:wrap;">',
-      '<label style="flex:1 1 10rem; font-size:0.72rem; color:var(--color-text-muted);">Type<br>',
-      '<select id="mem-category-' + m.id + '" style="width:100%; padding:0.45rem; border-radius:6px;">' + options + '</select></label>',
-      '<label style="flex:1 1 7rem; font-size:0.72rem; color:var(--color-text-muted);">Sentiment (0–1)<br>',
-      '<input id="mem-sentiment-' + m.id + '" type="number" min="0" max="1" step="0.05" value="' + (m.sentiment_score != null ? m.sentiment_score : '') + '" style="width:100%; padding:0.45rem; border-radius:6px;"></label>',
-      '<label style="flex:1 1 7rem; font-size:0.72rem; color:var(--color-text-muted);">Mood<br>',
-      '<input id="mem-mood-' + m.id + '" type="text" maxlength="32" value="' + escHtml(m.mood_tag || '') + '" style="width:100%; padding:0.45rem; border-radius:6px;"></label>',
+      '<div class="ui-memory-editor" id="mem-editor-' + m.id + '">',
+      '<label class="ui-label" for="mem-content-' + m.id + '">What the app should remember</label>',
+      '<textarea class="ui-textarea" id="mem-content-' + m.id + '" rows="3">' + escHtml(m.content) + '</textarea>',
+      '<div class="ui-memory-editor-grid">',
+      '<label class="ui-memory-editor-field">Type',
+      '<select class="ui-select" id="mem-category-' + m.id + '">' + options + '</select></label>',
+      '<label class="ui-memory-editor-field">Sentiment (0–1)',
+      '<input class="ui-input" id="mem-sentiment-' + m.id + '" type="number" min="0" max="1" step="0.05" value="' + sentiment + '"></label>',
+      '<label class="ui-memory-editor-field">Mood',
+      '<input class="ui-input" id="mem-mood-' + m.id + '" type="text" maxlength="32" value="' + escHtml(m.mood_tag || '') + '"></label>',
       '</div>',
-      '<div style="display:flex; gap:0.5rem; margin-top:0.7rem; flex-wrap:wrap;">',
-      '<button class="btn btn-primary" style="flex:1 1 8rem;" onclick="saveMemory(' + m.id + ')">Save</button>',
-      '<button class="btn btn-secondary" style="flex:1 1 8rem;" onclick="toggleEditor(' + m.id + ', false)">Cancel</button>',
+      '<div class="ui-memory-editor-actions">',
+      '<button class="ui-btn ui-btn-primary" type="button" onclick="saveMemory(' + m.id + ')">Save</button>',
+      '<button class="ui-btn ui-btn-secondary" type="button" onclick="toggleEditor(' + m.id + ', false)">Cancel</button>',
       '</div></div>',
     ].join('');
   }
 
   function renderMemory(m) {
-    const catColors = {
-      preference: '#1DB954',
-      behavioral_pattern: '#6366f1',
-      observation: '#f59e0b',
-    };
-    const color = catColors[m.category] || '#888';
-    const date = m.created_at ? m.created_at.substring(0, 19).replace('T', ' ') : '';
+    const date = m.created_at ? String(m.created_at).substring(0, 19).replace('T', ' ') : '';
     const moodHtml = moodBadgeHtml(m.mood_tag);
     const sentimentHtml = m.sentiment_score != null
-      ? '<span style="font-size:0.72rem; color:var(--color-text-muted);">sentiment: ' + m.sentiment_score.toFixed(2) + '</span>'
+      ? '<span class="ui-memory-meta">sentiment: ' + Number(m.sentiment_score).toFixed(2) + '</span>'
       : '';
     const retiredHtml = m.retired
-      ? '<span style="font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:999px; background:rgba(244,63,94,0.15); color:var(--color-error);">retired — not recalled</span>'
+      ? '<span class="ui-badge ui-badge-danger">retired — not recalled</span>'
       : '';
     const restoreAction = m.retired
-      ? '<button class="btn btn-secondary" style="font-size:0.78rem;" onclick="restoreMemory(' + m.id + ')">Restore</button>'
-      : '<button class="btn btn-secondary" style="font-size:0.78rem;" onclick="retireMemory(' + m.id + ')">Retire</button>';
+      ? '<button class="ui-btn ui-btn-secondary" type="button" onclick="restoreMemory(' + m.id + ')">Restore</button>'
+      : '<button class="ui-btn ui-btn-secondary" type="button" onclick="retireMemory(' + m.id + ')">Retire</button>';
+    const typeClass = 'ui-badge-type-' + String(m.category || 'unknown').replace(/_/g, '-');
 
     return [
-      '<div class="card" style="padding:1rem 1.25rem; ' + (m.retired ? 'opacity:0.62;' : '') + '" id="mem-' + m.id + '">',
-      '<div style="display:flex; gap:1rem; align-items:flex-start;">',
-      '<div style="flex:1; min-width:0;">',
-      '<div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap;">',
-      '<span style="font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:999px; background:' + color + '22; color:' + color + '; border:1px solid ' + color + '44;">' + escHtml(m.category || 'unknown') + '</span>',
+      '<div class="card ui-memory-item' + (m.retired ? ' ui-memory-retired' : '') + '" id="mem-' + m.id + '">',
+      '<div class="ui-memory-body">',
+      '<div class="ui-memory-main">',
+      '<div class="ui-memory-head">',
+      '<span class="ui-badge ' + typeClass + '">' + escHtml(m.category || 'unknown') + '</span>',
       moodHtml,
       sentimentHtml,
       retiredHtml,
-      '<span style="font-size:0.72rem; color:var(--color-text-muted); margin-left:auto;">' + date + '</span>',
+      '<span class="ui-memory-date">' + date + '</span>',
       '</div>',
-      '<p style="margin:0; font-size:0.9rem; line-height:1.5; color:var(--color-text);">' + escHtml(m.content) + '</p>',
+      '<p class="ui-memory-text">' + escHtml(m.content) + '</p>',
       provenanceHtml(m),
       editorHtml(m),
-      '<div style="display:flex; gap:0.5rem; margin-top:0.65rem; flex-wrap:wrap;">',
-      '<button class="btn btn-secondary" style="font-size:0.78rem;" onclick="toggleEditor(' + m.id + ', true)">Edit</button>',
+      '<div class="ui-memory-actions">',
+      '<button class="ui-btn ui-btn-secondary" type="button" onclick="toggleEditor(' + m.id + ', true)">Edit</button>',
       restoreAction,
       '</div>',
       '</div>',
-      '<button class="btn-icon" title="Delete memory" style="flex-shrink:0; color:var(--color-error);" onclick="deleteMemory(' + m.id + ')">',
+      '<button class="btn-icon ui-memory-delete" type="button" title="Delete memory" onclick="deleteMemory(' + m.id + ')">',
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
       '</button></div></div>',
     ].join('');
@@ -344,9 +342,11 @@
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
+  // The editor's visibility is the stylesheet's rule, so the button toggles a
+  // class rather than an inline display value.
   function toggleEditor(id, open) {
     const editor = document.getElementById('mem-editor-' + id);
-    if (editor) editor.style.display = open ? 'block' : 'none';
+    if (editor) editor.classList.toggle('ui-memory-editor-open', !!open);
   }
 
   async function saveMemory(id) {
@@ -356,7 +356,9 @@
       mood_tag: (document.getElementById('mem-mood-' + id).value || null),
     };
     const sentiment = document.getElementById('mem-sentiment-' + id).value;
-    body.sentiment_score = sentiment === '' ? null : Number(sentiment);
+    // An empty box means "leave it alone", not "set it to zero": the API writes
+    // only the fields it is sent, and an omitted field is an untouched one.
+    if (sentiment !== '') body.sentiment_score = Number(sentiment);
     try {
       const resp = await fetch('/api/memory/' + id, {
         method: 'PATCH',
@@ -385,7 +387,10 @@
   async function memoryAction(id, action) {
     try {
       const resp = await fetch('/api/memory/' + id + '/' + action, { method: 'POST' });
-      if (!resp.ok) { alert('Failed to ' + action + ' the memory (' + resp.status + ').'); return; }
+      if (!resp.ok) {
+        alert('Failed to ' + action + ' the memory (' + resp.status + ').');
+        return;
+      }
       // The header's retired count and the row's badge both changed.
       loadMemories();
     } catch (e) {
@@ -429,12 +434,6 @@
 
   // Initial load
   document.addEventListener('DOMContentLoaded', loadMemories);
-</script>
-{% else %}
-<script>
-  // The journal needs no script: every night is server-rendered, and so is the
-  // day filter. The button in the header is inert here rather than missing.
-  function clearSearch() {}
 </script>
 {% endif %}
 {% endblock %}
