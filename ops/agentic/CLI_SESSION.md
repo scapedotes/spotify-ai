@@ -528,3 +528,65 @@ with the suite.
 `A-13` (cold start) and `I-2` (green run + master as truth) are unchanged and blocked on the owner.
 Nothing was deployed and nothing was pushed this wave; the two children commit to `wip/D-10` and
 `wip/E-6` only.
+
+
+## Wave 20 continued — 2026-09-28T22:13:43Z: D-10 landed, Duo reviewed it, and a standing red gate found
+
+**D-10 is landed and verified.** The child finished the wave-19 salvage and made three commits on top
+of it; all four cherry-picked onto `feat/personalization-learning-loop` with **no conflicts**:
+`41a577c` (the salvage — covers store, migration 015, the `PlaylistCover` model, the renderer),
+`1fd36a7` (the picker route + `playlist_cover.html`), `d375bef` (`tests/test_playlist_covers.py`,
+1254 lines), `da67c2c` (the AI-cover deferral in `docs/image-inspiration-inventory.md`). Verified
+here: **342 passed, 0 failed** over the covers tests plus the six files its `pages.py` change could
+break. Campaign is **73/102 = 71.6 %**.
+
+**The one test that failed first was the infrastructure, not the code.** `test_a_playlist_that_is_not_there_is_a_404`
+read `200 == 404`. The cause was the **Cloud SQL proxy wedged**: 36 sockets stuck in `CLOSE-WAIT`,
+every connect timing out after 5 s, and the route deliberately answers 200 rather than 404 when a read
+*failed* ("a database that could not be asked is not proof that a playlist is gone"). The proxy was
+killed and restarted (271,676 rows in 0.93 s afterwards) and the test passes in 1.59 s. **This is the
+second wave this campaign has had poisoned by a dead proxy.** Any live-test failure must be checked
+against a bare `select 1` before it is recorded as a defect.
+
+**GitLab Duo reviewed the change — and this time it was worth reading.** Its four findings on
+`c53eb81..ae1b503`, each re-derived here rather than taken on its word:
+
+1. `reset_playlist_cover` (`pages.py:1755`) discards `clear_cover`'s bool, so a playlist with no row
+   is told its cover was reset. **Code-accurate.** On *this* database the observed answer is
+   `store-unavailable`, because the live DB has **no `covers` schema** (015 is deliberately
+   unapplied) — the wrong-answer path is real only where 015 exists.
+2. `choose_album_cover` answers `not-candidate` for a playlist that does not exist. **Confirmed by
+   measurement:** `POST /playlist/987654/cover/album` → `303` → `?result=not-candidate`.
+3. `_cover_picker_state` reads the stored choice twice on the error path — Duo itself said the logic
+   is correct and it is: recorded as fragility, not a defect.
+4. `ck_playlist_covers_source_shape`'s `album` branch constrains `image_data`/`image_mime` but not
+   `image_bytes`. **Confirmed by reading the SQL** — an invariant the constraint documents but does
+   not enforce, unreachable through the application.
+
+All four are reachable only by crafting a request; the picker page itself 404s correctly for a missing
+playlist (measured). Recorded as **KI-030**, owned by D-10's row in the roadmap. Duo's honesty was
+better this run too: it listed six things it explicitly could **not** verify rather than guessing.
+Its earlier environment taxonomy is still the reason every claim gets measured.
+
+**A standing red gate nobody had recorded.** `tests/test_doc_freshness.py` reads **22 failed, 114
+passed** on this tree, and it is not activity noise and not caused by this session's edits — the
+documented counters have fallen behind the database:
+
+| Claim | Documents say | Database has | Where |
+|---|---|---|---|
+| plays | 271,618 | **271,676** | README.md:22,246,268 · ROADMAP.md:64,124 · known-issues.md:230 |
+| tracks | 84,185 | **84,218** | README.md:247,273 · ROADMAP.md:64,68,125,212 · known-issues.md:174,417 · memory-strategy.md:24 |
+| played tracks | 54,068 | **54,097** | README.md:247 · ROADMAP.md:64,125 · known-issues.md:179 |
+| featureless played | 362 | **390** | README.md:250,284 · ROADMAP.md:147,367 · known-issues.md:416 |
+| dataset end | 2026-09-27 | **2026-09-28** | README.md:246 |
+
+This is the same class the previous session's "honest correction" warned about — a standing failure
+hidden by the delta-against-base method every `PROGRESS.md` entry uses. It is **not fixed here**: it
+is a mechanical refresh of 22 claims across four documents, it belongs to **I-4**, and folding it into
+D-10's commit would conflate two unrelated changes. It is recorded so the next green-run claim cannot
+quietly exclude it. `scripts/check_doc_refs.py` itself reports **PASS** (after KI-030 was given an
+owner — the gate refuses a register entry no roadmap item cites).
+
+**Pushed.** `gitlab` and `origin` both at `ae1b503`, MR !1 head matches. Nothing deployed; the app
+runs locally on **http://localhost:8765** (and **http://100.119.23.61:8765** over the tailnet) against
+the live database.

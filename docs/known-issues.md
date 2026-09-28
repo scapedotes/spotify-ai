@@ -705,6 +705,50 @@ documents still said 2026-09-26. `tests/test_doc_freshness.py` → 131 passed.
   - the vibe *percentage* must be computed against the same denominator the sentence uses.
   Related: **KI-023** (the same class of a gate that cannot fail for the drift it exists to catch).
 
+### KI-030 · D-10's cover routes answer wrongly for a playlist that does not exist
+
+**Status: open — low severity, recorded 2026-09-28.** Found by **GitLab Duo** reviewing
+`c53eb81..ae1b503` (the D-10 change) and re-derived here against the code and the running app, not
+taken on its word. All four are reachable **only by crafting a request**; the picker page itself
+404s correctly for a missing playlist (`GET /playlist/987654/cover` → **404**, measured). They are
+hardening, not breakage, and none of them blocks D-10's acceptance criteria.
+
+1. **`reset_playlist_cover` ignores whether there was anything to delete.** `pages.py:1755` calls
+   `playlist_covers.clear_cover` and discards its `bool`; `clear_cover` (`db/playlist_covers.py:365`)
+   returns `False` for a playlist with no row. The route then unconditionally redirects
+   `result=reset`, so a playlist that never existed is told its cover "is back to the generated one".
+   *Measured here:* the live database has **no `covers` schema** (015 is deliberately unapplied), so
+   the same crafted request actually answers `result=store-unavailable`; the wrong-answer path is
+   real only where 015 has been applied. **Fix:** use `clear_cover`'s return value — `False` means
+   there was nothing to reset, which is a different sentence from "reset done".
+2. **`choose_album_cover` answers `not-candidate` for a playlist that does not exist.** `pages.py:1684`
+   goes through `is_candidate`, which queries `playlist_tracks` joined to `albums`; no rows match a
+   missing playlist, so it returns `False` and the user is told *"That album is not in this
+   playlist"*. **Measured:** `POST /playlist/987654/cover/album` → `303` →
+   `/playlist/987654/cover?result=not-candidate`. The same shape applies to
+   `upload_playlist_cover` (`pages.py:1715`), where the FK violation surfaces as
+   `store-unavailable` — *"the database refused the change"* — rather than a 404. **Fix:** resolve
+   the playlist's existence once, before the candidate/store logic, and 404 there.
+3. **`_cover_picker_state` reads the stored choice twice on the error path** (`pages.py:1513–1525`).
+   `_cover_choice_or_none` swallows exceptions and returns `None`, so the code asks the store again to
+   tell "no row" from "could not look". The logic is **correct** — after `_discard_failed_read`'s
+   rollback the error reproduces and `cover_unavailable` is set — but it depends on the error being
+   reproducible. A transient failure that clears on the retry leaves `choice=None` and
+   `cover_unavailable=False`, which renders as *"no choice has been stored"* when a choice may exist.
+   Recorded as fragility, **not** a defect: Duo itself did not claim it was reachable.
+4. **The check constraint is looser than its own comment.** The `album` branch of
+   `ck_playlist_covers_source_shape` (`migrations/015_playlist_covers.sql:43–55`, mirrored by
+   `COVER_SOURCE_SHAPE` in `db/models/__init__.py`) constrains `album_id`, `image_data` and
+   `image_mime` but says nothing about **`image_bytes`**, so a row with `source='album'` and a
+   non-null `image_bytes` passes. `_store` always passes `None` there, so the application cannot
+   reach it — but the constraint does not enforce the invariant it documents. The ORM model and the
+   migration agree, so this is a shared gap, not drift. **Fix:** add `AND image_bytes IS NULL` to the
+   album branch — safe only while 015 is still unapplied, since an applied migration's file is
+   immutable by the ledger's own rule.
+
+Owner: nobody yet. It is not in any roadmap item's acceptance criteria, so it should be attached to
+the next item that touches the cover routes rather than given a wave of its own.
+
 ---
 
 ## N/A — checked, not defects (do not re-report)

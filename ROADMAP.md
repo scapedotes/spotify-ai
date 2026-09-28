@@ -188,7 +188,7 @@ where Spotify's API allows one.
 | **D-7** | **Bulk like / follow sync** (`IMG-7`): like or unlike all songs in a playlist, remove liked-but-unliked, follow or unfollow all artists — each with a preview and an explicit count | A real power-user feature, and the one with the highest blast radius, which is exactly why it gets the preview rule | The preview states the exact number of items affected before anything happens; the operation is chunked to Spotify's rate limits with backoff; every batch writes an audit row; a dry-run mode performs no writes and is what tests use | 1 session | **High** — destructive at scale; the preview + dry-run + audit triad is mandatory |
 | **D-8** | **Duplicate / transfer / export**: make a copy (in-app or to Spotify), export to CSV/M3U/JSON | `IMG-7`'s *Make a copy* and *Export to file*; complements the durable exports already built | A copy in-app is a new row set with a provenance link to its source; export produces a real file validated by parsing it back; exports land in the bucket from v2's `P0-5`, not `/tmp` | 1 session | Low |
 | **D-9** | **Write-back to Spotify** behind the scope check from `A-11`: create/rename/reorder/delete a playlist and add/remove tracks, all preview-first | The whole phase is hollow if the studio cannot change the real thing | With the scope present, a created playlist is visible in the owner's Spotify account (verified by re-reading it through the API); with it absent, every write affordance is hidden with a stated reason and the export path is offered instead; nothing claims success without a read-back | 1–2 sessions | **High** — external mutation; read-back verification is mandatory, and only ever against a dedicated scratch playlist first |
-| **D-10** | **Playlist cover handling**: pick from existing album art, or upload; *AI-generated covers (`IMG-9`) are explicitly deferred* | Cosmetics last, and the AI variant adds a paid image model for the least functional gain — see anti-scope | A cover can be chosen from candidate artwork already in the DB; the deferral is recorded in the anti-scope section with its reason | 2 h | Low |
+| **D-10** | **Playlist cover handling**: pick from existing album art, or upload; *AI-generated covers (`IMG-9`) are explicitly deferred* | Cosmetics last, and the AI variant adds a paid image model for the least functional gain — see anti-scope | A cover can be chosen from candidate artwork already in the DB; the deferral is recorded in the anti-scope section with its reason | 2 h | Low Landed 2026-09-28 (the picker route and template, the covers store, migration 015, 1254 lines of tests — 342 passed, 0 failed on integration); it also owns **KI-030** — its cover routes answer wrongly for a playlist that does not exist, and one check constraint is looser than its comment. |
 
 **Phase D definition of done:** all of the above verified on the deployed app, with `D-9`'s read-back
 proof recorded. **Estimated 20–34 h — about 11 focused sessions at 2.5 h median** (10 item rows; computed from the Effort column, not typed; unpriced rows: none).
@@ -342,7 +342,7 @@ engineering-contract items landed, and the doc-freshness test passing from a cle
 
 ## Register coverage — every defect has an owner
 
-`scripts/check_doc_refs.py` asserts that all 21 register entries are cited by this roadmap. This table
+`scripts/check_doc_refs.py` asserts that every register entry is cited by this roadmap. This table
 is the mapping, and it is checked rather than merely written.
 
 | Defect | State | Owning item(s) |
