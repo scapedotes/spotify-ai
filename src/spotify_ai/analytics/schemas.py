@@ -610,6 +610,107 @@ class PlaybackHistoryPage(BaseModel):
     limit: int = Field(ge=1, description="Page size that produced these rows")
 
 
+# ---------------------------------------------------------------------------
+# Time machine / anniversaries and the rediscovery queue (C-11)
+# ---------------------------------------------------------------------------
+
+
+class AnniversaryYear(BaseModel):
+    """One year's *"this week in 20xx"*: the window, what it held, and a sample.
+
+    The window is the year's own — *on/around the anchor's month and day, in
+    this year* — and both ends are carried so the row can state the dates it
+    counted rather than leaving the reader to work them out from the year.
+    ``years_ago`` is measured from the **data** anchor (the newest play), not
+    from the wall clock: this dataset stops in the past, and "13 years ago" has
+    to mean thirteen years before the history ends.
+
+    ``plays`` and ``distinct_tracks`` are the whole window; ``matches`` is the
+    newest ``ANNIVERSARY_PLAYS_PER_YEAR`` of them, and the template says so when
+    the two counts differ — a cap the reader can see is not a wrong number.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    year: int = Field(ge=1900, le=2100, description="The calendar year of this window")
+    years_ago: int = Field(ge=0, description="Years before the data anchor")
+    window_start: datetime.date = Field(description="First day counted, inclusive")
+    window_end: datetime.date = Field(description="Last day counted, inclusive")
+    plays: int = Field(ge=0, description="Plays in the whole window")
+    hours: float = Field(ge=0, description="Hours listened in the window")
+    distinct_tracks: int = Field(ge=0, description="Distinct tracks in the window")
+    matches: list[PlaybackHistoryRow] = Field(
+        default_factory=list, description="The window's newest plays"
+    )
+
+
+class RediscoveryTrack(BaseModel):
+    """One neglected track: not played in ≥ ``years_since`` years (C-11).
+
+    ``last_played_label`` is the relative phrase (*"6 years ago"*), rendered on
+    the server from ``last_played_at`` through the shared
+    :func:`spotify_ai.core.relative_time.relative_time` — the same function the
+    history rows use, so the two surfaces cannot disagree about the age of a
+    play.  ``track_id``/``name``/``artist_name``/``spotify_id``/``spotify_uri``
+    are exactly the attributes the shared dual-action row (B-6) reads, so a
+    queue row and a history row render through one macro.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    genre: str | None = Field(default=None, description="First artist genre tag")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    last_played_at: datetime.datetime = Field(description="The track's newest play")
+    last_played_label: str = Field(description='Relative time, e.g. "6 years ago"')
+    years_since: int = Field(ge=0, description="Whole years since that play")
+    total_plays: int = Field(ge=0, description="Plays in the whole history")
+
+
+class TimeMachine(BaseModel):
+    """C-11 · a dated view of the history, with a rediscovery queue.
+
+    ``anchor`` is the day the view is centred on (the page's ``?on=``),
+    ``window_days`` is how far either side counts as *on/around that date*, and
+    ``window_start``/``window_end`` are the resolved bounds of the anchor's own
+    year — the numbers a caller (or a test) asserts the window from, instead of
+    recomputing it the way the view did.
+
+    ``years`` is one :class:`AnniversaryYear` per year the history covers,
+    newest first, so the first row is the anchor's own year and the rest read as
+    the anniversaries behind it.  ``data_anchor`` is the newest play's date: it
+    is what the rediscovery threshold is measured from and it is stated on the
+    page, because "not played in N years" is meaningless without saying N years
+    before *when*.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    anchor: datetime.date = Field(description="The day the view is centred on")
+    window_days: int = Field(ge=0, description="Days either side of the anchor")
+    window_start: datetime.date = Field(description="First day of the anchor window")
+    window_end: datetime.date = Field(description="Last day of the anchor window")
+    window_label: str = Field(description='The window in words, e.g. "25 Sep – 1 Oct"')
+    years: list[AnniversaryYear] = Field(
+        default_factory=list, description="One row per year, newest first"
+    )
+    years_with_plays: int = Field(
+        ge=0, description="How many of those years had a play in their window"
+    )
+    data_anchor: datetime.date = Field(description="The newest play's date")
+    rediscovery_years: int = Field(ge=1, description="The ≥ N years of the queue")
+    rediscovery: list[RediscoveryTrack] = Field(
+        default_factory=list, description="Neglected tracks, longest-abandoned first"
+    )
+    fell_back: bool = Field(
+        default=False,
+        description="The requested date was unreadable and the data anchor was used",
+    )
+
+
 class TrackFeatureSet(BaseModel):
     """A track's audio features — the *features* half of the context page.
 

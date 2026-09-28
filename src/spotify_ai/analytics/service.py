@@ -31,6 +31,7 @@ from spotify_ai.analytics.streak import (
     streak_sentence,
 )
 from spotify_ai.analytics.schemas import (
+    AnniversaryYear,
     ArtistContext,
     DailyTrend,
     DashboardSummary,
@@ -64,12 +65,14 @@ from spotify_ai.analytics.schemas import (
     PlaylistTempoShare,
     PlaylistTrackPlay,
     PlaylistTrackRow,
+    RediscoveryTrack,
     SearchResult,
     StatsHome,
     StreakCalendar,
     StreakCalendarDay,
     TempoBreakdown,
     TempoBucketItem,
+    TimeMachine,
     TopArtistResponse,
     TopTrackResponse,
     TotalStats,
@@ -78,6 +81,7 @@ from spotify_ai.analytics.schemas import (
     TrackMemory,
 )
 from spotify_ai.db.queries import (
+    ANNIVERSARY_PLAYS_PER_YEAR,
     ARTIST_CONTEXT_TRACK_LIMIT,
     MOOD_QUADRANTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
@@ -86,15 +90,23 @@ from spotify_ai.db.queries import (
     PLAYLIST_INSIGHTS_LIMIT_MAX,
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
+    REDISCOVERY_LIMIT_DEFAULT,
+    REDISCOVERY_LIMIT_MAX,
+    REDISCOVERY_YEARS_DEFAULT,
     TEMPO_EDGES,
+    TIME_MACHINE_WINDOW_DEFAULT,
+    TIME_MACHINE_WINDOW_MAX,
     TRACK_CONTEXT_HISTORY_LIMIT,
     TRACK_CONTEXT_MEMORY_LIMIT,
+    get_anniversary_plays,
+    get_anniversary_windows,
     get_artist_header,
     get_artist_top_tracks,
     get_artist_window,
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
+    get_data_anchor,
     get_day_of_week_breakdown,
     get_genre_distribution,
     get_history_export,
@@ -107,6 +119,7 @@ from spotify_ai.db.queries import (
     get_overall_skip_rate,
     get_platform_breakdown,
     get_recent_plays,
+    get_rediscovery_queue,
     get_related_memories,
     get_streak_calendar,
     get_tempo_breakdown,
@@ -231,6 +244,65 @@ def _display_timezone() -> str:
         return Settings().display_timezone or "UTC"
     except Exception:  # noqa: BLE001
         return "UTC"
+
+
+# ---------------------------------------------------------------------------
+# C-11 · the anniversary window, decided once
+# ---------------------------------------------------------------------------
+
+
+def _anniversary_date(year: int, month: int, day: int) -> date:
+    """*day* of *month* in *year*, clamped to that month's own length.
+
+    Mirrors the ``LEAST(...)`` clamp in
+    :func:`spotify_ai.db.queries.get_anniversary_windows`: a 29 February anchor
+    is a real date in a leap year and an *error* in every other one, so the
+    common years read it as the 28th.  One rule, in both languages, so the
+    window the page states is the window the query counted.
+    """
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return date(year, month, day - 1)
+
+
+def anniversary_window(anchor: date, window_days: int) -> tuple[date, date]:
+    """The inclusive ``(start, end)`` window *window_days* either side of *anchor*.
+
+    "On/around that date" is this pair and nothing else.  It is public because
+    the page builds its degraded placeholder with the same arithmetic — one
+    function decides what the window means, so a failed read cannot render a
+    different week from a successful one.
+    """
+    span = max(0, int(window_days))
+    own = _anniversary_date(anchor.year, anchor.month, anchor.day)
+    return own - timedelta(days=span), own + timedelta(days=span)
+
+
+def window_label(start: date, end: date) -> str:
+    """The window in words — ``"25 Sep – 1 Oct"``, the phrase both halves state."""
+    return f"{start.day} {start.strftime('%b')} – {end.day} {end.strftime('%b')}"
+
+
+def _years_before(value: date, years: int) -> date:
+    """*value* shifted back *years*, clamping 29 February to the 28th.
+
+    The rediscovery cutoff, in the same shape as the anniversary clamp: a
+    threshold computed on the wrong day would put a track on or off the queue
+    for being one day older than it is.
+    """
+    try:
+        return value.replace(year=value.year - years)
+    except ValueError:
+        return value.replace(year=value.year - years, day=28)
+
+
+def _years_between(earlier: date, later: date) -> int:
+    """Whole years from *earlier* to *later*; ``0`` when *later* is not after it."""
+    years = later.year - earlier.year
+    if (later.month, later.day) < (earlier.month, earlier.day):
+        years -= 1
+    return max(0, years)
 
 
 class AnalyticsService:
@@ -1596,6 +1668,140 @@ class AnalyticsService:
         )
         return PlaybackHistoryPage(
             rows=history, next_cursor=next_cursor, limit=page_size
+        )
+
+    # ------------------------------------------------------------------
+    # Time machine / anniversaries and the rediscovery queue (C-11)
+    # ------------------------------------------------------------------
+
+    async def time_machine(
+        self,
+        on: date | None = None,
+        window_days: int = TIME_MACHINE_WINDOW_DEFAULT,
+        rediscovery_years: int = REDISCOVERY_YEARS_DEFAULT,
+        rediscovery_limit: int = REDISCOVERY_LIMIT_DEFAULT,
+        now: datetime | None = None,
+    ) -> TimeMachine:
+        """C-11 · *"this week in 2013"*, the anniversaries, and what to rediscover.
+
+        ``on`` is the day the view is centred on; ``window_days`` is how far
+        either side of it counts as "on/around that date".  Every year the
+        history covers gets a row for *its* window — the anchor's month and day
+        in that year, ± ``window_days`` — which is what makes the same
+        September week of 2011, 2013 and 2019 comparable, and what makes each
+        row legitimately *"this week in 2013"* rather than *"this one day"*.
+
+        Three reads, one page.  The year rows come from
+        :func:`~spotify_ai.db.queries.get_anniversary_windows` (one row per
+        year, including years whose window is empty — ``0`` is an answer), the
+        plays inside them from
+        :func:`~spotify_ai.db.queries.get_anniversary_plays` (capped per year in
+        SQL), and the queue from
+        :func:`~spotify_ai.db.queries.get_rediscovery_queue`.
+
+        The *anchor is the data*, never the wall clock (KI-006): this dataset
+        stops in the past, so "not played in five years" measured from today
+        would name the whole library, and "thirteen years ago" would be wrong by
+        however long the history has been stopped.  ``on`` defaults to the data
+        anchor — the newest play's day — and the rediscovery threshold is always
+        ``rediscovery_years`` before it, even when the caller is browsing some
+        other year, because the queue is about *now*, not about the date on
+        screen.
+
+        ``now`` is the reference the relative labels are rendered against, so a
+        test pins them instead of racing the clock.
+        """
+        window = max(0, min(int(window_days), TIME_MACHINE_WINDOW_MAX))
+        threshold_years = max(1, int(rediscovery_years))
+        limit = max(1, min(int(rediscovery_limit), REDISCOVERY_LIMIT_MAX))
+        reference = now if now is not None else datetime.now(dt_timezone.utc)
+
+        data_anchor = self._data_anchor_date
+        if data_anchor is None:
+            anchor_row = await self._fetch_one(get_data_anchor())
+            data_anchor = (
+                self._coerce_date(anchor_row["data_anchor"]) if anchor_row else None
+            )
+        if data_anchor is None:
+            # No anchor in the settings and no play to read one from: the wall
+            # clock is the only date left, and it is stated rather than hidden.
+            data_anchor = reference.date()
+        anchor = on or data_anchor
+
+        year_rows = await self._fetch_all(
+            get_anniversary_windows(
+                on_month=anchor.month, on_day=anchor.day, window_days=window
+            )
+        )
+        play_rows = await self._fetch_all(
+            get_anniversary_plays(
+                on_month=anchor.month,
+                on_day=anchor.day,
+                window_days=window,
+                per_year_limit=ANNIVERSARY_PLAYS_PER_YEAR,
+            )
+        )
+        rediscovery_rows = await self._fetch_all(
+            get_rediscovery_queue(
+                cutoff=_years_before(data_anchor, threshold_years), limit=limit
+            )
+        )
+
+        plays_by_year: dict[int, list[dict[str, Any]]] = {}
+        for play in play_rows:
+            plays_by_year.setdefault(
+                self._coerce_int(play["anniversary_year"]), []
+            ).append(play)
+
+        years: list[AnniversaryYear] = []
+        for row in year_rows:
+            year = self._coerce_int(row["year"])
+            start = self._coerce_date(row["window_start"])
+            end = self._coerce_date(row["window_end"])
+            if start is None or end is None:
+                continue
+            years.append(
+                AnniversaryYear(
+                    year=year,
+                    years_ago=max(0, data_anchor.year - year),
+                    window_start=start,
+                    window_end=end,
+                    plays=self._coerce_int(row["plays"]),
+                    hours=round(self._coerce_float(row["hours"]), 2),
+                    distinct_tracks=self._coerce_int(row["distinct_tracks"]),
+                    matches=self._history_rows(plays_by_year.get(year, []), reference),
+                )
+            )
+
+        start, end = anniversary_window(anchor, window)
+        return TimeMachine(
+            anchor=anchor,
+            window_days=window,
+            window_start=start,
+            window_end=end,
+            window_label=window_label(start, end),
+            years=years,
+            years_with_plays=sum(1 for year in years if year.plays > 0),
+            data_anchor=data_anchor,
+            rediscovery_years=threshold_years,
+            rediscovery=[
+                RediscoveryTrack(
+                    track_id=self._coerce_int(row["track_id"]),
+                    name=row["name"],
+                    artist_name=row["artist_name"],
+                    genre=row["genre"],
+                    spotify_id=spotify_track_id(row["spotify_uri"]),
+                    spotify_uri=row["spotify_uri"],
+                    last_played_at=row["last_played_at"],
+                    last_played_label=relative_time(row["last_played_at"], reference),
+                    years_since=_years_between(
+                        self._coerce_date(row["last_played_at"]) or data_anchor,
+                        data_anchor,
+                    ),
+                    total_plays=self._coerce_int(row["total_plays"]),
+                )
+                for row in rediscovery_rows
+            ],
         )
 
     async def track_context(

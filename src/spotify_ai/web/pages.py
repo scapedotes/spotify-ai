@@ -16,6 +16,7 @@ Layout::
     GET /discover/<slug>            a surface's entry screen (E-1)
     GET /jobs                      the last runs of every job (G-6)
     GET /history                   playback history, newest first (C-5)
+    GET /time-machine              "this week in 2013" + the rediscovery queue (C-11)
     GET /track/<track_id>           one track: features, plays, memories (C-5)
     GET /playlist/<playlist_id>     one playlist: metadata, ordered tracks (D-2)
     GET /insights/session           one listening session: its plays in order (C-10)
@@ -40,7 +41,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -58,11 +59,16 @@ from spotify_ai.analytics.schemas import (
     InsightsSummary,
     LibraryGrid,
     PlaybackHistoryPage,
+    TimeMachine,
     TotalStats,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.analytics.cursor import InvalidCursor, decode_session_address
-from spotify_ai.analytics.service import AnalyticsService
+from spotify_ai.analytics.service import (
+    AnalyticsService,
+    anniversary_window,
+    window_label,
+)
 from spotify_ai.caching import data_generation, invalidate_on_write
 from spotify_ai.services import job_runs
 from spotify_ai.services.learning_journal import (
@@ -90,6 +96,9 @@ from spotify_ai.db.queries import (
     PLAYLIST_INSIGHTS_LIMIT_MAX,
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
+    REDISCOVERY_YEARS_DEFAULT,
+    TIME_MACHINE_WINDOW_DEFAULT,
+    TIME_MACHINE_WINDOW_MAX,
 )
 from spotify_ai.db.session import get_db, sync_session_factory
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
@@ -1402,6 +1411,86 @@ async def fragment_history_rows(
     """
     history = await _history_page(request, service, cursor, limit)
     return _render(request, "partials/_history_rows.html", {"history": history})
+
+
+# ---------------------------------------------------------------------------
+# Time machine / anniversaries and the rediscovery queue (C-11)
+# ---------------------------------------------------------------------------
+
+
+def _empty_time_machine(anchor: date, window_days: int) -> TimeMachine:
+    """What a failed time-machine read degrades to: the window, and nothing in it.
+
+    It states the *same* window a successful read would have stated — the
+    arithmetic comes from the service's own helper — so a degraded page cannot
+    look like a different week, only like a week with nothing read from it.  The
+    years list is empty rather than fabricated: a year row nobody counted is
+    exactly the invented number this repository refuses.
+    """
+    start, end = anniversary_window(anchor, window_days)
+    return TimeMachine(
+        anchor=anchor,
+        window_days=window_days,
+        window_start=start,
+        window_end=end,
+        window_label=window_label(start, end),
+        years=[],
+        years_with_plays=0,
+        data_anchor=anchor,
+        rediscovery_years=REDISCOVERY_YEARS_DEFAULT,
+        rediscovery=[],
+    )
+
+
+@router.get("/time-machine", response_class=HTMLResponse, include_in_schema=False)
+async def page_time_machine(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    on: str | None = Query(None),
+    window_days: int = Query(
+        TIME_MACHINE_WINDOW_DEFAULT, ge=0, le=TIME_MACHINE_WINDOW_MAX
+    ),
+) -> HTMLResponse:
+    """C-11 · *"this week in 2013"*, play anniversaries, and a rediscovery queue.
+
+    ``?on=YYYY-MM-DD`` is the day the view is centred on and ``?window_days=``
+    is how far either side of it counts as *on/around that date*; together they
+    are the window every year row states, and the page prints both so the reader
+    can check the claim.  Without ``?on=`` the surface anchors on the data's own
+    newest day (KI-006) — a wall-clock default would render an empty page for a
+    dataset that stops in the past.
+
+    An unreadable ``?on=`` is not a 422: it resolves to that same default and the
+    page says the link was ignored, which is how a hand-edited or truncated URL
+    presents rather than as an error page.
+    """
+    requested = parse_day(on)
+    # Whether the *link* asked for something the page could not read — the
+    # service's own fallback (the data anchor) is what was actually shown.
+    fell_back = on is not None and requested is None
+    # ``None`` is the degraded answer here, and it can only be: the service
+    # always returns a model.  Building the placeholder lazily means a page that
+    # read its data never asks the settings for the anchor it did not need.
+    machine = await _safe(
+        request,
+        lambda: service.time_machine(on=requested, window_days=window_days),
+        None,
+        what="time_machine",
+    )
+    if machine is None:
+        machine = _empty_time_machine(
+            requested or _settings.effective_data_anchor_date() or date.today(),
+            window_days,
+        )
+    return _render(
+        request,
+        "time_machine.html",
+        {
+            "machine": machine,
+            "window_max": TIME_MACHINE_WINDOW_MAX,
+            "date_fell_back": fell_back,
+        },
+    )
 
 
 @router.get("/track/{track_id}", response_class=HTMLResponse, include_in_schema=False)

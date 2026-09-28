@@ -2396,3 +2396,246 @@ async def update_track_audio_features(
     tf.feature_vector = vector_12d
 
     return tf
+
+
+# ---------------------------------------------------------------------------
+# Time machine / anniversaries and the rediscovery queue (C-11)
+# ---------------------------------------------------------------------------
+
+#: How many days either side of the anchor date count as *on/around that date*.
+#: The default is 3, so the window is seven days wide — 25 Sep … 1 Oct for a
+#: 28 Sep anchor.  That is what makes each year row read as *"this week in
+#: 2013"* rather than *"on this exact day in 2013"*, and it is the number the
+#: page's own control writes back into the URL.
+TIME_MACHINE_WINDOW_DEFAULT = 3
+TIME_MACHINE_WINDOW_MAX = 31
+
+#: How many plays one anniversary year carries.  A year row is a glance at what
+#: that week sounded like, not a page of history: the newest plays of the week
+#: are the ones shown, and the row states the count beside them so the cap is
+#: never mistaken for the whole week.
+ANNIVERSARY_PLAYS_PER_YEAR = 10
+
+#: "A rediscovery queue of tracks not played in ≥ N years": the threshold, and
+#: how many rows the queue draws.  Five years is long enough that a track is
+#: genuinely neglected rather than merely out of rotation, and short enough that
+#: seventeen years of history fills the queue.
+REDISCOVERY_YEARS_DEFAULT = 5
+REDISCOVERY_LIMIT_DEFAULT = 25
+REDISCOVERY_LIMIT_MAX = 100
+
+#: The years the dataset covers and, for each one, the *anniversary window* —
+#: "on/around the anchor's month and day in that year" (C-11).  Written once
+#: because the year rows and the plays inside them must not be able to disagree
+#: about where a window begins.
+#:
+#: The window is built as ``make_date(year, month, 1) + LEAST(day, days_in_month)
+#: - 1`` rather than ``make_date(year, month, day)``: a 29 February anchor is a
+#: real date in a leap year and an *error* in every other one, and a view that
+#: 500s on one of seventeen years is worse than one that reads 29 Feb as 28 Feb
+#: in the common years.  ``make_date`` only ever builds the first of a month
+#: (always valid), ``LEAST`` clamps the day to that month's own length, and the
+#: day offset is added afterwards, so every year yields a date.
+#:
+#: A play belongs to the window by ``lh.ts >= win_start AND lh.ts < win_end + 1
+#: day`` — the same day edge ``daily_listening`` uses (a ``date`` and a
+#: ``timestamptz`` are both resolved in the session's timezone, so this is
+#: exactly ``lh.ts::date BETWEEN win_start AND win_end``), written in the
+#: sargable form so the range uses the index on ``ts``.
+_ANNIVERSARY_WINDOW_CTE = """
+    year_span AS (
+        SELECT
+            EXTRACT(YEAR FROM MIN(ts))::int AS first_year,
+            EXTRACT(YEAR FROM MAX(ts))::int AS last_year
+        FROM listening_history
+    ),
+    anniversaries AS (
+        SELECT
+            year,
+            (make_date(year, CAST(:on_month AS int), 1)
+             + LEAST(
+                 CAST(:on_day AS int),
+                 EXTRACT(DAY FROM (
+                     make_date(year, CAST(:on_month AS int), 1)
+                     + INTERVAL '1 month' - INTERVAL '1 day'
+                 ))::int
+               ) - 1)::date AS anniversary
+        FROM generate_series(
+            (SELECT first_year FROM year_span),
+            (SELECT last_year FROM year_span)
+        ) AS year
+    ),
+    windows AS (
+        SELECT
+            year,
+            anniversary - CAST(:window_days AS int) AS win_start,
+            anniversary + CAST(:window_days AS int) AS win_end
+        FROM anniversaries
+    )
+"""
+
+
+def get_data_anchor() -> TextClause:
+    """The newest play's date — what every C-11 claim is measured from.
+
+    This dataset stops in the past (KI-006), so "not played in five years" and
+    "thirteen years ago" are both precise against this date and meaningless
+    against the wall clock.  ``Settings.effective_data_anchor_date`` answers the
+    same question for the page dependencies; this is the read for a service
+    built without one.
+    """
+    return text("SELECT MAX(ts)::date AS data_anchor FROM listening_history")
+
+
+def get_anniversary_windows(
+    on_month: int, on_day: int, window_days: int = TIME_MACHINE_WINDOW_DEFAULT
+) -> TextClause:
+    """One row per year the history covers: that year's window, and what it holds.
+
+    The window is *on/around the anchor's month and day in that year* — the
+    `week` the surface calls *"this week in 2013"*.  Every year between the
+    oldest and the newest play gets a row, including a year whose window holds
+    nothing: ``0`` is a real answer ("you were not listening that week"), and
+    dropping such a year would make the surface silently shorter than the
+    history it claims to walk through.
+
+    Returns columns: ``year``, ``window_start``, ``window_end``, ``plays``,
+    ``hours``, ``distinct_tracks``.  A play whose ``track_id`` is NULL (the
+    track was removed after the play) is counted by neither figure — the same
+    rule the history page applies, because a play with no track is not a row
+    anywhere else in the app either.
+    """
+    return text(
+        f"""
+        WITH {_ANNIVERSARY_WINDOW_CTE}
+        SELECT
+            w.year                                      AS year,
+            w.win_start                                 AS window_start,
+            w.win_end                                   AS window_end,
+            COUNT(lh.id)::int                           AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0  AS hours,
+            COUNT(DISTINCT lh.track_id)::int            AS distinct_tracks
+        FROM windows w
+        LEFT JOIN listening_history lh
+               ON lh.ts >= CAST(w.win_start AS date)
+              AND lh.ts <  CAST(w.win_end AS date) + INTERVAL '1' day
+              AND lh.track_id IS NOT NULL
+        GROUP BY w.year, w.win_start, w.win_end
+        ORDER BY w.year DESC
+        """
+    ).bindparams(on_month=on_month, on_day=on_day, window_days=window_days)
+
+
+def get_anniversary_plays(
+    on_month: int,
+    on_day: int,
+    window_days: int = TIME_MACHINE_WINDOW_DEFAULT,
+    per_year_limit: int = ANNIVERSARY_PLAYS_PER_YEAR,
+) -> TextClause:
+    """The plays inside each anniversary window, newest first within its year.
+
+    Rows carry the same columns as one page of the history (``_PLAY_ROW_COLUMNS``)
+    plus ``anniversary_year`` and ``year_rank``, so the year's plays render
+    through the one row partial the rest of the app uses and a *"this week in
+    2013"* row and a history row cannot drift apart.
+
+    ``per_year_limit`` is applied here, in SQL (``ROW_NUMBER() OVER (PARTITION BY
+    year ...)``), not by truncating in Python: the cap is a property of the read,
+    and slicing afterwards would fetch rows nobody renders.
+
+    The plays are read *per year, newest first, capped in the read*: an
+    ``ORDER BY ts DESC, id DESC LIMIT :per_year_limit`` inside a ``LATERAL`` over
+    each year's window, so the planner walks ``ix_listening_history_ts``
+    backwards once per year and stops after ten rows — 18 index scans, no sort
+    of the year's plays, and no scan of the whole history.  The shape matters
+    more than it looks: ranking a join of every window against the whole table
+    made the planner abandon the index for a parallel sequential scan and read
+    271,652 plays to return 150 (~2.3 s measured); the same rows come back from
+    this shape in ~5 ms of execution.
+    """
+    return text(
+        f"""
+        WITH {_ANNIVERSARY_WINDOW_CTE}
+        SELECT
+            w.year                                      AS anniversary_year,
+{_PLAY_ROW_COLUMNS},
+            ROW_NUMBER() OVER (
+                PARTITION BY w.year ORDER BY lh.ts DESC, lh.id DESC
+            )                                           AS year_rank
+        FROM windows w
+        CROSS JOIN LATERAL (
+            SELECT
+                lh0.id, lh0.ts, lh0.ms_played, lh0.skipped,
+                lh0.data_source, lh0.platform, lh0.track_id
+            FROM listening_history lh0
+            WHERE lh0.ts >= CAST(w.win_start AS date)
+              AND lh0.ts <  CAST(w.win_end AS date) + INTERVAL '1' day
+              AND lh0.track_id IS NOT NULL
+            ORDER BY lh0.ts DESC, lh0.id DESC
+            LIMIT CAST(:per_year_limit AS int)
+        ) lh
+        JOIN tracks t ON t.id = lh.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        ORDER BY w.year DESC, year_rank
+        """
+    ).bindparams(
+        on_month=on_month,
+        on_day=on_day,
+        window_days=window_days,
+        per_year_limit=per_year_limit,
+    )
+
+
+def get_rediscovery_queue(
+    cutoff: Any, limit: int = REDISCOVERY_LIMIT_DEFAULT
+) -> TextClause:
+    """Tracks whose *last* play is at or before *cutoff* — the neglected ones.
+
+    Each row carries when the track was last played and how many times it was
+    played in total, ordered by the oldest last-play first: the queue answers
+    "what have I left behind longest", so the longest-abandoned track leads.
+
+    The threshold is the caller's ``cutoff``, a date the service derives from the
+    *data* anchor rather than the wall clock (KI-006) — this dataset stops in the
+    past, and a wall-clock threshold would answer "not played in 5 years" with
+    the entire library.
+
+    Returns columns: ``track_id``, ``name``, ``artist_name``, ``genre``,
+    ``spotify_uri``, ``last_played_at``, ``total_plays``.  The per-track
+    aggregate is a subquery rather than a join-and-group, because the queue wants
+    the *last* play per track and the count behind it — one pass over the
+    history, one row per track.
+
+    The ``LIMIT`` is applied to the aggregate and the track/artist columns are
+    read afterwards for those rows only: the aggregate is the expensive half, and
+    joining all 8,857 tracks that clear the threshold to name 25 of them costs
+    about half the read's time for nothing (measured: 585 ms → 141 ms of
+    execution, same rows).
+    """
+    return text(
+        f"""
+        SELECT
+            t.id                                 AS track_id,
+            t.name                               AS name,
+            COALESCE(a.name, '(unknown)')        AS artist_name,
+            {_ARTIST_GENRE_TAG}                  AS genre,
+            t.spotify_uri                        AS spotify_uri,
+            played.last_played_at                AS last_played_at,
+            played.total_plays                   AS total_plays
+        FROM (
+            SELECT
+                lh.track_id                      AS track_id,
+                MAX(lh.ts)                       AS last_played_at,
+                COUNT(*)::int                    AS total_plays
+            FROM listening_history lh
+            WHERE lh.track_id IS NOT NULL
+            GROUP BY lh.track_id
+            HAVING MAX(lh.ts) <= CAST(:cutoff AS timestamptz)
+            ORDER BY MAX(lh.ts) ASC, lh.track_id
+            LIMIT :limit
+        ) played
+        JOIN tracks t ON t.id = played.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        ORDER BY played.last_played_at ASC, t.id
+        """
+    ).bindparams(cutoff=cutoff, limit=limit)
