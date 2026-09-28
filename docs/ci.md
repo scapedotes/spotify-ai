@@ -229,12 +229,20 @@ sample of a truncated diff. Three findings worth keeping:
    step left towards a green run. **It is not done here on purpose: the compute minutes are spent, so
    a change to the CI definition could not be verified by a run, and an unverifiable CI change is how
    the gate went dark in the first place.**
-2. **Two skip guards are the wrong guard.** `tests/test_digest_page.py`, `tests/test_weekly_digest.py`
-   (and Duo's reading of `test_db_timeouts.py`, `tests/test_failure_drills.py`) skip only when the
-   database is *unreachable*, not when it is *empty*: `tests/conftest.py`'s `live_engine` fires on a
-   connection error, and a schema-only database connects fine and then fails every data assertion.
-   That is a defect in the guard rather than in the environment — it also means a developer with a
-   freshly bootstrapped database gets failures that read like real ones.
+2. **Two skip guards are the wrong guard — but the four files it called "real defects" are not.**
+   Duo's useful half: `tests/test_digest_page.py` and `tests/test_weekly_digest.py` skip only when the
+   database is *unreachable*, not when it is *empty*. `tests/conftest.py`'s `live_engine` fires on a
+   connection error, a schema-only database connects fine, and every data assertion then fails — so
+   the guard's condition, not the environment, is what makes the failure unreadable. That part is a
+   defect worth fixing, and it is why these tests read as real failures in CI.
+   Its wrong half: it filed four files as "Real defect — fails on any tree with a running database"
+   (`test_db_timeouts.py`, `test_failure_drills.py`, `test_digest_page.py`, `test_weekly_digest.py`).
+   **Measured on this tree against the live database: `59 passed in 42.43s`** across exactly those
+   four files.
+   The precise classification is therefore: CI environment (an empty-but-reachable database), with the
+   guard's condition named as the actionable defect. Duo reasoned from `docs/ci.md` and the test
+   sources without running them; that is the difference between a review and a measurement, and it is
+   why its "real defect" label is recorded here as the review's claim rather than as a fact.
 3. **`from __future__ import annotations` in `tests/test_action_row.py`.** Duo flagged it as a rule
    violation this commit was obliged to remove when touching the file. The rule is real
    (`AGENTS.md`), but the pattern is repo-wide — **38 files** (27 under `tests/`, 11 under `src/`) —
