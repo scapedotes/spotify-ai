@@ -2219,6 +2219,10 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_anniversary_plays",
         "get_rediscovery_queue",
         "playlist_filtered_track_count",
+        # E-2's two seed-shaped builders: a similarity list needs a track to be
+        # similar *to*, so neither has a meaningful no-argument call.
+        "similar_seed",
+        "similar_tracks",
     }
 )
 
@@ -2266,6 +2270,72 @@ def _builders_this_module_calls() -> set[str]:
     """
     source = Path(__file__).read_text(encoding="utf-8")
     return {name for name in _builders() if f"{name}(" in source}
+
+
+class TestSimilarSongsBuilders:
+    """E-2's builders: the seed lookup, the ranked list and the coverage report.
+
+    The behaviour lives in ``tests/test_similar_songs.py``; what this class adds
+    is the *property* half every builder here must carry — a ``TextClause``, a
+    bound parameter rather than an interpolated one, and purity under repetition
+    — so the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        for stmt in (
+            queries.similar_seed(7),
+            queries.similar_tracks(7),
+            queries.most_played_seed_tracks(),
+            queries.vibe_vector_coverage(),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_seed_id_is_always_a_bound_parameter(self) -> None:
+        seed = queries.similar_seed(7)
+        assert ":track_id" in str(seed)
+        assert seed._bindparams["track_id"].value == 7
+
+        stmt = queries.similar_tracks(7)
+        assert stmt._bindparams["seed_track_id"].value == 7
+        assert stmt._bindparams["limit"].value == queries.SIMILAR_DEFAULT_LIMIT
+
+    def test_the_seed_is_excluded_from_its_own_list(self) -> None:
+        sql = re.sub(r"\s+", " ", str(queries.similar_tracks(7)))
+        assert "t.id <> :seed_track_id" in sql
+
+    def test_a_mood_is_a_predicate_before_the_ranking(self) -> None:
+        """``ANY`` binds nothing; a mood adds its own threshold parameter."""
+        assert "mood_threshold" not in queries.similar_tracks(7)._bindparams
+        stmt = queries.similar_tracks(7, mood_column="energy", mood_threshold=0.7)
+        assert stmt._bindparams["mood_threshold"].value == 0.7
+        assert "AND tf.energy >= :mood_threshold" in str(stmt)
+
+    def test_an_unknown_mood_column_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="unknown mood column"):
+            queries.similar_tracks(7, mood_column="loudness", mood_threshold=0.5)
+        with pytest.raises(ValueError, match="needs a threshold"):
+            queries.similar_tracks(7, mood_column="energy")
+
+    def test_the_candidate_scan_is_banded_on_both_cosines(self) -> None:
+        """The list is ranked, never sliced: the band is the only cut."""
+        low, high = queries.SIMILAR_COSINE_BAND
+        sql = re.sub(r"\s+", " ", str(queries.similar_tracks(7)))
+        assert f"feature_similarity BETWEEN {low} AND {high}" in sql
+
+    def test_the_limit_builders_bind_their_limit(self) -> None:
+        stmt = queries.most_played_seed_tracks(limit=25)
+        assert stmt._bindparams["limit"].value == 25
+        assert "LIMIT :limit" in str(stmt)
+
+    @given(track_id=integers(min_value=1, max_value=2**31 - 1))
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_seed(self, track_id: int) -> None:
+        for builder in (queries.similar_seed, queries.similar_tracks):
+            first = str(builder(track_id))
+            assert str(builder(track_id)) == first, builder.__name__
+        for builder in (queries.most_played_seed_tracks, queries.vibe_vector_coverage):
+            first = str(builder())
+            assert str(builder()) == first, builder.__name__
 
 
 class TestEveryBuilderIsPropertyTested:
