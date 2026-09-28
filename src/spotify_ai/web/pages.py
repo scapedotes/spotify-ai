@@ -20,6 +20,8 @@ Layout::
     GET /track/<track_id>           one track: features, plays, memories (C-5)
     GET /playlist/<playlist_id>     one playlist: metadata, ordered tracks (D-2)
     GET /insights/session           one listening session: its plays in order (C-10)
+    GET /playlist/<playlist_id>/studio     an edit's preview: merge/split/order/
+                                           shuffle/dedupe (D-5)
     GET /playlist/<playlist_id>/insights  that playlist crossed with history (D-6)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
@@ -76,6 +78,11 @@ from spotify_ai.analytics.service import (
     window_label,
 )
 from spotify_ai.caching import data_generation, invalidate_on_write
+from spotify_ai.playlist_studio.preview import (
+    STATUS_MISSING_PLAYLIST,
+    request_for_path,
+    studio_links,
+)
 from spotify_ai.services import job_runs
 from spotify_ai.services.learning_journal import (
     DEFAULT_DAYS as JOURNAL_DAYS,
@@ -2314,6 +2321,71 @@ async def fragment_playlist_rows(
             "filters_active": filters.is_active,
         },
         status_code=404 if detail is None else 200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Playlist studio — merge / split / order / shuffle / dedupe (D-5)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/playlist/{playlist_id}/studio",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_playlist_studio(
+    request: Request,
+    playlist_id: int,
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """The editing block for one playlist: a preview of one operation (D-5).
+
+    **The URL is the whole state**, exactly as it is on the library sheet: the
+    operation, the order rule, the dedupe key, the split axis and size, the seed
+    and the extra playlists of a merge are all query parameters, and every choice
+    the page offers is a plain ``<a href>`` built by
+    :func:`spotify_ai.playlist_studio.preview.studio_links`.  A merge is reached
+    from the playlist being looked at (the path) plus ``?playlist_id=`` for each
+    other source, in the order they are given — which is the order the
+    concatenation keeps.
+
+    Three outcomes, told apart the way D-2's page tells them apart:
+
+    * a preview — 200, with the counts, the sample and what would be removed;
+    * a playlist the library does not hold — 404
+      (``status="missing_playlist"``, and the page says which id), because "it is
+      not there" is not "we could not look";
+    * a *read* that failed, or a database the startup probe already knows is
+      down — 200 with the degraded banner and no numbers, because a guess here
+      would be a claim about somebody's playlists.
+
+    An operation this data cannot do (the decade split, which needs a release
+    date the catalogue does not hold) is not an error and not a silent fallback:
+    it renders with ``status="unavailable"`` and the reason in the notes.
+
+    **Nothing here writes.**  The preview is the product; D-9 owns the write-back
+    behind A-11's scope check.
+    """
+    edit_request = request_for_path(playlist_id, request.query_params)
+    preview = await _safe(
+        request,
+        lambda: service.studio_preview(edit_request),
+        _PLAYLIST_READ_FAILED,
+        what="studio_preview",
+    )
+    failed = preview is _PLAYLIST_READ_FAILED
+    missing = not failed and preview.status == STATUS_MISSING_PLAYLIST
+    return _render(
+        request,
+        "studio.html",
+        {
+            "preview": None if failed else preview,
+            "studio_read_failed": failed,
+            "playlist_id": playlist_id,
+            "links": studio_links(edit_request, playlist_id),
+        },
+        status_code=404 if missing else 200,
     )
 
 

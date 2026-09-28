@@ -65,6 +65,9 @@
     </p>
   </div>
   <div class="page-header-right">
+    {# D-5 · the editing block: a preview of merge/split/order/shuffle/dedupe.
+       A preview only — writing to Spotify is D-9, behind A-11's scope check. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-studio-link" href="/playlist/{{ playlist.id }}/studio">Edit playlist</a>
     {# D-6 · *View insights* — this playlist crossed with the play history. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-insights-link" href="/playlist/{{ playlist.id }}/insights">View insights</a>
     {% if playlist.spotify_url %}

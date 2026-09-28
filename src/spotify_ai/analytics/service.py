@@ -124,6 +124,9 @@ from spotify_ai.analytics.schemas import (
     TrackMemory,
     VibeCoverage,
 )
+from spotify_ai.playlist_studio.edits import EditRequest, EditTrack, PlaylistSource
+from spotify_ai.playlist_studio.preview import assemble
+from spotify_ai.playlist_studio.schemas import StudioPreview
 from spotify_ai.db.queries import (
     ALBUM_RELEASE_DATE_AVAILABLE,
     ANNIVERSARY_PLAYS_PER_YEAR,
@@ -204,6 +207,8 @@ from spotify_ai.db.queries import (
     library_grid,
     playlist_artist_concentration,
     most_played_seed_tracks,
+    playlist_edit_rows,
+    playlist_edit_source,
     playlist_feature_averages,
     playlist_filtered_track_count,
     playlist_header,
@@ -2023,6 +2028,56 @@ class AnalyticsService:
             ],
             limit=list_size,
         )
+
+    # ------------------------------------------------------------------
+    # Playlist studio (D-5) — the editing block's one read
+    # ------------------------------------------------------------------
+
+    async def studio_preview(self, request: EditRequest) -> StudioPreview:
+        """Read the playlists *request* names and return the edit it describes (D-5).
+
+        One method, because the editing block has exactly one read shape: for each
+        playlist, its name and the length of its membership list
+        (:func:`spotify_ai.db.queries.playlist_edit_source`) and then its rows in
+        the playlist's own order, up to ``request.read_limit``
+        (:func:`spotify_ai.db.queries.playlist_edit_rows`).  Rows carry a ``LEFT``
+        join's ``(unknown)`` rather than being dropped, so every count this method
+        returns can be checked against the playlist's own length.
+
+        The rows are tagged with the source they came from (``source``/``source_index``
+        as *request* ordered the playlists, not as a dictionary happened to key
+        them), because a merge's preview has to be able to say which playlist each
+        removal cost — and because a caller reading the payload should not have to
+        join it back to ``sources`` to find out.
+
+        A playlist the library does not hold is **not** skipped: it is passed to
+        :func:`spotify_ai.playlist_studio.preview.assemble` as missing, which makes
+        the preview say so and the page answer 404.  Nothing is written: this is
+        D-5's preview, and D-9 owns the write-back.
+        """
+        sources: list[PlaylistSource] = []
+        missing: list[int] = []
+        for index, playlist_id in enumerate(request.playlist_ids):
+            header = await self._fetch_one(playlist_edit_source(playlist_id))
+            if header is None:
+                missing.append(playlist_id)
+                continue
+            name = str(header["name"] or f"playlist {playlist_id}")
+            rows = await self._fetch_all(
+                playlist_edit_rows(playlist_id, request.read_limit)
+            )
+            sources.append(
+                PlaylistSource(
+                    playlist_id=playlist_id,
+                    name=name,
+                    rows=tuple(
+                        EditTrack(**row, source=name, source_index=index)
+                        for row in rows
+                    ),
+                    rows_total=self._coerce_int(header["rows"]),
+                )
+            )
+        return assemble(request, tuple(sources), missing=tuple(missing))
 
     async def export_history(
         self, period_days: int = 365, limit: int = 100

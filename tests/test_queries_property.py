@@ -64,6 +64,8 @@ from spotify_ai.db.queries import (
     get_tracks_needing_stats,
     get_tracks_needing_vibe_vectors,
     get_unique_counts_range,
+    playlist_edit_rows,
+    playlist_edit_source,
     search_catalog,
     upsert_track_audio_features_stmt,
 )
@@ -2210,6 +2212,10 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_artist_window",
         "playlist_header",
         "playlist_tracks_page",
+        # D-5's two: the playlist whose rows are being edited is the subject, and
+        # a studio read of no playlist is not a read this file can build.
+        "playlist_edit_rows",
+        "playlist_edit_source",
         "playlist_feature_averages",
         "playlist_play_coverage",
         "playlist_track_plays",
@@ -2338,6 +2344,80 @@ class TestSimilarSongsBuilders:
         for builder in (queries.most_played_seed_tracks, queries.vibe_vector_coverage):
             first = str(builder())
             assert str(builder()) == first, builder.__name__
+
+
+class TestPlaylistStudioBuilders:
+    """D-5's builders: one playlist's header and its membership rows.
+
+    The behaviour lives in ``tests/test_playlist_studio.py``; what this class adds
+    is the *property* half every builder here must carry — a ``TextClause``, a
+    bound parameter rather than an interpolated one, and purity under repetition —
+    so the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        for stmt in (
+            playlist_edit_source(1),
+            playlist_edit_rows(1, limit=100),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_playlist_id_and_the_limit_are_bound_not_interpolated(self) -> None:
+        header = playlist_edit_source(2918)
+        assert ":playlist_id" in str(header)
+        assert header._bindparams["playlist_id"].value == 2918
+        assert "WHERE p.id = :playlist_id" in str(header)
+
+        rows = playlist_edit_rows(2918, limit=50)
+        assert rows._bindparams["playlist_id"].value == 2918
+        assert rows._bindparams["limit"].value == 50
+        assert "WHERE pt.playlist_id = :playlist_id" in str(rows)
+        assert "LIMIT :limit" in str(rows)
+
+    def test_the_header_counts_membership_rows_and_says_when_there_is_none(
+        self,
+    ) -> None:
+        """The count is over ``playlist_tracks`` — the rows an edit operates on —
+        and a playlist that is not there returns no rows at all, which is how a
+        caller tells "missing" from "empty"."""
+        sql = re.sub(r"\s+", " ", str(playlist_edit_source(1)))
+        assert "FROM user_playlists p" in sql
+        assert "FROM playlist_tracks pt" in sql
+        assert "count(*)" in sql
+
+    def test_the_row_read_is_a_left_join_that_orders_totally(self) -> None:
+        """An editing block may not silently shorten the list it was handed, and
+        it may not render the same list in two orders: the joins are LEFT (with a
+        stated placeholder for a name the catalogue could not resolve) and the
+        order ends in the membership id."""
+        sql = re.sub(r"\s+", " ", str(playlist_edit_rows(1, limit=10)))
+        assert sql.count("LEFT JOIN") == 3
+        assert "COALESCE(t.name, '(unknown)')" in sql
+        assert "COALESCE(a.name, '(unknown)')" in sql
+        assert "ORDER BY pt.position ASC, pt.id ASC" in sql
+
+    def test_the_release_date_is_a_typed_null_while_the_column_is_absent(self) -> None:
+        """The same missing column D-4 gates on, named only when the measurement
+        says it exists — and ``CAST(NULL AS date)`` keeps the row's shape stable
+        so the planner is handed ``release_date=None`` rather than a key that
+        appears and disappears with the flag."""
+        sql = re.sub(r"\s+", " ", str(playlist_edit_rows(1, limit=10)))
+        if queries.RELEASE_DATE_COLUMN_AVAILABLE:
+            assert "t.release_date AS release_date" in sql
+        else:
+            assert "CAST(NULL AS date) AS release_date" in sql
+
+    @given(playlist_id=integers(min_value=1, max_value=2**31 - 1), limit=small_ints)
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_input(
+        self, playlist_id: int, limit: int
+    ) -> None:
+        for builder, args in (
+            (playlist_edit_source, (playlist_id,)),
+            (playlist_edit_rows, (playlist_id, limit)),
+        ):
+            first = str(builder(*args))
+            assert str(builder(*args)) == first, builder.__name__
 
 
 class TestEveryBuilderIsPropertyTested:

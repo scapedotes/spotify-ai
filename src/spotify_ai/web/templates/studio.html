@@ -1,0 +1,314 @@
+{% extends "base.html" %}
+
+{% block title %}{% if preview and preview.sources %}Edit {{ preview.sources[0].name }} — {% endif %}Playlist studio — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-5 · The editing block (*IMG-9* and *IMG-10*): merge, split, order, shuffle,
+   dedupe.  **Nothing on this page has been written anywhere.**  Each operation is
+   a *preview*: the track list it would produce, stated in exact counts, with the
+   removals it would make named row by row, and the sentence saying what was
+   asked for.  Writing to Spotify is D-9, behind A-11's scope check.
+
+   The state is the URL, as it is on the library sheet: every choice below is an
+   ordinary ``<a href>`` built by ``playlist_studio.preview.studio_links``, so a
+   link is shareable, the back button restores the previous operation, and the
+   page needs no JavaScript at all. #}
+<style>
+  .studio-statements { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-3xs); }
+  .studio-links { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+  .studio-links-group { display: flex; flex-direction: column; gap: var(--space-3xs); margin-top: var(--space-sm); }
+  .studio-links-group-label { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .studio-facts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+  .studio-fact { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
+  .studio-fact-label { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .studio-fact-value { font-variant-numeric: tabular-nums; }
+  .studio-list { list-style: none; padding: 0; margin: 0; }
+  .studio-row { display: flex; gap: var(--space-sm); align-items: baseline; padding-block: var(--space-3xs); }
+  .studio-row-number { min-width: var(--space-xl); text-align: right; font-size: var(--font-size-xs); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+  .studio-row-main { flex: 1; min-width: 0; }
+  .studio-row-meta { display: flex; flex-wrap: wrap; gap: var(--space-xs); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .studio-removal { border-left: var(--hairline) solid var(--color-danger); padding-left: var(--space-sm); margin-top: var(--space-xs); }
+  .studio-parts { display: flex; flex-wrap: wrap; gap: var(--space-md); }
+  .studio-part { border: var(--hairline) solid var(--border-subtle); border-radius: var(--radius-sm); padding: var(--space-sm); }
+  .studio-truncated { color: var(--color-warning); }
+</style>
+
+{% if studio_read_failed %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>This edit could not be computed. Nothing is shown rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% elif not preview %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% else %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="studio-title">
+      {%- if preview.sources -%}
+        Edit {{ preview.sources | map(attribute='name') | join(' + ') }}
+      {%- else -%}
+        Edit playlist {{ playlist_id }}
+      {%- endif -%}
+    </h1>
+    <p class="page-subtitle">
+      <span class="ui-badge" data-testid="studio-op">{{ preview.op }}</span>
+      <span class="ui-text-muted">{{ preview.op_text }}</span>
+    </p>
+    <p class="ui-text-muted">
+      A preview: the list this operation <em>would</em> produce, and every row it would remove. Nothing has been changed, here or on Spotify — write-back is D-9.
+    </p>
+  </div>
+  <div class="page-header-right">
+    <a class="ui-btn ui-btn-secondary" data-testid="studio-back" href="/playlist/{{ playlist_id }}">Back to the playlist</a>
+    <a class="ui-btn ui-btn-ghost" href="/library">Library</a>
+  </div>
+</header>
+
+{% if preview.status != "ok" %}
+<div class="degraded-banner" role="alert" data-testid="studio-status" data-status="{{ preview.status }}">
+  <div>
+    <strong>{{ "No split was performed" if preview.status == "unavailable" else "Not every playlist could be read" }}</strong>
+    <ul class="studio-statements" data-testid="studio-status-reasons">
+      {% for note in preview.notes %}<li>{{ note }}</li>{% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="studio-what-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-what-heading">What was asked for</h2>
+      <span class="ui-text-muted">the operation, the rule and the seed in use</span>
+    </div>
+    <div class="card-body">
+      <ul class="studio-statements" data-testid="studio-statements">
+        {% for statement in preview.statements %}<li>{{ statement }}</li>{% endfor %}
+      </ul>
+      <ul class="studio-statements" data-testid="studio-order">
+        <li data-testid="studio-order-rule">order: <strong>{{ preview.order.name }}</strong> — {{ preview.order.text }}</li>
+        <li>keys: {{ preview.order.keys | join(', ') }}</li>
+        {% if preview.shuffle %}
+        <li data-testid="studio-seed">shuffle: {{ preview.shuffle.algorithm }} with seed <strong>{{ preview.shuffle.seed }}</strong> — {{ preview.shuffle.text }}</li>
+        {% endif %}
+      </ul>
+      {% if preview.notes %}
+      <ul class="studio-statements" data-testid="studio-notes">
+        {% for note in preview.notes %}<li class="ui-text-muted">{{ note }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="studio-choices-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-choices-heading">Choose an operation</h2>
+      <span class="ui-text-muted">every choice is a link — the URL is this screen's whole state</span>
+    </div>
+    <div class="card-body">
+      {% for group in ["op", "order", "seed", "dedupe", "key", "axis", "size"] %}
+      {% set choices = links | selectattr("group", "equalto", group) | list %}
+      {% if choices %}
+      <div class="studio-links-group">
+        <span class="studio-links-group-label">{{ group }}</span>
+        <ul class="studio-links">
+          {% for link in choices %}
+          <li>
+            <a class="ui-btn {{ 'ui-btn-primary' if link.active else 'ui-btn-ghost' }}"
+               data-testid="studio-link"
+               data-group="{{ link.group }}"
+               data-active="{{ 'true' if link.active else 'false' }}"
+               {% if link.active %}aria-current="true"{% endif %}
+               href="{{ link.href }}">{{ link.label }}</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="studio-counts-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-counts-heading">The counts</h2>
+      {% if preview.read_truncated %}<span class="studio-truncated" data-testid="studio-read-truncated">read short of the playlist</span>{% endif %}
+    </div>
+    <div class="card-body">
+      <div class="studio-facts">
+        <div class="studio-fact">
+          <span class="studio-fact-label">Rows read</span>
+          <span class="studio-fact-value" data-testid="studio-read-rows">{{ '{:,}'.format(preview.read_rows) }}</span>
+        </div>
+        <div class="studio-fact">
+          <span class="studio-fact-label">Rows in the result</span>
+          <span class="studio-fact-value" data-testid="studio-result-count">{{ '{:,}'.format(preview.result_count) }}</span>
+        </div>
+        <div class="studio-fact">
+          <span class="studio-fact-label">Rows shown</span>
+          <span class="studio-fact-value" data-testid="studio-sample-count">{{ '{:,}'.format(preview.result | length) }}</span>
+        </div>
+        {% if preview.duplicates %}
+        <div class="studio-fact">
+          <span class="studio-fact-label">Duplicates removed</span>
+          <span class="studio-fact-value" data-testid="studio-removed-count">{{ '{:,}'.format(preview.duplicates.removed_count) }}</span>
+        </div>
+        <div class="studio-fact">
+          <span class="studio-fact-label">Key</span>
+          <span class="studio-fact-value" data-testid="studio-dedupe-key">{{ preview.duplicates.key }}</span>
+        </div>
+        {% endif %}
+      </div>
+      {% if preview.result_truncated %}
+      <p class="studio-truncated" data-testid="studio-result-truncated">The list below is the first {{ preview.result | length }} of {{ '{:,}'.format(preview.result_count) }} rows; the count above is the whole result.</p>
+      {% endif %}
+      <ul class="studio-statements" data-testid="studio-sources">
+        {% for source in preview.sources %}
+        <li data-testid="studio-source" data-playlist-id="{{ source.playlist_id }}">
+          <strong>{{ source.name }}</strong> (playlist {{ source.playlist_id }}): {{ '{:,}'.format(source.rows_read) }} of {{ '{:,}'.format(source.rows_total) }} membership rows read{% if source.truncated %} — read short, so this edit covers only the rows read{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+
+{% if preview.duplicates %}
+<section class="dashboard-section" aria-labelledby="studio-removed-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-removed-heading">What it would remove</h2>
+      <span class="ui-text-muted" data-testid="studio-removed-summary">
+        {{ '{:,}'.format(preview.duplicates.removed_count) }} of {{ '{:,}'.format(preview.duplicates.input_rows) }} rows removed on <code>{{ preview.duplicates.key }}</code> ({{ preview.duplicates.kind }}), {{ '{:,}'.format(preview.duplicates.groups) }} key value(s) held more than one row
+        {%- if preview.duplicates.sample_truncated %} — showing the first {{ preview.duplicates.removed | length }}{% endif %}
+      </span>
+    </div>
+    <div class="card-body">
+      <p class="ui-text-muted">{{ preview.duplicates.key_description }}</p>
+      {% if preview.duplicates.removed_by_source %}
+      <div class="studio-facts" data-testid="studio-removed-by-source">
+        {% for label, count in preview.duplicates.removed_by_source.items() %}
+        <div class="studio-fact">
+          <span class="studio-fact-label">{{ label }}</span>
+          <span class="studio-fact-value">−{{ '{:,}'.format(count) }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if preview.duplicates.removed %}
+      <ul class="studio-list" data-testid="studio-removals">
+        {% for removal in preview.duplicates.removed %}
+        <li class="studio-removal" data-testid="studio-removal" data-key="{{ removal.key }}" data-kind="{{ removal.kind }}">
+          <span data-testid="studio-removal-key-value">{{ removal.key_value }}</span>:
+          remove <strong>{{ removal.removed_label }}</strong>
+          <span class="ui-text-muted">(playlist {{ removal.removed_playlist_id }}, row {{ removal.removed_playlist_track_id }}, position {{ removal.removed_position }}{% if removal.removed_source %} of {{ removal.removed_source }}{% endif %})</span>
+          — kept <span data-testid="studio-removal-kept">{{ removal.kept_label }}</span>
+          <span class="ui-text-muted">(playlist {{ removal.kept_playlist_id }}, row {{ removal.kept_playlist_track_id }}, position {{ removal.kept_position }})</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="ui-text-muted" data-testid="studio-no-removals">No duplicate rows: nothing would be removed.</p>
+      {% endif %}
+      {% if preview.duplicates.unidentified_count %}
+      <p class="ui-text-muted" data-testid="studio-unidentified">
+        {{ '{:,}'.format(preview.duplicates.unidentified_count) }} row(s) carry no identity under this key and were <strong>not</strong> removed — an unreadable name is not evidence that two rows are the same song.
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if preview.split %}
+<section class="dashboard-section" aria-labelledby="studio-parts-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-parts-heading">The parts</h2>
+      <span class="ui-text-muted" data-testid="studio-split-summary">{{ preview.split.mode }} — {{ preview.split.mode_text }}; {{ '{:,}'.format(preview.split.total_rows) }} row(s) in {{ preview.split.parts | length }} part(s){% if preview.split.size %} of up to {{ preview.split.size }}{% endif %}</span>
+    </div>
+    <div class="card-body">
+      <div class="studio-parts" data-testid="studio-parts">
+        {% for part in preview.split.parts %}
+        <div class="studio-part" data-testid="studio-part" data-label="{{ part.label }}">
+          <strong>{{ part.label }}</strong>
+          <span class="studio-fact-value" data-testid="studio-part-count">{{ '{:,}'.format(part.count) }}</span>
+          <ul class="studio-list">
+            {% for row in part.sample %}
+            <li class="studio-row"><span class="studio-row-number">{{ row.position }}</span><span class="studio-row-main">{{ row.title }}<span class="ui-text-muted"> — {{ row.artist }}</span></span></li>
+            {% endfor %}
+          </ul>
+          {% if part.sample_truncated %}
+          <span class="studio-truncated">showing the first {{ part.sample | length }} of {{ '{:,}'.format(part.count) }}</span>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="studio-result-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-result-heading">The list it would produce</h2>
+      <span class="ui-text-muted">in the order stated above{% if preview.result_truncated %}, first {{ preview.result | length }} of {{ '{:,}'.format(preview.result_count) }}{% endif %}</span>
+    </div>
+    <div class="card-body">
+      {% if preview.result %}
+      <ul class="studio-list" data-testid="studio-result">
+        {% for row in preview.result %}
+        <li class="studio-row" data-testid="studio-row" data-playlist-track-id="{{ row.playlist_track_id }}">
+          <span class="studio-row-number">{{ row.position }}</span>
+          <span class="studio-row-main">
+            {{ row.title }}<span class="ui-text-muted"> — {{ row.artist }}</span>
+            <span class="studio-row-meta">
+              <span>row {{ row.playlist_track_id }} in playlist {{ row.playlist_id }}</span>
+              {% if row.source %}<span>from {{ row.source }}</span>{% endif %}
+              {% if row.mood %}<span data-testid="studio-row-mood">{{ row.mood }}</span>{% endif %}
+              {% if row.tempo %}<span>{{ '%.0f' | format(row.tempo) }} BPM</span>{% endif %}
+              {% if row.release_date %}<span>{{ row.release_date.isoformat() }}</span>{% endif %}
+            </span>
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="ui-text-muted" data-testid="studio-empty">No rows: the result of this operation is empty.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% if preview.skipped %}
+<section class="dashboard-section" aria-labelledby="studio-skipped-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="studio-skipped-heading">Parameters that were not applied</h2>
+      <span class="ui-text-muted">an unrecognised value is not an error and not a silent default</span>
+    </div>
+    <div class="card-body">
+      <ul class="studio-statements" data-testid="studio-skipped">
+        {% for skipped in preview.skipped %}
+        <li><code>{{ skipped.name }}={{ skipped.value }}</code> — {{ skipped.reason }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

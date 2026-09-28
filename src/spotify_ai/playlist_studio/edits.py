@@ -73,7 +73,7 @@ data.
 
 import hashlib
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -398,7 +398,9 @@ ORDER: dict[str, OrderRule] = {
 }
 
 
-def order_rows(rows: Iterable[EditTrack], rule: str = "playlist") -> tuple[EditTrack, ...]:
+def order_rows(
+    rows: Iterable[EditTrack], rule: str = "playlist"
+) -> tuple[EditTrack, ...]:
     """*rows* sorted by the stated *rule* (:data:`ORDER`).
 
     Raises ``ValueError`` for a rule that is not in :data:`ORDER`: an unknown
@@ -577,12 +579,21 @@ class DedupeReport:
     def removed_label_counts(self) -> dict[str, int]:
         """How many rows each removal source lost — the merge preview's diff.
 
-        A merge of three playlists answers *"what did this cost each of them"*,
-        and the answer is per source rather than only in total.
+        A merge of three playlists answers *"what did this cost each of them"*, and
+        the answer is per source rather than only in total.  The key names the
+        playlist by **name and id**, not by name alone: this library holds two
+        playlists both called "Release Radar Archive", so a name-keyed diff would
+        add two playlists' costs together and present the sum as one playlist's —
+        the same class of wrong number as a count nobody can check.  A row with no
+        name falls back to its id, which still identifies it.
         """
         counts: dict[str, int] = {}
         for row in self.removed:
-            label = row.removed_source or str(row.removed_playlist_id)
+            label = (
+                f"{row.removed_source} (#{row.removed_playlist_id})"
+                if row.removed_source
+                else f"playlist {row.removed_playlist_id}"
+            )
             counts[label] = counts.get(label, 0) + 1
         return counts
 
@@ -843,9 +854,7 @@ def split(
         ]
         return SplitPlan(
             mode=mode,
-            mode_text=(
-                f"consecutive groups of {size} in the list's own order"
-            ),
+            mode_text=(f"consecutive groups of {size} in the list's own order"),
             size=size,
             parts=tuple(parts),
             total_rows=len(rows),
@@ -856,7 +865,9 @@ def split(
         )
 
     if mode == "mood":
-        buckets: dict[str, list[EditTrack]] = {name: [] for name in db_queries.MOOD_QUADRANTS}
+        buckets: dict[str, list[EditTrack]] = {
+            name: [] for name in db_queries.MOOD_QUADRANTS
+        }
         unclassified: list[EditTrack] = []
         for row in rows:
             mood = row.mood
@@ -941,8 +952,7 @@ def split(
     return SplitPlan(
         mode=mode,
         mode_text=(
-            "release decade, oldest first, then 'Unknown' for rows with no "
-            "release date"
+            "release decade, oldest first, then 'Unknown' for rows with no release date"
         ),
         size=None,
         parts=tuple(parts),
@@ -997,7 +1007,16 @@ def _clamp(value: int, low: int, high: int) -> int:
 
 
 def _as_text(value: Any) -> str:
-    """*value* as text: ``QueryParams`` gives a list for a repeated key."""
+    """*value* as text: ``QueryParams`` gives a list for a repeated key.
+
+    ``None`` is the *absent* parameter, and reads as the empty string rather than
+    as ``"None"`` — otherwise every parameter a URL does not carry would travel
+    the "unrecognised value" path below and be reported as *skipped*, which would
+    both contradict this module's contract ("not asking is not a mistake") and put
+    seven false admissions on every request that asks for one thing.
+    """
+    if value is None:
+        return ""
     if isinstance(value, (list, tuple)):
         return str(value[-1]) if value else ""
     return str(value)
@@ -1034,14 +1053,18 @@ def resolve_edit_request(raw: Mapping[str, Any]) -> EditRequest:
     op = _as_text(raw.get("op")).strip().lower() or "order"
     if op not in EDIT_OPS:
         skipped.append(
-            SkippedParam("op", op, f"not an operation; using 'order' ({', '.join(EDIT_OPS)})")
+            SkippedParam(
+                "op", op, f"not an operation; using 'order' ({', '.join(EDIT_OPS)})"
+            )
         )
         op = "order"
 
     order = _as_text(raw.get("order")).strip().lower() or "playlist"
     if order not in ORDER:
         skipped.append(
-            SkippedParam("order", order, f"not a rule; using 'playlist' ({', '.join(ORDER)})")
+            SkippedParam(
+                "order", order, f"not a rule; using 'playlist' ({', '.join(ORDER)})"
+            )
         )
         order = "playlist"
 
@@ -1062,7 +1085,9 @@ def resolve_edit_request(raw: Mapping[str, Any]) -> EditRequest:
     if raw_dedupe in ("0", "false", "no", "off"):
         dedupe = False
     elif raw_dedupe not in ("", "1", "true", "yes", "on"):
-        skipped.append(SkippedParam("dedupe", raw_dedupe, "not a flag; keeping duplicates"))
+        skipped.append(
+            SkippedParam("dedupe", raw_dedupe, "not a flag; keeping duplicates")
+        )
 
     split_mode: str | None = None
     raw_split = _as_text(raw.get("split")).strip().lower()
@@ -1089,7 +1114,9 @@ def resolve_edit_request(raw: Mapping[str, Any]) -> EditRequest:
         else:
             if split_size < 1:
                 skipped.append(
-                    SkippedParam("size", raw_size, "a part of zero rows is not a part; ignored")
+                    SkippedParam(
+                        "size", raw_size, "a part of zero rows is not a part; ignored"
+                    )
                 )
                 split_size = None
 
@@ -1100,7 +1127,9 @@ def resolve_edit_request(raw: Mapping[str, Any]) -> EditRequest:
             seed = int(raw_seed) % (1 << DERIVED_SEED_BITS)
         except ValueError:
             skipped.append(
-                SkippedParam("seed", raw_seed, "not an integer; the seed was derived instead")
+                SkippedParam(
+                    "seed", raw_seed, "not an integer; the seed was derived instead"
+                )
             )
             seed = None
 
@@ -1118,7 +1147,9 @@ def resolve_edit_request(raw: Mapping[str, Any]) -> EditRequest:
         try:
             sample_limit = _clamp(int(raw_sample), 1, PREVIEW_SAMPLE_LIMIT_MAX)
         except ValueError:
-            skipped.append(SkippedParam("sample", raw_sample, "not an integer; ignored"))
+            skipped.append(
+                SkippedParam("sample", raw_sample, "not an integer; ignored")
+            )
 
     playlist_ids = tuple(dict.fromkeys(_int_list(raw.get("playlist_id"))))
 
