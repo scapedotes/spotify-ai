@@ -6,6 +6,79 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-28 · `E-3` — the artist discography: one artist's whole list, marked, ordered, and honest about its gaps
+
+**What changed.** E-1's "Artist discography" door now opens a real surface. `/discover/artist` is the
+picker — the artists this catalogue holds tracks for (`19,611` of `19,646`, most played first), each
+row carrying how many tracks and albums we hold and how many plays we have — and
+`/discover/artist/{artist_id}` is one artist's whole catalogue: every track the `tracks` table holds
+for them, grouped under its album, ordered by one documented rule, each row marked **Owned**,
+**Liked** and **Played** independently. Three statements in `src/spotify_ai/db/queries.py` are the
+whole source of that page (`discography_artists`, `discography_header`, `discography_tracks`): they
+read `tracks`, `albums`, `listening_history`, `saved_tracks`, `saved_albums`, `track_features` and
+`playlist_tracks` and nothing else, so the item's first criterion — *the list comes from our own
+tables, not from N API calls* — is a property of the SQL rather than a promise about the caller, and
+a test asserts no discography statement contains a URL. The marks are three different facts from
+three different tables, deliberately not derived from one another: **owned** is `playlist_tracks`
+membership classified by the *same* `_OWNERSHIP_CTES` pair the library grid (D-1) and the playlist
+page (D-2) use, so three surfaces cannot disagree about what "owned" means; **liked** is
+`saved_tracks`; **played** is a `listening_history` row, with its count and first/last play carrying
+that fact's date. `src/spotify_ai/web/discography.py` (new) holds every sentence the surface says —
+the marks and their definitions, the order sentence, the coverage sentences, the playlist gate — so
+the page cannot describe an order the SQL does not apply: the SQL clause, the rendered sentence and
+the tests all read one tuple, `discography_order_keys`.
+
+**The release-date half is implemented and flagged off, because this database has no release dates.**
+E-3's third criterion is ordering by `release_date` with a documented tie-break, and no relation in
+this schema has that column: `information_schema.columns` returns **zero** rows for
+`release_date`/`track_number`/`disc_number` across every schema, `albums` is
+`(id, spotify_uri, name)`, and the near-misses the repo's own docs name
+(`ARCHITECTURE.md`'s `tracks.album_release_date`, `D-4`'s "we already hold `release_date`") describe
+the v2 schema, not this one. Both orderings are implemented and unit-tested;
+`ALBUM_RELEASE_DATE_AVAILABLE = False` (hard rule 5's explicit flag) picks the one the statement
+emits tonight — release date ascending `NULLS LAST`, then album name, then `tracks.id` — and the page
+*says which one is in use and why*, in `ORDER_FALLBACK_REASON`. The backfill that would flip the flag
+needs Spotify's artist-albums endpoint: at `44,580` albums that is exactly the "N API calls" the
+first criterion forbids, and it belongs to E-6's ingest. Coverage gaps are stated rather than hidden:
+the page prints the artist's own counts (tracks, albums, tracks with no album, duration, plays, and
+first/last play), names the tracks we hold no Spotify id for and therefore no playlist could take,
+names the tracks missing audio features, and prints a truncation sentence with both numbers if the
+track limit ever cuts the list (it does not today — the widest discography here is 357 tracks).
+The playlist is a **preview that creates nothing**: entries and omissions are counted, the gate names
+D-3 as the writer and D-9 as the applier, and no form on the page POSTs anything.
+
+**Measured** (from this worktree, `PYTHONPATH=$PWD/src`, against the campaign's read-only proxy):
+
+* `uv run pytest -q -p no:cacheprovider` over `tests/test_discography.py` (new, 64 tests),
+  `tests/test_queries_property.py` (12 new property tests in `TestDiscographyBuilders`) and the 18
+  further files covering the touched modules → **16 failed, 1159 passed, 1 xpassed in 107.08s**. The
+  16 are this checkout's own: `15 × test_doc_freshness.py::TestDocumentedCounts` (the documented
+  counts versus a live, moving database — KI-029) and `1 × test_offline_states.py::TestTheOfflineShell::test_the_shell_navigation_is_the_tab_bar`.
+  Run at the base commit with the same files and this work stashed → 16 failed, 1083 passed, and
+  `diff` of the two `FAILED` sets is **empty**: this item adds no failure and 76 passing tests.
+* Read-only facts, one query each (2026-09-28): `tracks` **84,207**, `listening_history` **271,652**,
+  `albums` **44,580**, `playlist_tracks` **636,229**, `saved_tracks` **7,931**, `saved_albums`
+  **3,740**, `artists` **19,646** (**19,611** with at least one track), widest single-artist
+  discography **357** tracks, indexes on `playlist_tracks.track_id` and `tracks.artist_id` **0**.
+* Statement latency, three warm runs each on the live catalogue: picker **218–305 ms** (`limit=20`),
+  picker with a search term **218–246 ms**, artist header **36–153 ms**, the list for artist 14732
+  (357 rows) **344–488 ms**. The list's cost is the ownership classification: `playlist_tracks` has no
+  index on `track_id`, so the `pairs` CTE scans all 636,229 rows — the same scan D-1 documented, whose
+  fix is an index the owner applies and this item may not create.
+
+**Unverified.** (1) **The release-date branch has never run against real data** — no such column
+exists, so it is proved by unit tests on the emitted SQL and by the documented fallback, not by a
+rendered page; it would be proved by the column existing with values and a spot-check of the order.
+(2) **Nothing here is verified on the deployed URL**: deploying is the owner's job (hard rule 1), so
+the roadmap's "verified on the deployed URL" half stays open — the two pages were exercised locally
+through the app's own engine and `TestClient` against the live proxy. (3) **An index on
+`playlist_tracks.track_id` and on `tracks.artist_id`** would take the two scans out of the request
+path; creating one is a migration this item does not own. (4) Nothing was pushed: the commits below
+are on `wip/E-3` only.
+
+---
+
+
 ## 2026-09-28 · `I-1` — CI that runs: the gates moved to a runner that starts, and the move is a checked contract
 
 **What changed.** The four gates the roadmap names (`ruff-format`, `ruff-check`, `pytest`, `e2e`)
