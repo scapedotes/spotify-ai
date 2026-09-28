@@ -1,8 +1,13 @@
-{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
 {# B-4 · the surface's own state.  The chart has no single root of its own (the
    spinner sits beside it), so it is wrapped: one element carries the contract,
    and a fragment swap replaces the whole surface rather than half of one. #}
-{% set _state = surface_state(chart_data, db_offline) %}
+{# C-13 · each branch states the query behind its series, the window it was counted
+   over and its row count.  The `line` branch draws a *calendar* series: one point
+   per day of the window, a day the query returned no row for rendered as a gap,
+   and one path per run of present days — so the line can only break where the
+   data breaks. #}
+{% set _state = surface_state(chart_data if chart_type != "line" else (chart_data if chart_data and chart_data.has_data else none), db_offline) %}
 <span id="explore-chart-loading" class="htmx-indicator loading-spinner" style="position:absolute;top:50%;left:50%;margin:-12px 0 0 -12px;z-index:5;"></span>
 <div class="explore-chart-surface" data-surface="explore-chart" data-surface-state="{{ _state }}">
 
@@ -61,12 +66,17 @@
       <span class="trend-stat">Top: <strong>{{ top_track.name }}</strong> — {{ top_track.plays }} plays</span>
       {% endif %}
     </div>
+    {{ chart_provenance("get_top_tracks",
+                        rows=count,
+                        period_days=period,
+                        note="the query's own LIMIT — every row it returned is drawn") }}
 
   {% elif chart_type == "line" %}
-    {% set trend = chart_data %}
-    {% if trend %}
-    {% set max_plays = trend|map(attribute='plays')|max %}
-    {% set count = trend|length %}
+    {% set series = chart_data %}
+    {% if series and series.has_data %}
+    {% set points = series.points %}
+    {% set count = points|length %}
+    {% set peak = series.max_plays or 1 %}
     {% set chart_w = 840 %}
     {% set chart_h = 240 %}
     {% set pad_l = 55 %}
@@ -75,70 +85,80 @@
     {% set pad_b = 35 %}
     {% set inner_w = chart_w - pad_l - pad_r %}
     {% set inner_h = chart_h - pad_t - pad_b %}
+    {% set band_w = (inner_w / count) if count else inner_w %}
     <div style="width:100%;overflow-x:auto;">
-      <svg viewBox="0 0 {{ chart_w }} {{ chart_h }}" class="explore-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Daily trend line chart over {{ period }} days">
+      <svg viewBox="0 0 {{ chart_w }} {{ chart_h }}" class="explore-chart-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Daily trend line chart: {{ series.present_days }} days with plays over {{ series.period_label }}">
         <!-- Y-axis grid lines -->
         {% for i in range(5) %}
           {% set y = pad_t + inner_h - (inner_h * i / 4) %}
           <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ chart_w - pad_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
-          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_plays * i // 4)|int }}</text>
+          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (peak * i // 4)|int }}</text>
+        {% endfor %}
+
+        <!-- The days the query returned nothing for, drawn where they are -->
+        {% for point in points if not point.present %}
+          {% set gap_x = pad_l + (point.index * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+          <rect class="trend-gap" data-gap-day="{{ point.day.isoformat() }}" data-present="false"
+                x="{{ '%.1f'|format(gap_x - band_w / 2) }}" y="{{ pad_t }}"
+                width="{{ '%.1f'|format(band_w) }}" height="{{ inner_h }}"
+                fill="var(--bg-input)" opacity="0.35"/>
         {% endfor %}
 
         <!-- X-axis labels (every Nth day) -->
         {% set label_step = [1, 2, 5, 7, 10, 14]|select('le', count // 3)|list|last or 1 %}
-        {% for day in trend %}
-          {% if loop.index0 % label_step == 0 or loop.last %}
-            {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
-            <text x="{{ x }}" y="{{ pad_t + inner_h + 18 }}" text-anchor="middle" fill="var(--text-secondary)" font-size="9">{{ day.date.strftime('%b %-d') }}</text>
+        {% for point in points %}
+          {% if point.index|int % label_step == 0 or loop.last %}
+            {% set x = pad_l + (point.index * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+            <text x="{{ x }}" y="{{ pad_t + inner_h + 18 }}" text-anchor="middle" fill="var(--text-secondary)" font-size="9">{{ point.day.strftime('%b %-d') }}</text>
           {% endif %}
         {% endfor %}
 
-        <!-- Line path -->
-        {% set d_parts = [] %}
-        {% for day in trend %}
-          {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
-          {% set y = pad_t + inner_h - (day.plays / max_plays * inner_h) %}
-          {% do d_parts.append('L' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) if not loop.first %}
-          {% do d_parts.append('M' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) if loop.first %}
+        <!-- One line per run of consecutive present days: a gap breaks it -->
+        {% for segment in series.segments %}
+          {% set d_parts = [] %}
+          {% for point in segment %}
+            {% set x = pad_l + (point.index * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+            {% set y = pad_t + inner_h - (point.plays / peak * inner_h) %}
+            {% do d_parts.append('M' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y) if loop.first else 'L' ~ '%.1f'|format(x) ~ ',' ~ '%.1f'|format(y)) %}
+          {% endfor %}
+          <path class="trend-line" data-segment="{{ loop.index0 }}" data-days="{{ segment|length }}"
+                d="{{ d_parts|join(' ') }}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         {% endfor %}
-        {% set path_d = d_parts|join(' ') %}
-        {% set last_x = pad_l + ((count - 1) * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
-        {% set baseline_y = pad_t + inner_h %}
-        {% set area_d = path_d ~ ' L' ~ '%.1f'|format(last_x) ~ ',' ~ '%.1f'|format(baseline_y) ~ ' L' ~ '%.1f'|format(pad_l) ~ ',' ~ '%.1f'|format(baseline_y) ~ ' Z' %}
 
-        <path d="{{ area_d }}" fill="url(#explore-line-gradient)" opacity="0.25"/>
-        <path d="{{ path_d }}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-
-        <!-- Data dots -->
-        {% for day in trend %}
-          {% set x = pad_l + (loop.index0 * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
-          {% set y = pad_t + inner_h - (day.plays / max_plays * inner_h) %}
-          <circle cx="{{ '%.1f'|format(x) }}" cy="{{ '%.1f'|format(y) }}" r="3" fill="var(--accent)" stroke="var(--bg-primary)" stroke-width="1.5">
-            <title>{{ day.date.strftime('%b %d') }}: {{ day.plays }} plays</title>
+        <!-- Data dots: one per day the query returned, and no others -->
+        {% for point in points if point.present %}
+          {% set x = pad_l + (point.index * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
+          {% set y = pad_t + inner_h - (point.plays / peak * inner_h) %}
+          <circle class="trend-dot" data-day="{{ point.day.isoformat() }}" data-present="true"
+                  data-plays="{{ point.plays }}" cx="{{ '%.1f'|format(x) }}" cy="{{ '%.1f'|format(y) }}" r="3" fill="var(--accent)" stroke="var(--bg-primary)" stroke-width="1.5">
+            <title>{{ point.day.strftime('%b %d') }}: {{ point.plays }} plays</title>
           </circle>
         {% endfor %}
-
-        <defs>
-          <linearGradient id="explore-line-gradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.5"/>
-            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"/>
-          </linearGradient>
-        </defs>
       </svg>
     </div>
 
     <!-- Summary -->
-    {% set avg_plays = (trend|map(attribute='plays')|sum / count)|round(1) %}
-    {% set total_plays = trend|map(attribute='plays')|sum %}
-    {% set max_day = trend|sort(attribute='plays', reverse=true)|first %}
+    {% set avg_plays = (series.total_plays / series.present_days)|round(1) if series.present_days else 0 %}
+    {% set max_day = series.peak %}
     <div class="explore-chart-summary">
       <span class="trend-stat">Avg <strong>{{ avg_plays }}</strong> plays/day</span>
-      <span class="trend-stat">Total <strong>{{ total_plays }}</strong> plays</span>
+      <span class="trend-stat">Total <strong>{{ series.total_plays }}</strong> plays</span>
       {% if max_day %}
-      <span class="trend-stat">Peak <strong>{{ max_day.plays }}</strong> on {{ max_day.date.strftime('%b %-d') }}</span>
+      <span class="trend-stat">Peak <strong>{{ max_day.plays }}</strong> on {{ max_day.day.strftime('%b %-d') }}</span>
       {% endif %}
-      <span class="trend-stat">Period <strong>{{ period }}</strong> days</span>
+      <span class="trend-stat">Period <strong>{{ series.period_days }}</strong> days</span>
+      {% if series.gap_days %}
+      <span class="trend-stat" data-testid="trend-gap-count"><strong>{{ series.gap_days|length }}</strong> of {{ count }} days have no plays — drawn as gaps, not interpolated</span>
+      {% endif %}
     </div>
+    {{ chart_provenance("get_daily_trend",
+                        rows=series.provenance.rows,
+                        period_days=series.period_days,
+                        period_label=series.period_label,
+                        covered=series.present_days,
+                        total=count,
+                        unit="days in the window",
+                        subject="plays") }}
     {% else %}
     <p class="empty-state">No trend data available for this period.</p>
     {% endif %}
@@ -166,6 +186,13 @@
       <span class="trend-stat">Peak hour: <strong>{{ patterns|sort(attribute='plays', reverse=true)|first|attr('hour') }}:00</strong> with {{ patterns|sort(attribute='plays', reverse=true)|first|attr('plays') }} plays</span>
       <span class="trend-stat">Total <strong>{{ patterns|map(attribute='plays')|sum }}</strong> plays across all hours</span>
     </div>
+    {{ chart_provenance("get_hourly_patterns",
+                        rows=patterns|length,
+                        period_label="all time",
+                        covered=patterns|length,
+                        total=24,
+                        unit="hours of the day",
+                        subject="plays") }}
     {% else %}
     <p class="empty-state">No hourly data available.</p>
     {% endif %}

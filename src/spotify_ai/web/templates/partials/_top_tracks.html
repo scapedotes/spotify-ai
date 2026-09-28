@@ -6,7 +6,7 @@
 {% set _window_days = window_days if window_days is defined else (period if period is defined else none) %}
 {% set _window_label = window_label if window_label is defined else (period_label if period_label is defined else none) %}
 {# B-4 · the surface's own state — see _top_artists.html. #}
-{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
 {% set _state = surface_state(tracks, db_offline) %}
 <div class="card-body" data-surface="top-tracks" data-surface-state="{{ _state }}">
   {% from "_macros.html" import track_actions with context %}
@@ -35,6 +35,12 @@
     </li>
     {% endfor %}
   </ol>
+  {# C-13 · the chart states its own query, window, row count and coverage. #}
+  {{ chart_provenance("get_top_tracks",
+                      rows=tracks|length,
+                      period_days=_window_days,
+                      period_label=_window_label,
+                      note="the query's own top-N rows — every row it returned is drawn") }}
   {% elif _state == "error" %}
   {{ surface_state_block("error", "Track data is unavailable while the database cannot be read.", surface="top-tracks", title="Unavailable") }}
   {% else %}

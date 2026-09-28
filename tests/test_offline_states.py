@@ -43,6 +43,7 @@ from fastapi.testclient import TestClient
 from jinja2 import Environment, FileSystemLoader
 from starlette.responses import HTMLResponse
 
+from spotify_ai.analytics.provenance import build_daily_series
 from spotify_ai.db.queries import RADAR_AXES
 from spotify_ai.web import pages, surfaces
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
@@ -89,7 +90,7 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     "top-artists": {"artists": []},
     "top-tracks": {"tracks": []},
     "genres": {"genres": []},
-    "daily-trend": {"trend": []},
+    "daily-trend": {"series": None},
     "platforms": {"platforms": []},
     "hourly-heatmap": {"patterns": []},
     "listening-clock": {"clock": None},
@@ -141,9 +142,19 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
         "genres": [SimpleNamespace(genre="eurodance", plays=400, percentage=32.5)]
     },
     "daily-trend": {
-        "trend": [
-            SimpleNamespace(date=date(2026, 1, 1), plays=100, hours=4.0, skip_rate=None)
-        ]
+        # C-13 · the trend surface draws a calendar series now: three days of a
+        # five-day window, so the ready state covers a real line and a real gap.
+        "series": build_daily_series(
+            [
+                (date(2026, 1, 1), 100, 4.0),
+                (date(2026, 1, 3), 60, 2.5),
+                (date(2026, 1, 5), 20, 1.0),
+            ],
+            window_start=date(2026, 1, 1),
+            window_end=date(2026, 1, 5),
+            period_days=5,
+            period_label="5 days",
+        )
     },
     "platforms": {
         "platforms": [SimpleNamespace(platform="android", plays=800, hours=40.0)]

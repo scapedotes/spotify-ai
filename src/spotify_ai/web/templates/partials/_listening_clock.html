@@ -6,7 +6,7 @@
   The peak hour bar matches the hour stated in the headline. Timezone is explicit.
   Design tokens are used exclusively (0 spacing literals, 0 colour literals).
 #}
-{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
 {# B-4 · the surface's own state — see _top_artists.html. #}
 {% set _state = surface_state(clock and clock.hours, db_offline) %}
 {% if _state == "ready" %}
@@ -83,6 +83,13 @@
       {% endfor %}
     </svg>
   </div>
+  {# C-13 · the histogram's domain is the 24 hours of the day (shifted into
+     ``clock.timezone``), so every hour is plotted and an hour the view has no row
+     for is a measured zero — not a gap, and not an interpolation. #}
+  {{ chart_provenance("get_hourly_patterns",
+                      rows=total_h,
+                      period_label="all time",
+                      note="all 24 hours of the day are plotted (" ~ clock.timezone ~ "); an hour the view has no row for is a measured zero, not a gap") }}
 </div>
 {% else %}
 <div class="card-body" data-surface="listening-clock" data-surface-state="{{ _state }}">

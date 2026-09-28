@@ -1,4 +1,4 @@
-{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
 {# B-4 · the surface's own state — see _top_artists.html. #}
 {% set _state = surface_state(platforms, db_offline) %}
 <div class="card-body" data-surface="platforms" data-surface-state="{{ _state }}">
@@ -17,6 +17,12 @@
     </div>
     {% endfor %}
   </div>
+  {# C-13 · the bar width is `plays / max(plays)` within this rendered set; the
+     footer names the query, the window and how many rows it returned. #}
+  {{ chart_provenance("get_platform_breakdown",
+                      rows=platforms|length,
+                      period_label="all time",
+                      note="every platform row the query returned is drawn, and the bar is plays / max(plays) within them") }}
   {% elif _state == "error" %}
   {{ surface_state_block("error", "Platform data is unavailable while the database cannot be read.", surface="platforms", title="Unavailable") }}
   {% else %}

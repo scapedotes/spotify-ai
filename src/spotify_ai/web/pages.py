@@ -890,10 +890,24 @@ async def page_dashboard(
         request, service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
     )
     clock = await _safe(request, service.listening_clock, None, what="listening_clock")
+    # C-13 · the trend card keeps its own 30-day window (its three buttons are
+    # hardcoded in the template), so its series is resolved here with the same
+    # window the query is measured over — one point per day, gaps included.
+    trend_series = await _safe(
+        request,
+        lambda: service.daily_trend_series(days=30, period_label="30 days"),
+        None,
+        what="daily_trend",
+    )
     return _render(
         request,
         "dashboard.html",
-        {"data": data, "clock": clock, **_period_context(period)},
+        {
+            "data": data,
+            "clock": clock,
+            "trend_series": trend_series,
+            **_period_context(period),
+        },
     )
 
 
@@ -2502,12 +2516,20 @@ async def fragment_daily_trend(
     service: AnalyticsService = ServiceDep,
     days: int = Query(30, ge=1, le=365),
 ) -> HTMLResponse:
-    """Daily play counts for the last *days* days."""
-    trend = await _safe(
-        request, lambda: service.daily_trend(days=days), [], what="daily_trend"
+    """Daily play counts for the last *days* days.
+
+    C-13: the fragment answers with the *calendar* series — every day of the
+    window, gaps included — so the chart can render a day the query returned no
+    row for as a gap instead of a fabricated zero.
+    """
+    series = await _safe(
+        request,
+        lambda: service.daily_trend_series(days=days),
+        None,
+        what="daily_trend",
     )
     return _render(
-        request, "partials/_daily_trend.html", {"trend": trend, "days": days}
+        request, "partials/_daily_trend.html", {"series": series, "days": days}
     )
 
 
@@ -2523,6 +2545,10 @@ async def _chart_data(
 
     ``bar`` charts top tracks, ``line`` charts daily plays, ``heatmap`` charts
     plays per hour of day (which is a lifetime aggregate, not a period window).
+
+    C-13: ``line`` answers with the *calendar* series (``DailyTrendSeries``), not
+    a bare row list, so the explorer's line chart breaks at a day the query has no
+    row for instead of drawing across it.  The other two stay row lists.
     """
     if chart_type == "bar":
         return await _safe(
@@ -2533,7 +2559,10 @@ async def _chart_data(
         )
     if chart_type == "line":
         return await _safe(
-            request, lambda: service.daily_trend(days=period), [], what="explore_line"
+            request,
+            lambda: service.daily_trend_series(days=period),
+            None,
+            what="explore_line",
         )
     return await _safe(request, service.hourly_patterns, [], what="explore_heatmap")
 

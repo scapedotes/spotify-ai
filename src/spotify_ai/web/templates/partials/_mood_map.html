@@ -19,7 +19,7 @@
   Every value below is a design token: this block adds no colour or spacing
   literal, so the B-1 ad-hoc-CSS ratchet's ceiling is untouched.
 #}
-{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
 {# B-4 · this partial used to render *nothing* when there was no mood map: a
    page could be blank where a section belongs, with no reason given.  It states
    its empty state now, wrapped in the same `mood-map` section so the page keeps
@@ -130,6 +130,16 @@
           {% endif %}
         </div>
       </div>
+      {# C-13 · one dot per row the query returned, and the footer says so with
+         the period's own denominator: feature-bearing tracks over played tracks. #}
+      {{ chart_provenance("get_mood_map",
+                          rows=total,
+                          period_days=mood_map.period_days,
+                          period_label=mood_map.period_label,
+                          covered=total,
+                          total=mood_map.played_tracks,
+                          unit="played tracks",
+                          subject="audio features") }}
     </div>
   </div>
 </section>

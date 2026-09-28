@@ -135,3 +135,56 @@
   <p class="ui-surface-state-message">{{ message }}</p>
 </div>
 {%- endmacro -%}
+
+{# =========================================================================
+   C-13 · the chart honesty footer
+
+   Every chart states four facts about its own series, on the chart itself:
+   the **query** that produced the numbers, the **period** it was counted over,
+   its **row count**, and its **coverage** — the share of the denominator the
+   series actually holds, with the excluded remainder stated rather than folded
+   in.  Use ``with context`` like the other macros::
+
+     {% from "_macros.html" import chart_provenance with context %}
+     {{ chart_provenance("get_mood_map", rows=mood_map.mapped_tracks,
+                         period_days=mood_map.period_days,
+                         period_label=mood_map.period_label,
+                         covered=mood_map.mapped_tracks,
+                         total=mood_map.played_tracks,
+                         unit="played tracks", subject="audio features") }}
+
+   ``covered``/``total`` are optional.  Omit them for a series that is a complete
+   statement about its own rows (a leaderboard draws every row its query
+   returned) and the footer says so in words instead of inventing a fraction.
+
+   ``interpolated`` is here so the claim is explicit and machine-readable: it is
+   ``false`` on every chart in this repository, and a chart that ever drew a
+   synthesised point would have to say so on its own footer.  The percentage is
+   formatted exactly as :func:`spotify_ai.analytics.provenance.coverage_phrase`
+   formats it; ``tests/test_chart_honesty.py`` holds the two together.
+   ========================================================================= #}
+
+{% macro chart_provenance(query, rows=none, period_days=none, period_label=none,
+                          covered=none, total=none, unit="rows", subject="plays",
+                          verb="have", note="", interpolated=false) -%}
+<footer class="chart-provenance ui-text-secondary"
+        data-testid="chart-provenance"
+        data-chart-query="{{ query }}"
+        data-chart-interpolated="{{ 'true' if interpolated else 'false' }}"
+        {% if rows is not none %}data-chart-rows="{{ rows }}"{% endif %}
+        {% if period_days is not none %}data-chart-period-days="{{ period_days }}"{% endif %}
+        {% if period_label %}data-chart-period-label="{{ period_label }}"{% endif %}
+        {% if covered is not none and total is not none %}data-chart-covered="{{ covered }}" data-chart-total="{{ total }}"{% endif %}>
+  <span class="chart-provenance-fact">Source: <code class="chart-provenance-query">{{ query }}</code></span>
+  {% if period_label %}<span class="chart-provenance-fact">{{ period_label }}</span>{% endif %}
+  {% if rows is not none %}<span class="chart-provenance-fact">{{ rows }} rows</span>{% endif %}
+  {% if covered is not none and total is not none %}
+  {% set _percent = (covered / total * 100.0) if total else 0.0 %}
+  <span class="chart-provenance-fact" data-testid="chart-coverage">{{ '%.2f'|format(_percent) }} % of {{ '{:,}'.format(total) }} {{ unit }} {{ verb }} {{ subject }}</span>
+  {% elif note %}
+  <span class="chart-provenance-fact" data-testid="chart-coverage">{{ note }}</span>
+  {% else %}
+  <span class="chart-provenance-fact" data-testid="chart-coverage">coverage complete — every row the query returned is drawn</span>
+  {% endif %}
+</footer>
+{%- endmacro -%}

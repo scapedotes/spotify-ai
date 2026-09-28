@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from spotify_ai.analytics.provenance import build_daily_series
 from spotify_ai.analytics.schemas import (
     DailyTrend,
     DashboardSummary,
@@ -54,6 +55,15 @@ STREAK = ListeningStreak(
     longest_streak_days=9,
     streak_start=date(2010, 12, 7),
     streak_end=date(2010, 12, 9),
+)
+#: C-13 · the daily trend the page layer now asks for: the same three fixture rows
+#: laid over their window (which holds no further days), so the chart is the query.
+TREND_SERIES = build_daily_series(
+    [(row.date, row.plays, row.hours) for row in TREND],
+    window_start=TREND[0].date,
+    window_end=TREND[-1].date,
+    period_days=len(TREND),
+    period_label=f"{len(TREND)} days",
 )
 MONTH = MonthlyTrend(
     year_month="2010-12", month_start=date(2010, 12, 1), plays=1045, hours=42.0
@@ -130,6 +140,11 @@ class StubService:
     async def daily_trend(self, *, days: int = 30) -> list[Any]:
         self._maybe_fail()
         return TREND
+
+    async def daily_trend_series(self, *, days: int = 30, **_: Any) -> Any:
+        """C-13 · what the daily-trend route and the explorer's line chart ask for."""
+        self._maybe_fail()
+        return TREND_SERIES
 
     async def streak(self, *, period_days: int = 365) -> ListeningStreak:
         self._maybe_fail()

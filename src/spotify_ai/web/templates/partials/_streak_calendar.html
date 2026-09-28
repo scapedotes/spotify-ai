@@ -12,6 +12,7 @@
   Styling is token-only (no colour or spacing literals): the ad-hoc-CSS ratchet
   in tests/test_design_tokens.py must not move for one new panel.
 #}
+{% from "_macros.html" import chart_provenance with context %}
 {% if streak_calendar and streak_calendar.days %}
 <style>
   .streak-calendar-headline {
@@ -137,5 +138,15 @@
     <span class="streak-calendar-cell level-4"></span>
     <span>More</span>
   </div>
+  {# C-13 · every day of the window is a cell, a day the query returned no row for
+     sitting at level 0 — a gap drawn as a gap, not smoothed into the next cell. #}
+  {{ chart_provenance("get_streak_calendar",
+                      rows=streak_calendar.days|length,
+                      period_days=streak_calendar.days|length,
+                      period_label=streak_calendar.window_start.strftime('%d %b %Y') ~ " – " ~ streak_calendar.window_end.strftime('%d %b %Y'),
+                      covered=streak_calendar.listened_days,
+                      total=streak_calendar.days|length,
+                      unit="days in the window",
+                      subject="plays") }}
 </div>
 {% endif %}
