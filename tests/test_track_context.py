@@ -32,6 +32,7 @@ from spotify_ai.analytics.schemas import (
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.db.queries import get_recent_plays
 from spotify_ai.web import pages
+from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 
 TEMPLATES = pages._TEMPLATES_DIR
 NOW = datetime(2026, 9, 28, 12, 0, tzinfo=UTC)
@@ -123,8 +124,16 @@ def _client(service: Any, *, db_available: bool = True) -> TestClient:
 
 
 def _render(call: str, **context: Any) -> str:
-    """Render *call* through the app's Jinja loader, macro imported with context."""
+    """Render *call* through the app's Jinja loader, macro imported with context.
+
+    The action row builds both of its Spotify addresses through
+    ``web/deep_links.py``'s ``spotify_link``, which ``web/pages.py`` registers on
+    the app's environment (E-10).  This bare environment gets the same dict, so
+    it renders exactly what the app renders — ``tests/test_action_row.py`` pins
+    the same pair.
+    """
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True)
+    env.globals.update(TEMPLATE_GLOBALS)
     template = env.from_string(
         "{% from '_macros.html' import track_actions with context %}" + call
     )

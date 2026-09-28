@@ -43,6 +43,7 @@ from spotify_ai.db.queries import (
     get_recent_plays,
 )
 from spotify_ai.web import pages
+from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 
 TEMPLATES = pages._TEMPLATES_DIR
 
@@ -340,6 +341,11 @@ class TestTheRelativeTimeIsRenderedServerSide:
     @staticmethod
     def _render(page: PlaybackHistoryPage) -> str:
         env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True)
+        # The rows carry the action macro, which builds its Spotify addresses
+        # through ``spotify_link`` — the global ``web/pages.py`` registers on the
+        # app's environment.  Registering the same dict here keeps this harness
+        # rendering exactly what the app renders.
+        env.globals.update(TEMPLATE_GLOBALS)
         template = env.from_string(
             '{% from "_macros.html" import track_actions with context %}'
             '{% include "partials/_history_rows.html" %}'
