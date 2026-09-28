@@ -11,12 +11,14 @@
 # `CLOUD_PROVIDER: aws` and `RDS_*` in `variables:` is still handed
 # `CLOUD_PROVIDER=google` at runtime and still derives a **Google** DSN.
 #
-# Measured on pipeline 2889455016 (ref `wip/F-5`, sha `7abd6d4`): the suite
-# pointed a Google DSN at `127.0.0.1:5432`, which in a GitLab job is the
-# `pgvector` service on the job's own loopback — so the async paths connected to
-# the *unseeded* service database and failed with `relation "listening_history"
-# does not exist`, while the sync paths, built through the Google branch, got
-# `Connection refused`.  42 failed, 27 errors, one cause.
+# Measured on pipeline 2889455016 (ref `wip/F-5`, sha `7abd6d4`): the job
+# declared the AWS-shaped values above and was handed `CLOUD_PROVIDER=google`
+# anyway, so the suite built a Google DSN aimed at `127.0.0.1:5432` — nothing
+# listens there in a GitLab job — while the `RDS_*` values the job *did* win
+# (host `postgres`, the service alias) still reached the service's *empty*
+# database, which is why the smoke suite failed on
+# `relation "listening_history" does not exist`.  42 failed, 27 errors, one
+# cause: the environment a job declares is not the environment it gets.
 #
 # A shell `export` runs *after* GitLab has injected its variables, so it is the
 # only mechanism that beats an ambient CI variable.  The values here match
@@ -25,22 +27,24 @@
 # That block stays environment-shaped because a GitHub Actions `run:` step is a
 # fresh shell, so an export cannot carry across steps there.
 #
-# `RDS_HOST=127.0.0.1`, not `localhost`, and not the `postgres` service alias:
-# the runner publishes the service on the job's loopback over **IPv4 only**,
-# while `localhost` resolves to `::1` first inside the job container.  Measured
-# on pipeline 2889788606 (sha `c10acd5`): `connection to server at "localhost"
-# (::1), port 5432 failed: Connection refused`.  The literal is also what
-# `smoke/test_enrichment_live.py`'s guard looks for, so the live smoke suite
-# skips with its documented reason — it needs the real, seeded database, not
-# the service's empty one — instead of failing on data it cannot have.
+# `RDS_HOST=postgres` — the service *alias*, and the only host that works here.
+# Measured twice on this runner: `localhost` (pipeline 2889788606) resolves to
+# `::1` first and is refused, and the IPv4 literal (pipeline 2889798017) is
+# refused too.  GitLab publishes a service on the job's network under its
+# alias; it does not publish the port on the job's loopback.  (On GitHub
+# Actions it is the other way round — that runner maps service ports to the
+# job's `localhost` — which is the one deliberate divergence between this
+# script and `.github/workflows/tests.yml`.)
+export RDS_HOST=postgres RDS_PORT=5432 RDS_USER=spotify_admin
+export RDS_PASSWORD=test_password RDS_DB=spotify
+
+# ── The provider, pinned to the AWS-shaped DSN the app already understands ──
 export CLOUD_PROVIDER=aws
 # Every variable that could make the DSN resolve anywhere else is removed, not
-# merely unset-to-empty: an empty `GCP_HOST` still selects the Google branch.
+# merely emptied: an empty `GCP_HOST` still selects the Google branch.
 unset GCP_HOST GCP_PORT GCP_DB GCP_USER GCP_PASSWORD GCP_PROJECT_ID GCP_REGION
 unset GCP_VERTEXAI_PROJECT_ID GCP_VERTEXAI_LOCATION GCP_GENAI_LOCATION
 unset GCP_VERTEXAI_MODEL_ID CLOUD_SQL_INSTANCE
-export RDS_HOST=127.0.0.1 RDS_PORT=5432 RDS_USER=spotify_admin
-export RDS_PASSWORD=test_password RDS_DB=spotify
 
 # ── Credentials the suite must never take from the developer's .env ─────────
 export SPOTIFY_CLIENT_ID=test_client_id SPOTIFY_CLIENT_SECRET=test_client_secret

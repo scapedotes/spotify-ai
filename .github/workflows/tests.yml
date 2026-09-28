@@ -110,8 +110,12 @@ jobs:
       # the same number — and the offline suite's 5-minute budget — locally via
       # scripts/offline_suite_budget.py, which is the only place the selection is
       # written down.
+      # smoke/ is the live suite with its own command (AGENTS.md); it asserts
+      # against the real, seeded database, so it is not part of this gate on
+      # either runner — see scripts/ci_test_env.sh for why the two runners
+      # cannot leave it to its own loopback guard.
       - run: >-
-          uv run pytest -q --tb=short --ignore=tests/e2e
+          uv run pytest -q --tb=short --ignore=tests/e2e --ignore=smoke
           --cov=spotify_ai --cov-report=term-missing --cov-report=xml
           --cov-report=html --cov-fail-under=65
       - name: Publish coverage to the run summary
