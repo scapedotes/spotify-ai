@@ -1145,13 +1145,117 @@ class TestRelatedMemories:
 
 
 # ---------------------------------------------------------------------------
+# The artist's own page (C-6): the header, the window and its top tracks
+# ---------------------------------------------------------------------------
+
+
+class TestArtistContextBuilders:
+    """``get_artist_header`` / ``get_artist_window`` / ``get_artist_top_tracks``."""
+
+    def test_the_header_counts_every_play_all_time(self) -> None:
+        """*"How much have I played this artist"* is not a window.
+
+        The leaderboard row that links here is a windowed number, so the lifetime
+        aggregate must carry no period predicate: one that inherited the window
+        would silently report the same figure twice under two labels.
+        """
+        stmt = queries.get_artist_header(artist_id=13185)
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).upper()
+        lifetime = sql.split("AS TOTAL_PLAYS", 1)[0].rsplit("LEFT JOIN LATERAL", 1)[-1]
+        assert "INTERVAL" not in lifetime
+        assert "WHERE LH.TS" not in lifetime
+        # One row even for an artist nobody has played, so the page can say so.
+        assert "LEFT JOIN LATERAL" in sql
+        assert "COALESCE(LIFETIME.PLAYS, 0) AS TOTAL_PLAYS" in sql
+        # The genre tags are the query's own, ordered so a badge list is stable.
+        assert "STRING_AGG(G.GENRE, ', ' ORDER BY G.GENRE)" in sql
+        assert stmt._bindparams["artist_id"].value == 13185
+
+    def test_the_window_and_the_track_list_name_the_same_window(self) -> None:
+        window = str(queries.get_artist_window(artist_id=1, period_days=90))
+        tracks = str(queries.get_artist_top_tracks(artist_id=1, period_days=90))
+        for sql in (window, tracks):
+            assert "t.artist_id = :artist_id" in sql
+            assert "lh.ts >= COALESCE(:data_anchor" in sql
+            assert ":period_days AS period_days" in sql
+        # The artist page's numbers and its list come from one window, so the
+        # heading over both is true of both.
+        assert "COUNT(DISTINCT lh.track_id) AS tracks" in window
+        assert "ORDER BY plays DESC, t.name ASC" in tracks
+
+    @given(artist_id=positive_ints)
+    @settings(max_examples=50)
+    def test_an_artist_id_is_bound_as_an_int(self, artist_id: int) -> None:
+        # a URL path segment arrives as text; the builder is the boundary
+        for builder in (
+            lambda value: queries.get_artist_header(artist_id=value),
+            lambda value: queries.get_artist_window(artist_id=value),
+            lambda value: queries.get_artist_top_tracks(artist_id=value),
+        ):
+            stmt = builder(str(artist_id))
+            assert stmt._bindparams["artist_id"].value == artist_id
+
+    @given(artist_id=positive_ints, period_days=positive_ints, limit=small_ints)
+    @settings(max_examples=50)
+    def test_every_argument_is_bound_not_interpolated(
+        self, artist_id: int, period_days: int, limit: int
+    ) -> None:
+        stmt = queries.get_artist_top_tracks(
+            artist_id=artist_id, period_days=period_days, limit=limit
+        )
+        _assert_textclause(stmt, "LIMIT :limit")
+        assert stmt._bindparams["artist_id"].value == artist_id
+        assert stmt._bindparams["period_days"].value == period_days
+        assert stmt._bindparams["limit"].value == limit
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_the_window_travels_on_the_row_as_well_as_in_the_predicate(
+        self, period_days: int
+    ) -> None:
+        """C-2's evidence rule, on the artist page's own numbers."""
+        for stmt in (
+            queries.get_artist_window(artist_id=7, period_days=period_days),
+            queries.get_artist_top_tracks(artist_id=7, period_days=period_days),
+        ):
+            assert stmt._bindparams["period_days"].value == period_days
+            assert ":period_days AS period_days" in str(stmt)
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_no_artist_query_reads_the_wall_clock(self, period_days: int) -> None:
+        """The dataset stops in the past: a NOW() window answers with nothing."""
+        for stmt in (
+            queries.get_artist_header(artist_id=7),
+            queries.get_artist_window(artist_id=7, period_days=period_days),
+            queries.get_artist_top_tracks(artist_id=7, period_days=period_days),
+        ):
+            sql = str(stmt).upper()
+            for wall_clock in ("NOW()", "CURRENT_DATE", "CURRENT_TIMESTAMP"):
+                assert wall_clock not in sql, wall_clock
+
+    def test_the_default_track_limit_is_the_pages_own_constant(self) -> None:
+        stmt = queries.get_artist_top_tracks(artist_id=7)
+        assert stmt._bindparams["limit"].value == queries.ARTIST_CONTEXT_TRACK_LIMIT
+
+    @given(artist_id=positive_ints)
+    @settings(max_examples=20)
+    def test_each_builder_is_pure(self, artist_id: int) -> None:
+        first = str(queries.get_artist_header(artist_id=artist_id))
+        assert str(queries.get_artist_header(artist_id=artist_id)) == first
+        window = str(queries.get_artist_window(artist_id=artist_id))
+        assert str(queries.get_artist_window(artist_id=artist_id)) == window
+
+
+# ---------------------------------------------------------------------------
 # Completeness ratchet (I-3): no builder ships without property tests
 # ---------------------------------------------------------------------------
 
 #: Builders whose signature *requires* an argument, so the zero-argument sweep
 #: below cannot call them.  Each has explicit tests above —
 #: ``search_catalog`` and ``upsert_track_audio_features_stmt`` besides the
-#: track-context three and ``get_related_memories``.
+#: track-context three, ``get_related_memories`` and C-6's artist three.
 BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
     {
         "search_catalog",
@@ -1160,6 +1264,9 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_track_audio_features",
         "get_track_header",
         "get_track_play_history",
+        "get_artist_header",
+        "get_artist_top_tracks",
+        "get_artist_window",
     }
 )
 
