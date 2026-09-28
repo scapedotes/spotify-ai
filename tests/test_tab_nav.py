@@ -44,7 +44,10 @@ TABS: tuple[tuple[str, str, str], ...] = (
     # puts the library's search in the grid's own header.  Insights keeps its
     # place in the section switcher below, so it stays one tap away.
     ("library", "Library", "/library"),
-    ("discover", "Discover", "/recommend"),
+    # E-1 moved the Discover landing from /recommend to the hub the images draw
+    # (IMG-3/IMG-4): the five named surfaces are one tap from it, and
+    # Recommendations keeps its place in the switcher, so it stays one tap away.
+    ("discover", "Discover", "/discover"),
     ("chat", "Chat", "/chat"),
     ("you", "You", "/memory"),
 )
@@ -62,6 +65,7 @@ PAGE_SECTION: dict[str, str] = {
     "/explore": "library",
     "/visualizer": "library",
     "/history": "library",
+    "/discover": "discover",
     "/recommend": "discover",
     "/cultural": "discover",
     "/quiz": "discover",
@@ -81,7 +85,7 @@ ALIASES: dict[str, str] = {"/dashboard": "/"}
 SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "home": ("/", "/onboarding"),
     "library": ("/library", "/insights", "/explore", "/visualizer", "/history"),
-    "discover": ("/recommend", "/cultural", "/quiz"),
+    "discover": ("/discover", "/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
     "you": ("/memory", "/compatibility", "/system-status", "/digest"),
 }
@@ -274,8 +278,10 @@ class TestTheMapping:
     def test_every_router_page_has_a_home(self) -> None:
         served = _router_pages()
         # 13 before this wave; 16 from its three new pages — /history (C-5),
-        # /digest (G-4) and the library grid's own page (D-1).
-        assert len(served) == 16, sorted(served)
+        # /digest (G-4) and the library grid's own page (D-1); 17 since E-1
+        # added the discovery hub (the five entry screens behind it are
+        # two-segment pages, reached from the hub like /track/<id>).
+        assert len(served) == 17, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

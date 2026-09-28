@@ -116,6 +116,37 @@
   line-height: var(--line-height-tight);
 }
 
+/* ── Discovery hub card (E-1) ────────────────────────────────────────── */
+
+/* The whole card is one link, so a tap anywhere on it opens the surface and
+   the hub's five entry points are one tap each.  The anchor carries the card's
+   own ``ui-card`` skin; ``display: flex`` is what lays it out as the block the
+   grid places, instead of an inline link with a box around it.  Tokens only —
+   the component layer states no literal of its own. */
+.discovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-height: var(--tap-comfortable);
+  color: inherit;
+  text-decoration: none;
+}
+
+.discovery-card:focus-visible {
+  outline: var(--focus-ring) solid var(--color-accent);
+  outline-offset: var(--space-3xs);
+}
+
+.discovery-card-icon {
+  color: var(--color-accent);
+}
+
+.discovery-card-summary {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+}
+
 /* ── Badges / pills ──────────────────────────────────────────────────── */
 .ui-badge {
   display: inline-flex;

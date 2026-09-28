@@ -157,6 +157,14 @@
     playlist grid, because the row calls that grid "the images' front door to
     playlists" and IMG-8 puts the library's search in the grid's own header.
     Insights keeps its place in the switcher below, so it stays one tap away.
+
+    E-1 moved the Discover tab's landing from ``/recommend`` to ``/discover``:
+    IMG-3/IMG-4 are a *discovery home*, and the five surfaces they name
+    (Similar songs, Artist discography, Explore genres, Discover unknown,
+    Releases) are each one tap from it.  The five surface paths are listed in
+    ``paths`` so the tab stays marked on them; they are reached *from* the hub
+    rather than from the bar, so they are not switcher entries - the same
+    treatment ``/track/<id>`` gets.
   #}
   {% set path = request.url.path %}
   {% set tab_sections = [
@@ -186,9 +194,20 @@
     {
       "id": "discover",
       "label": "Discover",
-      "href": "/recommend",
-      "paths": ["/recommend", "/cultural", "/quiz"],
+      "href": "/discover",
+      "paths": [
+        "/discover",
+        "/discover/similar",
+        "/discover/discography",
+        "/discover/genres",
+        "/discover/unknown",
+        "/discover/releases",
+        "/recommend",
+        "/cultural",
+        "/quiz",
+      ],
       "pages": [
+        {"href": "/discover", "label": "Discover"},
         {"href": "/recommend", "label": "Recommendations"},
         {"href": "/cultural", "label": "Cultural"},
         {"href": "/quiz", "label": "Vibe quiz"},
@@ -249,6 +268,10 @@
         <a href="/insights" class="sidebar-link {% if request.url.path == '/insights' %}active{% endif %}" data-tooltip="Deep listening insights">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Insights</span>
+        </a>
+        <a href="/discover" class="sidebar-link {% if request.url.path == '/discover' %}active{% endif %}" data-tooltip="Discovery hub — five ways in">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Discover</span>
         </a>
         <a href="/recommend" class="sidebar-link {% if request.url.path == '/recommend' %}active{% endif %}" data-tooltip="Track recommendations">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -376,7 +399,7 @@
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
       <span class="tabbar-label">Library</span>
     </a>
-    <a class="tabbar-link{% if current.id == 'discover' %} is-current{% endif %}" href="/recommend" data-tab="discover" data-href="/recommend"{% if current.id == 'discover' %} aria-current="page"{% endif %}>
+    <a class="tabbar-link{% if current.id == 'discover' %} is-current{% endif %}" href="/discover" data-tab="discover" data-href="/discover"{% if current.id == 'discover' %} aria-current="page"{% endif %}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
       <span class="tabbar-label">Discover</span>
     </a>

@@ -12,6 +12,8 @@ Layout::
     GET /onboarding           first-run screen (B-9); POST /onboarding/dismiss
     GET /chat|/insights|/recommend|/memory|/explore|/visualizer
     GET /cultural|/compatibility|/quiz|/system-status
+    GET /discover                   the discovery hub: five entry points (E-1)
+    GET /discover/<slug>            a surface's entry screen (E-1)
     GET /history                   playback history, newest first (C-5)
     GET /track/<track_id>           one track: features, plays, memories (C-5)
 
@@ -37,7 +39,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
@@ -80,6 +82,13 @@ from spotify_ai.db.session import get_db
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
 from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
+from spotify_ai.web.discovery import (
+    ENTRY_POINTS,
+    HUB_PATH,
+    HUB_SUBTITLE,
+    HUB_TITLE,
+    entry_point,
+)
 
 log = logging.getLogger(__name__)
 
@@ -916,6 +925,38 @@ async def library_cover(
 async def page_recommend(request: Request) -> HTMLResponse:
     """Recommendation workbench — backed by ``/api/ui/recommend/*``."""
     return _render(request, "recommend.html")
+
+
+# ── E-1 · the discovery hub, and the entry points it names ────────────────────
+# The hub and the five entry screens behind it.  Both routes are pure template
+# renders: the five rows are a constant (``discovery.ENTRY_POINTS``), so the hub
+# needs no seed selection and no page data to read, and an entry screen states
+# which item (E-2…E-6) fills that surface's results rather than inventing a list.
+
+
+@router.get(HUB_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_discover(request: Request) -> HTMLResponse:
+    """The discovery hub: five named entry points, each one tap away (E-1)."""
+    return _render(
+        request,
+        "discover.html",
+        {
+            "entry_points": ENTRY_POINTS,
+            "hub_title": HUB_TITLE,
+            "hub_subtitle": HUB_SUBTITLE,
+        },
+    )
+
+
+@router.get(HUB_PATH + "/{slug}", response_class=HTMLResponse, include_in_schema=False)
+async def page_discovery_surface(request: Request, slug: str) -> Response:
+    """The screen one hub card opens — E-1 owns the door, E-2…E-6 the results."""
+    entry = entry_point(slug)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"no discovery surface {slug!r}")
+    return _render(
+        request, "discover_surface.html", {"entry": entry, "hub_path": HUB_PATH}
+    )
 
 
 #: Where the job audit trail is reached from the journal.  G-6 owns the surface

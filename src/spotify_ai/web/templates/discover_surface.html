@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{#
+  E-1 · the screen a hub card opens.
+
+  E-1 owns the door — the route, the surface's name and its one-sentence
+  explanation (the same sentence the card carries, from
+  ``spotify_ai.web.discovery``).  The ranked results behind the door belong to
+  the item recorded in ``entry.item`` (``E-2``…``E-6``), so this screen states
+  that plainly instead of inventing a result list or a score.  It carries no
+  data of its own and needs no selection, like the hub itself.
+#}
+{% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ entry.label }}</h1>
+    <p class="page-subtitle">{{ entry.summary }}</p>
+  </div>
+</header>
+
+<div class="ui-card">
+  <div class="ui-empty">
+    <p class="ui-empty-title">Results are not built yet</p>
+    <p>
+      {{ entry.label }} is a named discovery surface. Its ranked results appear
+      here when roadmap item <code>{{ entry.item }}</code> is delivered; what is
+      live today is this entry point and the one-line explanation above.
+    </p>
+    <a class="ui-btn ui-btn-secondary" href="{{ hub_path }}">Back to Discover</a>
+  </div>
+</div>
+{% endblock %}
