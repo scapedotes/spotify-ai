@@ -6,6 +6,83 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-28 · `H-2` — the Phase H benchmark: `scripts/bench_db.py`
+
+**What changed.** The artefact the cost ladder rests on, and the regression gate for it:
+**`scripts/bench_db.py`** (new) runs the top ten queries against a **given `DATABASE_URL`** — one
+command per target — and reports p50/p95 in a table that can be pasted into
+`docs/deployment-status.md`. It calls the application's **own query builders** in
+`spotify_ai.db.queries` (so an edit to a query moves the next run with it instead of leaving a copy
+behind in the script), times `execute` **and** `fetchall` on one connection in the app's own serial
+shape (`H-1`'s *single user, ≤ 3 tabs*), prints a per-page **Σ p95** because `AnalyticsService` runs
+a page's queries serially before its 300 s cache, and exits **non-zero when a p95 target is
+missed** — `H-1`'s own criterion — with `--no-fail-on-breach` for measurement runs.
+
+Three things it does deliberately:
+* **The targets live on the registry rows, with their provenance.** `H-1` ("name the budget") **has
+  not landed** — the repository has no budget document — so rather than invent a second place for
+  the numbers each row carries its own (`QUERIES`), and the run prints actual-vs-target. The bands
+  are the app's own histogram buckets (0.5 s first paint, 1.0 s full-window scan); the 0.25 s band
+  is unused because it sits under this path's measured round-trip floor. `explore.search_catalog`'s
+  200 ms target is quoted from `E-9`, not chosen here.
+* **It measures the path, not just the queries.** A **FLOOR** line (`SELECT 1` round trips: p50, p95,
+  min, max) is printed beside the table, because on this host a materialized-view read and an empty
+  round trip cost nearly the same, and a table without the floor invites the wrong reading.
+* **Seeding is `--seed` and off by default.** The shared cloud database *is* the data; wiping or
+  bulk-loading it is what this campaign forbids. `--seed` loads `A-4`'s committed fixture
+  (`tests/fixtures/dev_fixture.csv`) through `A-4`'s own loader for a fresh target (`H-3`, `H-4`),
+  pointed at that run's engine — one fixture loader in the repository, not two.
+`tests/test_bench_db.py` (new, 47 tests) exercises all of it offline: ten unique registry keys,
+nearest-rank percentiles of measured samples, warm-up discarded and iterations kept, the floor
+measured separately, a failing query reported without hiding the other nine, the pasteable table,
+the verdict gate's exit codes, `--seed` wiring, and that a DSN password never reaches stdout.
+
+**Measured afterwards.**
+
+* `PYTHONPATH=$PWD/src uv run --no-sync pytest -q -p no:cacheprovider tests/test_bench_db.py
+  tests/test_dev_up.py tests/test_env_check.py` → **71 passed in 5.54 s** (47 of them new).
+* Against Cloud SQL through the proxy (`.env` DSN, `db-g1-small`), two runs at the defaults
+  (20 iterations after 3 warm-up), dataset **listening_history 271,629 · tracks 84,187 ·
+  track_features 79,560 · playlist_tracks 636,229**, PostgreSQL 17.11, pgvector 0.8.5, newest play
+  2026-09-27T20:32:46Z:
+  * run 1 — floor p50 **222.7 ms**, p95 **306.2 ms**; **8 of 10 breached → exit 1**;
+    `dashboard.total_unique_artists` p50 984.1 / p95 2228.7 ms; `explore.search_catalog`
+    p50 1047.1 / p95 1929.7 ms; `insights.mood_map_30d` 477.9 / 989.0 ms (PASS);
+    `insights.tempo_breakdown_30d` 249.2 / 338.6 ms (PASS).
+  * run 2, same target and config minutes later — floor p50 **488.1 ms**, p95 **1008.4 ms**
+    (min 188.6, max 1037.4); **10 of 10 breached → exit 1**; `explore.search_catalog`
+    p50 1762.1 / p95 2963.7 ms; `dashboard.platform_breakdown` 502.0 / 1667.9 ms.
+  * runs 3 and 4 — **exit 2**, `cannot reach the target — OperationalError: … connection to server
+    at "127.0.0.1", port 5432 failed: timeout expired`, with nothing simulated in its place. The
+    proxy was still listening (`cloud-sql-proxy` on 127.0.0.1:5432); a bare `SELECT 1` a minute
+    later connected in **6.1 s**.
+* Read honestly: **the script is finished; a budget verdict for this target is not readable from
+  these runs.** Between two runs on the same target the floor's p50 moved 222.7 → 488.1 ms and
+  `search_catalog`'s p50 moved 1047.1 → 1762.1 ms, so these p95s are dominated by the path
+  (WSL → Cloud SQL Auth Proxy → Cloud SQL) and by the instance being shared with other work, not by
+  the SQL. They are recorded as measured and **not** averaged into a claim; `H-1`'s budget should be
+  settled against `H-3`'s containerised target (floor ≈ 0, no proxy) and re-read here when the path
+  is quiet. `E-9`'s known result — `search_catalog` at 490–990 ms server-side, unresolved without a
+  `pg_trgm` index — is consistent with the fastest of these client-side numbers, not contradicted
+  by the slowest.
+
+**Unverified.**
+
+* **Nothing was deployed and no target other than Cloud SQL was benchmarked.** The roadmap's
+  "verified on the deployed URL" half of this phase stays open, and belongs to `H-3`/`H-4`/`H-5`
+  (compose Postgres, serverless managed Postgres, `db-f1-micro`) — each now one `--database-url`
+  away, which is what this item was for.
+* The table has **not** been pasted into `docs/deployment-status.md`: the numbers above are the
+  first run of a brand-new instrument on a noisy path, and `H-3`'s measurement is the one that
+  belongs in a status document.
+* `--seed` was **not** executed end to end: it needs a fresh local target, and `A-4`'s compose
+  Postgres service is `H-3`'s row (its loader itself is covered by `tests/test_dev_up.py`, and the
+  `--seed` wiring by `tests/test_bench_db.py`).
+* Percentiles are nearest-rank over 20 samples, so a p95 here is the 19th of 20 — stated in the
+  output. `--iterations 100` tightens it at the cost of a longer run.
+
+---
+
 ## 2026-09-27 · `I-7` — README and architecture documentation a stranger can follow
 
 **What changed.** Three documents, rewritten so that every claim in them can be traced to the code or

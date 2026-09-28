@@ -338,7 +338,8 @@ src/spotify_ai/          the application
   web/                   Jinja2 templates, HTMX partials, CSS/JS
 migrations/              13 forward SQL migrations (001, 001b, 002 … 012) + 3 rollbacks + the
                          golden schema hash
-scripts/                 schema bootstrap, the migration runner, importers, env_check, dev_up
+scripts/                 schema bootstrap, the migration runner, importers, env_check, dev_up,
+                         bench_db (the Phase H benchmark)
 deploy/gcp/              Dockerfile, Cloud Build pipeline, deploy scripts, job setup, runbook
 spotify-oauth-function/  Appwrite Function — the live Spotify OAuth broker
 smoke/                   live-DB smoke tests (`test_deployed.py`)
