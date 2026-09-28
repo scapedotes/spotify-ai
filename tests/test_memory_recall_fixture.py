@@ -24,7 +24,6 @@ id.  Nothing the evaluation writes survives, and no memory of the owner's is
 read.  Without a reachable database the file skips and says so.
 """
 
-import asyncio
 import importlib.util
 import json
 import sys
@@ -32,7 +31,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from sqlalchemy import text
 
 from spotify_ai.ai.memory.recall_eval import (
     DEFAULT_FIXTURE_PATH,
@@ -45,6 +43,8 @@ from spotify_ai.ai.memory.recall_eval import (
     evaluate,
 )
 
+from tests.conftest import run_live
+
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_PATH = ROOT / DEFAULT_FIXTURE_PATH
 
@@ -54,16 +54,11 @@ FIXTURE_PATH = ROOT / DEFAULT_FIXTURE_PATH
 MIN_MEMORIES = 24
 MIN_CASES = 30
 
-#: One event loop for the whole module: ``async_engine`` pools connections bound
-#: to the loop that opened them, so a per-test ``asyncio.run()`` either fails
-#: with ``attached to a different loop`` or pays a fresh TLS+auth handshake
-#: through the Cloud SQL proxy per test.  One loop avoids both.
-_LOOP = asyncio.new_event_loop()
-
-
-def _run(coro):
-    """Run *coro* on the module's single event loop (see :data:`_LOOP`)."""
-    return _LOOP.run_until_complete(coro)
+#: One event loop for the whole *process*, owned by ``tests/conftest.py``:
+#: ``async_engine`` pools connections bound to the loop that opened them, so each
+#: module owning a loop would hand the next module a pool it cannot use — and a
+#: live test skipping because of that looks exactly like a live test skipping
+#: because the database is down.
 
 
 def _require_bar(report: RecallReport) -> None:
@@ -77,22 +72,6 @@ def _require_bar(report: RecallReport) -> None:
         f"{SHIPPED_MODE} hit@3 {rate:.1%} is below the {HIT_AT_3_BAR:.0%} bar\n"
         + report.format_table()
     )
-
-
-@pytest.fixture
-def live_engine():
-    """The live async engine, skipping the test if the proxy/database is down."""
-    from spotify_ai.db.session import async_engine
-
-    async def probe() -> None:
-        async with async_engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-
-    try:
-        _run(probe())
-    except Exception as exc:  # noqa: BLE001 — any failure means "unreachable"
-        pytest.skip(f"live database unreachable: {exc}")
-    return async_engine
 
 
 async def _score(engine, fixture: RecallFixture, modes=None) -> RecallReport:
@@ -146,7 +125,7 @@ class TestRecallScore:
 
     def test_the_fixture_scores_above_the_bar(self, live_engine):
         fixture = RecallFixture.load(FIXTURE_PATH)
-        report = _run(_score(live_engine, fixture))
+        report = run_live(_score(live_engine, fixture))
         print(report.format_table())  # noqa: T201 — the item asks for the score
         _require_bar(report)
 
@@ -154,13 +133,13 @@ class TestRecallScore:
         # A fusion that loses to one of its inputs is not a fusion.  Measured
         # hit@3: hybrid 32/33, vector 32/33, lexical 29/33.
         fixture = RecallFixture.load(FIXTURE_PATH)
-        report = _run(_score(live_engine, fixture))
+        report = run_live(_score(live_engine, fixture))
         assert report.rate(SHIPPED_MODE, 3) >= report.rate("lexical", 3)
         assert report.rate(SHIPPED_MODE, 3) >= report.rate("vector", 3)
 
     def test_the_report_carries_both_ks_and_the_corpus_size(self, live_engine):
         fixture = RecallFixture.load(FIXTURE_PATH)
-        report = _run(_score(live_engine, fixture))
+        report = run_live(_score(live_engine, fixture))
         assert report.cases == len(fixture.cases)
         assert report.corpus == len(fixture.memories)
         assert set(REPORT_KS) <= set(report.hits[SHIPPED_MODE])
@@ -187,7 +166,7 @@ class TestTheBar:
         # clear it, so a change that silently drops the vector lane from the
         # fusion is caught rather than reported.
         fixture = RecallFixture.load(FIXTURE_PATH)
-        report = _run(_score(live_engine, fixture, modes=MODE_LANES))
+        report = run_live(_score(live_engine, fixture, modes=MODE_LANES))
         assert report.rate(SHIPPED_MODE, 3) >= HIT_AT_3_BAR
         if report.rate("lexical", 3) >= HIT_AT_3_BAR:  # pragma: no cover
             pytest.skip(
@@ -237,7 +216,7 @@ class TestTheFixtureBuilder:
             async def embed_text(self, text_value: str) -> list[float]:
                 return [1.0, 0.0, 0.0, 0.0]
 
-        memories, cases, _written = _run(builder.build(target, _StubEmbed()))
+        memories, cases, _written = run_live(builder.build(target, _StubEmbed()))
         assert (memories, cases) == (1, 1)
         rebuilt = json.loads(target.read_text(encoding="utf-8"))
         assert rebuilt["embedder"] == "stub-embedder"

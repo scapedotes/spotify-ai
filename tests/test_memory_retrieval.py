@@ -13,12 +13,10 @@ The numbers behind the constants live in the module's comments and in
 ``tests/test_memory_recall_fixture.py``, which scores the whole thing.
 """
 
-import asyncio
 import contextlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
 
 from spotify_ai.ai.memory.recall_eval import RecallFixture, RecallMemory, seed_memories
 from spotify_ai.ai.memory.retrieval import (
@@ -33,20 +31,10 @@ from spotify_ai.ai.memory.retrieval import (
     tokens,
 )
 
+from tests.conftest import run_live
+
 DIM = 768
 _SESSION = "f5-retrieval-test"
-
-#: One event loop for the whole module.  ``async_engine`` is module-level and
-#: pools connections bound to the loop that opened them, so a per-test
-#: ``asyncio.run()`` either fails with ``attached to a different loop`` or forces
-#: a fresh TLS+auth handshake through the Cloud SQL proxy for every test.  One
-#: loop keeps the pool usable and the live tests fast.
-_LOOP = asyncio.new_event_loop()
-
-
-def _run(coro):
-    """Run *coro* on the module's single event loop (see :data:`_LOOP`)."""
-    return _LOOP.run_until_complete(coro)
 
 
 def _onehot(index: int) -> list[float]:
@@ -210,22 +198,9 @@ class TestRetrieverGuards:
 
 
 # ── live: the lanes against the real database ───────────────────────────────
-
-
-@pytest.fixture
-def live_engine():
-    """The live async engine, skipping the test if the proxy/database is down."""
-    from spotify_ai.db.session import async_engine
-
-    async def probe() -> None:
-        async with async_engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-
-    try:
-        _run(probe())
-    except Exception as exc:  # noqa: BLE001 — any failure means "unreachable"
-        pytest.skip(f"live database unreachable: {exc}")
-    return async_engine
+# ``live_engine`` and ``run_live`` come from ``tests/conftest.py``: the app's
+# async engine is a process-wide singleton whose pooled connections belong to
+# one event loop, so the loop is owned there rather than per test module.
 
 
 @contextlib.asynccontextmanager
@@ -290,7 +265,7 @@ class TestLanesLive:
                 )
                 return [by_id[row["id"]] for row in rows]
 
-        assert _run(run()) == ["m_run"]
+        assert run_live(run()) == ["m_run"]
 
     def test_lexical_lane_survives_quotes_and_stopwords(self, live_engine):
         fixture = _fixture(
@@ -316,7 +291,7 @@ class TestLanesLive:
                     out.append([by_id[row["id"]] for row in rows])
                 return out
 
-        punctuated, stopwords_only, blank = _run(run())
+        punctuated, stopwords_only, blank = run_live(run())
         assert punctuated == ["m_vinyl"]
         assert stopwords_only == []
         assert blank == []
@@ -343,7 +318,7 @@ class TestLanesLive:
                 )
                 return [(by_id[row["id"]], row["similarity"]) for row in rows]
 
-        ranked = _run(run())
+        ranked = run_live(run())
         assert ranked[0][0] == "m_z"
         assert ranked[0][1] == pytest.approx(1.0, abs=1e-5)
         assert ranked[1][1] == pytest.approx(0.0, abs=1e-5)
@@ -380,7 +355,7 @@ class TestLanesLive:
                     out[mode] = {by_id[row["id"]]: row for row in rows}
                 return out
 
-        ranked = _run(run())
+        ranked = run_live(run())
         # The vector lane alone ranked the name last of the two ...
         assert ranked["vector"]["m_band"]["vector_rank"] == 2
         assert ranked["vector"]["m_bass"]["vector_rank"] == 1
@@ -417,6 +392,6 @@ class TestLanesLive:
                     out.append([row["id"] for row in rows])
                 return out
 
-        in_scope, out_of_scope = _run(run())
+        in_scope, out_of_scope = run_live(run())
         assert len(in_scope) == 1
         assert out_of_scope == []

@@ -9,6 +9,7 @@ occasionally hanging.  Tests must be deterministic and offline unless a test
 opts into the ``live`` marker explicitly.
 """
 
+import asyncio
 import os
 
 os.environ["LEARNING_SCHEDULER_ENABLED"] = "false"
@@ -35,8 +36,58 @@ os.environ["SESSION_PASSWORD"] = ""
 
 import pytest  # noqa: E402  (must follow the environment pin)
 from unittest.mock import AsyncMock  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 from src.spotify_ai.services.analytics_service import AnalyticsService  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Live-database access
+# ---------------------------------------------------------------------------
+# ``db.session.async_engine`` is a process-wide singleton, and asyncpg binds a
+# pooled connection to the event loop that opened it: using one from another
+# loop raises "attached to a different loop".  A test module that owned its own
+# loop would therefore leave the next module a pool it cannot use — and because
+# the honest response to an unreachable database is to *skip* (the suite must
+# pass on a host with no proxy), that failure mode is silent: live assertions
+# quietly stop running.  One loop for the process, held here, is the single
+# owner of the pool; ``dispose(close=False)`` is the escape hatch when a module
+# has left it bound to a loop that is gone.
+
+LIVE_LOOP = asyncio.new_event_loop()
+
+
+def run_live(coro):
+    """Run *coro* on the process-wide live-database event loop."""
+    return LIVE_LOOP.run_until_complete(coro)
+
+
+@pytest.fixture
+def live_engine():
+    """The app's async engine, or a skip when the live database is unreachable.
+
+    The skip is deliberate (see ``AGENTS.md``: no database or no Cloud SQL proxy
+    must still be a green suite); the tests that use this fixture then report
+    *why* they did not run instead of passing for the wrong reason.
+    """
+    from spotify_ai.db.session import async_engine
+
+    async def probe() -> None:
+        async with async_engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+
+    try:
+        run_live(probe())
+    except Exception as exc:
+        try:
+            # Drop connections bound to a loop that is no longer running.  Not
+            # ``close=True``: closing them from this loop is the thing that
+            # raises, and they are dead either way.
+            run_live(async_engine.dispose(close=False))
+            run_live(probe())
+        except Exception:
+            pytest.skip(f"live database unreachable: {exc!r}")
+    return async_engine
 
 
 @pytest.fixture
