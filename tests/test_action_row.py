@@ -384,6 +384,14 @@ class StubService:
     async def platform_breakdown(self) -> list[Any]:
         return []
 
+    async def listening_clock(self) -> Any:
+        """C-7's clock widget: the stub renders the empty state (``_safe``'s fallback)."""
+        return None
+
+    async def tempo_breakdown(self, *, period_days: int = 30) -> Any:
+        """C-8's tempo widget: the stub renders the empty state."""
+        return None
+
 
 def client(
     *, app_state: dict[str, Any] | None = None, track: TopTrackResponse | None = None

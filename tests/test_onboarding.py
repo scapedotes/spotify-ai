@@ -84,6 +84,13 @@ class StubService:
         self.genre_windows.append(period_days)
         return GENRES
 
+    async def listening_clock(self) -> Any:
+        """C-7's clock widget renders the empty state when the stub returns None."""
+        return None
+
+    async def tempo_breakdown(self, *, period_days: int = 30) -> Any:
+        return None
+
 
 class _Result:
     """The slice of SQLAlchemy's ``Result`` the onboarding queries use."""
@@ -349,9 +356,13 @@ class TestAnUnreadableFlagIsNotAFirstRun:
             assert response.status_code == 200, path
             assert response.headers.get("location") != "/onboarding", path
         assert db.failed_reads > 0, "the gate never tried to read the flag"
-        assert db.rollbacks > 0, "the poisoned session was left to poison the rest of the request"
+        assert db.rollbacks > 0, (
+            "the poisoned session was left to poison the rest of the request"
+        )
 
-    def test_the_read_failure_is_visible_in_the_log(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_the_read_failure_is_visible_in_the_log(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         client, _, _ = build_app(failing_reads=True)
         with caplog.at_level("WARNING"):
             client.get("/")

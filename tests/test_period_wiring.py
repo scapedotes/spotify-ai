@@ -61,6 +61,13 @@ class PeriodRecorder:
     async def platform_breakdown(self) -> Any:
         return self._record("platform_breakdown", None)
 
+    async def listening_clock(self) -> Any:
+        """The clock is period-less by design (C-7): it is the whole-history histogram."""
+        return self._record("listening_clock", None)
+
+    async def tempo_breakdown(self, *, period_days: int) -> Any:
+        return self._record("tempo_breakdown", period_days)
+
 
 def client_and_recorder() -> tuple[TestClient, PeriodRecorder]:
     app = FastAPI()
@@ -92,11 +99,13 @@ class TestTheResolverIsTheOnlySource:
         source-level counterpart: the explorer hands ``_chart_data`` the resolved day count, and
         that helper keeps an ``int`` annotation, so a string can never arrive there.
         """
-        assert '_chart_data(request, service, chart_type, period_ctx["period"])' in SOURCE
+        assert (
+            '_chart_data(request, service, chart_type, period_ctx["period"])' in SOURCE
+        )
         assert re.search(r"chart_type: str, period: int", SOURCE)
 
     def test_the_all_time_window_is_a_named_period_not_a_number(self) -> None:
-        assert "resolve_period(\"all\")" in SOURCE
+        assert 'resolve_period("all")' in SOURCE
 
     def test_every_period_parameter_is_a_string(self) -> None:
         # Keep the URL spelling (a slug) accepted; the resolver owns the mapping to days.
@@ -244,8 +253,10 @@ class TestTheOneControl:
     def test_no_screen_carries_a_second_control(self) -> None:
         for name in ("dashboard.html", "explore.html"):
             source = (TEMPLATES / name).read_text()
-            assert source.count("period-selector") == 0, name  # it lives in the partial now
-            assert '_period_selector.html' in source, name
+            assert source.count("period-selector") == 0, (
+                name
+            )  # it lives in the partial now
+            assert "_period_selector.html" in source, name
 
     def test_the_explorer_shares_the_same_control_and_keeps_its_chart(self) -> None:
         html = self.page("/explore?period=7d")
@@ -265,7 +276,13 @@ class TestTheOneControl:
     def test_the_control_comes_from_the_resolver_table(self) -> None:
         """A sixth value could not appear in the HTML without appearing in the table."""
         context = pages._period_context("30d")
-        assert [p["slug"] for p in context["periods"]] == ["7d", "30d", "90d", "1y", "all"]
+        assert [p["slug"] for p in context["periods"]] == [
+            "7d",
+            "30d",
+            "90d",
+            "1y",
+            "all",
+        ]
         assert all(p["label"] for p in context["periods"])
 
 
@@ -297,7 +314,10 @@ class TestACustomRangeIsNotAFifthValue:
         """An explicit numeric range has a bound; an unknown *slug* falls back instead. Both are
         deliberate: a stale link must render, and a nonsensical range must not."""
         client, _ = client_and_recorder()
-        assert client.get("/explore/chart?chart_type=bar&period_days=99999").status_code == 422
+        assert (
+            client.get("/explore/chart?chart_type=bar&period_days=99999").status_code
+            == 422
+        )
 
     def test_the_page_tells_its_script_which_window_is_in_force(self) -> None:
         """`PERIOD_SLUG` is how the script keeps the CSV link and the reset in step with the URL."""
