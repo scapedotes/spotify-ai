@@ -8,12 +8,14 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ## 2026-09-28 · `E-3` — the artist discography: one artist's whole list, marked, ordered, and honest about its gaps
 
-**What changed.** E-1's "Artist discography" door now opens a real surface. `/discover/artist` is the
-picker — the artists this catalogue holds tracks for (`19,611` of `19,646`, most played first), each
-row carrying how many tracks and albums we hold and how many plays we have — and
-`/discover/artist/{artist_id}` is one artist's whole catalogue: every track the `tracks` table holds
-for them, grouped under its album, ordered by one documented rule, each row marked **Owned**,
-**Liked** and **Played** independently. Three statements in `src/spotify_ai/db/queries.py` are the
+**What changed.** E-1's "Artist discography" door now opens a real surface. `/discover/discography` is
+the picker — the artists this catalogue holds tracks for (`19,611` of `19,646`, most played first),
+each row carrying how many tracks and albums we hold and how many plays we have — and
+`/discover/discography/{artist_id}` is one artist's whole catalogue: every track the `tracks` table
+holds for them, grouped under its album, ordered by one documented rule, each row marked **Owned**,
+**Liked** and **Played** independently. Both paths sit under E-1's hub (`/discover`), whose
+`discography` card is the door in the first place: the surface is E-1's href answering with a list
+rather than a placeholder. Three statements in `src/spotify_ai/db/queries.py` are the
 whole source of that page (`discography_artists`, `discography_header`, `discography_tracks`): they
 read `tracks`, `albums`, `listening_history`, `saved_tracks`, `saved_albums`, `track_features` and
 `playlist_tracks` and nothing else, so the item's first criterion — *the list comes from our own
