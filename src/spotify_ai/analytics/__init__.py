@@ -1,6 +1,7 @@
 """Analytics service, schemas, and query layer."""
 
 from spotify_ai.analytics.schemas import (
+    ArtistContext,
     DailyTrend,
     DashboardSummary,
     GenreDistribution,
@@ -19,6 +20,7 @@ from spotify_ai.analytics.service import AnalyticsService
 
 __all__ = [
     "AnalyticsService",
+    "ArtistContext",
     "DailyTrend",
     "DashboardSummary",
     "GenreDistribution",

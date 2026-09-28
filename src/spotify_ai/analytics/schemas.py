@@ -15,7 +15,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class TopArtistResponse(BaseModel):
-    """A single artist entry in the top-artists leaderboard."""
+    """A single artist entry in the top-artists leaderboard.
+
+    ``artist_id`` is ``artists.id`` — the row's own page (C-6).  It is optional
+    only for backwards compatibility with a payload built by hand; the query
+    always selects it, because without it a leaderboard row would have no
+    destination.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -24,6 +30,9 @@ class TopArtistResponse(BaseModel):
     hours: float = Field(ge=0, description="Total hours listened")
     genre_hint: str | None = Field(
         default=None, description="Comma-separated genre tags (first artist genre)"
+    )
+    artist_id: int | None = Field(
+        default=None, description="``artists.id`` — the row's own page (C-6)"
     )
 
 
@@ -41,6 +50,9 @@ class TopTrackResponse(BaseModel):
     can identify a track only by a synthetic local URI, and a row with no real
     id must keep the documented search fallback rather than point at a page
     Spotify will 404.
+
+    ``track_id`` is ``tracks.id`` — our own track page (C-5).  The artist page's
+    rows carry it so each one opens the same context page a history row does.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -49,6 +61,9 @@ class TopTrackResponse(BaseModel):
     artist_name: str = Field(description="Primary artist name")
     plays: int = Field(ge=0, description="Total play count in the period")
     hours: float = Field(ge=0, description="Total hours listened")
+    track_id: int | None = Field(
+        default=None, description="``tracks.id`` — our own track page (C-5)"
+    )
     spotify_id: str | None = Field(
         default=None,
         description="Real Spotify track ID — the deep link's path segment",
@@ -614,6 +629,49 @@ class TrackContext(BaseModel):
     memories: list[TrackMemory] = Field(
         default_factory=list,
         description="Stored memories that name this track or artist",
+    )
+
+
+class ArtistContext(BaseModel):
+    """C-6 · the page a top-artists row links to: one artist in our own terms.
+
+    The split the page renders: ``total_plays``/``first_played_at``/
+    ``last_played_at`` are all time (``artists.id`` is not a window), while
+    ``period_plays``, ``period_hours``, ``period_tracks`` and ``top_tracks`` are
+    counted over ``period_days`` — the window the query named in its own SQL, so
+    the page can state which window its numbers came from.  ``period_label`` is
+    the period table's own label for that window, never re-derived here.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_id: int = Field(description="``artists.id``")
+    name: str = Field(description="Artist name")
+    genres: list[str] = Field(
+        default_factory=list, description="Genre tags, alphabetical and de-duplicated"
+    )
+    spotify_id: str | None = Field(
+        default=None, description="Real Spotify artist id, when the row has one"
+    )
+    total_plays: int = Field(ge=0, description="All-time plays of this artist")
+    first_played_at: datetime.datetime | None = Field(
+        default=None, description="Earliest play of this artist"
+    )
+    last_played_at: datetime.datetime | None = Field(
+        default=None, description="Most recent play of this artist"
+    )
+    period_days: int = Field(
+        ge=1, description="The trailing window the period numbers were counted over"
+    )
+    period_label: str = Field(
+        description="Human label for the window (from the period table)"
+    )
+    period_plays: int = Field(ge=0, description="Plays within the window")
+    period_hours: float = Field(ge=0, description="Hours within the window")
+    period_tracks: int = Field(ge=0, description="Distinct tracks played in the window")
+    top_tracks: list[TopTrackResponse] = Field(
+        default_factory=list,
+        description="This artist's most-played tracks within the window",
     )
 
 

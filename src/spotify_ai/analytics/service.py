@@ -18,6 +18,7 @@ from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
 from spotify_ai.analytics.schemas import (
+    ArtistContext,
     DailyTrend,
     DashboardSummary,
     DayOfWeekBreakdown,
@@ -51,12 +52,16 @@ from spotify_ai.analytics.schemas import (
     TrackMemory,
 )
 from spotify_ai.db.queries import (
+    ARTIST_CONTEXT_TRACK_LIMIT,
     MOOD_QUADRANTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
     TEMPO_EDGES,
     TRACK_CONTEXT_HISTORY_LIMIT,
     TRACK_CONTEXT_MEMORY_LIMIT,
+    get_artist_header,
+    get_artist_top_tracks,
+    get_artist_window,
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
@@ -95,6 +100,20 @@ log = logging.getLogger(__name__)
 
 
 _SPOTIFY_TRACK_PREFIX = "spotify:track:"
+
+
+def _artist_genres(raw: str | None) -> list[str]:
+    """The artist's genre tags, de-duplicated and alphabetical.
+
+    ``get_artist_header`` hands back the tags as one comma-separated string
+    (``string_agg`` in the artist's own ``genres``-ordered query); the payload
+    carries them as a list.  Sorting and de-duplicating here keeps one artist's
+    badges in the same order on every request even where the JSONB array holds a
+    repeated tag.
+    """
+    if not raw:
+        return []
+    return sorted({tag.strip() for tag in raw.split(",") if tag.strip()})
 
 
 def spotify_track_id(uri: str | None) -> str | None:
@@ -274,11 +293,99 @@ class AnalyticsService:
                 plays=self._coerce_int(r["plays"]),
                 hours=round(self._coerce_float(r["hours"]), 2),
                 genre_hint=r.get("genre_hint"),
+                artist_id=(
+                    self._coerce_int(r["artist_id"])
+                    if r.get("artist_id") is not None
+                    else None
+                ),
             )
             for r in rows
         ]
         global_query_cache.set(key, results)
         return results
+
+    async def artist_context(
+        self,
+        artist_id: int,
+        period_days: int = 30,
+        track_limit: int = ARTIST_CONTEXT_TRACK_LIMIT,
+    ) -> ArtistContext | None:
+        """C-6 · one artist in our own terms — the page a leaderboard row opens.
+
+        ``None`` means "there is no such artist" and only that: the page answers
+        404 for it.  An artist nobody has played still returns an
+        ``ArtistContext`` (``total_plays`` 0, an empty window) — "we have never
+        played this artist" and "there is no such artist" are different answers
+        and the page says which one it is.
+
+        The window is read off the query that produced the numbers
+        (``:period_days AS period_days``), the rule ``stats_home`` and
+        ``mood_map`` already follow, so the heading cannot state a window the
+        numbers were not counted over.  ``period_label`` comes from the period
+        table rather than being re-derived here.
+        """
+        key = self._cache_key(
+            "artist_context",
+            artist_id=artist_id,
+            period_days=period_days,
+            limit=track_limit,
+        )
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        header = await self._fetch_one(get_artist_header(artist_id))
+        if header is None:
+            return None
+
+        window_stmt = get_artist_window(artist_id, period_days=period_days)
+        named_window = self._named_window(window_stmt)
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+
+        window = await self._fetch_one(window_stmt, params or None)
+        track_rows = await self._fetch_all(
+            get_artist_top_tracks(
+                artist_id, period_days=named_window, limit=track_limit
+            ),
+            params or None,
+        )
+
+        name = header["name"]
+        context = ArtistContext(
+            artist_id=self._coerce_int(header["artist_id"]),
+            name=name,
+            genres=_artist_genres(header.get("genres")),
+            # A local ``local:artist:…`` URI is not a Spotify identity; only a
+            # resolved ``spotify_id`` (or a genuine URI) may build the link.
+            spotify_id=header.get("spotify_id")
+            or spotify_track_id(header.get("spotify_uri")),
+            total_plays=self._coerce_int(header["total_plays"]),
+            first_played_at=header.get("first_played_at"),
+            last_played_at=header.get("last_played_at"),
+            period_days=named_window,
+            period_label=resolve_period(named_window).label,
+            period_plays=self._coerce_int(window["plays"]) if window else 0,
+            period_hours=round(self._coerce_float(window["hours"]), 2)
+            if window
+            else 0.0,
+            period_tracks=self._coerce_int(window["tracks"]) if window else 0,
+            top_tracks=[
+                TopTrackResponse(
+                    name=r["name"],
+                    artist_name=name,
+                    plays=self._coerce_int(r["plays"]),
+                    hours=round(self._coerce_float(r["hours"]), 2),
+                    track_id=self._coerce_int(r["track_id"]),
+                    spotify_id=spotify_track_id(r.get("spotify_uri")),
+                    spotify_uri=r.get("spotify_uri"),
+                )
+                for r in track_rows
+            ],
+        )
+        global_query_cache.set(key, context)
+        return context
 
     async def top_tracks(
         self, period_days: int = 30, limit: int = 20

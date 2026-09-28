@@ -59,10 +59,16 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
     or NULL when the artist has no synced genres — the leaderboard renders it
     under the artist name, so it has to be selected here rather than defaulted
     to NULL by the service.
+
+    ``artist_id`` is the ``artists.id`` the row is counted on, which is what a
+    row needs to link to that artist's own page (C-6).  It is the same column the
+    aggregate groups by, so the id and the name on a row cannot come from two
+    different artists.
     """
     return text(
         f"""
         SELECT
+            a.id                                     AS artist_id,
             a.name,
             COUNT(DISTINCT lh.id)                    AS plays,
             COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
@@ -86,6 +92,119 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
         LIMIT :limit
         """
     ).bindparams(period_days=period_days, limit=limit, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
+# One artist (C-6 — the page a leaderboard row links to)
+# ---------------------------------------------------------------------------
+
+#: How many of an artist's own tracks its page lists for the selected window.
+ARTIST_CONTEXT_TRACK_LIMIT = 10
+
+#: The artist's genre tags as one comma-separated string, ordered so the same
+#: artist renders the same tags in the same order on every request.  ``COALESCE``
+#: keeps the set-returning function legal for an artist whose ``genres`` is NULL.
+_ARTIST_GENRE_LIST = (
+    "(SELECT string_agg(g.genre, ', ' ORDER BY g.genre) "
+    "FROM jsonb_array_elements_text(COALESCE(a.genres, '[]'::jsonb)) AS g(genre))"
+)
+
+
+def get_artist_header(artist_id: int) -> TextClause:
+    """One artist's identity and all-time play summary — the page's heading.
+
+    ``total_plays`` is every play of any of the artist's tracks, all time, not a
+    window: the leaderboard row that links here is a windowed number, but the
+    question *"how much have I played this artist"* is answered all time (the
+    same split :func:`get_track_header` makes).  The windowed numbers arrive from
+    :func:`get_artist_window`, which names its window in its own SQL.
+
+    The lifetime aggregate is one ``LEFT JOIN LATERAL`` rather than three
+    correlated subqueries, so an artist with no plays still returns exactly one
+    row (``total_plays = 0``) instead of vanishing.
+    """
+    return text(
+        f"""
+        SELECT
+            a.id                        AS artist_id,
+            a.name                      AS name,
+            a.spotify_uri               AS spotify_uri,
+            a.spotify_id                AS spotify_id,
+            {_ARTIST_GENRE_LIST}        AS genres,
+            COALESCE(lifetime.plays, 0) AS total_plays,
+            lifetime.first_played_at    AS first_played_at,
+            lifetime.last_played_at     AS last_played_at
+        FROM artists a
+        LEFT JOIN LATERAL (
+            SELECT
+                COUNT(*)    AS plays,
+                MIN(lh.ts)  AS first_played_at,
+                MAX(lh.ts)  AS last_played_at
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            WHERE t.artist_id = a.id
+        ) AS lifetime ON TRUE
+        WHERE a.id = :artist_id
+        """
+    ).bindparams(artist_id=int(artist_id))
+
+
+def get_artist_window(artist_id: int, period_days: int = 30) -> TextClause:
+    """One artist's plays, hours and distinct tracks over the trailing window.
+
+    Names its window with the same expression the three period-aware
+    leaderboards share (:func:`_trailing_window`) and carries it on the row, so
+    the artist page's numbers are counted over the window its heading states
+    (C-6, and the C-2 rule the leaderboards already follow).
+    """
+    return text(
+        f"""
+        SELECT
+            COUNT(*)                    AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            COUNT(DISTINCT lh.track_id) AS tracks,
+            {_PERIOD_DAYS_COLUMN}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        WHERE t.artist_id = :artist_id
+          AND lh.ts >= {_trailing_window()}
+        """
+    ).bindparams(period_days=period_days, artist_id=int(artist_id), data_anchor=None)
+
+
+def get_artist_top_tracks(
+    artist_id: int, period_days: int = 30, limit: int = 10
+) -> TextClause:
+    """The artist's own most-played tracks over the trailing *period_days*.
+
+    The same projection as :func:`get_top_tracks` narrowed to one artist, plus
+    ``t.id`` so a row can open our own track page (C-5) exactly as a history row
+    does.  Counted over the window the caller named, and the window travels on
+    the row.
+    """
+    return text(
+        f"""
+        SELECT
+            t.id                  AS track_id,
+            t.name                AS name,
+            t.spotify_uri         AS spotify_uri,
+            COUNT(*)              AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+            {_PERIOD_DAYS_COLUMN}
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        WHERE t.artist_id = :artist_id
+          AND lh.ts >= {_trailing_window()}
+        GROUP BY t.id, t.name, t.spotify_uri
+        ORDER BY plays DESC, t.name ASC
+        LIMIT :limit
+        """
+    ).bindparams(
+        period_days=period_days,
+        artist_id=int(artist_id),
+        limit=limit,
+        data_anchor=None,
+    )
 
 
 # ---------------------------------------------------------------------------
