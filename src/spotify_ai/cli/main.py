@@ -196,6 +196,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Which learning job to run once",
     )
 
+    # -- second-genres -- the second genre source for played-but-genreless
+    # artists, with a provenance row per genre (roadmap F-13 / KI-011)
+    sg = sub.add_parser(
+        "second-genres",
+        help="Ask a second genre source about played artists Spotify gave no "
+        "genres for (F-13), and report where every genre came from",
+    )
+    sg.add_argument(
+        "--source",
+        default=None,
+        choices=["off", "musicbrainz", "lastfm", "discogs"],
+        help="Override SECOND_GENRE_SOURCE for this run",
+    )
+    sg.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Max artists this run (0 = the whole queue)",
+    )
+    sg.add_argument(
+        "--min-plays",
+        type=int,
+        default=None,
+        help="Only artists with at least this many plays (default: SECOND_GENRE_MIN_PLAYS)",
+    )
+    sg.add_argument(
+        "--status",
+        action="store_true",
+        help="Report the source, the queue and the provenance coverage; call nothing",
+    )
+    sg.add_argument(
+        "--backfill-provenance",
+        action="store_true",
+        help="Label every already-stored genre 'spotify' and print the coverage",
+    )
+    sg.add_argument("--json", action="store_true", help="Print the result as JSON")
+
     # -- pool-plan -- the derived connection pool, stated (roadmap I-6)
     pp = sub.add_parser(
         "pool-plan",
@@ -268,6 +305,138 @@ def _handle_pool_plan(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # Display helpers
 # ---------------------------------------------------------------------------
+
+
+def _handle_second_genres(args: argparse.Namespace) -> int:
+    """Second genre source for played-but-genreless artists (roadmap F-13).
+
+    Three modes, all read-only unless a drain is actually asked for:
+
+    * ``--status``               what the source is, how big the queue is, and
+                                 how much of the genre data has provenance;
+    * ``--backfill-provenance``  label every already-stored genre ``spotify``;
+    * (default)                  drain the queue, bounded by ``--limit``.
+
+    The drain is rate-limit aware and resumable, so a bounded run is a
+    checkpoint rather than a restart: run it again and it continues.
+    """
+    import json
+
+    from sqlalchemy.orm import Session
+
+    from spotify_ai.config.settings import Settings
+    from spotify_ai.db.session import sync_engine
+    from spotify_ai.enrichment.genre_sources import configured_source
+    from spotify_ai.services.genre_provenance_service import GenreProvenanceService
+
+    overrides: dict[str, Any] = {}
+    if args.source:
+        overrides["second_genre_source"] = args.source
+    settings = Settings(**overrides) if overrides else Settings()
+
+    # The provenance half (labelling genres that are already stored) needs no
+    # source and calls none, so it runs with ``off`` too; only an actual drain
+    # refuses without a configured source.
+    with Session(sync_engine) as db:
+        service = GenreProvenanceService(
+            db, configured_source(settings=settings), settings=settings
+        )
+        if args.backfill_provenance:
+            created = service.backfill_spotify_provenance()
+            payload = {
+                "backfilled": created,
+                "provenance": service.provenance_summary(),
+            }
+            print(
+                json.dumps(payload, indent=2)
+                if args.json
+                else _format_provenance(payload)
+            )
+            return 0
+
+        if args.status:
+            payload = service.status()
+            print(
+                json.dumps(payload, indent=2) if args.json else _format_status(payload)
+            )
+            return 0
+
+        if service.source is None:
+            print(
+                "no second genre source configured: set SECOND_GENRE_SOURCE="
+                "musicbrainz (key-less) or pass --source",
+                file=sys.stderr,
+            )
+            return 2
+
+        result = service.run(min_plays=args.min_plays, max_artists=args.limit)
+        payload = result.as_dict()
+        payload["provenance"] = service.provenance_summary()
+        payload["remaining"] = service.pending_count()
+
+    print(
+        json.dumps(payload, indent=2) if args.json else _format_second_genres(payload)
+    )
+    return 0
+
+
+def _format_second_genres(payload: dict[str, Any]) -> str:
+    """Human-readable summary of one secondary-genre run."""
+    lines = [
+        f"source:            {payload.get('source')}",
+        f"artists checked:   {payload.get('artists_checked')}",
+        f"artists filled:    {payload.get('artists_filled')}",
+        f"genres recorded:   {payload.get('genres_recorded')}",
+        f"lookups:           {payload.get('lookups')} (cache hits: {payload.get('cache_hits')})",
+        f"empty answers:     {payload.get('empties')}",
+        f"errors:            {payload.get('errors')}",
+        f"waited:            {payload.get('waited_seconds')}s (rate limit)",
+        f"still pending:     {payload.get('remaining')}",
+    ]
+    provenance = payload.get("provenance") or {}
+    lines.append(
+        "provenance:        {with_provenance}/{genre_rows} genre rows labelled, "
+        "{missing} missing".format(**provenance)
+        if provenance
+        else "provenance:        unknown"
+    )
+    return "\n".join(lines)
+
+
+def _format_status(payload: dict[str, Any]) -> str:
+    """Human-readable provenance/queue status."""
+    pending = payload.get("pending")
+    lines = [
+        f"second source:     {payload.get('source')} (available: {payload.get('available')})",
+        f"terms:             {payload.get('terms')}",
+        f"min interval:      {payload.get('min_interval_seconds')}s between calls",
+        f"genreless played:  {payload.get('genreless_played')}",
+        f"pending:           {pending if pending is not None else 'n/a (no source configured)'}",
+    ]
+    provenance = payload.get("provenance") or {}
+    lines.append(
+        "genre rows:        {genre_rows} ({with_provenance} labelled, {missing} missing)".format(
+            **provenance
+        )
+        if provenance
+        else "genre rows:        unknown"
+    )
+    if provenance.get("by_source"):
+        lines.append(f"by source:         {provenance['by_source']}")
+    return "\n".join(lines)
+
+
+def _format_provenance(payload: dict[str, Any]) -> str:
+    """Human-readable provenance backfill result."""
+    provenance = payload.get("provenance") or {}
+    return "\n".join(
+        [
+            f"rows inserted:     {payload.get('backfilled')}",
+            "genre rows:        {genre_rows} ({with_provenance} labelled, "
+            "{missing} missing)".format(**provenance),
+            f"by source:         {provenance.get('by_source')}",
+        ]
+    )
 
 
 def _print_table(rows: list[dict[str, Any]], headers: list[str]) -> None:
@@ -748,6 +917,11 @@ def main(argv: list[str] | None = None) -> None:
         fn(args)
     elif args.command == "enrich":
         _enrich_handler()(args)
+    elif args.command == "second-genres":
+        # Same contract as ``cost``/``job``: the report is the whole output, so
+        # ``--json`` pipes into jq without a "Completed in" line in it.  The
+        # exit code is the contract (2 = no second source configured).
+        sys.exit(_handle_second_genres(args))
     elif args.command == "cost":
         # Same contract as ``job``: the report is the whole output, so ``--json``
         # pipes into jq without a "Completed in" line landing in the JSON.
