@@ -459,3 +459,72 @@ first one in the campaign that is not a sample.
 cherry-picked here and the suite runs serially. Both items append to `src/spotify_ai/db/queries.py`,
 so that integration is expected to conflict and will be resolved hunk by hunk. Nothing was deployed;
 `A-5`/`A-9`/`A-13`/`I-2` remain owner-gated.
+
+
+## Wave 20 — resumed 2026-09-28T21:02:38Z: two children on the salvaged items, and GitLab's real state
+
+**Why the previous session "lost" the provider.** It did not lose it to a bad model or a missing
+header. Ten parallel children on one OpenCode Go key is the measured failure shape — the campaign's
+own record already says so (2 is the shape that keeps the provider healthy, 4 is the ceiling this
+host has sustained, 10 fails). The provider is healthy right now: `https://opencode.ai/zen/go/v1`
+returns **200** both with and without an `x-opencode-session` header, so the earlier
+`APIConnectionError` storm was load, not auth. Wave 20 therefore dispatches **exactly two** children.
+
+**Where the campaign actually stands.** `ops/agentic/state/plan.json` was stale by two items: the
+wave-18 children finished **D-5** (`48682d8`, the studio editing block) and **E-4** (`c53eb81`, explore
+genres), and both are on `feat/personalization-learning-loop` with their test files
+(`tests/test_playlist_studio.py`, `tests/test_genre_explore.py`, `tests/test_genre_bars.py`,
+`tests/test_genre_provenance_service.py`). The record is corrected: **72/102 = 70.6 %**, target 60 %.
+
+**Orchestrator baseline before dispatch** — the four D-5/E-4 test files plus the property ratchet,
+run in the main checkout:
+`403 passed, 0 warnings, 0 failed in 125.16s`. Green. The two wave-19 children had never been
+verified, so this is the first green reading that covers their work.
+
+**Wave 20 = the two items wave 19 dropped.** Both wave-19 children (D-10, E-6) were killed mid-item
+by the 2026-09-28 host crash. Their salvage is on their own branches and is substantial — `wip/D-10`
+carries `7defa38` (652 lines: the covers store, migration `015_playlist_covers.sql` + rollback, the
+`PlaylistCover` model with its check constraint, the `web/covers.py` renderer) and `wip/E-6` carries
+`88bcd5f` (881 lines: `services/releases.py` and ~317 lines of builders in `db/queries.py`). Neither
+has a test file and neither is reachable from a page or a route. Both worktrees are clean and import
+from their own `src/` (`PYTHONPATH=$PWD/src` verified), their `.env` and `.venv` symlinks are in
+place, and the Cloud SQL proxy is listening on 127.0.0.1:5432 (PostgreSQL 17.11). The wave-19 briefs
+were copied in as `BRIEF.md` — they are untracked in the main checkout, so they do **not** propagate
+to a worktree on their own; that is a gap worth remembering for every future wave.
+
+**The discovery that changes I-2: GitLab CI has never run this repository's tests.** Every job in
+every recent pipeline on `n01005459-group1/spotify-ai` — `ruff-check`, `ruff-format`, `pytest`,
+`e2e` — fails with `ci_quota_exceeded`, checked on pipelines `2891021182`, `2890985515` and
+`2890953885`. Not one assertion has ever executed on a GitLab runner. Combined with GitHub Actions
+being refused before its first step over a $0 budget (KI-013), the repository has **no working
+remote CI at all**, and `scripts/ci.sh` — which the campaign already treats as the local authority —
+is not a workaround, it is the only gate that exists. The `-m "not live"` deselection gap that
+GitLab Duo reports for `.gitlab-ci.yml` (`pytest` runs `--ignore=tests/e2e --ignore=smoke` with no
+marker selection, so every `@pytest.mark.live` test runs against the empty service database) is
+therefore real but currently unobservable: fixing it changes nothing until minutes exist. It is
+recorded, not fixed, and it belongs to I-2.
+
+**GitLab Duo: consulted, and two of its three verdicts are wrong.** `glab duo cli` (v9.25.0, driven
+headless) reviewed `95e5c21` last session; its report is
+`/home/hoffe/.hermes/cache/scratch/duo_review.txt`. Its findings were re-derived against a live,
+seeded tree this session rather than trusted:
+
+- `tests/test_action_row.py:26` carries `from __future__ import annotations`, which AGENTS.md line 69
+  forbids — **true**, but not this commit's doing and not one file's problem: **37 files** under
+  `src/` and `tests/` carry it. The rule is unenforced; the honest fix is a ruff rule (`FA100`), not a
+  37-file sweep inside a feature wave. Recorded.
+- `tests/test_db_timeouts.py` + `tests/test_failure_drills.py` "assert degradation when the DB is
+  down, but the DB is up, so they are real defects that fail on any tree with a database" — **false**.
+  Measured here, database up and seeded: `16 passed in 30.34s`. They bring their own RFC 5737
+  blackhole and their own subprocess; they do not care what CI's database is doing.
+- `tests/test_digest_page.py` + `tests/test_weekly_digest.py` "skip only on connection error, so they
+  fail on a schema-only database" — **false on a seeded tree**. Measured: `43 passed in 12.82s`.
+
+Duo is useful as an independent reader of a *diff*; its environment taxonomy is not evidence and must
+be measured before it is recorded. Two of its three "real defect" verdicts did not survive contact
+with the suite.
+
+**Still open, and still the owner's.** `A-5` (redeploy from the branch), `A-9` (log-based alerts),
+`A-13` (cold start) and `I-2` (green run + master as truth) are unchanged and blocked on the owner.
+Nothing was deployed and nothing was pushed this wave; the two children commit to `wip/D-10` and
+`wip/E-6` only.
