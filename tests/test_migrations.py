@@ -41,7 +41,12 @@ apply_migrations = _load("apply_migrations", "scripts/apply_migrations.py")
 env_check = _load("env_check", "scripts/env_check.py")
 
 LEDGER = apply_migrations.LEDGER_TABLE
-ROLLBACK_NAMES = {"001_rollback.sql", "008_rollback.sql", "010_rollback.sql"}
+ROLLBACK_NAMES = {
+    "001_rollback.sql",
+    "008_rollback.sql",
+    "010_rollback.sql",
+    "014_genre_provenance_rollback.sql",
+}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────
@@ -115,7 +120,7 @@ def _ledger_names(conn: Any) -> list[str]:
 
 
 class TestOrderingRule:
-    def test_plan_is_exactly_the_fourteen_forward_migrations(self) -> None:
+    def test_plan_is_exactly_the_fifteen_forward_migrations(self) -> None:
         names = [path.name for path in apply_migrations.migration_plan()]
         assert names == [
             "001_schema_expansion.sql",
@@ -132,6 +137,7 @@ class TestOrderingRule:
             "011_feature_vector_norm.sql",
             "012_artist_spotify_id.sql",
             "013_reconcile_schema_divergence.sql",
+            "014_genre_provenance.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:

@@ -26,6 +26,7 @@ Forward files sort by `(int(number), suffix, filename)`. Therefore:
 002_memory_freshness_index.sql
 …
 012_artist_spotify_id.sql
+014_genre_provenance.sql
 ```
 
 `001` < `001b` < `002`. The `b` suffix encodes "after 001, before 002" — the file
@@ -134,3 +135,15 @@ transactions or scratch schemas, so no real data is written.
 `tests/test_schema_reconciliation.py` proves the KI-023 halves: the first live run
 is refused, and a from-scratch rebuild matches live within the recorded
 difference (it builds the rebuild in a throw-away database that teardown drops).
+
+### Migrations outside `public` (`014`)
+
+`014_genre_provenance.sql` creates the ``genre`` schema, the second genre
+source's provenance table and its lookup cache (roadmap **F-13**). Those tables
+are deliberately *not* in ``public``, for the same reason the ledger is not: the
+schema hash and the drift guard's live-vs-rebuild comparison cover ``public``
+only, so this item's schema cannot make two items landing in parallel against
+one database look like drift to each other. The ORM mirrors it — the models
+carry ``schema="genre"`` and a ``before_create`` hook creates the schema — so
+``Base.metadata.create_all`` (bootstrap, and the drift guard's rebuild half) and
+a migrated database still agree.

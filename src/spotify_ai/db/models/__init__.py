@@ -21,7 +21,9 @@ from sqlalchemy import (
     JSON,
     String,
     Text,
+    event,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -1058,3 +1060,112 @@ class SyncState(Base):
 
     def __repr__(self) -> str:
         return f"<SyncState source={self.source!r} status={self.last_status!r}>"
+
+
+# ---------------------------------------------------------------------------
+# Genre provenance and the second genre source's cache (roadmap F-13)
+# ---------------------------------------------------------------------------
+#
+# Both tables live in their own ``genre`` schema rather than in ``public``, for
+# the same reason the migration ledger does: ``scripts/env_check.py`` and the
+# drift guard hash ``public`` only, so enrichment bookkeeping that lives
+# elsewhere can never itself look like schema drift between live and a
+# from-scratch rebuild (``Base.metadata.create_all`` plus every migration).
+# The schema is created by the ``before_create`` hook below, so a fresh
+# database built from the ORM comes out exactly like a migrated one.
+
+GENRE_SCHEMA = "genre"
+
+
+class ArtistGenreSource(Base):
+    """One row per (artist, genre): *where that genre came from*.
+
+    The genre strings themselves stay in ``artists.genres`` so every existing
+    query keeps working; this table is the provenance column, one row per genre
+    rather than one per artist, because an artist's genres can come from more
+    than one source (``spotify`` for what it returned, a second source for the
+    gap it left).
+    """
+
+    __tablename__ = "artist_genre_source"
+    __table_args__ = {"schema": GENRE_SCHEMA}
+
+    artist_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("artists.id", ondelete="CASCADE"),
+        primary_key=True,
+        doc="The artist whose genres these are",
+    )
+    genre: Mapped[str] = mapped_column(
+        Text, primary_key=True, doc="The genre string, as written in artists.genres"
+    )
+    source: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        doc="spotify | musicbrainz | lastfm | discogs",
+    )
+    confidence: Mapped[float | None] = mapped_column(
+        Float, nullable=True, doc="Source-specific confidence (optional)"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    def __repr__(self) -> str:
+        return f"<ArtistGenreSource artist={self.artist_id} genre={self.genre!r} source={self.source!r}>"
+
+
+class GenreSourceCache(Base):
+    """One external genre lookup, cached — the rate-limit-aware resume cursor.
+
+    A row exists exactly when the source has been asked about that artist, and
+    ``expires_at`` decides whether the answer is still trusted.  That is what
+    makes a run *resumable*: an artist already answered is not asked again, so
+    an interrupted run continues where it stopped, and *rate-limit aware*: the
+    caller spends one request per uncached artist and obeys ``Retry-After``.
+    """
+
+    __tablename__ = "genre_source_cache"
+    __table_args__ = {"schema": GENRE_SCHEMA}
+
+    source: Mapped[str] = mapped_column(
+        String(32), primary_key=True, doc="musicbrainz | lastfm | discogs"
+    )
+    artist_key: Mapped[str] = mapped_column(
+        String(512), primary_key=True, doc="Normalised (case-folded) artist name"
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, doc="found | empty | error"
+    )
+    genres: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="When this answer stops being trusted (NULL = never expires)",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<GenreSourceCache source={self.source!r} artist={self.artist_key!r} "
+            f"status={self.status!r}>"
+        )
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _create_genre_schema(target: Any, connection: Any, **kwargs: Any) -> None:
+    """Create the ``genre`` schema before ``create_all`` targets its tables.
+
+    Without this a from-scratch rebuild (``Base.metadata.create_all``) fails on
+    the first ``genre.*`` table, which would make the drift guard's rebuild half
+    the only path that cannot be built.
+    """
+    connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {GENRE_SCHEMA}"))
