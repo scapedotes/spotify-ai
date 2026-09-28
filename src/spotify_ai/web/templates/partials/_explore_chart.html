@@ -1,4 +1,10 @@
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state.  The chart has no single root of its own (the
+   spinner sits beside it), so it is wrapped: one element carries the contract,
+   and a fragment swap replaces the whole surface rather than half of one. #}
+{% set _state = surface_state(chart_data, db_offline) %}
 <span id="explore-chart-loading" class="htmx-indicator loading-spinner" style="position:absolute;top:50%;left:50%;margin:-12px 0 0 -12px;z-index:5;"></span>
+<div class="explore-chart-surface" data-surface="explore-chart" data-surface-state="{{ _state }}">
 
 {% if chart_data %}
   {% if chart_type == "bar" %}
@@ -166,13 +172,12 @@
   {% endif %}
 
 {% else %}
-  {% if db_offline %}
-  <div class="empty-state-full">
-    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><path d="M6 6h.01M6 18h.01"/></svg>
-    <h2>Database Offline</h2>
-    <p>Chart data is unavailable while the database is unreachable.</p>
+  {% if _state == "error" %}
+  <div class="empty-state-full" data-surface="explore-chart" data-surface-state="error">
+    {{ surface_state_block("error", "Chart data is unavailable while the database cannot be read.", surface="explore-chart", title="Database offline") }}
   </div>
   {% else %}
-  <p class="empty-state">No data available for the current selection.</p>
+  {{ surface_state_block("empty", "No data available for the current selection.", surface="explore-chart", title="Nothing to plot") }}
   {% endif %}
 {% endif %}
+</div>

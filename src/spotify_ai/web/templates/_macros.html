@@ -98,3 +98,40 @@
   <a class="ui-btn ui-btn-secondary ui-track-action-context" data-track-action="context" href="{{ _context_href }}">{{ context_label }}</a>
 </div>
 {%- endmacro -%}
+
+{# =========================================================================
+   B-4 · the four-state contract — one macro for the three non-data states
+   =========================================================================
+   ``surface_state(rows, db_offline)`` is the rule, stated once for the whole
+   template layer and imported by every data surface; ``web/surfaces.py`` states
+   the same rule in Python and ``tests/test_offline_states.py`` pins the two
+   together, so the template half cannot drift from the registry the offline
+   shell and the Python tests read.
+
+   ``role`` is not decoration: an error is an ``alert`` (the owner must hear it),
+   a status is a polite ``status``.  Import them ``with context`` like the action
+   row above::
+
+     {% from "_macros.html" import surface_state, surface_state_block with context %}
+     {% set _state = surface_state(tracks, db_offline) %}
+     {{ surface_state_block("empty", "No artist data available for this period.") }}
+
+   ``title`` is optional and exists so a surface can lead with the *claim*
+   ("No artists yet") and then the detail.  Neither branch states a colour or a
+   spacing value: the component classes carry that, which keeps the B-1
+   ad-hoc-CSS ratchet at its ceiling.
+   ========================================================================= #}
+
+{% macro surface_state(rows, db_offline=false) -%}
+{{- "error" if db_offline else ("empty" if not rows else "ready") -}}
+{%- endmacro -%}
+
+{% macro surface_state_block(state, message, surface="", title="") -%}
+<div class="ui-surface-state ui-surface-state--{{ state }}"
+     data-surface-state="{{ state }}"
+     {% if surface %}data-surface="{{ surface }}"{% endif %}
+     role="{{ 'alert' if state == 'error' else 'status' }}">
+  {% if title %}<span class="ui-surface-state-title">{{ title }}</span>{% endif %}
+  <p class="ui-surface-state-message">{{ message }}</p>
+</div>
+{%- endmacro -%}

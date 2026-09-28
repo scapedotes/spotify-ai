@@ -4,8 +4,17 @@
    Every category states its last *successful* run and the interval it runs on;
    a stale one carries the warning badge and the reason. The button posts to the
    guarded route, so a second press while a run is in flight starts nothing and
-   says so. #}
-<div class="card" data-testid="ingest-health-table">
+   says so.
+
+   B-4 · the four-state contract.  ``health`` is ``None`` when ``sync_state``
+   could not be read and ``[]`` when it was read and holds no categories — the
+   route keeps those answers apart (``web/ingest_health_routes.py::_health``)
+   so this table can say "unavailable" for one and "nothing registered" for the
+   other instead of printing one message for both. #}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _state = surface_state(health, db_offline) %}
+<div class="card" data-testid="ingest-health-table"
+     data-surface="ingest-health" data-surface-state="{{ _state }}">
   <div class="card-header">
     <h3 class="card-title">Ingest health</h3>
     <button class="ui-btn ui-btn-secondary"
@@ -32,9 +41,13 @@
     {% endif %}
 
     {% if not health %}
-    <p class="ui-text-muted" data-testid="ingest-health-unavailable">
-      Ingest health is unavailable while the database cannot be read.
-    </p>
+    {% if _state == "error" %}
+    <div data-testid="ingest-health-unavailable">
+      {{ surface_state_block("error", "Ingest health is unavailable while the database cannot be read.", surface="ingest-health", title="Unavailable") }}
+    </div>
+    {% else %}
+    {{ surface_state_block("empty", "No ingest categories are registered yet.", surface="ingest-health", title="Nothing to report") }}
+    {% endif %}
     {% else %}
     <div class="ui-stack ui-stack-gap-sm" data-testid="ingest-health-list">
       {% for entry in health %}

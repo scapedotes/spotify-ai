@@ -1,6 +1,9 @@
-<div class="card-body">
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% set _state = surface_state(trend, db_offline) %}
+<div class="card-body" data-surface="daily-trend" data-surface-state="{{ _state }}">
   <span id="daily-trend-loading" class="htmx-indicator loading-spinner"></span>
-  {% if trend %}
+  {% if _state == "ready" %}
   {% set max_plays = trend|map(attribute='plays')|max %}
   {% set count = trend|length %}
   {% set chart_w = 800 %}
@@ -79,7 +82,9 @@
       <span class="trend-stat">Peak <strong>{{ max_day.plays }}</strong> on {{ max_day.date.strftime('%b %-d') if '%-d' else max_day.date.strftime('%b %d') }}</span>
     </div>
   </div>
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Trend data is unavailable while the database cannot be read.", surface="daily-trend", title="Unavailable") }}
   {% else %}
-  <p class="empty-state">No trend data available.</p>
+  {{ surface_state_block("empty", "No trend data available.", surface="daily-trend", title="No plays in this window") }}
   {% endif %}
 </div>

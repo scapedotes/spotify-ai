@@ -727,3 +727,113 @@
   align-items: center;
   margin-top: var(--space-lg);
 }
+
+/* ── B-4 · the connection state ──────────────────────────────────────── */
+/* Token-only, like the rest of this file: the ratchet's ceiling does not move
+   for a status line.  `offline` is the state that matters, so it is the one
+   that changes colour — a green dot on a healthy connection is the default and
+   carries no information. */
+.ui-connection-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs) var(--space-sm);
+  margin-bottom: var(--space-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.ui-connection-dot {
+  flex: none;
+  width: var(--space-2xs);
+  height: var(--space-2xs);
+  border-radius: var(--radius-full);
+  background-color: var(--color-success);
+}
+
+.ui-connection-label {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+}
+
+.ui-connection-detail,
+.ui-connection-noscript {
+  color: var(--color-text-muted);
+}
+
+.ui-connection-status[data-connection-state="offline"] {
+  border-color: var(--color-warning-dim);
+  background-color: var(--color-warning-dim);
+}
+
+.ui-connection-status[data-connection-state="offline"] .ui-connection-dot {
+  background-color: var(--color-warning);
+}
+
+.ui-connection-status[data-connection-state="offline"] .ui-connection-label {
+  color: var(--color-warning);
+}
+
+/* A surface whose figures predate the connection.  Marked at the edge rather
+   than dimmed: the numbers are still the last true reading, only no longer
+   current, and the status line above says so in words. */
+[data-surface][data-stale="true"] {
+  border-left: var(--space-3xs) solid var(--color-warning);
+}
+
+/* ── B-4 · the four-state contract ───────────────────────────────────── */
+/* One shape for `loading`, `empty` and `error`, so a region that cannot show
+   data always shows a reason instead of collapsing to nothing. */
+.ui-surface-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  padding: var(--space-sm) 0;
+  color: var(--color-text-secondary);
+}
+
+.ui-surface-state-title {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.ui-surface-state-message {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.ui-surface-state--empty {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--space-xl) var(--space-md);
+}
+
+.ui-surface-state--loading .ui-surface-state-title {
+  color: var(--color-text-muted);
+}
+
+.ui-surface-state--error .ui-surface-state-title {
+  color: var(--color-danger);
+}
+
+/* B-4 · the offline shell's list of what cannot be read (drawn by sw.js's
+   ``renderOfflineShell()``, which is why it carries no framework class of its
+   own — it is one page, not a component). */
+.offline-surfaces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offline-surface {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}

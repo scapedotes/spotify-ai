@@ -88,20 +88,27 @@ def _render(request: Request, template: str, context: dict[str, Any]) -> HTMLRes
     return _templates.TemplateResponse(request, template, ctx)
 
 
-async def _health(request: Request, db: AsyncSession) -> list[Any]:
-    """Assess the rail, or an empty list when the read cannot answer.
+async def _health(request: Request, db: AsyncSession) -> list[Any] | None:
+    """Assess the rail, or ``None`` when the read cannot answer.
+
+    ``None`` and ``[]`` are deliberately different answers, and B-4 is what made
+    that difference matter: ``None`` means ``sync_state`` could not be read — the
+    table renders its *error* state and names the database — while ``[]`` means
+    it was read and holds no categories, which is the table's *empty* state.  A
+    fragment that prints "unavailable, the database cannot be read" for a rail
+    that is merely empty would be the opposite of the honesty B-4 asks for.
 
     An unreadable ``sync_state`` must not be reported as "everything is stale":
     a false stall alarm on every page is worse than no mark at all.  The page's
     own degraded banner already covers the unreachable-database case.
     """
     if _db_offline(request):
-        return []
+        return None
     try:
         return await ingest_health.collect_health(db)
     except Exception as exc:  # noqa: BLE001 — a mark is optional, a 500 is not
         logger.warning("Ingest health read failed: %s", exc)
-        return []
+        return None
 
 
 async def _table(
@@ -154,10 +161,13 @@ async def ingest_health_banner(
     surface = surface_for(
         request.headers.get("hx-current-url") or request.headers.get("referer")
     )
+    # ``None`` (could not read) and ``[]`` (nothing registered) both mean "no
+    # category to warn about", which is what the banner's empty body says.
+    known = health or []
     if surface is None:
-        stale = ingest_health.stale_sources(health)
+        stale = ingest_health.stale_sources(known)
     else:
-        stale = ingest_health.surface_staleness(health, surface)
+        stale = ingest_health.surface_staleness(known, surface)
     return _render(
         request,
         "partials/_ingest_health_banner.html",

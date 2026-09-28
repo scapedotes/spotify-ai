@@ -5,11 +5,18 @@
   Bucket counts sum strictly to mapped_tracks (the period's feature-bearing tracks).
   Excluded tracks (no tempo or tempo <= 0) are shown in the summary footnote.
 #}
-{% if tempo_breakdown and tempo_breakdown.buckets %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state — see _top_artists.html.  A breakdown that has
+   no buckets is empty; the database being unreachable is an error.  Both roots
+   carry the contract so the state does not depend on which branch rendered. #}
+{% set _state = surface_state(tempo_breakdown and tempo_breakdown.buckets, db_offline) %}
+{% if _state == "ready" %}
 {% set peak_tracks = tempo_breakdown.buckets | map(attribute="track_count") | max %}
 <div class="tempo-breakdown-card"
      id="tempo-breakdown"
      data-testid="tempo-breakdown"
+     data-surface="tempo-breakdown"
+     data-surface-state="{{ _state }}"
      data-period-days="{{ tempo_breakdown.period_days }}"
      data-period-label="{{ tempo_breakdown.period_label }}"
      data-mapped-tracks="{{ tempo_breakdown.mapped_tracks }}"
@@ -48,7 +55,11 @@
   </div>
 </div>
 {% else %}
-<div class="card-body">
-  <p class="empty-state">No tempo data available for this period.</p>
+<div class="card-body" data-surface="tempo-breakdown" data-surface-state="{{ _state }}">
+  {% if _state == "error" %}
+  {{ surface_state_block("error", "Tempo data is unavailable while the database cannot be read.", surface="tempo-breakdown", title="Unavailable") }}
+  {% else %}
+  {{ surface_state_block("empty", "No tempo data available for this period.", surface="tempo-breakdown") }}
+  {% endif %}
 </div>
 {% endif %}

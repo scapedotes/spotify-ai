@@ -17,6 +17,7 @@
 {% set _window = stats_home.period_days if _server else (period if period is defined else "") %}
 {% set _window_label = stats_home.period_label if _server else (period_label if period_label is defined else "") %}
 {% set _artists_url = "/dashboard/top-artists?limit=10" ~ ("&period=" ~ _slug if _slug else "") %}
+{% from "_macros.html" import surface_state_block with context %}
 {% set _tracks_url = "/dashboard/top-tracks?limit=10" ~ ("&period=" ~ _slug if _slug else "") %}
 {% set _genres_url = "/dashboard/genres" ~ ("?period=" ~ _slug if _slug else "") %}
 <style>
@@ -61,8 +62,12 @@
           {% include "partials/_top_artists.html" %}
         {% endwith %}
       {% else %}
-        <div class="card-body" hx-get="{{ _artists_url }}" hx-trigger="load" hx-swap="outerHTML">
-          <p class="empty-state">Loading top artists…</p>
+        {# B-4 · a server-rendered *loading* state: the panel is about to be
+           filled by the fragment route below it, so it says so instead of
+           stating "no artists" for a window nobody has read yet. #}
+        <div class="card-body" data-surface="top-artists" data-surface-state="loading"
+             hx-get="{{ _artists_url }}" hx-trigger="load" hx-swap="outerHTML">
+          {{ surface_state_block("loading", "Loading top artists…", surface="top-artists") }}
         </div>
       {% endif %}
     </details>
@@ -74,8 +79,9 @@
           {% include "partials/_top_tracks.html" %}
         {% endwith %}
       {% else %}
-        <div class="card-body" hx-get="{{ _tracks_url }}" hx-trigger="load" hx-swap="outerHTML">
-          <p class="empty-state">Loading top songs…</p>
+        <div class="card-body" data-surface="top-tracks" data-surface-state="loading"
+             hx-get="{{ _tracks_url }}" hx-trigger="load" hx-swap="outerHTML">
+          {{ surface_state_block("loading", "Loading top songs…", surface="top-tracks") }}
         </div>
       {% endif %}
     </details>
@@ -87,8 +93,9 @@
           {% include "partials/_genres.html" %}
         {% endwith %}
       {% else %}
-        <div class="card-body" hx-get="{{ _genres_url }}" hx-trigger="load" hx-swap="outerHTML">
-          <p class="empty-state">Loading top genres…</p>
+        <div class="card-body" data-surface="genres" data-surface-state="loading"
+             hx-get="{{ _genres_url }}" hx-trigger="load" hx-swap="outerHTML">
+          {{ surface_state_block("loading", "Loading top genres…", surface="genres") }}
         </div>
       {% endif %}
     </details>

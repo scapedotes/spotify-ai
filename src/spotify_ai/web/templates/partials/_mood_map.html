@@ -19,11 +19,22 @@
   Every value below is a design token: this block adds no colour or spacing
   literal, so the B-1 ad-hoc-CSS ratchet's ceiling is untouched.
 #}
-{% if mood_map %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · this partial used to render *nothing* when there was no mood map: a
+   page could be blank where a section belongs, with no reason given.  It states
+   its empty state now, wrapped in the same `mood-map` section so the page keeps
+   its shape.  A payload that arrived with no points is *ready* and still
+   renders the map, because "zero tracks this period" is an answer (C-3 pins
+   that: see tests/test_mood_map.py::test_an_empty_period_is_zero_not_an_error);
+   only a payload that never arrived is empty. #}
+{% set _state = surface_state(mood_map, db_offline) %}
+{% if _state == "ready" %}
 {% set total = mood_map.mapped_tracks %}
 <section class="dashboard-section"
          id="mood-map"
          data-testid="mood-map"
+         data-surface="mood-map"
+         data-surface-state="{{ _state }}"
          data-period-days="{{ mood_map.period_days }}"
          data-period-label="{{ mood_map.period_label }}"
          data-mapped-tracks="{{ total }}"
@@ -218,4 +229,26 @@
     });
   })();
 </script>
+{% else %}
+<section class="dashboard-section"
+         id="mood-map"
+         data-testid="mood-map"
+         data-surface="mood-map"
+         data-surface-state="{{ _state }}">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+        Mood map
+      </h2>
+    </div>
+    <div class="card-body">
+      {% if _state == "error" %}
+      {{ surface_state_block("error", "The mood map is unavailable while the database cannot be read.", surface="mood-map", title="Unavailable") }}
+      {% else %}
+      {{ surface_state_block("empty", "No audio-feature data available for this period, so there is nothing to plot.", surface="mood-map", title="No mood map yet") }}
+      {% endif %}
+    </div>
+  </div>
+</section>
 {% endif %}

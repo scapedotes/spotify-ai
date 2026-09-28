@@ -1,5 +1,8 @@
-<div class="card-body">
-  {% if platforms %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% set _state = surface_state(platforms, db_offline) %}
+<div class="card-body" data-surface="platforms" data-surface-state="{{ _state }}">
+  {% if _state == "ready" %}
   <div class="platform-list">
     {% set max_plays = platforms[0].plays if platforms else 1 %}
     {% for item in platforms %}
@@ -14,7 +17,9 @@
     </div>
     {% endfor %}
   </div>
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Platform data is unavailable while the database cannot be read.", surface="platforms", title="Unavailable") }}
   {% else %}
-  <p class="empty-state">No platform data available.</p>
+  {{ surface_state_block("empty", "No platform data available.", surface="platforms") }}
   {% endif %}
 </div>

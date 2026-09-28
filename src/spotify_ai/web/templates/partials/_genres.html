@@ -6,9 +6,12 @@
    window its query named, and a fragment/one widget states the page's resolved period. #}
 {% set _window_days = window_days if window_days is defined else (period if period is defined else none) %}
 {% set _window_label = window_label if window_label is defined else (period_label if period_label is defined else none) %}
-<div class="card-body">
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _state = surface_state(genres, db_offline) %}
+<div class="card-body" data-surface="genres" data-surface-state="{{ _state }}">
   <span id="genres-loading" class="htmx-indicator loading-spinner"></span>
-  {% if genres %}
+  {% if _state == "ready" %}
   {% set peak = genres | map(attribute="plays") | max %}
   <div class="genre-list"
        data-ranked-list="genres"
@@ -27,7 +30,9 @@
     </div>
     {% endfor %}
   </div>
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Genre data is unavailable while the database cannot be read.", surface="genres", title="Unavailable") }}
   {% else %}
-  <p class="empty-state">No genre data available.</p>
+  {{ surface_state_block("empty", "No genre data available.", surface="genres", title="No genres yet") }}
   {% endif %}
 </div>

@@ -6,13 +6,18 @@
   The peak hour bar matches the hour stated in the headline. Timezone is explicit.
   Design tokens are used exclusively (0 spacing literals, 0 colour literals).
 #}
-{% if clock and clock.hours %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% set _state = surface_state(clock and clock.hours, db_offline) %}
+{% if _state == "ready" %}
 {% set max_plays = (clock.hours | map(attribute='plays') | max) or 1 %}
 {% set peak_h = clock.peak_hour %}
 {% set total_h = clock.hours | length %}
 <div class="card-body"
      id="listening-clock"
      data-testid="listening-clock"
+     data-surface="listening-clock"
+     data-surface-state="{{ _state }}"
      data-peak-hour="{{ peak_h }}"
      data-peak-plays="{{ clock.peak_plays }}"
      data-timezone="{{ clock.timezone }}">
@@ -80,7 +85,11 @@
   </div>
 </div>
 {% else %}
-<div class="card-body">
-  <p class="empty-state">No listening clock data available.</p>
+<div class="card-body" data-surface="listening-clock" data-surface-state="{{ _state }}">
+  {% if _state == "error" %}
+  {{ surface_state_block("error", "The listening clock is unavailable while the database cannot be read.", surface="listening-clock", title="Unavailable") }}
+  {% else %}
+  {{ surface_state_block("empty", "No listening clock data available.", surface="listening-clock") }}
+  {% endif %}
 </div>
 {% endif %}
