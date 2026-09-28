@@ -91,10 +91,13 @@ fi
 
 if should_run pytest; then
     # The unit/integration suite: tests/e2e has its own step, as it has its own
-    # job in the workflow (it needs a browser and a live server).  The three
-    # root-level Playwright modules are excluded for the same reason — they are
-    # browser suites too — which is the selection the campaign driver verifies
-    # and the one I-3's budget was written against.
+    # job in the workflow (it needs a browser and a live server).
+    #
+    # The three other names in the harness's ignore list are Playwright modules
+    # that today live *inside* tests/e2e (already excluded), so those ignores are
+    # no-ops — kept verbatim so this selection stays the one the campaign driver
+    # verifies.  tests/test_offline_suite_budget.py proves each entry is either
+    # real or redundant rather than trusting the list.
     #
     # I-3 replaced the bare pytest call with the budget harness: it runs exactly
     # this selection, times it, and fails over 300 s or under the coverage floor.
