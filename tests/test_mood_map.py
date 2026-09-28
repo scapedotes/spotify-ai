@@ -425,20 +425,38 @@ class TestTheNamesAndTheAxes:
 
 
 # ---------------------------------------------------------------------------
-# 5. The block degrades to nothing, and the page carries it
+# 5. The block states what it cannot show, and the page carries it
 # ---------------------------------------------------------------------------
 
 
 class TestThePageContract:
-    def test_no_payload_renders_nothing(self) -> None:
-        """A failed query degrades to no block, never a broken one (the _safe shape)."""
-        html = _render("partials/_mood_map.html", mood_map=None)
-        assert 'id="mood-map"' not in html
-        assert "Mood map" not in html
+    def test_no_payload_states_its_empty_state(self) -> None:
+        """A payload that never arrived renders a *stated* empty block.
 
-    def test_undefined_payload_renders_nothing(self) -> None:
+        C-3 pinned "renders nothing" here, on the grounds that the page's own
+        degraded banner carries the failure.  B-4 removes that exception: a
+        region that vanishes is a blank the owner cannot tell apart from a
+        rendering bug, so the block now stays and says why it has nothing —
+        still without inventing a single number (no ``data-mapped-tracks``).
+        """
+        html = _render("partials/_mood_map.html", mood_map=None)
+        assert 'id="mood-map"' in html
+        assert "data-mapped-tracks" not in html
+        assert 'data-surface-state="empty"' in html
+        assert "ui-surface-state-message" in html
+
+    def test_undefined_payload_states_its_empty_state(self) -> None:
         html = _render("partials/_mood_map.html")
-        assert 'id="mood-map"' not in html
+        assert 'id="mood-map"' in html
+        assert "data-mapped-tracks" not in html
+        assert 'data-surface-state="empty"' in html
+
+    def test_an_unreachable_database_states_the_error_instead(self) -> None:
+        """The two non-data states are different answers, and the block says so."""
+        html = _render("partials/_mood_map.html", mood_map=None, db_offline=True)
+        assert 'data-surface-state="error"' in html
+        assert "database" in html
+        assert "data-mapped-tracks" not in html
 
     def test_the_insights_template_includes_the_block(self) -> None:
         from types import SimpleNamespace

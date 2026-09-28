@@ -107,14 +107,23 @@ class TestDegradedModePartialEndpoints:
 
     @patch("spotify_ai.api.main.async_engine", new_callable=_make_failing_engine)
     def test_top_artists_partial_returns_200(self, mock_engine: MagicMock):
-        """Top artists partial returns 200 with 'No artist data' when DB is down."""
+        """Top artists partial returns 200 and names the database when it is down.
+
+        It used to answer with the *empty* copy ("No artist data available"),
+        which reads as "you have not listened to any artists" — a different
+        claim from "we could not read your data".  B-4's whole point is that the
+        two are not interchangeable; the fragment says the true one now, and it
+        still returns 200 rather than a 500.
+        """
         app = create_app()
 
         with TestClient(app) as client:
             response = client.get("/dashboard/top-artists?period=30")
 
         assert response.status_code == 200
-        assert "No artist data available" in response.text
+        assert 'data-surface-state="error"' in response.text
+        assert "database cannot be read" in response.text
+        assert "No artist data available" not in response.text
 
 
 class TestDegradedModeNormalDB:

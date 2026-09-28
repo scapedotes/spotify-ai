@@ -164,20 +164,29 @@ class TestGenreBarsRendering:
         assert "60.0%" in body
 
     def test_degraded_or_empty_genre_data(self) -> None:
-        """Empty list renders empty state message cleanly."""
+        """An empty list is the *empty* state: the read answered, with nothing."""
         stub = StubAnalyticsService({30: []})
         client = build_app(stub)
 
         resp = client.get("/dashboard/genres?period=30d")
         assert resp.status_code == 200
         assert "No genre data available" in resp.text
+        assert 'data-surface-state="empty"' in resp.text
 
     def test_offline_database_degrades_gracefully(self) -> None:
-        """When DB is offline, renders degraded empty state without 500."""
+        """When the database is offline it is an *error*, not an empty library.
+
+        B-4 split the two answers apart: "you have not listened to anything"
+        and "we could not read" look the same in a list of rows but not in
+        their consequences, so the fragment now names the database instead of
+        claiming the owner's genre mix is empty.
+        """
         client = build_app(db_available=False)
         resp = client.get("/dashboard/genres?period=30d")
         assert resp.status_code == 200
-        assert "No genre data available" in resp.text
+        assert 'data-surface-state="error"' in resp.text
+        assert "database cannot be read" in resp.text
+        assert "No genre data available" not in resp.text
 
 
 # ---------------------------------------------------------------------------
