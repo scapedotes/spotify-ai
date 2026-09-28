@@ -95,6 +95,39 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("Learning scheduler failed to start (%s).", exc)
         app.state.learning_scheduler = None
 
+    # A-11: what the owner's Spotify token actually grants, read once at startup
+    # from the broker (the path the deployed service uses) with a small budget.
+    # Every scope-dependent affordance is hidden unless its scope is *measured*
+    # granted, so a broker that is slow, unreachable or not yet re-consented
+    # degrades to the hidden state the templates already ship — never to a
+    # control that would fail on use.  services/spotify_scopes.py owns the set.
+    try:
+        from spotify_ai.config.settings import Settings as _ScopeSettings
+        from spotify_ai.services import spotify_scopes
+
+        _scope_settings = getattr(app.state, "session_settings", None) or (
+            _ScopeSettings()
+        )
+        report = spotify_scopes.broker_scope_report(
+            _scope_settings, timeout=spotify_scopes.READ_TIMEOUT
+        )
+        app.state.spotify_scope_report = report.as_dict()
+        app.state.queue_playback_enabled = report.grants("transport")
+        logger.info(
+            "Spotify scopes: %d of %d required granted (source=%s, measured=%s).",
+            len(report.granted),
+            len(spotify_scopes.REQUIRED_SCOPES),
+            report.source,
+            report.measured,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Spotify scope check failed (%s) — scope-dependent affordances stay hidden.",
+            exc,
+        )
+        app.state.spotify_scope_report = None
+        app.state.queue_playback_enabled = False
+
     yield
 
     # Shutdown: stop schedulers, then dispose of the connection pool.
