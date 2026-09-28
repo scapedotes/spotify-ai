@@ -183,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     j.add_argument(
         "name",
-        choices=["ingest", "enrich", "taste", "snapshots", "vibe-backfill"],
+        choices=["ingest", "enrich", "taste", "snapshots", "vibe-backfill", "digest"],
         help="Which learning job to run once",
     )
 

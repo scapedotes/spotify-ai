@@ -11,6 +11,13 @@ the jobs are testable — on a machine with neither the ONNX weights nor a live
 Postgres.
 """
 
+from spotify_ai.jobs.weekly_digest import (
+    DIGEST_KIND,
+    DIGEST_SUBJECT,
+    WeeklyDigest,
+    WeeklyDigestJob,
+    render_text,
+)
 from spotify_ai.jobs.vibe_backfill import (
     FIXTURE_VIBE_QUERIES,
     BackfillResult,
@@ -23,6 +30,8 @@ from spotify_ai.jobs.vibe_backfill import (
 )
 
 __all__ = [
+    "DIGEST_KIND",
+    "DIGEST_SUBJECT",
     "FIXTURE_VIBE_QUERIES",
     "BackfillResult",
     "BatchEmbedder",
@@ -30,5 +39,8 @@ __all__ = [
     "CoverageStats",
     "LlmVibeBatchEmbedder",
     "VibeBackfillJob",
+    "WeeklyDigest",
+    "WeeklyDigestJob",
+    "render_text",
     "vibe_search",
 ]

@@ -56,6 +56,7 @@ from spotify_ai.services.period import PERIODS, parse_period, resolve_period
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
     ConversationMemory,
+    LearningRun,
     ListeningHistory,
     SyncState,
     TasteProfile,
@@ -65,6 +66,7 @@ from spotify_ai.db.queries import (
     PLAYBACK_HISTORY_LIMIT_MAX,
 )
 from spotify_ai.db.session import get_db
+from spotify_ai.jobs.weekly_digest import DIGEST_KIND
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 
 log = logging.getLogger(__name__)
@@ -267,6 +269,42 @@ async def _safe(
     except Exception as exc:  # noqa: BLE001
         log.warning("page query %s failed (%s) — rendering empty", what, exc)
         return fallback
+
+
+async def _latest_digest(request: Request, db: AsyncSession) -> dict[str, Any] | None:
+    """The newest recorded weekly digest (G-4), or ``None``.
+
+    The job's own ``learning_runs`` row *is* the digest — the delivery receipt
+    and the numbers are written into it — so the page reads that artifact back
+    rather than recomputing it.  Reading what was actually produced is what
+    makes "the owner can read it in the app" true of the same object the job
+    sent, not of a second computation that could disagree with it.
+
+    Degraded mode is this module's usual contract: no database, an unreadable
+    row or a failed query returns ``None`` and the template says so instead of
+    the page 500-ing.
+    """
+    if _db_offline(request):
+        return None
+    try:
+        stmt = (
+            select(LearningRun.started_at, LearningRun.status, LearningRun.details)
+            .where(LearningRun.kind == DIGEST_KIND)
+            .order_by(LearningRun.id.desc())
+            .limit(1)
+        )
+        row = (await db.execute(stmt)).first()
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("weekly digest unreadable (%s) - rendering the empty state", exc)
+        return None
+    if row is None:
+        return None
+    started_at, status, details = row
+    payload: dict[str, Any] = dict(details) if isinstance(details, dict) else {}
+    payload.setdefault("status", status)
+    payload["generated_at"] = started_at.isoformat() if started_at else None
+    return payload
 
 
 def _empty_dashboard() -> DashboardSummary:
@@ -738,6 +776,16 @@ async def page_quiz(request: Request) -> HTMLResponse:
 async def page_system_status(request: Request) -> HTMLResponse:
     """Observability page — polls ``/api/system/status`` for live telemetry."""
     return _render(request, "system_status.html")
+
+
+@router.get("/digest", response_class=HTMLResponse, include_in_schema=False)
+async def page_digest(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> HTMLResponse:
+    """The weekly digest (G-4) — the last one the job produced, read in the app."""
+    return _render(
+        request, "digest.html", {"digest": await _latest_digest(request, db)}
+    )
 
 
 # ---------------------------------------------------------------------------

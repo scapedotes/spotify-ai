@@ -57,6 +57,7 @@ PAGE_PATHS = (
     "/compatibility",
     "/quiz",
     "/system-status",
+    "/digest",
 )
 
 

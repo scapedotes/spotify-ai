@@ -445,6 +445,26 @@ class Settings(BaseSettings):
     taste_lookback_days: int = 730
     taste_half_life_days: int = 180
 
+    # ── Weekly digest delivery (roadmap G-4) ────────────────────────────────
+    # The digest is *produced* and *read in the app* unconditionally; this block
+    # only decides the second half — the channel the owner reads.  Roadmap
+    # decision 3 ("Email, Telegram, or in-app only?") is still open, so the
+    # default is ``"none"``: the job records the digest and states, in the row
+    # itself, that the owner's channel is undecided.  It never pretends to have
+    # delivered something it did not send.
+    #
+    #   DIGEST_CHANNEL=none      produce + persist only (the documented default)
+    #   DIGEST_CHANNEL=telegram  POST to the Telegram Bot API (cheapest to wire)
+    #   DIGEST_CHANNEL=webhook   POST JSON to DIGEST_WEBHOOK_URL
+    digest_channel: str = "none"
+    digest_telegram_bot_token: str = ""
+    digest_telegram_chat_id: str = ""
+    digest_webhook_url: str = ""
+    #: Days the digest window covers, counted back from the newest play.
+    digest_window_days: int = 7
+    #: Seconds one delivery attempt may take before it is recorded as failed.
+    digest_delivery_timeout_seconds: float = 10.0
+
     # ── Scraper / RSS Configuration ───────────────────────────────────────────────
     # Pitchfork retired /rss/reviews/albums/ (404); the news feed is live.
     scraper_pitchfork_feed_url: str = "https://pitchfork.com/feed/feed-news/rss"

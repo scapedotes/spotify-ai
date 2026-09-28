@@ -34,6 +34,7 @@ JOBS=(
     "taste:0 4 * * *:rebuild the taste model nightly"
     "snapshots:30 4 * * *:roll the period into a snapshot nightly"
     "vibe-backfill:15 * * * *:embed played tracks still missing a vibe vector (roadmap B-10)"
+    "digest:0 7 * * 1:the weekly digest to the owner's channel (roadmap G-4)"
 )
 
 SKIP_SCHEDULES=false

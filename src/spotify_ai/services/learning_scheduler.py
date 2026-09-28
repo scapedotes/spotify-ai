@@ -152,6 +152,7 @@ class LearningScheduler:
             "taste": self._job_taste,
             "snapshots": self._job_snapshots,
             "vibe-backfill": self._job_vibe_backfill,
+            "digest": self._job_digest,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -358,5 +359,25 @@ class LearningScheduler:
 
             async with async_session_factory() as session:
                 return await VibeBackfillJob(settings=self._settings).run(session)
+
+        return await _run()
+
+    async def _job_digest(self) -> dict[str, Any]:
+        """Produce and deliver the weekly digest (roadmap G-4).
+
+        Same shape as ``_job_vibe_backfill`` and for the same two reasons: the
+        digest job records its own ``learning_runs`` row (kind
+        ``digest.weekly``) — the very row the in-app page reads — so routing it
+        through ``_run_recorded`` would write a second, emptier row beside it;
+        and its schedule is Cloud Scheduler (``deploy/gcp/jobs.sh``, Mondays
+        07:00), not this loop's timers.
+        """
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.jobs.weekly_digest import WeeklyDigestJob
+
+            async with async_session_factory() as session:
+                return await WeeklyDigestJob(settings=self._settings).run(session)
 
         return await _run()

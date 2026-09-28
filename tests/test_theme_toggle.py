@@ -62,6 +62,7 @@ APP_PAGES = (
     "/compatibility",
     "/quiz",
     "/system-status",
+    "/digest",
 )
 
 HTML_THEME = re.compile(r'<html lang="en" data-theme="([^"]*)"')

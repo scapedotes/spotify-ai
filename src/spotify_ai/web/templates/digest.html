@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+
+{% block title %}Weekly Digest — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Weekly digest</h1>
+    <p class="page-subtitle">Top artists, hours listened, one discovery, one memory and the week's cost line</p>
+  </div>
+  <div class="page-header-right">
+    {% if digest %}
+    <span class="ui-badge {% if digest.delivery and digest.delivery.verified %}ui-badge-accent{% else %}ui-badge-warning{% endif %}">
+      delivery: {{ digest.delivery.status if digest.delivery else 'unknown' }}
+    </span>
+    {% endif %}
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div><strong>Database unavailable</strong><p>The digest is stored in the database, so it cannot be read right now.</p></div>
+</div>
+{% elif not digest %}
+<div class="ui-empty">
+  <p class="ui-empty-title">No digest yet</p>
+  <p class="ui-text-secondary">The weekly job has not recorded one. It runs Mondays 07:00 (Cloud Scheduler), or on demand with <code>spotify-ai job digest</code>.</p>
+</div>
+{% else %}
+
+<section class="dashboard-section">
+  <div class="ui-grid ui-grid-3">
+    <div class="ui-card">
+      <span class="ui-text-muted">Hours listened</span>
+      <div class="stat-value">{{ '%.1f'|format(digest.hours) }}</div>
+      <span class="stat-detail">{{ digest.plays }} plays</span>
+    </div>
+    <div class="ui-card">
+      <span class="ui-text-muted">Window</span>
+      <div class="stat-value">{{ digest.window.days }} days</div>
+      <span class="stat-detail">
+        {{ digest.window.start[:10] if digest.window.start else 'no data' }}
+        &rarr;
+        {{ digest.window.end[:10] if digest.window.end else 'no data' }}
+      </span>
+    </div>
+    <div class="ui-card">
+      <span class="ui-text-muted">Produced</span>
+      <div class="stat-value">{{ digest.generated_at[:16] if digest.generated_at else 'unknown' }}</div>
+      <span class="stat-detail">status: {{ digest.status }}</span>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section">
+  <div class="ui-grid ui-grid-2">
+    <div class="ui-card">
+      <div class="ui-card-header"><h2 class="ui-card-title">Top artists</h2></div>
+      {% if digest.top_artists %}
+      <ol class="ui-stack ui-stack-gap-sm">
+        {% for artist in digest.top_artists %}
+        <li class="ui-row">
+          <span>{{ loop.index }}. {{ artist.name }}</span>
+          <span class="ui-text-muted">{{ artist.plays }} plays · {{ '%.1f'|format(artist.hours) }} h</span>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="ui-text-muted">Nothing played in this window.</p>
+      {% endif %}
+    </div>
+
+    <div class="ui-card">
+      <div class="ui-card-header"><h2 class="ui-card-title">One discovery</h2></div>
+      {% if digest.discovery %}
+      <p><strong>{{ digest.discovery.track }}</strong> — {{ digest.discovery.artist }}</p>
+      <p class="ui-text-secondary">
+        {{ digest.discovery.plays }} plays, first heard
+        {{ digest.discovery.first_played[:10] if digest.discovery.first_played else 'this week' }}
+        (its first ever play here).
+      </p>
+      {% else %}
+      <p class="ui-text-muted">Nothing new: no track played this week was new to you.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section">
+  <div class="ui-grid ui-grid-2">
+    <div class="ui-card">
+      <div class="ui-card-header"><h2 class="ui-card-title">One memory callback</h2></div>
+      {% if digest.memory %}
+      <p>&ldquo;{{ digest.memory.memory_text }}&rdquo;</p>
+      <p class="ui-text-muted">
+        {{ digest.memory.memory_type }}
+        {% if digest.memory.mood_tag %}· mood: {{ digest.memory.mood_tag }}{% endif %}
+        · saved {{ digest.memory.saved_at[:10] if digest.memory.saved_at else 'unknown' }}
+      </p>
+      {% else %}
+      <p class="ui-text-muted">Nothing saved yet.</p>
+      {% endif %}
+    </div>
+
+    <div class="ui-card">
+      <div class="ui-card-header"><h2 class="ui-card-title">Cost line</h2></div>
+      <p>{{ digest.cost.line if digest.cost else 'not computed' }}</p>
+      {% if digest.cost %}
+      <p class="ui-text-muted">
+        {{ digest.cost.runs }} run(s) this week,
+        {{ digest.cost.costed_runs }} costed,
+        {{ digest.cost.errored_runs }} errored
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section">
+  <div class="ui-card">
+    <div class="ui-card-header"><h2 class="ui-card-title">Delivery</h2></div>
+    {% if digest.delivery and digest.delivery.verified %}
+    <p>
+      Delivered via <strong>{{ digest.delivery.channel }}</strong>
+      — receipt <code>{{ digest.delivery.receipt }}</code>
+      at {{ digest.delivery.attempted_at[:19] }}.
+    </p>
+    {% elif digest.delivery %}
+    <p class="ui-text-secondary">
+      Not delivered: <strong>{{ digest.delivery.status }}</strong> via
+      {{ digest.delivery.channel }}{% if digest.delivery.detail %} — {{ digest.delivery.detail }}{% endif %}.
+    </p>
+    {% else %}
+    <p class="ui-text-muted">No delivery attempt recorded.</p>
+    {% endif %}
+    {% if digest.needs_owner %}
+    <ul class="ui-stack ui-stack-gap-xs">
+      {% for note in digest.needs_owner %}
+      <li class="ui-text-muted">Needs the owner: {{ note }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</section>
+
+{% endif %}
+{% endblock %}
