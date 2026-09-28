@@ -3823,3 +3823,118 @@ def discography_tracks(
     ).bindparams(
         artist_id=int(artist_id), limit=_clamped(limit, DISCOGRAPHY_TRACKS_LIMIT_MAX)
     )
+
+
+# ---------------------------------------------------------------------------
+# Playlist studio (roadmap D-5): the editing block's reads
+# ---------------------------------------------------------------------------
+# Two statements, both of them reads of rows this catalogue already owns, and
+# neither of them writing anything anywhere: D-5 computes a new track list and
+# shows the diff, and writing to Spotify is D-9 behind A-11's scope check.  The
+# planner they feed is `spotify_ai.playlist_studio.edits`; these functions exist
+# so every number that planner reasons about comes from one place a test can
+# read.
+
+#: The release date a membership row carries — or a typed ``NULL`` while the
+#: catalogue has none.
+#:
+#: The column is *named* here rather than referenced unconditionally, because
+#: referencing it would be a syntax-shaped promise that it exists:
+#: :data:`RELEASE_DATE_COLUMN_AVAILABLE` is False (and
+#: :data:`ALBUM_RELEASE_DATE_AVAILABLE` records the same measurement for E-3),
+#: and the editing block's decade split is gated on it for the reason D-4's
+#: comment gives at length.  ``CAST(NULL AS date)`` keeps the *shape* of the row
+#: stable, so the planner is handed ``release_date=None`` per row rather than a
+#: key that appears and disappears with the flag.
+_EDIT_RELEASE_DATE = (
+    "t.release_date" if RELEASE_DATE_COLUMN_AVAILABLE else "CAST(NULL AS date)"
+)
+
+
+def playlist_edit_source(playlist_id: int) -> TextClause:
+    """One playlist's name and how many membership rows it holds, or no rows.
+
+    The count is over ``playlist_tracks`` — the **membership rows**, which are
+    what the editing block merges, splits, orders and dedupes — and not over the
+    rows that resolve to a ``tracks`` row, which is what D-2's header counts
+    (:func:`playlist_header`).  The two differ for a membership whose track is
+    gone (``playlist_tracks.track_id`` is ``ON DELETE SET NULL``), and an editing
+    block has to be able to *see* such a row: it is still one of the playlist's
+    rows, it still takes a position, and a report that silently excluded it would
+    not add up to the playlist's own length.  Measured 2026-09-28 through the
+    campaign's read-only proxy: 636,243 membership rows over 1,739 playlists, and
+    0 of them carry a NULL ``track_id`` today — so the two counts agree right
+    now, and the reason they may not is a fact about the schema rather than a
+    hypothesis.
+
+    ``None`` means "there is no such playlist" and only that, the same contract
+    :func:`playlist_header` states, so a caller can tell a missing playlist from
+    an empty one.
+    """
+    return text(
+        """
+        SELECT
+            p.id                AS id,
+            p.name              AS name,
+            (
+                SELECT count(*)
+                FROM playlist_tracks pt
+                WHERE pt.playlist_id = p.id
+            )                   AS rows
+        FROM user_playlists p
+        WHERE p.id = :playlist_id
+        """
+    ).bindparams(playlist_id=int(playlist_id))
+
+
+def playlist_edit_rows(playlist_id: int, limit: int) -> TextClause:
+    """The membership rows of one playlist, in the playlist's own order.
+
+    Everything the editing block needs to decide an operation, and nothing it
+    does not: the row's identity (``pt.id``), its position, its track identity and
+    the names the preview renders, its duration, when it was added, the three
+    feature numbers the mood split and two order rules read
+    (``tempo``/``energy``/``valence``), and the release date
+    (:data:`_EDIT_RELEASE_DATE`).
+
+    The joins are **LEFT** joins and the names are ``COALESCE`` d to
+    :data:`spotify_ai.playlist_studio.edits.UNKNOWN_NAME`, because a membership
+    row whose track or artist is unresolved is still a row of the playlist: an
+    inner join here would shorten the list, which is the one thing an editing
+    block may not do quietly.  ``track_features`` is LEFT too — 629,832 of the
+    636,243 rows carry a feature row (measured 2026-09-28), and the 6,411 that do
+    not must come through as rows with no measured mood rather than be dropped by
+    the join.
+
+    ``ORDER BY pt.position, pt.id`` is the total order with the membership id as
+    the tie-break: ``position`` is not unique by constraint and nothing prevents
+    two rows from sharing one, and "the playlist's own order" has to render the
+    same twice.  ``LIMIT`` truncates rather than paginating, deliberately —
+    D-5 edits a *track list*, and a list assembled from a page boundary would be
+    an edit of something the caller never saw.  The caller states the truncation
+    when the read is short of :func:`playlist_edit_source`'s count.
+    """
+    return text(
+        f"""
+        SELECT
+            pt.id                 AS playlist_track_id,
+            pt.playlist_id        AS playlist_id,
+            pt.position           AS position,
+            pt.track_id           AS track_id,
+            COALESCE(t.name, '(unknown)')  AS title,
+            COALESCE(a.name, '(unknown)')  AS artist,
+            t.duration_ms         AS duration_ms,
+            pt.added_at           AS added_at,
+            tf.tempo              AS tempo,
+            tf.energy             AS energy,
+            tf.valence            AS valence,
+            {_EDIT_RELEASE_DATE}  AS release_date
+        FROM playlist_tracks pt
+        LEFT JOIN tracks t ON t.id = pt.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN track_features tf ON tf.track_id = pt.track_id
+        WHERE pt.playlist_id = :playlist_id
+        ORDER BY pt.position ASC, pt.id ASC
+        LIMIT :limit
+        """
+    ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
