@@ -11,6 +11,7 @@ without property tests, and a renamed one fails instead of drifting out.
 """
 
 import inspect
+import re
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,7 @@ from spotify_ai.db.queries import (
     get_mood_map_excluded,
     get_overall_skip_rate,
     get_platform_breakdown,
+    get_streak_calendar,
     get_tempo_breakdown,
     get_tempo_breakdown_excluded,
     get_timespan_years,
@@ -705,6 +707,27 @@ class TestListeningStreak:
         # An empty window answers 0, never NULL — COALESCE wraps both lengths.
         _assert_textclause(stmt, "COALESCE")
         assert stmt._bindparams["period_days"].value == period_days
+
+
+class TestStreakCalendar:
+    """``get_streak_calendar`` (C-14) — a year of days off the ``daily_listening`` matview."""
+
+    @given(days=positive_ints)
+    @settings(max_examples=20)
+    def test_the_window_is_bound_and_the_source_is_the_matview(self, days: int) -> None:
+        stmt = get_streak_calendar(days=days)
+        _assert_textclause(stmt, "FROM daily_listening")
+        _assert_textclause(stmt, "AS listen_date")
+        _assert_textclause(stmt, "AS total_plays")
+        _assert_textclause(stmt, "CAST(:data_anchor AS DATE)")
+        assert stmt._bindparams["days"].value == days
+
+    def test_the_window_never_falls_back_to_the_wall_clock(self) -> None:
+        """KI-006: the dataset stops in the past, so ``CURRENT_DATE`` would be empty."""
+        sql = str(get_streak_calendar(days=365))
+        assert "CURRENT_DATE" not in sql
+        assert "NOW()" not in sql
+        assert re.search(r"FROM\s+daily_listening", sql)
 
 
 # ---------------------------------------------------------------------------
