@@ -159,13 +159,17 @@ and it is the honest entry:
   columns. The row stays at 200 ms because the budget is the promise, not the measurement:
   **this row's verdict is only authoritative on a target whose floor is under 200 ms** (the
   container, a serverless target, or the deployed app).
-* **Rows 1, 7 and 9 straddle their targets** — they pass or breach depending on the run (row 1:
-  298.1 → 786.0 ms against 500; row 7: 507.5 → 1,732.0 ms against 1000). **Rows 5, 6 and 8 pass in
-  all three**, and rows 5/6 track the floor.
+* **Rows 1, 5, 6, 7 and 9 straddle their targets** — they pass or breach depending on the run
+  (row 1: 298.1 → 786.0 ms against 500; row 7: 507.5 → 1,732.0 ms against 1000), and only **row 8
+  passed in all three runs**. Rows 5 and 6 track the floor (0.8–1.3× it), so they flip when the
+  floor moves under them: a `--only` probe later the same hour measured the floor's p95 at 498.6 ms
+  (p50 206.6) and recorded *both* of them breaching, at 544.8 and 719.5 ms — rows that passed in all
+  three full runs.
 * **The instrument's precision is stated here rather than left for a reader to discover.** The
   floor's own p50 moved 91.0 → 203.6 ms across three identical runs, so a row whose p95 sits within
   roughly 2× of its target will flip its verdict run to run, and a breach count of "4 of 10" means
-  "four rows are far enough outside to be stable, and two more are near the line". What would make
+  "four rows are far enough outside to be stable, five more have flipped at least once, and one has
+  not". What would make
   the verdict stable, in order of cost: judge a row's p95 against the same run's floor rather than
   against an absolute number; take the per-row median of three runs; or benchmark on a target whose
   floor is sub-millisecond (the local container, where **H-6** measured 40–322 ms for the same
