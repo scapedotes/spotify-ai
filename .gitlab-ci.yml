@@ -47,10 +47,15 @@ default:
     # imports and which drags the CUDA torch stack (several GB) into every job.
     - uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
 
-# ── Postgres (pgvector, same image as the GitHub service) ──────────────
+# ── Postgres (pgvector) ────────────────────────────────────────────────
+# Same major version and the same digest as docker-compose.yml's dev service,
+# and Postgres 17 is what the deployed Cloud SQL instance runs (17.11).  This
+# job used pg16 until GitLab Duo's review of MR !1 flagged the mismatch: CI on
+# a different major version than dev and prod can mask a pgvector or planner
+# difference that only appears where the product actually runs.
 .pg:
   services:
-    - name: pgvector/pgvector:pg16
+    - name: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
       alias: postgres
 
 # ── Lint ───────────────────────────────────────────────────────────────

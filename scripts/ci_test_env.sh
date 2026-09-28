@@ -27,15 +27,16 @@
 # That block stays environment-shaped because a GitHub Actions `run:` step is a
 # fresh shell, so an export cannot carry across steps there.
 #
-# `RDS_HOST=postgres` — the service *alias*, and the only host that works here.
-# Measured twice on this runner: `localhost` (pipeline 2889788606) resolves to
-# `::1` first and is refused, and the IPv4 literal (pipeline 2889798017) is
-# refused too.  GitLab publishes a service on the job's network under its
-# alias; it does not publish the port on the job's loopback.  (On GitHub
-# Actions it is the other way round — that runner maps service ports to the
-# job's `localhost` — which is the one deliberate divergence between this
-# script and `.github/workflows/tests.yml`.)
-export RDS_HOST=postgres RDS_PORT=5432 RDS_USER=spotify_admin
+# `RDS_HOST` — the service host, the one value the two runners cannot share.
+# GitLab publishes a service under its **alias** and nowhere else: `localhost`
+# resolves to `::1` first inside the job container (pipeline 2889788606) and the
+# IPv4 literal is not published on the job's loopback either (pipeline
+# 2889798017), both measured, both refused.  GitHub maps service ports onto the
+# job's loopback, so it passes `CI_TEST_DB_HOST=localhost` on the one step that
+# builds the database.  The parameter is read instead of the ambient `RDS_HOST`
+# on purpose: depending on a variable being *absent* is what made the original
+# defect invisible.
+export RDS_HOST="${CI_TEST_DB_HOST:-postgres}" RDS_PORT=5432 RDS_USER=spotify_admin
 export RDS_PASSWORD=test_password RDS_DB=spotify
 
 # ── The provider, pinned to the AWS-shaped DSN the app already understands ──

@@ -31,7 +31,8 @@ Digests are abbreviated below with `…` to keep the table readable; the full
 | `deploy/gcp/Dockerfile` | runtime | `python:3.14-slim-bookworm@sha256:82bc3c53…620dff56` |
 | `docker-compose.yml` | dev database | `pgvector/pgvector:pg17@sha256:cf134a76…60f8e6f` |
 | `docker-compose.yml` | dev redis | `redis:7-alpine@sha256:858f009f…33b3499` |
-| `.github/workflows/tests.yml` | test Postgres (×2 jobs) | `pgvector/pgvector:pg16@sha256:ccc6e83d…1fb4d6b` |
+| `.github/workflows/tests.yml` | test Postgres (×2 jobs) | `pgvector/pgvector:pg17@sha256:cf134a76…60f8e6f` |
+| `.gitlab-ci.yml` | test Postgres (2 test jobs) | `pgvector/pgvector:pg17@sha256:cf134a76…60f8e6f` |
 
 Refresh a pin with:
 

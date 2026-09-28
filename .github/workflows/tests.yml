@@ -17,7 +17,10 @@ concurrency:
 
 env:
   # The suite talks to the Postgres service below through the AWS-shaped
-  # variables the app already understands (see tests/conftest.py).
+  # variables the app already understands (see tests/conftest.py).  These are
+  # the same pins scripts/ci_test_env.sh applies at runtime on GitLab, kept
+  # here because a GitHub Actions `run:` step is a fresh shell and an export
+  # cannot carry across steps.
   CLOUD_PROVIDER: aws
   RDS_HOST: localhost
   RDS_USER: spotify_admin
@@ -30,6 +33,9 @@ env:
   PROXY_ENDPOINT: http://localhost:4000/v1
   PROXY_TOKEN: test_token
   PROXY_MODEL: test-model
+  # The API-key middleware is off under the suite (tests/conftest.py pins this
+  # too); pinned here so a repository or environment variable cannot turn it on.
+  API_KEY: ""
 
 jobs:
   ruff-format:
@@ -67,7 +73,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
         env:
           POSTGRES_USER: spotify_admin
           POSTGRES_PASSWORD: test_password
@@ -97,15 +103,13 @@ jobs:
       # every job.
       - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       # The service database starts empty and the selection's DB-backed tests
-      # assert against the *schema*.  Both steps are needed, in this order:
-      # the base tables are owned by the ORM models and the SQL migrations only
-      # ALTER them, so `apply_migrations.py` alone dies on
-      # `relation "tracks" does not exist`.  This is the same pair the GitLab
-      # job gets from `source scripts/ci_test_env.sh`, which is also where the
-      # pinned test-shape values (and the reason they cannot live in
-      # `variables:` on GitLab) are written down.
-      - run: uv run python scripts/bootstrap_schema.py
-      - run: uv run python scripts/apply_migrations.py
+      # assert against the *schema*.  Building it — extension plus ORM base
+      # tables, then the SQL migrations, in that order — is the same pair of
+      # steps the GitLab job gets, because both runners take it from the one
+      # script that owns it.  GitLab Duo's review of MR !1 flagged the earlier
+      # inline copy as a drift risk, and it was right: the ordering rule lives
+      # in scripts/ci_test_env.sh's comment, not in two places.
+      - run: CI_TEST_DB_HOST=localhost source scripts/ci_test_env.sh
       # tests/e2e has its own job: it needs a browser and a live server.
       # I-3 added the coverage floor: it is a floor, not a target, and sits under
       # the last recorded repo-wide reading (71 %, docs/PROGRESS.md — carried, not
@@ -144,7 +148,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
         env:
           POSTGRES_USER: spotify_admin
           POSTGRES_PASSWORD: test_password
