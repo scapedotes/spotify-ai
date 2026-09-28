@@ -18,15 +18,18 @@ Recall therefore runs **two Postgres-native lanes** and fuses them:
 
 then
 
-* **fuses** them with reciprocal-rank fusion (Cormack et al.): each lane
-  contributes ``1 / (k + rank)`` per candidate, ``k = 60``.  Rank-based, so the
-  two lanes' incomparable scores never need calibrating against each other; a
-  document both lanes like outranks a document only one lane loves.
-* **reranks** the fused candidates deterministically: the normalised RRF score,
-  plus the share of the question's content words that appear verbatim in the
-  memory, plus a recency decay.  No model call — a reranker that calls an LLM
-  per candidate would cost a round trip per memory per turn, and F-6's service
-  (Vertex) is the place for that, not the always-available fallback.
+* **fuses** them with weighted reciprocal-rank fusion (Cormack et al.): each lane
+  contributes ``weight / (k + rank)`` per candidate.  Rank-based, so the two
+  lanes' incomparable scores never need calibrating against each other, and a
+  memory both lanes like outranks a memory only one lane loves.  ``k`` and the
+  weights are set by measurement, not by the paper's defaults or by taste — the
+  reasoning and the numbers are on :data:`RRF_K` and :data:`LANE_WEIGHTS`.
+* **reranks** the fused candidates deterministically — no model call, because an
+  LLM per candidate would cost a round trip per memory per turn and F-6's
+  service (Vertex) is where that belongs.  The stage is a *bounded adjustment*
+  of the fused score (exact-word coverage and freshness), so it can reorder
+  candidates the fusion called comparable and cannot overrule it: see
+  :data:`RERANK_W_COVERAGE`.
 
 **No new column and no new index.**  The lexical lane is an expression
 (``to_tsvector('english', memory_text)``) rather than a stored ``tsvector``
@@ -34,10 +37,10 @@ column, deliberately: adding one would change the schema that
 ``migrations/expected_schema_hash.txt`` freezes, and the drift guard
 (``tests/test_migrations.py``) is there precisely so a schema change is a
 migration plus a regenerated golden hash plus applying it to the shared live
-database — none of which an item may do on its own.  The table is tiny (~10²
-rows); a stored column and a GIN index are the right change to make *with* that
-migration when the store grows, and the fuse/rerank machinery below does not
-care which side of the ``@@`` is a column.
+database — none of which an item may do on its own.  The table is tiny (53 rows
+live when this shipped); a stored column and a GIN index are the right change to
+make *with* that migration when the store grows, and the fuse/rerank machinery
+below does not care which side of the ``@@`` is a column.
 
 Retrieval here is **read-only**: it never writes ``last_recalled_at``.  The
 fetched rows are stamped by :meth:`spotify_ai.ai.memory.store.MemoryStore.
@@ -547,7 +550,8 @@ class HybridRetriever:
         ``or``, not from the question as one string: ``websearch_to_tsquery``
         *ands* what it is given, which makes the lane a phrase matcher that only
         fires when one memory contains every word of the question — measured on
-        the F-5 fixture that is 7 of 27 cases.  Or-ing them instead asks "which
+        the F-5 fixture, that form matched **7 of the 33 cases** and scored 21.2 %
+        hit@3 against this lane's 87.9 %.  Or-ing them instead asks "which
         memories use these words", which is the question a *lane* can answer;
         deciding which of the answers is best is the fusion's and the rerank's
         job.  ``websearch_to_tsquery`` is kept because it never raises on user

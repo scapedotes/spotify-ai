@@ -155,6 +155,10 @@ claimed. `spotify_ai.ai.memory.retrieval` runs two **Postgres-native lanes** and
 | fusion | weighted reciprocal-rank fusion, `Σ weight / (k + rank)` | `RRF_K`, `LANE_WEIGHTS` |
 | rerank | a *bounded* adjustment: `fusion × (1 + 0.2·coverage + 0.1·recency)` | `RERANK_W_COVERAGE`, `RERANK_W_RECENCY` |
 
+One detail of the lexical lane was measured too: its tsquery is the question's **content words joined
+with `or`**. Handing `websearch_to_tsquery` the whole question instead *ands* them — that form matched
+only 7 of the 33 cases and scored 21.2 % hit@3, against this lane's 87.9 %.
+
 Three values were set by measurement, not by taste, and each constant carries its evidence: **k = 10**
 (the paper's 60 flattens rank 1 and rank 20 into the same number on a store of tens of rows — with
 k = 60 a lexical ghost at rank 9 outranked the vector lane's rank 1), **lane weights 1.0 / 0.5** (the
