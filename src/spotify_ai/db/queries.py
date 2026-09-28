@@ -3938,3 +3938,211 @@ def playlist_edit_rows(playlist_id: int, limit: int) -> TextClause:
         LIMIT :limit
         """
     ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
+
+
+# ---------------------------------------------------------------------------
+# Explore genres (E-4) — the genre list with the owner's plays, one genre's
+# top artists, the playlist's candidates, and the KI-011 exclusion count
+# ---------------------------------------------------------------------------
+
+#: How many genres the *Explore genres* list states, and its ceiling.  The
+#: library carries a few thousand distinct tags (measured 2026-09-28), so the
+#: list is bounded and says what it left out rather than printing all of them.
+GENRE_LIST_LIMIT = 50
+
+#: How many of the owner's top artists in one genre are named, and fed to the
+#: playlist's candidate scan.  This is the "seeded by the owner's affinity" half:
+#: the *artist* ranking below is by the owner's plays, not by popularity.
+GENRE_ARTIST_LIMIT = 12
+
+#: How many tracks of one artist the playlist may choose from.  A candidate
+#: pool, not the playlist: ``services.genre_explore`` allocates the playlist's
+#: slots across artists in proportion to the affinity read here.
+GENRE_TRACKS_PER_ARTIST = 10
+
+#: The playlist's own default size and ceiling, restated as the SQL-side bound.
+GENRE_PLAYLIST_LIMIT_DEFAULT = 25
+GENRE_PLAYLIST_LIMIT_MAX = 50
+
+#: The play floor an artist must clear to count as *played* when the genreless
+#: exclusion is counted.  Identical to ``settings.second_genre_min_plays``'s
+#: default and to F-13's ``GenreProvenanceService.genreless_played_count``: E-4
+#: shows the KI-011 number, so it has to be the same number, and a test holds
+#: the two readers together.
+GENRE_MIN_PLAYS_DEFAULT = 5
+
+#: The owner's affinity for one genre, as a CTE both readers below select from.
+#:
+#: A play counts once per genre its artist carries, the same rule
+#: :func:`get_genre_distribution` uses, so "your plays in this genre" means the
+#: same thing on every surface.  The grouping is by artist (the affinity E-4
+#: weights the playlist by) and the order is total — plays, then artist id — so
+#: two identical requests cannot return two different lists.  The genre is a
+#: bound parameter and is compared case-insensitively after trimming on both
+#: sides, because the tags are written by two different sources (F-13).
+_GENRE_AFFINITY_CTE = """
+        SELECT
+            a.id                                AS artist_id,
+            a.name                              AS artist_name,
+            count(*)                            AS plays
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+            COALESCE(a.genres, '[]'::jsonb)
+        ) AS g(genre)
+        WHERE lower(btrim(g.genre)) = lower(btrim(:genre))
+        GROUP BY a.id, a.name
+        ORDER BY plays DESC, a.id
+        LIMIT :artist_limit
+"""
+
+
+def genre_play_counts(limit: int = GENRE_LIST_LIMIT) -> TextClause:
+    """Every genre in the library with the owner's own play count in it (E-4).
+
+    E-4's first acceptance criterion is this query: *each genre shows the
+    owner's play count in it*.  A play contributes to every tag its artist
+    carries (``artists.genres`` is a JSONB array), so the counts overlap and the
+    list deliberately states no "share": a percentage of overlapping counts
+    would be a number that adds up to more than 100 %.
+
+    ``artists`` is the number of distinct artists that put the tag there, so a
+    row with many plays off one artist is visibly different from a row with the
+    same plays spread wide.  The window is the whole history, named here rather
+    than left implicit: a trailing window would answer against the wall clock
+    and return nothing for a dataset that stops in the past (KI-006).
+    """
+    return text(
+        f"""
+        SELECT
+            g.genre                                 AS genre,
+            count(*)                                AS plays,
+            COALESCE(sum(lh.ms_played), 0) / 3600000.0 AS hours,
+            count(DISTINCT a.id)                    AS artists
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists a ON a.id = t.artist_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+            COALESCE(a.genres, '[]'::jsonb)
+        ) AS g(genre)
+        WHERE g.genre IS NOT NULL AND btrim(g.genre) <> ''
+        GROUP BY g.genre
+        ORDER BY plays DESC, genre ASC
+        LIMIT :limit
+        """
+    ).bindparams(limit=_clamped(limit, GENRE_LIST_LIMIT))
+
+
+def genre_affinity_artists(
+    genre: str, limit: int = GENRE_ARTIST_LIMIT
+) -> TextClause:
+    """The owner's top artists in one genre, by the owner's own plays (E-4).
+
+    ``plays`` is *plays in this genre*, not the artist's lifetime plays: an
+    artist heard ten thousand times in another tag does not outrank one the
+    owner actually plays in this one.  This is the ranking the playlist weights
+    toward, and the list the genre screen names under the genre's play count.
+    """
+    return text(
+        f"""
+        WITH affinity AS ({_GENRE_AFFINITY_CTE})
+        SELECT artist_id, artist_name, plays
+        FROM affinity
+        """
+    ).bindparams(genre=str(genre), artist_limit=_clamped(limit, GENRE_ARTIST_LIMIT))
+
+
+def genre_playlist_candidates(
+    genre: str,
+    *,
+    artist_limit: int = GENRE_ARTIST_LIMIT,
+    tracks_per_artist: int = GENRE_TRACKS_PER_ARTIST,
+) -> TextClause:
+    """Candidate tracks for one genre's playlist, with both play counts (E-4).
+
+    The pool is every track the library holds for the genre's top *artist_limit*
+    artists — played or not, because a playlist is something to listen to and
+    the owner's affinity is the artist ranking, not a filter on what has already
+    been heard.  ``track_plays`` is the track's own play count (``0`` when it
+    has never been played), ``artist_plays`` the artist's plays in this genre.
+
+    ``artist_rank`` keeps the pool bounded: at most ``tracks_per_artist`` tracks
+    per artist, the artist's most-played first.  The order is total
+    (``artist_plays DESC, artist_id, track_plays DESC, track_id``) so the
+    allocation in ``services.genre_explore`` is deterministic for a fixed genre.
+    """
+    return text(
+        f"""
+        WITH affinity AS ({_GENRE_AFFINITY_CTE}),
+        track_plays AS (
+            SELECT lh.track_id AS track_id, count(*) AS plays
+            FROM listening_history lh
+            GROUP BY lh.track_id
+        ),
+        ranked AS (
+            SELECT
+                af.artist_id                                        AS artist_id,
+                af.artist_name                                      AS artist_name,
+                af.plays                                            AS artist_plays,
+                t.id                                                AS track_id,
+                t.name                                              AS name,
+                t.spotify_uri                                       AS spotify_uri,
+                t.duration_ms                                       AS duration_ms,
+                COALESCE(tp.plays, 0)                               AS track_plays,
+                row_number() OVER (
+                    PARTITION BY af.artist_id
+                    ORDER BY COALESCE(tp.plays, 0) DESC, t.id ASC
+                )                                                   AS artist_rank
+            FROM affinity af
+            JOIN tracks t ON t.artist_id = af.artist_id
+            LEFT JOIN track_plays tp ON tp.track_id = t.id
+        )
+        SELECT
+            artist_id, artist_name, artist_plays,
+            track_id, name, spotify_uri, duration_ms, track_plays
+        FROM ranked
+        WHERE artist_rank <= :tracks_per_artist
+        ORDER BY artist_plays DESC, artist_id ASC, track_plays DESC, track_id ASC
+        """
+    ).bindparams(
+        genre=str(genre),
+        artist_limit=_clamped(artist_limit, GENRE_ARTIST_LIMIT),
+        tracks_per_artist=max(1, int(tracks_per_artist)),
+    )
+
+
+def genreless_played_artists(min_plays: int = GENRE_MIN_PLAYS_DEFAULT) -> TextClause:
+    """KI-011's count: played artists whose ``genres`` array is empty (E-4).
+
+    E-4's third acceptance criterion: *artists with no genre are excluded and
+    the exclusion count is shown*.  The exclusion itself is structural — a
+    genre's playlist is built from artists that carry that genre, so an artist
+    with no tags can never enter one — and this is the count of the played
+    artists that costs, read live rather than transcribed from the issue (the
+    number moves as F-13's second source drains its queue).
+
+    ``played_artists`` beside it is the denominator (the same floor applied to
+    every artist), so the sentence on the screen can state both numbers and the
+    ratio without a second round trip.
+    """
+    floor = max(1, int(min_plays))
+    return text(
+        """
+        WITH plays AS (
+            SELECT t.artist_id AS artist_id, count(*) AS plays
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            WHERE t.artist_id IS NOT NULL
+            GROUP BY t.artist_id
+            HAVING count(*) >= :min_plays
+        )
+        SELECT
+            count(*) FILTER (
+                WHERE COALESCE(jsonb_array_length(a.genres), 0) = 0
+            )                       AS genreless_artists,
+            count(*)                AS played_artists
+        FROM plays p
+        JOIN artists a ON a.id = p.artist_id
+        """
+    ).bindparams(min_plays=floor)

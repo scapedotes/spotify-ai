@@ -1886,3 +1886,140 @@ class YearInReview(BaseModel):
     )
     first_year: int = Field(description="Oldest year the picker offers")
     last_year: int = Field(description="Newest year the picker offers")
+
+
+# ---------------------------------------------------------------------------
+# Explore genres (E-4)
+# ---------------------------------------------------------------------------
+
+
+class GenrePlayCount(BaseModel):
+    """One genre in the library, with the owner's own play count in it (E-4).
+
+    ``plays`` is counted the way ``get_genre_distribution`` counts it: a play
+    contributes once per tag its artist carries, so two genres of the same
+    artist both count the play.  The counts overlap by construction — which is
+    why no ``percentage`` field exists here.  A share of a set of overlapping
+    counts adds up to more than 100 % and would be a fabricated denominator.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    genre: str = Field(description="The genre tag, as the artists' rows write it")
+    plays: int = Field(ge=0, description="The owner's plays in this genre")
+    hours: float = Field(default=0.0, description="Hours listened in this genre")
+    artists: int = Field(
+        default=0, ge=0, description="How many of the owner's artists carry the tag"
+    )
+
+
+class GenreAffinityArtist(BaseModel):
+    """One of the owner's top artists in a genre, ranked by their own plays.
+
+    ``plays`` is plays *in this genre*, not the artist's lifetime plays: the
+    playlist's weight is what the owner actually listens to inside the genre
+    they picked (E-4: *seeded by the owner's own affinity*).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_id: int = Field(description="``artists.id``")
+    name: str = Field(description="Artist name")
+    plays: int = Field(ge=0, description="The owner's plays in this genre")
+
+
+class GenrePlaylistTrack(BaseModel):
+    """One row of a genre's generated playlist, with the evidence that put it there.
+
+    The projection is what :func:`track_actions` (B-6) reads (``name``,
+    ``artist_name``, ``track_id``, ``spotify_id``, ``spotify_uri``) plus the two
+    numbers the weighting is made of — the artist's plays in the genre and the
+    track's own plays — and ``why``: the row's sentence naming them (the same
+    honesty E-2's rows carry).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(default="", description="Primary artist name")
+    artist_id: int = Field(description="``artists.id`` the row was drawn from")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    artist_plays: int = Field(
+        ge=0, description="The artist's plays in this genre — the row's weight"
+    )
+    track_plays: int = Field(ge=0, description="The track's own plays, possibly 0")
+    why: str = Field(description="Why this row is here, in its own numbers")
+
+
+class GenreExclusion(BaseModel):
+    """The genreless played artists E-4 excludes, and the count that says so.
+
+    E-4's third acceptance criterion: *artists with no genre are excluded and
+    the exclusion count is shown*.  The exclusion is structural — a genre's
+    playlist is built from artists that carry that genre, so an artist with no
+    tags cannot enter one — and this is the number it costs: the played artists
+    (at the same play floor F-13 uses) whose ``artists.genres`` is empty, which
+    is KI-011's 1,620-and-falling queue read live.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    genreless_artists: int = Field(
+        default=0, ge=0, description="Played artists with no genre at all (KI-011)"
+    )
+    played_artists: int = Field(
+        default=0, ge=0, description="Played artists the same floor admits"
+    )
+    min_plays: int = Field(
+        default=1, ge=1, description="The play floor both counts were taken at"
+    )
+
+    @property
+    def percentage(self) -> float:
+        """The share of the owner's played artists no genre can reach."""
+        if not self.played_artists:
+            return 0.0
+        return round(100.0 * self.genreless_artists / self.played_artists, 2)
+
+
+class GenreExplore(BaseModel):
+    """The whole answer behind ``/discover/genres`` for one chosen genre (E-4).
+
+    Every genre carries the owner's play count (:class:`GenrePlayCount`); the
+    chosen genre also carries its top artists and the playlist weighted toward
+    them; and :class:`GenreExclusion` states what the genre work cannot reach.
+    ``query`` is the name of the SQL builder the list was read from, printed on
+    the screen the way C-13's charts print theirs.
+
+    ``empty_reason`` distinguishes the three absences the surface must not
+    confuse: nothing has been picked yet (``genre is None``), a genre was
+    picked that this library has no plays in, and a read that failed — which is
+    none of these and renders the page's degraded state instead.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    genre: str | None = Field(default=None, description="The genre picked, if any")
+    genres: list[GenrePlayCount] = Field(
+        default_factory=list, description="Every genre, most plays first"
+    )
+    top_artists: list[GenreAffinityArtist] = Field(
+        default_factory=list, description="The owner's top artists in the genre"
+    )
+    playlist: list[GenrePlaylistTrack] = Field(
+        default_factory=list, description="The generated playlist, weighted by affinity"
+    )
+    exclusion: GenreExclusion = Field(
+        default_factory=GenreExclusion,
+        description="The genreless played artists no genre can reach (KI-011)",
+    )
+    query: str = Field(
+        default="", description="The SQL builder the genre list was read from"
+    )
+    empty_reason: str | None = Field(
+        default=None, description="Why there is no playlist, when there is none"
+    )
+    limit: int = Field(default=25, ge=1, description="How many tracks were asked for")

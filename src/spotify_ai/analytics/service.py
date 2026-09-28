@@ -24,6 +24,18 @@ from spotify_ai.analytics.filters import GENRE_OPTION_LIMIT, TrackFilters
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
+from spotify_ai.services.genre_explore import (
+    DEFAULT_GENRE_LIMIT,
+    DEFAULT_PLAYLIST_SIZE,
+    GENRE_QUERY_NAME,
+    PLAYLIST_QUERY_NAME,
+    affine_artists,
+    build_playlist,
+    candidates_from_rows,
+    missing_genre_reason,
+    no_genres_reason,
+    playlist_size,
+)
 from spotify_ai.services.similar_songs import (
     DEFAULT_LIMIT,
     DEFAULT_MOOD,
@@ -64,6 +76,11 @@ from spotify_ai.analytics.schemas import (
     Discography,
     DiscographyAlbum,
     DiscographyArtistChoice,
+    GenreAffinityArtist,
+    GenreExclusion,
+    GenreExplore,
+    GenrePlayCount,
+    GenrePlaylistTrack,
     DiscographyCoverage,
     DiscographyPlaylist,
     DiscographyPlaylistEntry,
@@ -222,6 +239,12 @@ from spotify_ai.db.queries import (
     similar_seed,
     similar_tracks,
     vibe_vector_coverage,
+    # ── E-4 · Explore genres ──────────────────────────────────────────────
+    GENRE_MIN_PLAYS_DEFAULT,
+    genre_affinity_artists,
+    genre_play_counts,
+    genre_playlist_candidates,
+    genreless_played_artists,
 )
 
 log = logging.getLogger(__name__)
@@ -2884,5 +2907,162 @@ class AnalyticsService:
                     saved=row.album_saved,
                 )
                 grouped[row.album_id] = album
-            album.rows.append(row)
-        return list(grouped.values())
+            rows.append(row)
+            return list(grouped.values())
+
+            # ------------------------------------------------------------------
+            # E-4 · Explore genres
+            # ------------------------------------------------------------------
+
+            async def genre_explore(
+            self,
+            genre: str | None = None,
+            *,
+            limit: int = DEFAULT_PLAYLIST_SIZE,
+            genre_limit: int = DEFAULT_GENRE_LIMIT,
+            ) -> GenreExplore:
+            """E-4's whole answer: the genre list, one genre's affinity and playlist.
+
+            Three reads, each with its own state (E-4's three acceptance criteria):
+
+            * the *menu* — every genre with the owner's play count in it
+            (``genre_play_counts``), plus the genreless exclusion count
+            (``genreless_played_artists``, KI-011's number).  Both are the same
+            for every request and are cached under fixed keys: the menu's key
+            space is one entry and the query scans the whole history (measured
+            1.3 s on 2026-09-28);
+            * with a genre picked, that genre's *affinity ranking*
+            (``genre_affinity_artists``) — the owner's top artists in it by their
+            own plays in it;
+            * and the *playlist*: ``genre_playlist_candidates`` reads the pool and
+            :func:`spotify_ai.services.genre_explore.build_playlist` apportions
+            the slots across those artists in proportion to their plays.  Not
+            cached, for the reason E-2's list is not: the key space is one entry
+            per genre tag (thousands of them), and a 300 s cache over it only
+            evicts the dashboard's own keys.
+
+            A genre the library does not have is not a failure and is not ``None``:
+            it returns a ``GenreExplore`` carrying the menu and ``empty_reason``
+            saying no artist here carries the tag — the same distinction E-2 draws
+            between a missing track (404) and a list that came back empty.  A *read*
+            that failed raises instead, and the page renders its degraded state.
+            """
+            size = playlist_size(limit)
+            menu = await self._genre_menu(genre_limit)
+            exclusion = await self._genre_exclusion()
+            genres = menu
+
+            picked = (genre or "").strip()
+            if not picked:
+            return GenreExplore(
+            genre=None,
+            genres=genres,
+            exclusion=exclusion,
+            query=GENRE_QUERY_NAME,
+            empty_reason=None if genres else no_genres_reason(),
+            limit=size,
+            )
+
+            # Display the data's own spelling when the menu names the tag (the two
+            # sources disagree on capitalisation, and the query matches either way).
+            canonical = next(
+            (row.genre for row in genres if row.genre.lower() == picked.lower()),
+            picked,
+            )
+            artist_rows = await self._fetch_all(genre_affinity_artists(canonical))
+            if not artist_rows:
+            return GenreExplore(
+            genre=canonical,
+            genres=genres,
+            exclusion=exclusion,
+            query=PLAYLIST_QUERY_NAME,
+            empty_reason=missing_genre_reason(canonical),
+            limit=size,
+            )
+
+            artists = affine_artists(artist_rows)
+            top_artists = [
+            GenreAffinityArtist(artist_id=a.artist_id, name=a.name, plays=a.plays)
+            for a in artists
+            ]
+            candidate_rows = await self._fetch_all(genre_playlist_candidates(canonical))
+            rows = build_playlist(artists, candidates_from_rows(candidate_rows), size)
+            playlist = [
+            GenrePlaylistTrack(
+            track_id=row.track_id,
+            name=row.name,
+            artist_name=row.artist_name,
+            artist_id=row.artist_id,
+            spotify_id=spotify_track_id(row.spotify_uri),
+            spotify_uri=row.spotify_uri,
+            duration_ms=row.duration_ms,
+            artist_plays=row.artist_plays,
+            track_plays=row.track_plays,
+            why=row.why,
+            )
+            for row in rows
+            ]
+            return GenreExplore(
+            genre=canonical,
+            genres=genres,
+            top_artists=top_artists,
+            playlist=playlist,
+            exclusion=exclusion,
+            query=PLAYLIST_QUERY_NAME,
+            empty_reason=(
+            None
+            if playlist
+            else (
+            f"{canonical!r} has plays in this library but no track of its "
+            "artists is held locally, so there is nothing to build a "
+            "playlist from."
+            )
+            ),
+            limit=size,
+            )
+
+            async def _genre_menu(self, genre_limit: int = DEFAULT_GENRE_LIMIT) -> list[Any]:
+            """The genre list with the owner's plays — cached under one fixed key.
+
+            The whole history is scanned once per key, and the key does not depend
+            on the request, so the second reader of the page pays nothing.  The
+            cache is invalidated the way every other cached query is (the process's
+            TTL), which is the same window the dashboard's numbers live in.
+            """
+            key = self._cache_key("genre_menu", limit=int(genre_limit))
+            cached = global_query_cache.get(key)
+            if cached is not None:
+            return cached
+            rows = await self._fetch_all(genre_play_counts(limit=genre_limit))
+            menu = [
+            GenrePlayCount(
+            genre=row["genre"],
+            plays=self._coerce_int(row["plays"]),
+            hours=round(self._coerce_float(row["hours"]), 2),
+            artists=self._coerce_int(row["artists"]),
+            )
+            for row in rows
+            ]
+            global_query_cache.set(key, menu)
+            return menu
+
+            async def _genre_exclusion(self, min_plays: int | None = None) -> GenreExclusion:
+            """KI-011's genres exclusion count — cached under one fixed key.
+
+            The floor is ``GENRE_MIN_PLAYS_DEFAULT``, the same default F-13's
+            ``GenreProvenanceService`` counts at, so the number the screen shows and
+            the number the issue records are the same measurement.
+            """
+            floor = GENRE_MIN_PLAYS_DEFAULT if min_plays is None else int(min_plays)
+            key = self._cache_key("genre_exclusion", min_plays=floor)
+            cached = global_query_cache.get(key)
+            if cached is not None:
+            return cached
+            row = await self._fetch_one(genreless_played_artists(floor))
+            exclusion = GenreExclusion(
+            genreless_artists=self._coerce_int((row or {}).get("genreless_artists")),
+            played_artists=self._coerce_int((row or {}).get("played_artists")),
+            min_plays=floor,
+            )
+            global_query_cache.set(key, exclusion)
+            return exclusion
