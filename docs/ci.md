@@ -214,6 +214,39 @@ Postgres major version (pg16 in CI against pg17 in dev and prod) and the duplica
   owner's half of `I-2`, and it is a deliberate precondition (`master` is `88c2e92`, the branch is
   ahead of it, and the merge request reports conflicts).
 
+## GitLab Duo's independent pass (2026-09-28 21:58Z, via `glab duo cli`)
+
+Duo's Code Review Flow is quota-blocked (above), so it was driven headless instead — `glab duo cli
+--yes run --workflow-type chat --goal …` (Duo CLI 9.25.0, installed by `glab duo cli --install`).
+It read the tree with real tools, and its report is the first review of this campaign that is not a
+sample of a truncated diff. Three findings worth keeping:
+
+1. **The `live` marker is defined and never deselected.** `pyproject.toml` declares it and `AGENTS.md`
+   gives it its meaning ("tests must be deterministic and offline unless a test opts into the `live`
+   marker explicitly"), but neither `.gitlab-ci.yml` nor the offline selection passes `-m "not live"`.
+   That is the direct cause of roughly 55 of the 80 failures, and deselecting it in the unit gate — on
+   both runners, so `scripts/ci_gate_contract.py`'s parity check stays honest — is the largest single
+   step left towards a green run. **It is not done here on purpose: the compute minutes are spent, so
+   a change to the CI definition could not be verified by a run, and an unverifiable CI change is how
+   the gate went dark in the first place.**
+2. **Two skip guards are the wrong guard.** `tests/test_digest_page.py`, `tests/test_weekly_digest.py`
+   (and Duo's reading of `test_db_timeouts.py`, `tests/test_failure_drills.py`) skip only when the
+   database is *unreachable*, not when it is *empty*: `tests/conftest.py`'s `live_engine` fires on a
+   connection error, and a schema-only database connects fine and then fails every data assertion.
+   That is a defect in the guard rather than in the environment — it also means a developer with a
+   freshly bootstrapped database gets failures that read like real ones.
+3. **`from __future__ import annotations` in `tests/test_action_row.py`.** Duo flagged it as a rule
+   violation this commit was obliged to remove when touching the file. The rule is real
+   (`AGENTS.md`), but the pattern is repo-wide — **38 files** (27 under `tests/`, 11 under `src/`) —
+   and nothing enforces it: ruff's config carries no `FA` rule and no test scans for it. Removing it
+   from one file would be a cosmetic outlier, so it is left as a finding with its measurement rather
+   than a one-file fix; it belongs to a style sweep, not to this commit.
+
+Duo's own summary table classifies the rest as the environment (no Chromium in the `pytest` job, no
+`trivy`) and agrees with the local measurement on which failures are real. Nothing in its report
+contradicts the nine fixes in `95e5c21`; it verified the regenerated client, the flush assertions and
+the new regex, and found them correct.
+
 ## The quota ran out, and the burn was ours (2026-09-28 20:00Z)
 
 The pipeline for `820dc4d` never ran. All four jobs went `failed` with
