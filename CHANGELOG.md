@@ -21,6 +21,16 @@ a released section is what marks that it shipped.
 Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
 revision is still `spotify-ai-00010-2ff`.
 
+- **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
+  `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
+  discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says
+  what it opens, and each card is a single link over its whole surface — so every entry point is one
+  tap away. The five rows are one registry (`spotify_ai.web.discovery.ENTRY_POINTS`) that the hub,
+  each surface's entry screen and the tests read, so a card and the screen behind it cannot state
+  different things; nothing on the page needs a seed track, artist, genre or period, so the hub
+  renders with nothing chosen. The Discover tab now lands on `/discover` and `/recommend` keeps its
+  place in the tab's section switcher. The ranked results behind each entry point are `E-2`–`E-6`'s
+  work — a surface's entry screen names the item that fills it rather than inventing a list.
 - **`H-8` — cost guardrails: alerts at 50/80/100 %, a monthly cost line and a spend brake**
   (`a99a5ac`). `spotify_ai.services.cost_guardrails` prices the month (the deployment doc's list
   prices plus the measured `learning_runs.details->>'cost_usd'`), fires each threshold **once per
