@@ -213,6 +213,18 @@ SURFACES: tuple[Surface, ...] = (
         "Unknown tracks",
         "No unplayed track to show for this artist.",
     ),
+    # D-3 · the proposed playlist a source generates.  Registered for E-2's and
+    # E-4's reason, and for one more of its own: this is the *preview* the item's
+    # third criterion demands, so the one state it may never render as a blank
+    # card is the state where nothing could be computed — the empty and error
+    # halves have to be told apart or the owner cannot tell "no track is close to
+    # this source" from "we could not look".
+    Surface(
+        "create-similar",
+        "partials/_create_similar_rows.html",
+        "Create similar",
+        "No track in the catalogue could be ranked against this source.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

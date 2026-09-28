@@ -121,6 +121,7 @@ const OFFLINE_SURFACES = [
   { name: 'genre-explore', label: 'Genre playlist' },
   { name: 'releases', label: 'Releases' },
   { name: 'unknown-tracks', label: 'Unknown tracks' },
+  { name: 'create-similar', label: 'Create similar' },
 ];
 
 function isNeverCached(pathname) {

@@ -1,0 +1,46 @@
+{#
+  D-3 · Create similar — the proposed playlist's rows.
+
+  This partial is the surface B-4's four-state contract is registered against
+  (``web/surfaces.py``, ``create-similar``).  It is the *preview* the item's
+  third criterion demands, so the state it may never render as a blank card is
+  the one where nothing could be computed: a source with no usable vector and a
+  read that failed are different answers, and this is where they are told apart.
+
+  Each row is the shared dual-action row (B-6) plus the row's own ``why`` — the
+  two cosines measured against the source's centroid, the mood value that let it
+  through, and the taste model's artist affinity — so the row names every term
+  that put it in the list rather than asserting a rank.
+
+  **No album art, no year**, for E-2's reason: no table here carries an image URL
+  or an album release date, so the row shows the ranking evidence where the
+  reference design shows artwork.
+#}
+{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _rows = plan.rows if plan else none %}
+{% set _state = surface_state(_rows, db_offline) %}
+{% for track in (_rows or []) %}
+<li class="ranked-item create-similar-row" data-create-similar-row="{{ track.track_id }}" data-create-similar-score="{{ '%.4f'|format(track.score) }}">
+  <div class="ranked-info">
+    <span class="ranked-name">{{ track.name }}</span>
+    <span class="ranked-sub">{{ track.artist_name }}</span>
+    <span class="ui-text-muted create-similar-why" data-create-similar-why>{{ track.why }}</span>
+    {{ track_actions(track) }}
+  </div>
+</li>
+{% endfor %}
+<li class="create-similar-more" id="create-similar-more" data-surface="create-similar" data-surface-state="{{ _state }}">
+  {% if _rows %}
+  <p class="ui-text-muted">That is the whole proposed playlist — every row's score and the terms it was ranked on are on the row itself. Nothing has been created.</p>
+  {% else %}
+  <div class="ui-empty create-similar-empty">
+    {% if _state == "error" %}
+    {{ surface_state_block("error", "Create similar is unavailable while the database cannot be read.", surface="create-similar", title="Unavailable") }}
+    {% else %}
+    {{ surface_state_block("empty", plan.empty_reason if (plan and plan.empty_reason) else "No track in the catalogue could be ranked against this source.", surface="create-similar", title="No proposed tracks") }}
+    {% endif %}
+    <a class="ui-btn ui-btn-secondary" href="{{ surface_path | default('/recommend/similar') }}">Choose another source</a>
+  </div>
+  {% endif %}
+</li>

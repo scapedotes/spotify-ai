@@ -4,6 +4,7 @@
 queries defined in :mod:`spotify_ai.db.queries`, and returns Pydantic models.
 """
 
+import asyncio
 import logging
 import time
 from datetime import date, datetime, timedelta, timezone as dt_timezone
@@ -26,6 +27,24 @@ from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services import ingest_health
 from spotify_ai.services import releases as releases_surface
 from spotify_ai.services.period import resolve_period
+from spotify_ai.services.create_similar import (
+    EMPTY_POOL_REASON,
+    EMPTY_SOURCE_REASON,
+    HANDED_NOTE,
+    NO_PROFILE_NOTE,
+    SOURCE_PLAYLIST,
+    SOURCE_SEED,
+    SOURCE_TRACK_LIMIT,
+    TASTE_WEIGHT,
+    CreateSimilarRequest,
+    centroid,
+    has_direction,
+    parse_vector,
+    rank_rows,
+    source_subject,
+    vector_text,
+)
+from spotify_ai.services.taste_engine import TasteEngine
 from spotify_ai.services.genre_explore import (
     DEFAULT_GENRE_LIMIT,
     DEFAULT_PLAYLIST_SIZE,
@@ -81,6 +100,9 @@ from spotify_ai.analytics.year_review import (
 from spotify_ai.analytics.schemas import (
     AnniversaryYear,
     ArtistContext,
+    CreateSimilarPlan,
+    CreateSimilarRow,
+    CreateSimilarSource,
     DailyTrend,
     DashboardSummary,
     DayOfWeekBreakdown,
@@ -194,6 +216,8 @@ from spotify_ai.db.queries import (
     TIME_MACHINE_WINDOW_MAX,
     TRACK_CONTEXT_HISTORY_LIMIT,
     TRACK_CONTEXT_MEMORY_LIMIT,
+    create_similar_candidates,
+    create_similar_source_tracks,
     discography_artists,
     discography_header,
     discography_order_keys,
@@ -2850,6 +2874,238 @@ class AnalyticsService:
                 )
                 for row in rows
             ],
+        )
+
+    # ------------------------------------------------------------------
+    # D-3 · Create similar — a proposed playlist from the taste model
+    # ------------------------------------------------------------------
+
+    async def _taste_artist_affinity(
+        self,
+    ) -> tuple[dict[int, float], float, int | None]:
+        """The newest profile's artist affinity, read off the event loop (D-3).
+
+        ``TasteEngine`` is sync SQL over a sync session — the shape C-10's
+        session detail has — so this read runs in a worker thread through the
+        same ``sync_session_factory`` bridge ``web/pages.py`` uses, and the app
+        grows no second way to reach the taste model.  The lookup is
+        ``TasteEngine._affinity_weights`` unchanged, so the number this item
+        calls *affinity* is the profile ranker's own.
+
+        ``({}, 0.0, None)`` means "no profile is stored": every row's taste term
+        is then the neutral 0, which the plan states rather than hides.
+        """
+        # Imported here, not at module scope: ``db.session`` reaches this module
+        # through ``observability.instruments`` → ``analytics.telemetry`` →
+        # ``analytics/__init__``, so a top-level import of it is a cycle — and a
+        # cycle that only bites when this module is imported *first* (a test that
+        # collects one file), which is the worst kind.
+        from spotify_ai.db.session import sync_session_factory
+
+        def _run() -> tuple[dict[int, float], float, int | None]:
+            with sync_session_factory() as db:
+                profile = TasteEngine.latest_profile(db)
+                if profile is None:
+                    return {}, 0.0, None
+                weights = TasteEngine._affinity_weights(profile)
+                scores = {
+                    int(artist_id): float(value)
+                    for artist_id, value in (weights.get("artist_scores") or {}).items()
+                }
+                version = profile.get("version")
+                return (
+                    scores,
+                    float(weights.get("max_artist") or 0.0),
+                    None if version is None else int(version),
+                )
+
+        return await asyncio.to_thread(_run)
+
+    async def create_similar_preview(
+        self, request: CreateSimilarRequest
+    ) -> CreateSimilarPlan | None:
+        """D-3's proposed playlist for one source and one mood.
+
+        ``None`` means "there is no such track/playlist" and only that — the
+        page answers 404, exactly as C-5's track page and D-2's playlist page
+        do.  A source that exists but cannot seed a list (no usable 12-d vector
+        among its tracks) and a mood whose cut-off leaves nothing both return a
+        plan with ``rows == []`` and the reason stated; a *read* that failed is
+        neither, which is why this method raises rather than answering
+        "nothing".
+
+        **Nothing here writes.**  The plan is the preview the item's third
+        criterion demands; creating the playlist on Spotify is D-9's job behind
+        A-11's scope check, and no code on this path calls Spotify at all.
+
+        **Reproducible by construction.**  The source's centroid is averaged in
+        a sorted order and rendered at four decimals, the candidate pool is
+        ordered by a total order in SQL, and :func:`rank_rows` re-orders it by
+        ``(-score, track_id)`` — so the same source, mood, size and stored
+        profile give the same list.  The only inputs are those four.
+
+        **Not cached**, for E-2's reason: the key space is one entry per track
+        plus one per playlist, and a cache over an unbounded key space only
+        evicts the dashboard's own entries (I-10's named caches do not grow).
+        """
+        chosen = request.mood_object
+        size = request.size
+
+        # ── The source: one track, or a playlist's own ordered rows ──────────
+        playlist_rows: int | None = None
+        seed_row: dict[str, Any] | None = None
+        if request.kind == SOURCE_PLAYLIST:
+            playlist_id = request.playlist_id
+            if playlist_id is None:
+                return None
+            header = await self._fetch_one(playlist_edit_source(playlist_id))
+            if header is None:
+                return None
+            playlist_rows = self._coerce_int(header["rows"])
+            membership = await self._fetch_all(
+                playlist_edit_rows(playlist_id, SOURCE_TRACK_LIMIT)
+            )
+            source_ids = [
+                self._coerce_int(row["track_id"])
+                for row in membership
+                if row["track_id"] is not None
+            ]
+            source_name = header["name"] or ""
+        else:
+            track_id = request.track_id
+            if track_id is None:
+                return None
+            source_ids = [track_id]
+            source_name = ""
+
+        source_tracks = (
+            await self._fetch_all(create_similar_source_tracks(source_ids))
+            if source_ids
+            else []
+        )
+        if not source_tracks:
+            return None
+        if request.kind == SOURCE_SEED:
+            seed_row = source_tracks[0]
+            source_name = seed_row["name"] or ""
+
+        # ── The centroid: sorted summation, so the sum does not depend on order
+        feature_vectors: list[list[float]] = []
+        vibe_vectors: list[list[float]] = []
+        with_features = 0
+        with_vibe = 0
+        for row in source_tracks:
+            feature = parse_vector(row.get("feature_vector"))
+            if feature is not None and has_direction(feature):
+                with_features += 1
+                feature_vectors.append(feature)
+            vibe = parse_vector(row.get("vibe_vector"))
+            if vibe is not None and has_direction(vibe):
+                with_vibe += 1
+                vibe_vectors.append(vibe)
+        feature_centroid = centroid(feature_vectors)
+        vibe_centroid = centroid(vibe_vectors)
+
+        coverage = await self._fetch_one(vibe_vector_coverage())
+        coverage_model = VibeCoverage(
+            with_vectors=self._coerce_int((coverage or {}).get("with_vectors")),
+            tracks=self._coerce_int((coverage or {}).get("tracks")),
+        )
+        source = CreateSimilarSource(
+            kind=request.kind,
+            name=source_name,
+            artist_name=(seed_row or {}).get("artist_name") or "",
+            track_id=None if request.kind == SOURCE_PLAYLIST else request.track_id,
+            playlist_id=None if request.kind == SOURCE_SEED else request.playlist_id,
+            spotify_id=(
+                None
+                if seed_row is None
+                else spotify_track_id(seed_row.get("spotify_uri"))
+            ),
+            spotify_uri=None if seed_row is None else seed_row.get("spotify_uri"),
+            duration_ms=None if seed_row is None else seed_row.get("duration_ms"),
+            track_count=len(source_tracks),
+            playlist_rows=playlist_rows,
+            truncated=(
+                playlist_rows is not None and playlist_rows > SOURCE_TRACK_LIMIT
+            ),
+            with_features=with_features,
+            with_vibe=with_vibe,
+            has_vibe=vibe_centroid is not None,
+        )
+        plan = {
+            "source": source,
+            "mood": chosen.slug,
+            "mood_label": chosen.label,
+            "mood_predicate": chosen.predicate_label,
+            "coverage": coverage_model,
+            "limit": size,
+            "handed_tracks": len(request.handed_tracks),
+            "handed_note": HANDED_NOTE if request.handed_tracks else None,
+            "taste_weight": TASTE_WEIGHT,
+            "source_track_limit": SOURCE_TRACK_LIMIT,
+        }
+
+        if feature_centroid is None:
+            return CreateSimilarPlan(**plan, rows=[], empty_reason=EMPTY_SOURCE_REASON)
+
+        # ── The candidates, then the taste model's term over them ────────────
+        candidate_rows = await self._fetch_all(
+            create_similar_candidates(
+                vector_text(feature_centroid),
+                vibe_vector=(
+                    None if vibe_centroid is None else vector_text(vibe_centroid)
+                ),
+                mood_column=chosen.column,
+                mood_threshold=chosen.threshold,
+                exclude_ids=source_ids,
+                limit=request.pool,
+            )
+        )
+        artist_scores, max_artist, profile_version = await self._taste_artist_affinity()
+        ranked = rank_rows(
+            candidate_rows,
+            subject=source_subject(request.kind, source_name),
+            mood=chosen,
+            artist_scores=artist_scores,
+            max_artist=max_artist,
+            limit=size,
+        )
+        rows = [
+            CreateSimilarRow(
+                track_id=self._coerce_int(row["track_id"]),
+                name=row["name"],
+                artist_name=row["artist_name"] or "",
+                artist_id=(
+                    None
+                    if row.get("artist_id") is None
+                    else self._coerce_int(row["artist_id"])
+                ),
+                spotify_id=spotify_track_id(row.get("spotify_uri")),
+                spotify_uri=row.get("spotify_uri"),
+                duration_ms=row.get("duration_ms"),
+                feature_similarity=self._coerce_float(row["feature_similarity"]),
+                vibe_similarity=(
+                    None
+                    if row.get("vibe_similarity") is None
+                    else self._coerce_float(row["vibe_similarity"])
+                ),
+                taste_affinity=self._coerce_float(row["taste_affinity"]),
+                score=self._coerce_float(row["score"]),
+                why=row["why"],
+                energy=row.get("energy"),
+                valence=row.get("valence"),
+                danceability=row.get("danceability"),
+                instrumentalness=row.get("instrumentalness"),
+            )
+            for row in ranked
+        ]
+        return CreateSimilarPlan(
+            **plan,
+            rows=rows,
+            empty_reason=None if rows else EMPTY_POOL_REASON,
+            profile_version=profile_version,
+            profile_note=None if profile_version is not None else NO_PROFILE_NOTE,
         )
 
     async def monthly_trend(self) -> list[MonthlyTrend]:

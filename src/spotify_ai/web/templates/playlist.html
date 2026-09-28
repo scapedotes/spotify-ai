@@ -76,6 +76,9 @@
     {# D-7 · bulk like / follow sync — IMG-7's six syncing tools, each previewed
        with its exact count; the write itself is scope-gated and dry-run first. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-sync-link" href="/playlist/{{ playlist.id }}/sync">Sync likes &amp; follows</a>
+    {# D-3 · *Create similar* — a new playlist generated from the taste model and
+       the vibe vectors, previewed before anything is created. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-create-similar-link" href="/recommend/similar?playlist={{ playlist.id }}">Create similar</a>
     {% if playlist.spotify_url %}
     <a class="ui-btn ui-btn-secondary playlist-spotify" data-testid="playlist-spotify" href="{{ playlist.spotify_url }}" target="_blank" rel="noopener">Open on Spotify</a>
     {% endif %}

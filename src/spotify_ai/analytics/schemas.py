@@ -1783,6 +1783,178 @@ class SeedPicks(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# D-3 · Create similar — the proposed playlist and its source
+# ---------------------------------------------------------------------------
+
+
+class CreateSimilarSource(BaseModel):
+    """What a proposed playlist was generated *from* — one track, or a playlist.
+
+    The item's row is *"from a playlist (or one track)"*, so the source is one
+    of two shapes and ``kind`` says which.  ``name``/``artist_name`` name a seed;
+    a playlist carries its own name and, because the source read is capped at
+    ``SOURCE_TRACK_LIMIT``, the *whole* row count beside the number of rows that
+    actually fed the centroid — the truncation is stated, never silent.
+
+    ``with_features`` and ``with_vibe`` are the source's own coverage: how many
+    of its tracks carried the 12-d vector the ranking needs and the 128-d vector
+    that widens it.  ``has_vibe`` is whether the **centroid** has a 128-d vector
+    at all, which is the fact that decides whether the vibe term applied to
+    *every* row or to none.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str = Field(description="``seed`` or ``playlist``")
+    name: str = Field(default="", description="The seed's name, or the playlist's")
+    artist_name: str = Field(
+        default="", description="The seed's artist, when it is one"
+    )
+    track_id: int | None = Field(default=None, description="``tracks.id``, for a seed")
+    playlist_id: int | None = Field(
+        default=None, description="``user_playlists.id``, for a playlist"
+    )
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(
+        default=None, description="The seed's duration, when it is one"
+    )
+    track_count: int = Field(
+        default=0, ge=0, description="Source tracks the centroid was made of"
+    )
+    playlist_rows: int | None = Field(
+        default=None, ge=0, description="The playlist's whole row count, before the cap"
+    )
+    truncated: bool = Field(
+        default=False, description="Whether the source read hit its own cap"
+    )
+    with_features: int = Field(
+        default=0, ge=0, description="Source tracks with a usable 12-d vector"
+    )
+    with_vibe: int = Field(
+        default=0, ge=0, description="Source tracks with a 128-d vibe vector"
+    )
+    has_vibe: bool = Field(
+        default=False, description="Whether the centroid itself carries a vibe vector"
+    )
+
+
+class CreateSimilarRow(BaseModel):
+    """One track of the proposed playlist, with every term that put it there.
+
+    The projection is what :func:`track_actions` (B-6) reads (``name``,
+    ``artist_name``, ``track_id``, ``spotify_id``, ``spotify_uri``) plus the
+    three terms of the score — ``feature_similarity`` and ``vibe_similarity``
+    (E-2's rule, measured against the source's centroid) and ``taste_affinity``
+    (the taste model's own artist affinity) — the four audio features the mood
+    list filters on, and ``why``: the row's sentence naming all of it.
+
+    ``score`` is the row's final rank, so a test can recompute it from the row's
+    own fields rather than trust the ordering.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(default="", description="Primary artist name")
+    artist_id: int | None = Field(
+        default=None, description="``artists.id`` the taste term was read for"
+    )
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    feature_similarity: float = Field(
+        description="Cosine between the row's 12-d vector and the source's centroid"
+    )
+    vibe_similarity: float | None = Field(
+        default=None,
+        description="Cosine to the centroid's 128-d vector, when both exist",
+    )
+    taste_affinity: float = Field(
+        default=0.0, description="The taste model's artist affinity, 0..1"
+    )
+    score: float = Field(
+        description="feature + VIBE_WEIGHT * vibe + TASTE_WEIGHT * taste"
+    )
+    why: str = Field(description="Why this row is here, naming its evidence")
+    energy: float | None = Field(default=None, description="energy, when stored")
+    valence: float | None = Field(default=None, description="valence, when stored")
+    danceability: float | None = Field(
+        default=None, description="danceability, when stored"
+    )
+    instrumentalness: float | None = Field(
+        default=None, description="instrumentalness, when stored"
+    )
+
+
+class CreateSimilarPlan(BaseModel):
+    """The whole answer behind ``/recommend/similar`` — a *proposed* playlist.
+
+    ``rows`` empty is a state, not a failure, and ``empty_reason`` says which of
+    the two absences it is (the source has no usable vector, or the mood's
+    cut-off left nothing) — a *read* that failed is neither and renders the
+    page's degraded state, as every B-4 surface does.
+
+    ``handed_tracks`` and ``handed_note`` are E-2's handoff, disclosed: the
+    button hands over its own ranked list, and this preview regenerates rather
+    than copies it, so the count is stated and the difference is admitted.
+
+    ``profile_version`` is the taste profile the third term was read from, or
+    ``None`` when none is stored — in which case ``profile_note`` says the term
+    was neutral for every row instead of leaving the owner to wonder why the
+    numbers all read zero.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    source: CreateSimilarSource = Field(description="What the list was generated from")
+    mood: str = Field(description="The mood slug this list was filtered by")
+    mood_label: str = Field(description="The mood's name, as IMG-12 spells it")
+    mood_predicate: str = Field(description="The cut-off, in the screen's own words")
+    rows: list[CreateSimilarRow] = Field(
+        default_factory=list, description="Proposed rows, best first"
+    )
+    empty_reason: str | None = Field(
+        default=None, description="Why there are no rows, when there are none"
+    )
+    coverage: VibeCoverage = Field(
+        default_factory=VibeCoverage, description="B-10's reach, as a live count"
+    )
+    limit: int = Field(default=25, ge=1, description="How many rows were asked for")
+    handed_tracks: int = Field(
+        default=0, ge=0, description="Tracks E-2's handoff carried, if any"
+    )
+    handed_note: str | None = Field(
+        default=None, description="What the preview says about that handoff"
+    )
+    profile_version: int | None = Field(
+        default=None, description="The taste profile the taste term came from"
+    )
+    profile_note: str | None = Field(
+        default=None, description="Why the taste term is neutral, when it is"
+    )
+    taste_weight: float = Field(
+        default=0.25, description="The taste term's weight, stated on the screen"
+    )
+    source_track_limit: int = Field(
+        default=200, ge=1, description="The source read's own cap"
+    )
+
+    @property
+    def total_ms(self) -> int:
+        """The proposed playlist's length, summed from the rows themselves."""
+        return sum(int(row.duration_ms or 0) for row in self.rows)
+
+    @property
+    def duration_label(self) -> str:
+        """That length in words (``1.2 h``), reusing the ingest-health formatter."""
+        from spotify_ai.services.ingest_health import format_duration
+
+        return format_duration(round(self.total_ms / 1000))
+
+
+# ---------------------------------------------------------------------------
 # Year in review (C-12)
 # ---------------------------------------------------------------------------
 

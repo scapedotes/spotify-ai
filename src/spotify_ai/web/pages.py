@@ -29,6 +29,8 @@ Layout::
     GET /playlist/<playlist_id>/sync    bulk like/follow sync: six operations, each
                                         with its exact count (D-7)
     POST /playlist/<playlist_id>/sync/run  run one of them — a dry run by default
+    GET /recommend/similar                 a proposed playlist from one track or a
+                                           playlist, with a reason per row (D-3)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -172,7 +174,13 @@ from spotify_ai.services.unknown import (
     taste_evidence,
     unplayed_share_sentence,
 )
+from spotify_ai.services.create_similar import (
+    SOURCE_PLAYLIST,
+    request_from_query,
+)
 from spotify_ai.services.similar_songs import (
+    D3_PREVIEW_PATH,
+    DEFAULT_MOOD,
     MOODS,
     SURFACE_SLUG,
     create_playlist_handoff,
@@ -2140,6 +2148,99 @@ async def _similar_result_context(
         "handoff": handoff,
         "db_offline": _db_offline(request) or read_failed,
     }
+
+
+# ── D-3 · Create similar — the preview E-2's *Create playlist* hands off to ───
+# The address is E-2's own (``similar_songs.D3_PREVIEW_PATH``), and this decorator
+# is what makes it real: ``preview_available(app)`` asks the running application
+# whether this route exists, so the moment it lands E-2's *Create playlist*
+# button renders as a live link to this screen instead of a disabled control.
+# It is registered on the pages router because that is the router E-2's probe
+# reads and the one ``api/main.py`` mounts — a route registered anywhere else
+# would leave the button inert while claiming D-3 had landed.
+#
+# Three outcomes, told apart the way D-2's page tells them apart:
+#   * a preview — 200, with the source, its coverage, the proposed rows and the
+#     reason each row carries;
+#   * a track or playlist the library does not hold — 404, because "it is not
+#     there" is not "we could not look";
+#   * a *read* that failed — 200 with the degraded banner and no numbers.
+
+#: The sentinel ``_safe`` returns when the *read* failed, as distinct from
+#: ``None``, which means the library holds no such source.  The two must not be
+#: conflated: an unreadable database is not proof the track is gone.
+_CREATE_SIMILAR_READ_FAILED = object()
+
+
+@router.get(D3_PREVIEW_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_create_similar(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """One proposed playlist, generated from a source and previewed (D-3).
+
+    **The URL is the whole state**, exactly as it is on E-2's screen and D-5's
+    studio: ``?seed=`` or ``?playlist=`` names the source, ``?mood=`` the
+    pre-filter and ``?limit=`` the size.  Every choice the page offers is a plain
+    ``<a href>``, so the screen needs no JavaScript and a pasted link reproduces
+    it.  E-2's handoff (``?seed=&mood=&tracks=``) is accepted in full — the
+    address must not 404 — and the ``tracks`` it carries is *disclosed* rather
+    than ranked on, because this item generates its own list.
+
+    **Nothing here writes.**  The preview is the product; creating the playlist
+    on Spotify is D-9's job behind A-11's scope check, and this page says so
+    beside the control it disables rather than offering a button that would lie.
+    """
+    create_request = request_from_query(request.query_params)
+    if create_request is None:
+        return _render(
+            request,
+            "create_similar.html",
+            {
+                "stage": "pick",
+                "surface_path": D3_PREVIEW_PATH,
+                "chooser_path": SIMILAR_PATH,
+                "plan": None,
+                "missing": False,
+                "moods": MOODS,
+                "mood": DEFAULT_MOOD,
+                "source_query": "",
+                "create_request": None,
+            },
+        )
+    chosen = create_request.mood_object
+    plan = await _safe(
+        request,
+        lambda: service.create_similar_preview(create_request),
+        _CREATE_SIMILAR_READ_FAILED,
+        what="create_similar_preview",
+    )
+    failed = plan is _CREATE_SIMILAR_READ_FAILED
+    missing = not failed and plan is None
+    if create_request.kind == SOURCE_PLAYLIST:
+        source_query = urlencode({"playlist": create_request.playlist_id})
+    else:
+        source_query = urlencode({"seed": create_request.track_id})
+    return _render(
+        request,
+        "create_similar.html",
+        {
+            "stage": "plan",
+            "surface_path": D3_PREVIEW_PATH,
+            "chooser_path": SIMILAR_PATH,
+            "plan": None if failed else plan,
+            "missing": missing,
+            "moods": MOODS,
+            "mood": chosen,
+            "source_query": source_query,
+            "create_request": create_request,
+            # A failed read is the degraded state even when the startup probe
+            # thinks the database is up: the surface must say it could not look
+            # rather than that there was nothing to find (E-2's own rule).
+            "db_offline": _db_offline(request) or failed,
+        },
+        status_code=404 if missing else 200,
+    )
 
 
 # ── E-4 · Explore genres — the surface E-1's third card opens ─────────────────

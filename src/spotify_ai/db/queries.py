@@ -1923,6 +1923,175 @@ def vibe_vector_coverage() -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Create similar (D-3) — the two reads a proposed playlist is computed from
+# ---------------------------------------------------------------------------
+# Both are reads, and neither writes anything anywhere: D-3 computes a playlist
+# and shows it as a preview, and writing one to Spotify is D-9's job behind
+# A-11's scope check.  The arithmetic over these rows lives in
+# ``spotify_ai.services.create_similar`` as plain functions, so every number the
+# preview prints comes from a statement a test can execute and a rule a test can
+# call.
+
+
+def create_similar_source_tracks(track_ids: list[int]) -> TextClause:
+    """The source tracks themselves, with the vectors the centroid is made of.
+
+    One track when the source is a seed, the first :data:`SOURCE_TRACK_LIMIT`
+    membership rows when it is a playlist — the caller decides which, and this
+    statement answers for whatever ids it is handed.  It returns the **raw**
+    vectors as pgvector text literals (``feature_vector_norm::text``,
+    ``semantic_vibe_vector::text``) rather than a cosine: the centroid has to be
+    averaged in Python, because ``avg`` over a ``vector`` column would leave the
+    summation order to the planner and the item's first criterion is that the
+    same inputs give the same list.
+
+    ``has_features`` is what the ranking needs (a non-NULL
+    ``feature_vector_norm``, migration 011) rather than the mere presence of a
+    ``track_features`` row: a degenerate all-zero vector measures nothing, and
+    ``services.create_similar.has_direction`` is the rule that refuses it.
+
+    The joins are **LEFT**, the same rule D-5's source read states: a source
+    track whose features or vibe vector are missing is still a track of the
+    source, and the caller has to be able to see it and say so rather than have
+    the join quietly shorten the source.
+    """
+    ids = [int(track_id) for track_id in track_ids]
+    return text(
+        """
+        SELECT
+            t.id                             AS track_id,
+            COALESCE(t.name, '(unknown)')    AS name,
+            COALESCE(a.name, '(unknown)')    AS artist_name,
+            t.artist_id                      AS artist_id,
+            t.spotify_uri                    AS spotify_uri,
+            t.duration_ms                    AS duration_ms,
+            tf.feature_vector_norm::text     AS feature_vector,
+            sv.semantic_vibe_vector::text    AS vibe_vector
+        FROM tracks t
+        LEFT JOIN artists a                ON a.id = t.artist_id
+        LEFT JOIN track_features tf        ON tf.track_id = t.id
+        LEFT JOIN semantic_vibe_vectors sv ON sv.track_id = t.id
+        WHERE t.id = ANY(:track_ids)
+        """
+    ).bindparams(track_ids=ids)
+
+
+def create_similar_candidates(
+    feature_vector: str,
+    *,
+    vibe_vector: str | None = None,
+    mood_column: str | None = None,
+    mood_threshold: float | None = None,
+    exclude_ids: list[int] | None = None,
+    limit: int = SIMILAR_DEFAULT_LIMIT,
+) -> TextClause:
+    """Candidates ranked by their similarity to the source's **centroid**.
+
+    ``feature_vector`` (and ``vibe_vector`` when the source has one) are the
+    pgvector literals :func:`spotify_ai.services.create_similar.vector_text`
+    renders; a ``None`` vibe vector is a source that carries no 128-d vector at
+    all, and the vibe term is then absent for every row rather than zero for
+    every row — which is why the ``CASE`` yields ``NULL`` and not ``0``, so the
+    row's own reason can say the term did not apply.
+
+    The score is E-2's expression, unchanged
+    (:data:`SIMILAR_VIBE_WEIGHT`, :data:`SIMILAR_COSINE_BAND`), measured against
+    the centroid instead of one seed:
+
+        feature_similarity + SIMILAR_VIBE_WEIGHT * COALESCE(vibe_similarity, 0)
+
+    It is returned as ``seed_score`` because it is *not* the row's final rank —
+    the taste model's bounded bonus is applied over this shortlist in Python
+    (``create_similar.rank_rows``), which is also why the caller asks for
+    ``POOL_FACTOR`` rows per row it wants: this ``ORDER BY`` decides which
+    candidates enter the pool, and a pool as narrow as the list could cut a row
+    before the term that favours it was applied.
+
+    ``ORDER BY seed_score DESC, track_id ASC`` is a total order, so the pool is
+    deterministic for a given centroid.  The centroid is itself deterministic
+    (sorted summation, four decimals), so the whole list is a function of its
+    inputs.
+
+    ``mood_column`` is accepted only from
+    :data:`SIMILAR_MOOD_COLUMNS` — a mood is a column and a threshold, never a
+    fragment of SQL — and ``exclude_ids`` keeps the source's own tracks out of
+    its own similar list.
+    """
+    if mood_column is not None and mood_column not in SIMILAR_MOOD_COLUMNS:
+        raise ValueError(
+            f"unknown mood column {mood_column!r}: expected one of "
+            f"{SIMILAR_MOOD_COLUMNS}"
+        )
+    if mood_column is not None and mood_threshold is None:
+        raise ValueError("a mood column needs a threshold")
+    low, high = SIMILAR_COSINE_BAND
+    mood_clause = ""
+    params: dict[str, Any] = {
+        "feature_vector": feature_vector,
+        "vibe_vector": vibe_vector,
+        "exclude_ids": [int(track_id) for track_id in (exclude_ids or [])],
+        "band_low": low,
+        "band_high": high,
+        "vibe_weight": SIMILAR_VIBE_WEIGHT,
+        "limit": int(limit),
+    }
+    if mood_column is not None:
+        mood_clause = f"AND tf.{mood_column} >= :mood_threshold"
+        params["mood_threshold"] = mood_threshold
+    return text(
+        f"""
+        WITH source AS (
+            SELECT CAST(:feature_vector AS vector) AS feature_vector,
+                   CAST(:vibe_vector AS vector)    AS vibe_vector
+        ),
+        scored AS (
+            SELECT
+                t.id                             AS track_id,
+                COALESCE(t.name, '(unknown)')    AS name,
+                COALESCE(a.name, '(unknown)')    AS artist_name,
+                t.artist_id                      AS artist_id,
+                t.spotify_uri                    AS spotify_uri,
+                t.duration_ms                    AS duration_ms,
+                1 - (tf.feature_vector_norm <=> src.feature_vector)
+                                                 AS feature_similarity,
+                CASE
+                    WHEN src.vibe_vector IS NOT NULL
+                     AND sv.semantic_vibe_vector IS NOT NULL
+                    THEN 1 - (sv.semantic_vibe_vector <=> src.vibe_vector)
+                END                              AS vibe_similarity,
+                tf.energy                        AS energy,
+                tf.valence                       AS valence,
+                tf.danceability                  AS danceability,
+                tf.instrumentalness              AS instrumentalness
+            FROM track_features tf
+            JOIN tracks t                      ON t.id = tf.track_id
+            CROSS JOIN source src
+            LEFT JOIN artists a                ON a.id = t.artist_id
+            LEFT JOIN semantic_vibe_vectors sv ON sv.track_id = tf.track_id
+            WHERE tf.feature_vector_norm IS NOT NULL
+              AND (1 - (tf.feature_vector_norm <=> src.feature_vector))
+                  BETWEEN :band_low AND :band_high
+              AND (
+                    src.vibe_vector IS NULL
+                 OR sv.semantic_vibe_vector IS NULL
+                 OR (1 - (sv.semantic_vibe_vector <=> src.vibe_vector))
+                    BETWEEN :band_low AND :band_high
+              )
+              {mood_clause}
+              AND NOT (t.id = ANY(:exclude_ids))
+        )
+        SELECT
+            scored.*,
+            feature_similarity
+                + :vibe_weight * COALESCE(vibe_similarity, 0)   AS seed_score
+        FROM scored
+        ORDER BY seed_score DESC, track_id ASC
+        LIMIT :limit
+        """
+    ).bindparams(**params)
+
+
+# ---------------------------------------------------------------------------
 # Library grid (D-1) — the playlist shelf, its sorts, its filters and its counts
 # ---------------------------------------------------------------------------
 

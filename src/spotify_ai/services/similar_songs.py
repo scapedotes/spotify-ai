@@ -42,6 +42,7 @@ tests.  That is the item's one open dependency, recorded here and in its
 report rather than simulated.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -193,6 +194,7 @@ def explain(
     vibe_similarity: float | None,
     mood: Mood | None = None,
     mood_value: float | None = None,
+    subject: str = "the seed",
 ) -> str:
     """Why this row is in the list — the evidence, one short paragraph.
 
@@ -206,12 +208,17 @@ def explain(
       not happen (0.6 % of tracks carry a vector today; B-10 is the item that
       raises it).
     * a mood — the value that passed its cut-off, in the row's own numbers.
+
+    ``subject`` is what the row says it was measured *against*.  It defaults to
+    E-2's own words, and ``D-3`` passes its source instead — the same sentence,
+    with the subject this item's ranking actually used, so a playlist-seeded
+    row never claims a comparison against a seed it does not have.
     """
-    clauses = [f"12-d feature cosine {feature_similarity:.2f} to the seed"]
+    clauses = [f"12-d feature cosine {feature_similarity:.2f} to {subject}"]
     if vibe_similarity is None:
         clauses.append("no vibe vector yet, so the vibe term does not apply")
     else:
-        clauses.insert(0, f"vibe-vector cosine {vibe_similarity:.2f} to the seed")
+        clauses.insert(0, f"vibe-vector cosine {vibe_similarity:.2f} to {subject}")
     why = "; ".join(clauses) + "."
     if mood is not None and mood.filters and mood_value is not None:
         why += f" {mood.label}: {mood.column} {mood_value:.2f} ≥ {mood.threshold:.2f}."
@@ -238,6 +245,39 @@ D3_NOT_BUILT_REASON = (
 )
 
 
+def _route_paths(app: Any) -> Iterator[str]:
+    """Every path *app* serves, the routes behind an ``include_router`` included.
+
+    FastAPI 0.139 keeps an ``include_router`` call as one wrapper route instead
+    of flattening its children into ``app.router.routes``, so walking that list
+    alone finds only the routes registered directly on the app and misses every
+    route the application actually mounts through a router — which is all of
+    them.  This walks the tree instead: a route's own ``routes`` (a ``Mount``) and
+    the ``original_router`` of an include wrapper, with a seen-set so a router
+    included twice cannot be walked twice.
+
+    The bug this replaces was invisible to E-2's tests, which register their stub
+    *directly* on a bare ``FastAPI()``; on the real app the answer was ``False``
+    for a route the app really served.
+    """
+    stack = list(getattr(getattr(app, "router", None), "routes", ()) or ())
+    seen: set[int] = set()
+    while stack:
+        route = stack.pop()
+        if id(route) in seen:
+            continue
+        seen.add(id(route))
+        path = getattr(route, "path", None)
+        if isinstance(path, str):
+            yield path
+        for child in (
+            getattr(route, "original_router", None),
+            route if hasattr(route, "routes") else None,
+        ):
+            if child is not None:
+                stack.extend(getattr(child, "routes", ()) or ())
+
+
 def preview_available(app: Any) -> bool:
     """Whether *app* has registered D-3's preview route.
 
@@ -245,8 +285,7 @@ def preview_available(app: Any) -> bool:
     about the app, so the *Create playlist* control is a live handoff the moment
     D-3 lands and an honest, disabled control until then.
     """
-    routes = getattr(getattr(app, "router", None), "routes", ())
-    return any(getattr(route, "path", None) == D3_PREVIEW_PATH for route in routes)
+    return any(path == D3_PREVIEW_PATH for path in _route_paths(app))
 
 
 def preview_url(
