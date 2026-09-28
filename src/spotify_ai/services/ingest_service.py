@@ -33,6 +33,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from spotify_ai.caching import invalidate_on_write
 from spotify_ai.db.models import (
     Album,
     AppFeedback,
@@ -396,6 +397,11 @@ class SpotifyIngestService:
             db, "ingest.liked", "success", len(fetched), inserted, {"skipped": skipped}
         )
         db.commit()
+        if inserted:
+            # I-10: saved_tracks/app_feedback changed, so the aggregates that
+            # read them are wrong now.  Guarded: an idle re-sync polls this
+            # method every few hours and must not clear a warm cache (A-13).
+            invalidate_on_write("ingest.liked_songs")
         return {
             "status": "success",
             "fetched": len(fetched),
@@ -516,6 +522,10 @@ class SpotifyIngestService:
             db, "ingest.playlists", "success", playlist_count, membership_count, {}
         )
         db.commit()
+        if playlist_count or membership_count:
+            # I-10: playlists/memberships moved; anything counting library rows
+            # is stale.  Guarded — an unchanged sync clears nothing.
+            invalidate_on_write("ingest.playlists")
         return {
             "status": "success",
             "playlists": playlist_count,
@@ -570,6 +580,9 @@ class SpotifyIngestService:
         )
         cls._learning_run(db, "ingest.followed", "success", len(artists), added, {})
         db.commit()
+        if added:
+            # I-10: followed_artists changed.
+            invalidate_on_write("ingest.followed_artists")
         return {"status": "success", "fetched": len(artists), "added": added}
 
     @classmethod
@@ -785,6 +798,9 @@ class SpotifyIngestService:
                 {"error": str(exc)[:500]},
             )
             db.commit()
+            if updated:
+                # I-10: genres written before the failure are still new genres.
+                invalidate_on_write("ingest.artist_genres")
             return {
                 "status": "error",
                 "error": str(exc)[:500],
@@ -815,6 +831,9 @@ class SpotifyIngestService:
             {"pending": int(remaining), "unresolved": unresolved},
         )
         db.commit()
+        if updated:
+            # I-10: artists.genres is exactly what genre_distribution selects.
+            invalidate_on_write("ingest.artist_genres")
         return {
             "status": "success",
             "artists_updated": updated,
@@ -848,6 +867,11 @@ class SpotifyIngestService:
             summary,
         )
         db.commit()
+        if result.inserted_count:
+            # I-10: this is the writer that feeds every listening aggregate, and
+            # the data anchor itself.  A poll that found no new plays inserted
+            # nothing and leaves the cache warm (A-13).
+            invalidate_on_write("ingest.recently_played")
         return summary
 
     # ── Orchestration ───────────────────────────────────────────────────────

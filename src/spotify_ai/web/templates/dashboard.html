@@ -10,7 +10,15 @@
     <p class="page-subtitle">Your listening habits at a glance</p>
   </div>
   <div class="page-header-right">
-    <button class="btn-icon" onclick="window.location.reload()" title="Refresh data">
+    <!-- I-10 · a real refresh.  ``window.location.reload()`` re-read the same
+         300 s analytics cache, so the button could not change the number it was
+         redrawing.  This POSTs to /dashboard/refresh, which drops the derived
+         caches and answers HX-Redirect: / — the reload cannot hit the value the
+         page was already showing. -->
+    <button class="btn-icon" id="dashboard-refresh-btn"
+            hx-post="/dashboard/refresh"
+            hx-swap="none"
+            title="Refresh data now" aria-label="Refresh data now">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
     </button>
   </div>
@@ -29,7 +37,11 @@
 </div>
 {% else %}
 
-<!-- Stats Bar (auto-refreshes every 30s via HTMX) -->
+<!-- Stats Bar.  I-10 · the 30 s poll is honest because it is a read: the
+     writers invalidate analytics.query when they change a row, so a number that
+     moved in the database appears within one cycle, and an unchanged cycle is a
+     cache hit that costs no database work.  The fragment carries its own
+     last-refresh time and data revision (partials/_stats_bar.html). -->
 <section class="dashboard-section" id="stats-bar-section"
          hx-get="/dashboard/stats-bar"
          hx-trigger="every 30s"

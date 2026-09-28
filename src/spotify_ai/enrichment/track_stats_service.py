@@ -11,6 +11,7 @@ import logging
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.caching import invalidate_on_write
 from spotify_ai.config.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,10 @@ class TrackStatsService:
             skip_updated = 0
 
         await session.commit()
+        if total_updated:
+            # I-10: tracks.album_completion_rate / historical_skip_ratio moved.
+            # Guarded so a run that found nothing to update clears nothing.
+            invalidate_on_write("enrichment.track_stats")
         logger.info(
             "Track stats backfill complete: %d total rows updated "
             "(%d album_completion_rate, %d historical_skip_ratio)",

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.api.streaming import stream_connections
+from spotify_ai.caching import cache_inventory, data_generation, invalidate_all
 from spotify_ai.db.session import sync_session_factory
 from spotify_ai.services.cost_guardrails import CostGuardrails
 
@@ -29,9 +30,19 @@ async def get_system_status(request: Request) -> dict[str, Any]:
     path: ``active`` must return to zero after a client aborts (that is the leak
     check), ``total_aborted`` counts detected mid-stream disconnects, and
     ``recent`` lists how the last few streams ended.
+
+    ``cache`` is the analytics cache's health plus the I-10 registry: every
+    cache with its TTL and its invalidation path, and the data generation — how
+    many times a write has invalidated the derived caches in this process.  A
+    dashboard that stamps the generation next to its totals can be checked
+    against this number.
     """
     telemetry_summary = global_telemetry.get_summary()
-    cache_summary = global_query_cache.get_stats()
+    cache_summary = {
+        **global_query_cache.get_stats(),
+        "generation": data_generation(),
+        "inventory": cache_inventory(),
+    }
     scheduler_status = (
         request.app.state.scheduler.status()
         if hasattr(request.app.state, "scheduler")
@@ -73,12 +84,26 @@ async def get_cost_report(
 
 @router.post("/cache/flush", summary="Flush analytical query cache")
 async def flush_query_cache() -> dict[str, Any]:
-    """Flush all stored query entries from the in-memory query cache."""
-    cleared_count = global_query_cache.clear()
+    """Flush every cache the registry can clear from here (I-10).
+
+    Goes through ``spotify_ai.caching.invalidate_all`` so the button and the
+    registry cannot disagree about what "flush the cache" means — before I-10
+    this endpoint cleared the analytics query cache and silently left the
+    tolerance cache and the data anchor serving pre-import values.  The response
+    keeps its original shape (``cleared_entries`` is the total) and now names
+    what each cache released.
+    """
+    result = invalidate_all("api.system.cache.flush")
+    cleared = result["cleared"]
     return {
         "status": "success",
-        "message": f"Successfully flushed {cleared_count} active entries from query cache.",
-        "cleared_entries": cleared_count,
+        "message": (
+            f"Successfully flushed {len(cleared)} caches "
+            f"({sum(cleared.values())} entries)."
+        ),
+        "cleared_entries": sum(cleared.values()),
+        "cleared_by_cache": cleared,
+        "generation": result["generation"],
     }
 
 

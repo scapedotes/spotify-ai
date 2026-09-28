@@ -21,7 +21,11 @@ from spotify_ai.db.session import async_session_factory
 
 logger = logging.getLogger(__name__)
 
-_CACHE_TTL = 300  # 5 seconds
+#: 300 s (5 min).  The comment here used to say "5 seconds", which is 60× off
+#: the value and would have made the I-10 cache registry's TTL a lie; a write
+#: invalidates this cache directly (:func:`spotify_ai.caching.invalidate_on_write`),
+#: so the TTL is only the backstop for a read that never follows a write.
+_CACHE_TTL = 300
 _cache: dict[
     str, tuple[float, dict[str, Any], float]
 ] = {}  # key -> (tolerance, debug, timestamp)

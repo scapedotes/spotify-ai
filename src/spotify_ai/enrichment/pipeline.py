@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.caching import invalidate_on_write
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.queries import (
     get_tracks_needing_audio_features,
@@ -69,6 +70,22 @@ class EnrichmentResult:
 # ---------------------------------------------------------------------------
 # Pipeline
 # ---------------------------------------------------------------------------
+
+
+def _changed_rows(result: EnrichmentResult) -> bool:
+    """Whether an enrichment run wrote a column a cached reader could select.
+
+    Named fields only — ``errors`` and ``scraper_errors`` are not writes, and
+    ``scraper_references_stored`` lands in the scraper-reference table, which no
+    cached analytics query selects.
+    """
+    return bool(
+        result.lyrics_enriched
+        or result.cultural_enriched
+        or result.vibe_enriched
+        or result.tracks_stats_updated
+        or result.audio_enriched
+    )
 
 
 class EnrichmentPipeline:
@@ -225,6 +242,19 @@ class EnrichmentPipeline:
                 result=result,
                 spotify_token=spotify_token,
             )
+
+        # 4. Invalidate what the writes changed (I-10)
+        #
+        # The enrichment passes write lyrics, cultural tags, vibe vectors, audio
+        # features and the track-stat columns — every one of them a column a
+        # cached analytics query can select.  The invalidation is here, once per
+        # run, and not inside the per-track services: those commit per track, and
+        # clearing the cache (and its data-anchor probe) once per track of a
+        # batch would be a cold-start generator with extra steps.  Guarded on
+        # "did this run actually change a field", so an idle pass leaves the
+        # cache warm.
+        if _changed_rows(result):
+            invalidate_on_write("enrichment.run_all")
 
         return result
 

@@ -299,6 +299,24 @@ button {
   margin-bottom: 24px;
 }
 
+/* I-10 · the dashboard's own last-refresh stamp.  Sits inside the stats grid
+   (which is what makes it swap with the numbers it describes) and spans the
+   row so it reads as a caption, not a sixth stat.  Token values only, so the
+   ad-hoc-CSS ratchet in tests/test_design_tokens.py does not move. */
+.stats-refresh {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.stats-refresh-label {
+  text-transform: uppercase;
+}
+
 .stat-card {
   background: var(--bg-card);
   border: 1px solid var(--border-color);

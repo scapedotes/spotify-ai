@@ -56,6 +56,7 @@ from spotify_ai.analytics.schemas import (
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.analytics.service import AnalyticsService
+from spotify_ai.caching import data_generation, invalidate_on_write
 from spotify_ai.services.learning_journal import (
     DEFAULT_DAYS as JOURNAL_DAYS,
     MAX_DAYS as JOURNAL_MAX_DAYS,
@@ -257,6 +258,14 @@ def _render(
 ) -> HTMLResponse:
     ctx = dict(context or {})
     ctx.setdefault("db_offline", _db_offline(request))
+    # I-10 · every page states when *it* rendered and which data generation it
+    # is showing, so a stale number is labelled as one instead of being drawn as
+    # if it were live.  ``setdefault`` so a fragment that stamps its own (the
+    # stats-bar partial does) keeps that value.
+    rendered_at = datetime.now(UTC)
+    ctx.setdefault("refreshed_at", rendered_at.isoformat(timespec="seconds"))
+    ctx.setdefault("refreshed_display", rendered_at.strftime("%H:%M:%S"))
+    ctx.setdefault("data_generation", data_generation())
     # B-7 · the owner's stored choice, when this request read one (the
     # ``_profile_theme`` dependency above).  It is ``setdefault`` on purpose: a
     # route that passes its own ``theme`` (the B-1 component gallery) keeps it,
@@ -1249,11 +1258,37 @@ async def page_track(
 async def fragment_stats_bar(
     request: Request, service: AnalyticsService = ServiceDep
 ) -> HTMLResponse:
-    """Lifetime totals — swapped in every 30 s by the dashboard."""
+    """Lifetime totals — the dashboard's 30 s poll (I-10).
+
+    The poll reads through ``global_query_cache`` like any other analytics
+    reader; what makes it honest is that the *writers* invalidate that cache
+    when they change a row (``spotify_ai.caching.invalidate_on_write``), so a
+    number that moved in the database shows up within one cycle.  The fragment
+    stamps the render time and the data generation, so a value that has been
+    served from a warm cache says so instead of posing as live.
+    """
     stats = await _safe(
         request, service.total_stats, _EMPTY_TOTAL_STATS, what="stats_bar"
     )
     return _render(request, "partials/_stats_bar.html", {"stats": stats})
+
+
+@router.post("/dashboard/refresh", include_in_schema=False)
+async def refresh_dashboard() -> Response:
+    """Force a real refresh: drop the derived caches, then reload the page.
+
+    The header button used to be ``window.location.reload()``, which re-read the
+    same 300 s analytics cache and redrew a five-minute-old number as if the
+    click had refreshed it.  This invalidates what the dashboard reads and
+    answers ``HX-Redirect``, so the reload that follows cannot hit the value it
+    was already showing.
+
+    Invalidating on an explicit click is safe in the way A-13 cares about:
+    only a human pressing the button pays for the recompute.
+    """
+    result = invalidate_on_write("dashboard.refresh")
+    log.info("dashboard refresh: %s", result)
+    return Response(status_code=204, headers={"HX-Redirect": "/"})
 
 
 @router.get("/dashboard/streak", response_class=HTMLResponse, include_in_schema=False)

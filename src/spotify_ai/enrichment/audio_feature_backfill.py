@@ -53,6 +53,7 @@ from typing import Any, Protocol
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.caching import invalidate_on_write
 from spotify_ai.config.settings import Settings
 from spotify_ai.core.type_utils import safe_float, safe_str
 from spotify_ai.enrichment.audio_feature_service import normalize_12d_vector
@@ -540,6 +541,11 @@ class AudioFeatureGapJob:
             error=failure,
         )
         payload = result.as_dict()
+        if created:
+            # I-10: track_features gained rows, and a cached reader can select
+            # them.  Placed after the payload is built so the run's own numbers
+            # are unaffected; guarded so an empty run clears nothing (A-13).
+            invalidate_on_write("enrichment.audio_features")
         self._recorder(payload)
         return payload
 

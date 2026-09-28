@@ -64,4 +64,14 @@
   {% else %}
   {{ surface_state_block("empty", "No listening data recorded yet. Totals appear after the first sync.", surface="stats-bar", title="Nothing recorded yet") }}
   {% endif %}
+{# I-10 · the refresh stamp stays *outside* the state branch: it is a fact about the
+   read, not about the numbers, and it is the only honest answer to "when was this
+   refreshed" in the empty and error states too. #}
+  <p class="stats-refresh" id="dashboard-refresh-stamp">
+    <span class="stats-refresh-label">Last refreshed</span>
+    <time id="dashboard-last-refresh" datetime="{{ refreshed_at }}">{{ refreshed_display }} UTC</time>
+    <span class="stats-refresh-sep" aria-hidden="true">·</span>
+    <span class="stats-refresh-label">data revision</span>
+    <span id="dashboard-data-generation">{{ data_generation }}</span>
+  </p>
 </div>
