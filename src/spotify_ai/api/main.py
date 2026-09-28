@@ -57,6 +57,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Startup: verify database connectivity — non-fatal, app runs in degraded mode if DB is down.
     app.state.db_available = False
     try:
+        # Drop the pool before probing.  This lifespan runs on a fresh event loop
+        # for every app the process builds (tests build many), while the engine is
+        # module-level: a pooled connection opened in a previous loop raises
+        # "attached to a different loop" when it is reused, and the app would come
+        # up degraded — rendering the degraded banner on every page — for a
+        # database that is perfectly reachable.  Disposing first makes the probe
+        # open this loop's own connection.  In production the pool is empty at
+        # boot, so this is a no-op.
+        await async_engine.dispose()
         async with async_engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         app.state.db_available = True

@@ -197,3 +197,89 @@ Campaign: **30/98 = 30.6%**.
 - 2026-09-28 06:05 CEST — wave 11 landed (C-8, E-9, G-7, A-11, I-13, B-8) plus the C-7 stub fix and the C-8 live-test engine fix; 38/98 (38.8%); offline gate 2542 passed with one order-sensitive live test since fixed — feature `f663ee3`
 - 2026-09-28 06:25 CEST — 40% milestone reported (msg 1892); E-10 (bcff318) and H-2 (a8f4607) cherry-picked from their worktrees; 40/98 (40.8%); campaign target set to 100% (AGENTIC_TARGET_PCT)
 - 2026-09-28 06:25 CEST — environment trap: the terminal session is shared with wave children, so a child left PYTHONPATH=<worktree>/src in it and bare `uv run pytest` in the main checkout silently tested another tree; pin PYTHONPATH on every command
+
+## Close-out: wave 12/13 review, finish, commit, pause (2026-09-28, morning)
+
+The Hermes session died twice under this campaign (a segfault inside a spawned
+`pytest`, which takes the agent process with it).  The campaign state is on disk,
+so nothing was lost: this section is the review that followed, and the campaign is
+now **paused by flag** (`ops/agentic/state/PAUSE`).
+
+Landed and reviewed this wave — each verified in its own worktree, then
+cherry-picked onto `feat/personalization-learning-loop`:
+
+- **E-10** `bcff318`, **H-2** `a8f4607` — the deep-link builder and the ingest-health
+  banner (verified 101 + 47).
+- **C-5** `569b6a9`, **G-4** `7afbdd3`, **H-6** `93f6166` — playback history, the weekly
+  digest job + page, the cost line (verified 140 + 256 + 139).
+- **I-3** `0967ef3`, **I-6** `59d8ceb` — property tests with a coverage floor, pinned
+  images with a pool derivation (90 + 97).
+- **H-8** `a52e854`, **E-11** `1663cd0` — cost guardrails (alerts at 50/80/100 %, a
+  spend brake that fails open, `spotify-ai cost`, `GET /api/system/cost`) and the
+  endpoint-disposition sweep with its anti-recurrence guard.
+- **D-1** `5262252`, **F-9** `897fa4e`-class, **F-11** `496f67f` — the library grid,
+  memory write-back with provenance, and the memory page's journal.  D-1 and F-11
+  are the two whose children were killed by the crash; both were **finished here**
+  (see below).
+
+Merge decisions worth recording, because each kept both sides' real work:
+
+- `base.html` / `test_tab_nav.py`: the Library tab keeps D-1's `/library` href *and*
+  C-5's `/history` in its path list.  The page ratchet moved 14 → **16**: this wave
+  added `/history`, `/digest` and `/library`, and the comment now names all three.
+- `analytics/schemas.py`: D-1's change was purely additive (114 insertions, no
+  deletions), so HEAD's file took the append rather than a marker strip — the
+  conflicting hunk cut through class bodies and a strip would have produced an
+  invalid module.
+- `api_client/generated.py`: three items each merged a header counting only their own
+  branch's paths.  Regenerated from the assembled app instead (`78 paths /
+  81 operations`), which is what the file's own docstring demands.
+- F-11's page test asserted `"outside the last 3 nights"` as a contiguous string
+  while the template wrapped that sentence; the template now emits it on one line.
+
+Finishing work done here (children killed mid-edit): F-9's last commit was
+uncommitted in its worktree (the named ingest source plus two ratchet tests) and
+F-11's was a 3-file in-flight edit whose own test failed; both were completed,
+re-run green in their worktrees, and committed there before the cherry-pick.
+
+Three integration ratchets fired only once the wave was assembled — a ratchet is
+written against a tree, and the tree moved.  All three are fixed in `8f38aeb`:
+property tests for the seven builders D-1/C-5/F-9 added (I-3's ratchet), the pool
+test's fixture (I-6 — it cleared the exported pair but not the checkout's `.env`,
+so the CLI saw the pinned 5/5), and `GET /api/system/cost` joining E-11's
+disposition record.
+
+A fourth failure the full gate found, and the only one that was the *application's*
+rather than a test's: `tests/test_digest_page.py`'s live round trip failed in the
+suite and passed alone (`'66 plays' in html` — the page rendered its shell with an
+empty `<main>`).  The cause is in the lifespan, not the test: the engine is
+module-level, so the connection a previous `TestClient`'s event loop pooled is
+reused by the next app's startup probe, raises "attached to a different loop", and
+`app.state.db_available` stays `False` — every page then renders the
+`db_offline` banner for a database that is perfectly reachable.  `tests/test_web_pages.py`
+before `tests/test_digest_page.py` reproduces it in 15 s.  `main.py` now disposes the
+pool before probing (a no-op in production, where the pool is empty at boot).
+
+Environment traps found while doing this, worth knowing before the next wave:
+
+- The terminal session is **shared with the children**: a child left
+  `PYTHONPATH=<worktree>/src` and a pinned `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` pair
+  exported in it.  Every command from here on pins `PYTHONPATH` and unsets the pair.
+- Worktrees do **not** get the main checkout's untracked `.env`, so their live tests
+  cannot authenticate; each worktree now has a symlink to it (alongside `.venv`).
+- The Cloud SQL proxy dies with the session (it was a child of it).  Its restart
+  command is in the runbook, and a dead proxy is what a "live" test failing with
+  `password authentication failed` or `Connect call failed` actually means.
+- A stale `driver.lock` from the previous session blocks a future run; it was
+  cleared.  `AGENTIC_TARGET_PCT=100` is now exported from `~/.bashrc`, so the goal
+  survives the driver's own default of 60.
+
+Still open, deliberately not built during the pause:
+
+- **H-8 → G-4 hook**: the guardrail's `digest_cost_section()` is not attached to the
+  weekly digest's cost section.  Both items are now on one branch, so the deferral's
+  reason is gone; it is a small, deliberate follow-up (`digest line` is already the
+  right shape — it is what `spotify-ai cost` prints).
+- B-8's two moderate axe rules (`region` on `/` and `/dashboard`, `heading-order` on
+  four pages), the deployed-half checks for every item, and the owner-only items
+  A-5, A-9, A-13, I-2.
