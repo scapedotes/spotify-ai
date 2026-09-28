@@ -39,6 +39,7 @@ turn" (the item's own acceptance criterion) is enforced here and in
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -605,62 +606,113 @@ def _as_int(value: Any) -> int:
 #: existing server-side place for a small piece of job state.
 FEEDBACK_CURSOR_SOURCE = "memory_writeback"
 
+#: The key inside ``sync_state.details`` holding the cursor.
+_FEEDBACK_CURSOR_KEY = "feedback_cursor"
+
 #: How far back the first run looks when there is no cursor yet.
 FEEDBACK_FIRST_RUN_DAYS = 7
 
 
-class _CursorStore:
-    """The feedback cursor, in ``sync_state`` — no new table, no new column."""
+async def read_feedback_cursor(session: Any) -> datetime:
+    """The feedback cursor out of ``sync_state``, or a first-run default.
 
-    async def read_cursor(self) -> datetime | None:
+    A missing or unreadable cursor reads as "the last ``FEEDBACK_FIRST_RUN_DAYS``
+    days" rather than as "everything": the first run after a deploy must not try
+    to remember the whole history in one pass, and a corrupted value must not
+    stop the batch.
+    """
+    row = (
+        await session.execute(
+            text(
+                "SELECT details->>'feedback_cursor' FROM sync_state "
+                "WHERE source = :source"
+            ),
+            {"source": FEEDBACK_CURSOR_SOURCE},
+        )
+    ).first()
+    if row is None or not row[0]:
+        return datetime.now(UTC) - timedelta(days=FEEDBACK_FIRST_RUN_DAYS)
+    try:
+        return datetime.fromisoformat(str(row[0]))
+    except ValueError:
+        logger.warning("Memory write-back cursor is not a timestamp: %r", row[0])
+        return datetime.now(UTC) - timedelta(days=FEEDBACK_FIRST_RUN_DAYS)
+
+
+async def write_feedback_cursor(session: Any, at: datetime) -> None:
+    """Record how far the feedback batch has read, in ``sync_state``."""
+    await session.execute(
+        text(
+            """
+            INSERT INTO sync_state
+                (source, cursor, last_run_at, last_status, items_total, details)
+            VALUES
+                (:source, :cursor, :now, 'success', 0, :details)
+            ON CONFLICT (source) DO UPDATE SET
+                cursor = EXCLUDED.cursor,
+                last_run_at = EXCLUDED.last_run_at,
+                last_status = EXCLUDED.last_status,
+                details = sync_state.details || EXCLUDED.details
+            """
+        ),
+        {
+            "source": FEEDBACK_CURSOR_SOURCE,
+            "cursor": at.isoformat(),
+            "now": datetime.now(UTC),
+            "details": json.dumps({_FEEDBACK_CURSOR_KEY: at.isoformat()}),
+        },
+    )
+    await session.commit()
+
+
+async def unremembered_feedback(
+    session: Any, cursor: datetime, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Explicit feedback signals newer than *cursor*, oldest first.
+
+    Oldest first matters: the cursor advances to the newest row *processed*, so
+    a batch that dies half way resumes where it stopped instead of skipping.
+    """
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT f.id, f.signal, f.weight, f.created_at,
+                       t.name AS track_name, ar.name AS artist_name, f.track_id
+                FROM app_feedback f
+                JOIN tracks t ON t.id = f.track_id
+                LEFT JOIN artists ar ON ar.id = t.artist_id
+                WHERE f.signal = ANY(:signals)
+                  AND f.track_id IS NOT NULL
+                  AND f.created_at > :cursor
+                ORDER BY f.created_at ASC, f.id ASC
+                LIMIT :limit
+                """
+            ),
+            {
+                "signals": sorted(FEEDBACK_EXPLICIT_SIGNALS),
+                "cursor": cursor,
+                "limit": int(limit),
+            },
+        )
+    ).fetchall()
+    return [dict(row._mapping) for row in rows]
+
+
+class _CursorStore:
+    """The default cursor store: ``sync_state`` through its own sessions."""
+
+    async def read_cursor(self) -> datetime:
         from spotify_ai.db.session import async_session_factory
 
         async with async_session_factory() as session:
-            row = (
-                await session.execute(
-                    text(
-                        "SELECT details->>'feedback_cursor' FROM sync_state "
-                        "WHERE source = :source"
-                    ),
-                    {"source": FEEDBACK_CURSOR_SOURCE},
-                )
-            ).first()
-        if row is None or not row[0]:
-            return datetime.now(UTC) - timedelta(days=FEEDBACK_FIRST_RUN_DAYS)
-        try:
-            return datetime.fromisoformat(str(row[0]))
-        except ValueError:
-            logger.warning("Memory write-back cursor is not a timestamp: %r", row[0])
-            return datetime.now(UTC) - timedelta(days=FEEDBACK_FIRST_RUN_DAYS)
+            return await read_feedback_cursor(session)
 
     async def write_cursor(self, at: datetime) -> None:
-        import json
-
         from spotify_ai.db.session import async_session_factory
 
         async with async_session_factory() as session:
-            await session.execute(
-                text(
-                    """
-                    INSERT INTO sync_state
-                        (source, cursor, last_run_at, last_status, items_total, details)
-                    VALUES
-                        (:source, :cursor, :now, 'success', 0, :details)
-                    ON CONFLICT (source) DO UPDATE SET
-                        cursor = EXCLUDED.cursor,
-                        last_run_at = EXCLUDED.last_run_at,
-                        last_status = EXCLUDED.last_status,
-                        details = sync_state.details || EXCLUDED.details
-                    """
-                ),
-                {
-                    "source": FEEDBACK_CURSOR_SOURCE,
-                    "cursor": at.isoformat(),
-                    "now": datetime.now(UTC),
-                    "details": json.dumps({"feedback_cursor": at.isoformat()}),
-                },
-            )
-            await session.commit()
+            await write_feedback_cursor(session, at)
 
 
 _default_cursor_store = _CursorStore()
@@ -689,35 +741,12 @@ async def _plays_for_tracks(track_ids: Sequence[int]) -> Mapping[int, int]:
 
 
 async def _recent_unremembered_feedback(limit: int = 50) -> list[dict[str, Any]]:
-    """Explicit feedback signals newer than the cursor, newest last."""
+    """The default feedback reader: the batch, through its own session."""
     from spotify_ai.db.session import async_session_factory
 
     cursor = await _default_cursor_store.read_cursor()
     async with async_session_factory() as session:
-        rows = (
-            await session.execute(
-                text(
-                    """
-                    SELECT f.id, f.signal, f.weight, f.created_at,
-                           t.name AS track_name, ar.name AS artist_name, f.track_id
-                    FROM app_feedback f
-                    JOIN tracks t ON t.id = f.track_id
-                    LEFT JOIN artists ar ON ar.id = t.artist_id
-                    WHERE f.signal = ANY(:signals)
-                      AND f.track_id IS NOT NULL
-                      AND f.created_at > :cursor
-                    ORDER BY f.created_at ASC, f.id ASC
-                    LIMIT :limit
-                    """
-                ),
-                {
-                    "signals": sorted(FEEDBACK_EXPLICIT_SIGNALS),
-                    "cursor": cursor,
-                    "limit": int(limit),
-                },
-            )
-        ).fetchall()
-    return [dict(row._mapping) for row in rows]
+        return await unremembered_feedback(session, cursor, limit)
 
 
 #: The write-back used outside the chat path, built once per process.

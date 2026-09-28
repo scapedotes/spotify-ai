@@ -63,6 +63,7 @@ from spotify_ai.ai.memory.write_back import (
     ENRICHMENT_CONFIDENCE,
     ENRICHMENT_MIN_PLAYS,
     ENRICHMENT_RULE,
+    FEEDBACK_EXPLICIT_SIGNALS,
     FEEDBACK_RULE,
     INGEST_CONFIDENCE,
     INGEST_MIN_NEW_PLAYS,
@@ -989,5 +990,46 @@ class TestAgainstTheRealDatabase:
             assert float(boost) == 0.0
             assert int(with_track) == 0
             assert MEMORY_SIGNAL not in SIGNAL_WEIGHTS
+
+        _live(check)
+
+    def test_the_feedback_batch_runs_against_the_real_schema(self):
+        """The batch's SQL, the cursor's round trip, and the batch's bounds."""
+        from spotify_ai.ai.memory.write_back import (
+            read_feedback_cursor,
+            unremembered_feedback,
+            write_feedback_cursor,
+        )
+
+        async def check(session):
+            cursor = await read_feedback_cursor(session)
+            assert isinstance(cursor, datetime)
+
+            moved = cursor + timedelta(minutes=1)
+            await write_feedback_cursor(session, moved)
+            assert (await read_feedback_cursor(session)) == moved
+
+            # Older than anything in the table: the batch fills up to its limit.
+            rows = await unremembered_feedback(
+                session, datetime(1970, 1, 1, tzinfo=UTC), 5
+            )
+            assert len(rows) <= 5
+            for row in rows:
+                assert set(row) >= {
+                    "id",
+                    "signal",
+                    "weight",
+                    "created_at",
+                    "track_name",
+                    "track_id",
+                }
+                assert row["signal"] in FEEDBACK_EXPLICIT_SIGNALS
+                assert row["track_id"] is not None
+            stamped = [row["created_at"] for row in rows]
+            assert stamped == sorted(stamped)
+
+            # The cursor is a bound, not advice: nothing at or before it comes back.
+            far = datetime.now(UTC) + timedelta(days=1)
+            assert await unremembered_feedback(session, far, 5) == []
 
         _live(check)
