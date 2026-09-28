@@ -1,23 +1,55 @@
 """Property-based tests for SQL query invariants.
 
-Uses Hypothesis to verify that every SQL query function produces valid
-``TextClause`` objects with correct structure regardless of input values.
-No database calls — these tests validate SQL *generation* only.
+Uses Hypothesis to verify that every SQL query *builder* in
+``spotify_ai.db.queries`` produces a valid ``TextClause`` with the structure
+its callers depend on, whatever the input.  No database calls — these tests
+validate SQL *generation* only.
+
+I-3 added the ratchet at the bottom of this file: every public ``TextClause``
+builder the module exports must be *called* here, so a new query cannot ship
+without property tests, and a renamed one fails instead of drifting out.
 """
 
+import inspect
+from pathlib import Path
+
+import pytest
 from hypothesis import given, settings
 from hypothesis.strategies import integers, text
+from spotify_ai.db import queries
 from spotify_ai.db.queries import (
+    MOOD_QUADRANTS,
+    SEARCH_KINDS,
+    TEMPO_BUCKETS,
+    TEMPO_EDGES,
+    get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
+    get_day_of_week_breakdown,
     get_genre_distribution,
     get_history_export,
+    get_hourly_patterns,
+    get_listening_stats_daily,
+    get_listening_streak,
+    get_monthly_trend,
+    get_mood_map,
+    get_mood_map_excluded,
+    get_overall_skip_rate,
+    get_platform_breakdown,
+    get_tempo_breakdown,
+    get_tempo_breakdown_excluded,
+    get_timespan_years,
     get_top_artists,
     get_top_tracks,
+    get_total_hours,
+    get_total_plays,
+    get_total_unique_artists,
+    get_total_unique_tracks,
     get_tracks_needing_audio_features,
     get_tracks_needing_enrichment,
     get_tracks_needing_stats,
     get_tracks_needing_vibe_vectors,
+    get_unique_counts_range,
     search_catalog,
     upsert_track_audio_features_stmt,
 )
@@ -35,6 +67,10 @@ valid_text = text(
     max_size=200,
     alphabet="abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-",
 )
+#: Text a user can actually paste into the one search field: any character,
+#: including the LIKE wildcards ``%``/``_`` and the escape ``\``.  These mean
+#: themselves; a property test proves the escaping survives the round trip.
+wildcard_text = text(max_size=60)
 
 
 # ---------------------------------------------------------------------------
@@ -397,3 +433,467 @@ class TestAudioFeatureQueriesProperty:
         _assert_textclause(stmt, "INSERT INTO TRACK_FEATURES")
         sql = str(stmt).upper()
         assert "ON CONFLICT" in sql
+
+
+# ---------------------------------------------------------------------------
+# The arg-less aggregates: a fixed statement cannot be parameterised wrongly
+# ---------------------------------------------------------------------------
+
+
+def _assert_static(stmt: TextClause, *keywords: str) -> None:
+    """A statement built from no caller input: bindless and keyword-complete.
+
+    These builders take no arguments, so there is no input to shrink or fuzz.
+    What is worth pinning is the half of the contract that *can* be wrong: the
+    statement carries **no bind parameters at all**, so no caller can forget to
+    bind one, and it still selects the column its page reads.
+    ``TestEveryBuilderIsPropertyTested.test_every_builder_is_pure`` adds the
+    purity half.
+    """
+    _assert_textclause(stmt, "SELECT")
+    assert stmt._bindparams == {}, "a static query must carry no bind parameters"
+    for keyword in keywords:
+        _assert_textclause(stmt, keyword)
+
+
+class TestStaticAggregates:
+    """Total plays/hours/artists/tracks, timespan, monthly, weekday, skip, hour, platform."""
+
+    def test_total_plays(self) -> None:
+        _assert_static(get_total_plays(), "COUNT(*) AS total_plays")
+
+    def test_total_hours(self) -> None:
+        _assert_static(get_total_hours(), "SUM(ms_played)", "AS total_hours")
+
+    def test_total_unique_artists(self) -> None:
+        _assert_static(
+            get_total_unique_artists(),
+            "COUNT(DISTINCT t.artist_id)",
+            "AS unique_artists",
+        )
+
+    def test_total_unique_tracks(self) -> None:
+        _assert_static(
+            get_total_unique_tracks(), "COUNT(DISTINCT track_id)", "AS unique_tracks"
+        )
+
+    def test_timespan_years(self) -> None:
+        _assert_static(get_timespan_years(), "MAX(ts) - MIN(ts)", "AS timespan_years")
+
+    def test_monthly_trend(self) -> None:
+        _assert_static(
+            get_monthly_trend(), "DATE_TRUNC('month'", "ORDER BY month_start"
+        )
+
+    def test_day_of_week_breakdown(self) -> None:
+        _assert_static(
+            get_day_of_week_breakdown(), "EXTRACT(DOW FROM lh.ts)", "ORDER BY day_num"
+        )
+
+    def test_overall_skip_rate(self) -> None:
+        _assert_static(get_overall_skip_rate(), "lh.skipped = TRUE", "AS skip_rate")
+
+    def test_avg_daily_plays(self) -> None:
+        _assert_static(get_avg_daily_plays(), "AVG(cnt)", "AS avg_daily_plays")
+
+    def test_hourly_patterns(self) -> None:
+        _assert_static(get_hourly_patterns(), "FROM hourly_patterns", "ORDER BY hour")
+
+    def test_platform_breakdown(self) -> None:
+        _assert_static(
+            get_platform_breakdown(), "FROM platform_usage", "ORDER BY plays DESC"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Range-scoped counters: the bounds are placeholders, never interpolated text
+# ---------------------------------------------------------------------------
+
+
+class TestListeningStatsDaily:
+    """``get_listening_stats_daily`` — one row per date over a bound range."""
+
+    def test_selects_the_three_columns_the_caller_reads(self) -> None:
+        stmt = get_listening_stats_daily()
+        _assert_textclause(stmt, "FROM daily_listening")
+        _assert_textclause(stmt, "AS listen_date")
+        _assert_textclause(stmt, "AS total_plays")
+        _assert_textclause(stmt, "AS total_hours")
+        _assert_textclause(stmt, "ORDER BY day")
+
+    def test_both_range_bounds_are_placeholders_the_caller_must_bind(self) -> None:
+        stmt = get_listening_stats_daily()
+        assert set(stmt._bindparams) == {"from_date", "to_date"}
+
+
+class TestUniqueCountsRange:
+    """``get_unique_counts_range`` — the same range contract, two counts."""
+
+    def test_counts_artists_reached_through_tracks(self) -> None:
+        stmt = get_unique_counts_range()
+        _assert_textclause(stmt, "COUNT(DISTINCT t.artist_id)")
+        _assert_textclause(stmt, "COUNT(DISTINCT lh.track_id)")
+        _assert_textclause(stmt, "JOIN tracks t ON t.id = lh.track_id")
+
+    def test_both_range_bounds_are_placeholders_the_caller_must_bind(self) -> None:
+        stmt = get_unique_counts_range()
+        assert set(stmt._bindparams) == {"from_date", "to_date"}
+
+
+# ---------------------------------------------------------------------------
+# Mood map (C-3): the plotted points and the excluded remainder
+# ---------------------------------------------------------------------------
+
+
+class TestMoodMap:
+    """``get_mood_map`` — one point per feature-bearing track in the window."""
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_the_window_is_a_bound_parameter(self, period_days: int) -> None:
+        stmt = get_mood_map(period_days=period_days)
+        _assert_textclause(stmt, "SELECT")
+        assert stmt._bindparams["period_days"].value == period_days
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_every_point_lands_in_one_of_the_four_named_quadrants(
+        self, period_days: int
+    ) -> None:
+        stmt = get_mood_map(period_days=period_days)
+        for quadrant in MOOD_QUADRANTS:
+            _assert_textclause(stmt, f"'{quadrant}'")
+        _assert_textclause(stmt, "COUNT(*) OVER (PARTITION BY quadrant)")
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_missing_features_are_excluded_never_defaulted(
+        self, period_days: int
+    ) -> None:
+        stmt = get_mood_map(period_days=period_days)
+        _assert_textclause(stmt, "tf.energy IS NOT NULL")
+        _assert_textclause(stmt, "tf.valence IS NOT NULL")
+        # ``mapped_tracks`` is the SQL's own count over the rows it draws, so
+        # the statement must plot *every* point in the window: a LIMIT would
+        # make the denominator the map reports a lie.
+        assert "LIMIT" not in str(stmt).upper()
+
+
+class TestMoodMapExcluded:
+    """``get_mood_map_excluded`` — the denominator and its excluded remainder."""
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_names_both_counts_over_the_same_window(self, period_days: int) -> None:
+        stmt = get_mood_map_excluded(period_days=period_days)
+        _assert_textclause(stmt, "AS played_tracks")
+        _assert_textclause(stmt, "AS excluded_tracks")
+        _assert_textclause(stmt, "COUNT(DISTINCT CASE")
+        assert stmt._bindparams["period_days"].value == period_days
+
+    def test_the_exclusion_is_the_predicate_the_map_itself_filters_on(self) -> None:
+        """A track the map cannot place is one with no row, or a NULL pair."""
+        stmt = get_mood_map_excluded(period_days=30)
+        _assert_textclause(stmt, "LEFT JOIN track_features")
+        _assert_textclause(stmt, "tf.track_id IS NULL")
+        _assert_textclause(stmt, "tf.energy IS NULL")
+        _assert_textclause(stmt, "tf.valence IS NULL")
+
+
+# ---------------------------------------------------------------------------
+# Tempo breakdown (C-8): the CASE tiles the number line, edges included
+# ---------------------------------------------------------------------------
+
+
+class TestTempoBreakdown:
+    """``get_tempo_breakdown`` — play and track counts per BPM bucket."""
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_every_bucket_name_appears_in_the_case(self, period_days: int) -> None:
+        stmt = get_tempo_breakdown(period_days=period_days)
+        for bucket in TEMPO_BUCKETS:
+            _assert_textclause(stmt, f"'{bucket}'")
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_the_case_carries_every_edge_and_leaves_no_gap(
+        self, period_days: int
+    ) -> None:
+        stmt = get_tempo_breakdown(period_days=period_days)
+        for index, (_name, _label, low, high) in enumerate(TEMPO_EDGES):
+            # The trailing bucket is unbounded above and so is written as the
+            # ELSE branch: it carries no ``>= low`` of its own on purpose.
+            if low is not None and high is not None:
+                _assert_textclause(stmt, f"tf.tempo >= {low}")
+            if high is not None:
+                _assert_textclause(stmt, f"tf.tempo < {high}")
+            if index:
+                assert TEMPO_EDGES[index - 1][3] == low, (
+                    f"gap between {TEMPO_EDGES[index - 1][0]!r} and {_name!r}: "
+                    "a tempo matching no branch would come back as NULL"
+                )
+        _assert_textclause(stmt, f"ELSE '{TEMPO_BUCKETS[-1]}'")
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_counts_only_positive_tempo_features(self, period_days: int) -> None:
+        stmt = get_tempo_breakdown(period_days=period_days)
+        _assert_textclause(stmt, "tf.tempo IS NOT NULL")
+        _assert_textclause(stmt, "tf.tempo > 0")
+        assert stmt._bindparams["period_days"].value == period_days
+
+
+class TestTempoBreakdownExcluded:
+    """``get_tempo_breakdown_excluded`` — the tempo denominator's remainder."""
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_names_both_counts_over_the_same_window(self, period_days: int) -> None:
+        stmt = get_tempo_breakdown_excluded(period_days=period_days)
+        _assert_textclause(stmt, "AS played_tracks")
+        _assert_textclause(stmt, "AS excluded_tracks")
+        assert stmt._bindparams["period_days"].value == period_days
+
+    def test_excludes_exactly_the_three_cases_the_buckets_require(self) -> None:
+        stmt = get_tempo_breakdown_excluded(period_days=30)
+        _assert_textclause(stmt, "tf.track_id IS NULL")
+        _assert_textclause(stmt, "tf.tempo IS NULL")
+        _assert_textclause(stmt, "tf.tempo <= 0")
+
+
+# ---------------------------------------------------------------------------
+# Vibe vectors and the listening streak
+# ---------------------------------------------------------------------------
+
+
+class TestTracksNeedingVibeVectorsWindow:
+    """``get_tracks_needing_vibe_vectors`` — both arguments are bound."""
+
+    @given(limit=small_ints, min_plays=small_ints)
+    @settings(max_examples=25)
+    def test_limit_and_min_plays_are_bound_not_interpolated(
+        self, limit: int, min_plays: int
+    ) -> None:
+        stmt = get_tracks_needing_vibe_vectors(limit=limit, min_plays=min_plays)
+        _assert_textclause(stmt, "LIMIT :limit")
+        _assert_textclause(stmt, "COALESCE(p.play_count, 0) >= :min_plays")
+        assert stmt._bindparams["limit"].value == limit
+        assert stmt._bindparams["min_plays"].value == min_plays
+
+    @given(min_plays=small_ints)
+    @settings(max_examples=15)
+    def test_only_tracks_without_a_vector_are_returned(self, min_plays: int) -> None:
+        stmt = get_tracks_needing_vibe_vectors(min_plays=min_plays)
+        _assert_textclause(stmt, "WHERE svv.track_id IS NULL")
+
+
+class TestListeningStreak:
+    """``get_listening_streak`` — gaps-and-islands over a bound window."""
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_window_bound_columns_and_an_empty_window_of_zero(
+        self, period_days: int
+    ) -> None:
+        stmt = get_listening_streak(period_days=period_days)
+        _assert_textclause(stmt, "ROW_NUMBER() OVER (ORDER BY listen_date)")
+        _assert_textclause(stmt, "AS current_streak")
+        _assert_textclause(stmt, "AS longest_streak")
+        # An empty window answers 0, never NULL — COALESCE wraps both lengths.
+        _assert_textclause(stmt, "COALESCE")
+        assert stmt._bindparams["period_days"].value == period_days
+
+
+# ---------------------------------------------------------------------------
+# Search (E-9): the bound term is escaped, the ranking is kind-independent
+# ---------------------------------------------------------------------------
+
+
+def _unescape_like(escaped: str) -> str:
+    """The inverse of ``_like_term``: drop one level of LIKE escaping."""
+    out: list[str] = []
+    index = 0
+    while index < len(escaped):
+        if escaped[index] == "\\":
+            index += 1  # the next character is literal, backslash included
+        out.append(escaped[index])
+        index += 1
+    return "".join(out)
+
+
+def _unescaped_wildcards(pattern: str) -> int:
+    """How many ``%``/``_`` in *pattern* are **not** escaped by a backslash.
+
+    This is the count Postgres itself would act on with the default
+    ``ESCAPE '\\'``: ``\\`` is a literal backslash, ``\\%`` a literal percent,
+    and only a wildcard outside such a pair is a wildcard.  The bound
+    ``pattern``/``prefix`` spend exactly two and one such wildcard of their own
+    respectively; anything the term contributes is a widening bug.
+    """
+    count = 0
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            index += 2  # the next character is literal, wildcard or not
+            continue
+        if char in ("%", "_"):
+            count += 1
+        index += 1
+    return count
+
+
+class TestLikeTermEscaping:
+    """``_like_term`` — the user's wildcards mean themselves, losslessly."""
+
+    @given(term=wildcard_text)
+    @settings(max_examples=200)
+    def test_no_wildcard_survives_unescaped(self, term: str) -> None:
+        assert _unescaped_wildcards(queries._like_term(term)) == 0
+
+    @given(term=wildcard_text)
+    @settings(max_examples=100)
+    def test_escaping_round_trips_the_typed_term(self, term: str) -> None:
+        assert _unescape_like(queries._like_term(term)) == term
+
+    @given(term=wildcard_text)
+    @settings(max_examples=100)
+    def test_the_wildcard_character_itself_searches_literally(self, term: str) -> None:
+        """A lone ``%`` must not become "match the whole catalogue"."""
+        escaped = queries._like_term("%")
+        assert escaped == "\\%"
+        assert len(queries._like_term(term + "%")) == len(escaped) + len(
+            queries._like_term(term)
+        )
+
+
+class TestSearchCatalogBindings:
+    """``search_catalog`` — what the statement binds, and in which order."""
+
+    @given(query=wildcard_text, limit=small_ints)
+    @settings(max_examples=50)
+    def test_the_bound_patterns_carry_the_escaped_term(
+        self, query: str, limit: int
+    ) -> None:
+        stmt = search_catalog(query=query, limit=limit)
+        term = query.strip()
+        escaped = queries._like_term(term)
+        assert stmt._bindparams["pattern"].value == f"%{escaped}%"
+        assert stmt._bindparams["prefix"].value == f"{escaped}%"
+        assert stmt._bindparams["exact"].value == term
+        assert stmt._bindparams["limit"].value == limit
+
+    @given(query=wildcard_text)
+    @settings(max_examples=25)
+    def test_the_term_contributes_no_wildcard_of_its_own(self, query: str) -> None:
+        """Nothing the user typed may widen a LIKE — only the wrappers may."""
+        term = query.strip()
+        stmt = search_catalog(query=term)
+        pattern = stmt._bindparams["pattern"].value
+        prefix = stmt._bindparams["prefix"].value
+        assert isinstance(pattern, str) and isinstance(prefix, str)
+        # ``%term%`` and ``term%`` each own exactly one unescaped wildcard.
+        assert _unescaped_wildcards(pattern) == 2
+        assert _unescaped_wildcards(prefix) == 1
+
+    def test_the_branch_order_follows_SEARCH_KINDS_not_the_caller(self) -> None:
+        """A caller's argument order must not change the SQL it gets back."""
+        forward = str(search_catalog("x", kinds=SEARCH_KINDS))
+        backwards = str(search_catalog("x", kinds=tuple(reversed(SEARCH_KINDS))))
+        assert forward == backwards
+        assert forward.count("UNION ALL") == len(SEARCH_KINDS) - 1
+
+    def test_unknown_kinds_are_dropped_and_a_lone_kind_unions_nothing(self) -> None:
+        assert (
+            str(search_catalog("x", kinds=("track", "nonsense"))).count("UNION ALL")
+            == 0
+        )
+
+    def test_no_kind_at_all_is_a_programming_error(self) -> None:
+        with pytest.raises(ValueError):
+            search_catalog("x", kinds=())
+
+
+# ---------------------------------------------------------------------------
+# Completeness ratchet (I-3): no builder ships without property tests
+# ---------------------------------------------------------------------------
+
+#: Builders whose signature *requires* an argument, so the zero-argument sweep
+#: below cannot call them.  Both have explicit tests above — ``search_catalog``
+#: besides ``upsert_track_audio_features_stmt``.
+BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
+    {"search_catalog", "upsert_track_audio_features_stmt"}
+)
+
+#: Names the introspection must always find.  Without this the ratchet could go
+#: vacuous — a change that made every return annotation a string would leave it
+#: comparing two empty sets and passing.
+_MUST_BE_FOUND: frozenset[str] = frozenset(
+    {
+        "get_top_artists",
+        "get_mood_map",
+        "get_tempo_breakdown",
+        "search_catalog",
+        "get_listening_streak",
+    }
+)
+
+
+def _builders() -> set[str]:
+    """Public ``TextClause`` builders ``spotify_ai.db.queries`` exports.
+
+    ``update_track_audio_features`` is excluded on purpose: it *executes* a
+    statement against a session, so it is a write, not something that can be
+    property-tested offline.  Everything else that returns a ``TextClause`` is
+    a builder and belongs in the ratchet below.
+    """
+    found: set[str] = set()
+    for name, obj in vars(queries).items():
+        if name.startswith("_") or not inspect.isfunction(obj):
+            continue
+        if getattr(obj, "__module__", "") != queries.__name__:
+            continue
+        if inspect.iscoroutinefunction(obj):
+            continue
+        annotation = inspect.signature(obj).return_annotation
+        if annotation is TextClause or str(annotation).endswith("TextClause"):
+            found.add(name)
+    return found
+
+
+def _builders_this_module_calls() -> set[str]:
+    """The builders whose *call* appears in this file's source.
+
+    Scanning the source rather than trusting a list is the point: a name that
+    sits in a registry but is never exercised cannot make the ratchet green.
+    """
+    source = Path(__file__).read_text(encoding="utf-8")
+    return {name for name in _builders() if f"{name}(" in source}
+
+
+class TestEveryBuilderIsPropertyTested:
+    """The ratchet: a query builder without property tests fails here."""
+
+    def test_the_introspection_is_not_vacuous(self) -> None:
+        assert _MUST_BE_FOUND <= _builders()
+
+    def test_no_builder_ships_without_a_property_test(self) -> None:
+        missing = sorted(_builders() - _builders_this_module_calls())
+        assert missing == [], (
+            "these query builders have no property test in this module: "
+            + ", ".join(missing)
+        )
+
+    def test_the_builders_requiring_arguments_are_real_builders(self) -> None:
+        assert BUILDERS_REQUIRING_ARGUMENTS <= _builders()
+
+    def test_every_builder_is_pure(self) -> None:
+        """Two calls with the same arguments produce the same SQL."""
+        for name in sorted(_builders()):
+            if name in BUILDERS_REQUIRING_ARGUMENTS:
+                continue
+            builder = getattr(queries, name)
+            first = builder()
+            assert isinstance(first, TextClause), f"{name} did not build a TextClause"
+            assert str(builder()) == str(first), f"{name} is not pure"
