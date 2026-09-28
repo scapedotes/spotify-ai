@@ -19,6 +19,7 @@ Layout::
     GET /track/<track_id>           one track: features, plays, memories (C-5)
     GET /playlist/<playlist_id>     one playlist: metadata, ordered tracks (D-2)
     GET /insights/session           one listening session: its plays in order (C-10)
+    GET /playlist/<playlist_id>/insights  that playlist crossed with history (D-6)
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -85,6 +86,8 @@ from spotify_ai.db.queries import (
     LIBRARY_SORTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
+    PLAYLIST_INSIGHTS_LIMIT_DEFAULT,
+    PLAYLIST_INSIGHTS_LIMIT_MAX,
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
 )
@@ -1588,6 +1591,71 @@ async def fragment_playlist_rows(
             "playlist_read_failed": detail is _PLAYLIST_READ_FAILED,
         },
         status_code=404 if detail is None else 200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Playlist insights (D-6)
+# ---------------------------------------------------------------------------
+
+
+async def _playlist_insights(
+    request: Request,
+    service: AnalyticsService,
+    playlist_id: int,
+    limit: int,
+) -> Any:
+    """One playlist's insights, or :data:`_PLAYLIST_READ_FAILED` (D-6).
+
+    The same three outcomes as the detail page: a ``PlaylistInsights``, ``None``
+    for a playlist that does not exist, and the sentinel for a read that failed —
+    because "we could not count" must not render as "there is nothing".
+    """
+    if _db_offline(request):
+        return _PLAYLIST_READ_FAILED
+    return await _safe(
+        request,
+        lambda: service.playlist_insights(playlist_id, limit=limit),
+        _PLAYLIST_READ_FAILED,
+        what="playlist_insights",
+    )
+
+
+@router.get(
+    "/playlist/{playlist_id}/insights",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_playlist_insights(
+    request: Request,
+    playlist_id: int,
+    service: AnalyticsService = ServiceDep,
+    limit: int = Query(
+        PLAYLIST_INSIGHTS_LIMIT_DEFAULT, ge=1, le=PLAYLIST_INSIGHTS_LIMIT_MAX
+    ),
+) -> HTMLResponse:
+    """One playlist crossed with the play history — *View insights* (D-6).
+
+    The playlist-internal half (tempo, mood, artist concentration, mean features)
+    is what the reference app calls *View insights* and still marks BETA; the
+    half it has no data for is the join: which of these tracks the owner actually
+    played, when they first and last played each one, and — the answer only 17
+    years of history gives — **which tracks they never played at all**.
+
+    ``limit`` sizes the three lists (most played, neglected, artists); it does
+    not touch the counts, which are always over the whole playlist.
+    """
+    insights = await _playlist_insights(request, service, playlist_id, limit)
+    status = 404 if insights is None else 200
+    return _render(
+        request,
+        "playlist_insights.html",
+        {
+            "insights": insights if insights is not _PLAYLIST_READ_FAILED else None,
+            "playlist_id": playlist_id,
+            "playlist_read_failed": insights is _PLAYLIST_READ_FAILED,
+        },
+        status_code=status,
     )
 
 

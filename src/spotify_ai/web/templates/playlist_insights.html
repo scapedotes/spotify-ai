@@ -1,0 +1,289 @@
+{% extends "base.html" %}
+
+{% block title %}{% if insights %}{{ insights.name }} — Insights — {% endif %}Playlist insights — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-6 · Playlist insights (*View insights*, IMG-7).
+
+   Two halves, and the page keeps them apart.  The playlist-internal half —
+   average features, the tempo and mood distributions, artist concentration — is
+   the half the reference app marks BETA; it renders from ``playlist_tracks`` ⋈
+   ``tracks`` ⋈ ``track_features``.  The half that app cannot show is the join
+   with 17 years of play history, on ``track_id`` (the history carries no
+   playlist column): how much of this playlist was ever played, when each track
+   was first and last played, and — the list this page exists for — **which
+   tracks were never played at all**.
+
+   Every figure below is a field of one of the D-6 statements; the denominators
+   are stated rather than implied, because a distribution over "the tracks with
+   features" is not a distribution over "the playlist". #}
+{% from "_macros.html" import track_actions with context %}
+<style>
+  .playlist-insights-meta { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm); }
+  .playlist-insights-meta-item { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
+  .playlist-insights-meta-label { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .playlist-insights-meta-value { font-variant-numeric: tabular-nums; }
+  .playlist-insights-dist { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+  .playlist-insights-dist-row { display: grid; grid-template-columns: minmax(10rem, 14rem) 1fr auto; gap: var(--space-sm); align-items: center; }
+  .playlist-insights-bar { background: var(--color-bg-subtle); height: var(--space-xs); border-radius: var(--radius-sm); overflow: hidden; }
+  .playlist-insights-bar-fill { display: block; height: 100%; background: var(--color-accent); }
+  .playlist-insights-count { font-variant-numeric: tabular-nums; text-align: right; }
+  .playlist-insights-list { list-style: none; padding: 0; margin: 0; }
+  .playlist-insights-row { display: flex; gap: var(--space-sm); align-items: flex-start; }
+  .playlist-insights-row-position { min-width: var(--space-lg); text-align: right; font-size: var(--font-size-xs); }
+  .playlist-insights-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+  .playlist-insights-neglected { border-left: 2px solid var(--color-accent); padding-left: var(--space-sm); }
+</style>
+
+{% if playlist_read_failed %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>This playlist's insights could not be computed. Nothing is shown rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% elif not insights %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% else %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="playlist-insights-name">{{ insights.name }} — insights</h1>
+    <p class="page-subtitle">
+      <span class="ui-badge" data-testid="playlist-insights-badge">Insights</span>
+      <span class="ui-text-muted" data-testid="playlist-insights-tracks">{{ '{:,}'.format(insights.coverage.tracks) }} membership row{{ '' if insights.coverage.tracks == 1 else 's' }}, {{ '{:,}'.format(insights.coverage.distinct_tracks) }} distinct track{{ '' if insights.coverage.distinct_tracks == 1 else 's' }}</span>
+    </p>
+    <p class="ui-text-muted">
+      Computed from <code>playlist_tracks</code> joined to <code>listening_history</code> on <code>track_id</code> — play history carries no playlist column, so a play reaches this playlist only through its track. Every number below is one query's own column.
+    </p>
+  </div>
+  <div class="page-header-right">
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-insights-back" href="/playlist/{{ insights.playlist_id }}">Back to the playlist</a>
+    <a class="ui-btn ui-btn-ghost" href="/library">Library</a>
+  </div>
+</header>
+
+<section class="dashboard-section" aria-labelledby="playlist-coverage-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-coverage-heading">Play history coverage</h2>
+      <span class="ui-text-muted" data-testid="playlist-coverage-share">{{ '%.0f' | format(insights.coverage.played_share * 100) }}% of this playlist's tracks were played at least once</span>
+    </div>
+    <div class="card-body">
+      <div class="playlist-insights-meta">
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Tracks played</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-played-tracks">{{ '{:,}'.format(insights.coverage.played_tracks) }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Never played</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-never-played-count">{{ '{:,}'.format(insights.coverage.never_played_tracks) }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Plays of these tracks</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-total-plays">{{ '{:,}'.format(insights.coverage.total_plays) }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Played time</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-played-time" title="{{ insights.coverage.total_ms_played }} ms">{{ insights.coverage.total_ms_played | library_duration or "none" }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Plays per played track</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-plays-per-track">{{ '%.2f' | format(insights.coverage.plays_per_played_track) }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">First play</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-first-play">{{ insights.coverage.first_play_at.date().isoformat() if insights.coverage.first_play_at else "never" }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Last play</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-last-play">{{ insights.coverage.last_play_at.date().isoformat() if insights.coverage.last_play_at else "never" }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="playlist-neglected-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-neglected-heading">Never played</h2>
+      <span class="ui-text-muted" data-testid="playlist-neglected-summary">showing {{ insights.neglected | length }} of {{ '{:,}'.format(insights.coverage.never_played_tracks) }}</span>
+    </div>
+    <div class="card-body">
+      {% if insights.coverage.never_played_tracks == 0 %}
+      <p class="ui-text-muted" data-testid="playlist-neglected-empty">Every track in this playlist has been played at least once.</p>
+      {% else %}
+      <p class="ui-text-muted playlist-insights-neglected" data-testid="playlist-neglected-note">Tracks sitting in this playlist that no play event ever named — the answer a playlist-internal stats panel cannot give, because the play history is not in the playlist.</p>
+      <ul class="playlist-insights-list" data-playlist-neglected>
+        {% for track in insights.neglected %}
+        <li class="playlist-insights-row" data-neglected-row data-track-id="{{ track.track_id }}" data-position="{{ track.position }}">
+          <span class="ui-text-muted playlist-insights-row-position" aria-hidden="true">{{ track.position }}</span>
+          <div class="ranked-info">
+            <span class="ranked-name">{{ track.name }}</span>
+            <span class="ranked-sub">{{ track.artist_name }}</span>
+            <span class="playlist-insights-row-meta">
+              {% if track.duration_ms %}<span class="ui-text-muted" data-testid="neglected-duration">{{ track.duration_ms | track_duration }}</span>{% endif %}
+              <span class="ui-badge" data-testid="neglected-flag">never played</span>
+            </span>
+            {{ track_actions(track) }}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="playlist-most-played-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-most-played-heading">Most played in this playlist</h2>
+      <span class="ui-text-muted" data-testid="playlist-most-played-summary">top {{ insights.most_played | length }}, with the first and last play of each</span>
+    </div>
+    <div class="card-body">
+      {% if insights.most_played %}
+      <ul class="playlist-insights-list" data-playlist-most-played>
+        {% for track in insights.most_played %}
+        <li class="playlist-insights-row" data-most-played-row data-track-id="{{ track.track_id }}" data-play-count="{{ track.play_count }}">
+          <span class="ui-text-muted playlist-insights-row-position" aria-hidden="true">{{ track.position }}</span>
+          <div class="ranked-info">
+            <span class="ranked-name">{{ track.name }}</span>
+            <span class="ranked-sub">{{ track.artist_name }}</span>
+            <span class="playlist-insights-row-meta">
+              <span class="ui-badge" data-testid="most-played-count">{{ '{:,}'.format(track.play_count) }} play{{ '' if track.play_count == 1 else 's' }}</span>
+              <span class="ui-text-muted" data-testid="most-played-played-time" title="{{ track.ms_played }} ms">{{ track.ms_played | library_duration or "none" }} played</span>
+              {% if track.first_play_at %}<span class="ui-text-muted" data-testid="most-played-first-play" title="{{ track.first_play_at.isoformat() }}">first {{ track.first_play_at.date().isoformat() }}</span>{% endif %}
+              {% if track.last_play_at %}<span class="ui-text-muted" data-testid="most-played-last-play" title="{{ track.last_play_at.isoformat() }}">last {{ track.last_play_at.date().isoformat() }}</span>{% endif %}
+              {% if track.play_count == 0 %}<span class="ui-badge" data-testid="most-played-never">never played</span>{% endif %}
+            </span>
+            {{ track_actions(track) }}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="ui-text-muted" data-testid="most-played-empty">This playlist has no tracks the catalogue can resolve.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="playlist-tempo-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-tempo-heading">Tempo distribution</h2>
+      <span class="ui-text-muted" data-testid="playlist-tempo-coverage">over {{ '{:,}'.format(insights.tracks_with_tempo) }} of {{ '{:,}'.format(insights.coverage.tracks) }} tracks with a measured tempo</span>
+    </div>
+    <div class="card-body">
+      {% if insights.tracks_with_tempo %}
+      <ul class="playlist-insights-dist" data-playlist-tempo>
+        {% for bucket in insights.tempo %}
+        <li class="playlist-insights-dist-row" data-tempo-bucket="{{ bucket.bucket }}">
+          <span class="playlist-insights-meta-label">{{ bucket.label }}</span>
+          <span class="playlist-insights-bar" aria-hidden="true"><span class="playlist-insights-bar-fill" style="width: {{ '%.1f' | format(bucket.share * 100) }}%"></span></span>
+          <span class="playlist-insights-count" data-testid="tempo-bucket-count">{{ '{:,}'.format(bucket.track_count) }} · {{ '%.0f' | format(bucket.share * 100) }}%</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="ui-text-muted" data-testid="playlist-tempo-empty">No track in this playlist has a measured tempo, so there is no distribution to draw.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="playlist-mood-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-mood-heading">Mood distribution</h2>
+      <span class="ui-text-muted" data-testid="playlist-mood-coverage">over {{ '{:,}'.format(insights.tracks_with_mood) }} of {{ '{:,}'.format(insights.coverage.tracks) }} tracks with measured valence and energy</span>
+    </div>
+    <div class="card-body">
+      {% if insights.tracks_with_mood %}
+      <ul class="playlist-insights-dist" data-playlist-mood>
+        {% for quadrant in insights.mood %}
+        <li class="playlist-insights-dist-row" data-mood-quadrant="{{ quadrant.quadrant }}">
+          <span class="playlist-insights-meta-label">{{ quadrant.quadrant }}</span>
+          <span class="playlist-insights-bar" aria-hidden="true"><span class="playlist-insights-bar-fill" style="width: {{ '%.1f' | format(quadrant.share * 100) }}%"></span></span>
+          <span class="playlist-insights-count" data-testid="mood-quadrant-count">{{ '{:,}'.format(quadrant.track_count) }} · {{ '%.0f' | format(quadrant.share * 100) }}%</span>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="ui-text-muted">The same valence ≥ 0.5 / energy ≥ 0.5 cut the listening mood map uses, so the four quadrants tile every track that has both features.</p>
+      {% else %}
+      <p class="ui-text-muted" data-testid="playlist-mood-empty">No track in this playlist has both valence and energy measured, so no track can be placed in a quadrant.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="playlist-artists-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-artists-heading">Artist concentration</h2>
+      <span class="ui-text-muted" data-testid="playlist-artist-summary">{{ '{:,}'.format(insights.concentration.distinct_artists) }} artist{{ '' if insights.concentration.distinct_artists == 1 else 's' }} · most-represented {{ insights.concentration.top_artist or "unknown" }} at {{ '%.0f' | format(insights.concentration.top_share * 100) }}% · HHI {{ '%.3f' | format(insights.concentration.herfindahl) }}</span>
+    </div>
+    <div class="card-body">
+      {% if insights.artists %}
+      <ul class="playlist-insights-dist" data-playlist-artists>
+        {% for artist in insights.artists %}
+        <li class="playlist-insights-dist-row" data-artist-row data-artist="{{ artist.artist_name }}">
+          <span class="playlist-insights-meta-label">{{ artist.artist_name }}</span>
+          <span class="playlist-insights-bar" aria-hidden="true"><span class="playlist-insights-bar-fill" style="width: {{ '%.1f' | format(artist.share * 100) }}%"></span></span>
+          <span class="playlist-insights-count" data-testid="artist-track-count">{{ '{:,}'.format(artist.tracks) }} · {{ '%.0f' | format(artist.share * 100) }}%</span>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="ui-text-muted">Herfindahl index over the playlist's membership rows: 1.000 is one artist holding all of it, {{ '%.3f' | format(1 / insights.concentration.distinct_artists) if insights.concentration.distinct_artists else "—" }} is every artist equal.</p>
+      {% else %}
+      <p class="ui-text-muted" data-testid="playlist-artists-empty">This playlist has no tracks the catalogue can resolve, so it names no artist.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% if insights.feature_averages %}
+<section class="dashboard-section" aria-labelledby="playlist-insights-features-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="playlist-insights-features-heading">Average features</h2>
+      <span class="ui-text-muted" data-testid="playlist-insights-feature-coverage">over {{ '{:,}'.format(insights.feature_averages.tracks_with_features) }} of {{ '{:,}'.format(insights.coverage.tracks) }} tracks with features</span>
+    </div>
+    <div class="card-body">
+      <div class="playlist-insights-meta">
+        {% for name, value in [
+            ("Energy", insights.feature_averages.energy),
+            ("Danceability", insights.feature_averages.danceability),
+            ("Valence", insights.feature_averages.valence),
+            ("Acousticness", insights.feature_averages.acousticness),
+            ("Instrumentalness", insights.feature_averages.instrumentalness),
+            ("Speechiness", insights.feature_averages.speechiness),
+            ("Liveness", insights.feature_averages.liveness),
+        ] %}
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">{{ name }}</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-insights-feature">{{ '%.2f' | format(value) }}</span>
+        </div>
+        {% endfor %}
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Tempo (BPM)</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-insights-feature-tempo">{{ '%.1f' | format(insights.feature_averages.tempo) }}</span>
+        </div>
+        <div class="playlist-insights-meta-item">
+          <span class="playlist-insights-meta-label">Loudness (dB)</span>
+          <span class="playlist-insights-meta-value" data-testid="playlist-insights-feature-loudness">{{ '%.1f' | format(insights.feature_averages.loudness) }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}
