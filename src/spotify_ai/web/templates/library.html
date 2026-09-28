@@ -129,11 +129,11 @@
     </div>
     {% endif %}
     <p class="library-card-name" title="{{ card.name }}">
-      {% if card.spotify_url %}
-      <a href="{{ card.spotify_url }}" rel="noopener" target="_blank">{{ card.name }}</a>
-      {% else %}
-      {{ card.name }}
-      {% endif %}
+      {# D-2 · the card's name opens the playlist *in the app* — the detail page
+         D-1 deferred to this item ("this link becomes it").  The cover tap keeps
+         going straight to Spotify and the meta line carries an explicit Spotify
+         link, so the external destination is not lost, only demoted. #}
+      <a href="/playlist/{{ card.id }}">{{ card.name }}</a>
     </p>
     <p class="library-card-meta">
       <span class="library-card-ownership">{{ card.ownership }}</span>
@@ -144,6 +144,9 @@
       {%- endif %}
       {%- if card.last_modified %}
       <span data-testid="library-card-modified"> · modified {{ card.last_modified.isoformat() }}</span>
+      {%- endif %}
+      {%- if card.spotify_url %}
+      <a class="library-card-spotify" data-testid="library-card-spotify" href="{{ card.spotify_url }}" rel="noopener" target="_blank"> · Spotify</a>
       {%- endif %}
     </p>
   </li>
