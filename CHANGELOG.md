@@ -38,6 +38,23 @@ revision is still `spotify-ai-00010-2ff`.
   pipeline now executes the suite for real (`36 failed, 3626 passed, 93 skipped, 3 errors`) and every
   remaining failure is a live-data assertion or an uninstalled tool — itemised in `docs/ci.md`.
 
+- **`E-2` — similar songs: one seed track, five moods, a reason on every row** (`3ee4643`).
+  `GET /discover/similar` is the surface `E-1`'s first card opens (`IMG-11`/`IMG-12`). With no seed
+  it offers the owner's most-played tracks (`most_played_seed_tracks`) and `E-9`'s name lookup; with
+  a seed it ranks the library by two cosines — 1 − cosine on
+  `track_features.feature_vector_norm` plus the pgvector `semantic_vibe_vectors` term at
+  `SIMILAR_VIBE_WEIGHT = 0.25` — and *ranks, never slices*: the mood (*Any · Instrumentality ·
+  Energetic · Positiveness · Danceable*) is a cut-off read from the features table
+  (instrumentalness ≥ 0.50, energy ≥ 0.70, valence ≥ 0.70, danceability ≥ 0.70; measured coverage
+  20.0 %, 40.6 %, 18.2 %, 35.8 % of the 79,560 tracks that carry a vector), so two moods over one
+  seed are two different sets. Every row says why in its own numbers (`vibe-vector cosine 0.40 to
+  the seed; 12-d feature cosine 1.10 to the seed. ENERGETIC: energy 0.91 ≥ 0.70.`) and carries
+  `B-6`'s dual
+  action row. *Create playlist* hands off to `D-3`'s preview — **`D-3` has not landed, so the
+  button renders disabled and says so** (documented default path, one place to change) rather than
+  pointing at a 404, and a seed with no usable 12-d vector says that instead of ranking `NaN`s;
+  497 of the 84,207 tracks carry a vibe vector, so most rows are ranked on features alone and
+  disclose it. The deployed half of this item stays open until the owner deploys.
 - **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
   `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
   discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says
