@@ -816,6 +816,62 @@ class TestSearchCatalogBindings:
 
 
 # ---------------------------------------------------------------------------
+# The tempo edges: a malformed table must fail loudly, never silently (I-3)
+# ---------------------------------------------------------------------------
+
+
+class TestTempoEdgesAreValidated:
+    """``_tempo_case_expression`` refuses a table that would leave a gap.
+
+    That guard is the whole reason *"the buckets sum to the feature-bearing
+    tracks"* holds: a tempo matching no branch comes back as a ``NULL`` bucket —
+    invisible to the caller, still counted in the window total.  It runs **once
+    per process**, at import, because the statement's ``CASE`` is baked into
+    :data:`_TEMPO_CASE`; so the only honest way to exercise it is to call the
+    builder itself with a malformed table, which is what these properties do.
+    """
+
+    def test_the_shipped_table_tiles_the_number_line(self) -> None:
+        """The positive half: the table in the code today satisfies its guard."""
+        sql = str(get_tempo_breakdown(period_days=30))
+        for bucket in TEMPO_BUCKETS:
+            assert f"'{bucket}'" in sql
+
+    @pytest.mark.parametrize(
+        "edges",
+        [
+            (),  # nothing at all
+            (("Slow", "Slow", 90, 120),),  # first bucket bounded below
+            (("All", "All", None, None),),  # unbounded on both sides
+            (  # a bucket unbounded above, with another after it
+                ("Slow", "Slow", None, 90),
+                ("Mid", "Mid", 90, None),
+                ("Fast", "Fast", 150, None),
+            ),
+            (  # a gap: 90 to 120 matches no branch at all
+                ("Slow", "Slow", None, 90),
+                ("Fast", "Fast", 120, None),
+            ),
+        ],
+    )
+    def test_the_builder_refuses_it(self, monkeypatch, edges: tuple) -> None:
+        monkeypatch.setattr(queries, "TEMPO_EDGES", edges)
+        with pytest.raises(ValueError):
+            queries._tempo_case_expression()
+
+    def test_a_table_that_tiles_is_accepted(self, monkeypatch) -> None:
+        table = (
+            ("Slow", "Slow", None, 90),
+            ("Medium", "Medium", 90, 120),
+            ("Fast", "Fast", 120, None),
+        )
+        monkeypatch.setattr(queries, "TEMPO_EDGES", table)
+        case = queries._tempo_case_expression()
+        assert "tf.tempo >= 90" in case
+        assert "ELSE 'Fast'" in case
+
+
+# ---------------------------------------------------------------------------
 # Completeness ratchet (I-3): no builder ships without property tests
 # ---------------------------------------------------------------------------
 
