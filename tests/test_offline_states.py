@@ -43,6 +43,7 @@ from fastapi.testclient import TestClient
 from jinja2 import Environment, FileSystemLoader
 from starlette.responses import HTMLResponse
 
+from spotify_ai.db.queries import RADAR_AXES
 from spotify_ai.web import pages, surfaces
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.surfaces import SURFACES, Surface, surface_state
@@ -94,6 +95,7 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     "listening-clock": {"clock": None},
     "tempo-breakdown": {"tempo_breakdown": None},
     "mood-map": {"mood_map": None},
+    "sound-radar": {"sound_radar": None},
     "explore-chart": {"chart_data": [], "chart_type": "bar", "period": 30},
     "history": {"history": _history([])},
     "ingest-health": {"health": []},
@@ -194,6 +196,28 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
                 )
             ],
             quadrants=[SimpleNamespace(name="Happy", count=1, share=100.0)],
+        )
+    },
+    "sound-radar": {
+        "sound_radar": SimpleNamespace(
+            period_days=30,
+            period_label="30 days",
+            axes=[
+                SimpleNamespace(
+                    axis=axis,
+                    label=axis.title(),
+                    current=0.5,
+                    previous=0.25,
+                )
+                for axis in RADAR_AXES
+            ],
+            current_tracks=41,
+            current_plays=41,
+            played_tracks=82,
+            excluded_tracks=41,
+            previous_tracks=4166,
+            previous_plays=7059,
+            previous_available=True,
         )
     },
     "explore-chart": {

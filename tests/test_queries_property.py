@@ -23,6 +23,9 @@ from spotify_ai.db.queries import (
     LIBRARY_FILTERS,
     LIBRARY_SORTS,
     MOOD_QUADRANTS,
+    RADAR_AXES,
+    RADAR_CURRENT,
+    RADAR_PREVIOUS,
     SEARCH_KINDS,
     TEMPO_BUCKETS,
     TEMPO_EDGES,
@@ -44,6 +47,7 @@ from spotify_ai.db.queries import (
     get_overall_skip_rate,
     get_platform_breakdown,
     get_rediscovery_queue,
+    get_sound_radar,
     get_streak_calendar,
     get_tempo_breakdown,
     get_tempo_breakdown_excluded,
@@ -651,6 +655,58 @@ class TestTempoBreakdown:
         _assert_textclause(stmt, "tf.tempo IS NOT NULL")
         _assert_textclause(stmt, "tf.tempo > 0")
         assert stmt._bindparams["period_days"].value == period_days
+
+
+class TestSoundRadar:
+    """``get_sound_radar`` — both series, one statement, one anchor."""
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_one_statement_carries_both_windows(self, period_days: int) -> None:
+        """A row per window, keyed by ``series`` — not one query per series."""
+        stmt = get_sound_radar(period_days=period_days)
+        _assert_textclause(stmt, "AS series")
+        for series in (RADAR_CURRENT, RADAR_PREVIOUS):
+            _assert_textclause(stmt, f"'{series}'")
+        _assert_textclause(stmt, "GROUP BY pp.series")
+        assert stmt._bindparams["period_days"].value == period_days
+        assert stmt._bindparams["data_anchor"].value is None
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_the_windows_tile_two_periods_back_from_one_anchor(
+        self, period_days: int
+    ) -> None:
+        """The ghost ends exactly where the period begins: no gap, no overlap."""
+        sql = " ".join(str(get_sound_radar(period_days=period_days)).split())
+        current_start = "COALESCE(:data_anchor, (SELECT MAX(anchor_play.ts) FROM listening_history anchor_play)) - INTERVAL '1' DAY * :period_days"
+        previous_start = f"{current_start[: -len(':period_days')]}(2 * :period_days)"
+        assert current_start in sql
+        assert previous_start in sql
+        # the previous window is bounded above by the current window's start
+        assert f"lh.ts >= {previous_start}" in sql
+
+    @given(period_days=positive_ints)
+    @settings(max_examples=20)
+    def test_every_axis_is_averaged_over_its_own_usable_rows(
+        self, period_days: int
+    ) -> None:
+        """Six means, each filtered by the same completeness predicate."""
+        stmt = get_sound_radar(period_days=period_days)
+        sql = str(stmt)
+        assert sql.count("AVG(tf.") == len(RADAR_AXES)
+        for axis in RADAR_AXES:
+            _assert_textclause(stmt, f"AVG(tf.{axis}) FILTER (WHERE")
+            _assert_textclause(stmt, f"tf.{axis} IS NOT NULL")
+        # a mean is never defaulted: a missing window is a missing row
+        assert "COALESCE(AVG" not in sql
+
+    def test_the_denominator_travels_with_the_means(self) -> None:
+        """Mapped and played counts ride on the row, so coverage is statable."""
+        stmt = get_sound_radar(period_days=30)
+        _assert_textclause(stmt, "AS played_tracks")
+        _assert_textclause(stmt, "AS mapped_tracks")
+        _assert_textclause(stmt, ":period_days AS period_days")
 
 
 class TestTempoBreakdownExcluded:
