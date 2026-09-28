@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 76 paths · 78 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 78 paths · 81 operations
 """
 
 from dataclasses import dataclass
