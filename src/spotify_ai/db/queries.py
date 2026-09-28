@@ -4144,3 +4144,320 @@ def genreless_played_artists(min_plays: int = GENRE_MIN_PLAYS_DEFAULT) -> TextCl
         JOIN artists a ON a.id = p.artist_id
         """
     ).bindparams(min_plays=floor)
+
+
+# ---------------------------------------------------------------------------
+# E-6 · Releases — new albums and singles from the followed artists, matched
+# against the taste profile
+# ---------------------------------------------------------------------------
+# The item's two statements, and the constants the score is made of.
+#
+# They read one table no other surface reads for this purpose: ``sync_state``,
+# the rail's own bookkeeping row for the ``new_releases`` category — the same
+# JSONB ``details`` column the ``top_items`` source has always stored its fetched
+# list in.  Everything else on the row comes from our catalogue: ``albums`` and
+# ``tracks`` for the deduplication, ``artists`` for the genre tags, and
+# ``taste_profiles`` for the two signals the score is built from.
+#
+# Why ``sync_state`` and not a ``releases`` table: this item may not create
+# schema (the owner applies migrations — ``E-3`` states the same constraint), and
+# the rail already stores fetched lists in that column.  The price is that the
+# *record keys* are a contract between the ingest half and this half, so
+# ``tests/test_releases.py`` pins every key this file reads back to
+# ``spotify_ai.services.releases.RECORD_KEYS``.
+#
+# No statement here calls Spotify.  Fetching is the ingest half's job
+# (``services/releases.sync``), and these builders only read what it stored —
+# which is the difference between this surface and E-3's "not from N API calls"
+# rule: the API calls happen once per ingest interval, not once per page.
+
+#: The score's two weights.  The artist term leads because it is the stronger
+#: evidence — a release by an artist already at the top of the affinity list is
+#: the cut this surface exists for — and the two sum to 1, so the score is a
+#: 0–100 reading rather than an arbitrary scale.
+#:
+#: Owned here, by the same rule as ``SIMILAR_VIBE_WEIGHT`` (E-2): the statement
+#: and the sentence are two renderings of one number, and the number lives beside
+#: the statement.  ``services/releases`` re-exports both for the Python half.
+NEW_RELEASES_ARTIST_WEIGHT = 0.6
+NEW_RELEASES_GENRE_WEIGHT = 0.4
+
+#: What "new" means by default, and the widest window a caller may ask for.  A
+#: window rather than "the newest N": Spotify's release dates are the only date
+#: this schema has for a release (there is no ``release_date`` column anywhere —
+#: E-3 measured that), so the window *is* the definition of the surface, and the
+#: page states it in those words rather than leaving it implicit.
+NEW_RELEASE_WINDOW_DAYS = 90
+NEW_RELEASES_WINDOW_MAX_DAYS = 365
+
+#: How many rows the surface lists by default, and the ceiling it clamps to.  The
+#: stored set is already capped by the ingest (500 records), so this bounds the
+#: *page*, not the read: a release beyond it is counted (`new_count`), and the
+#: surface states the truncation instead of drawing a short list as if it were
+#: the whole one.
+NEW_RELEASES_LIMIT_DEFAULT = 50
+NEW_RELEASES_LIMIT_MAX = 200
+
+#: The ``ORDER BY`` keys, as ``(words, SQL)`` pairs, in the order the statement
+#: applies them.  One tuple, so the sentence the surface renders (E-3's rule) and
+#: the clause the statement emits cannot describe different orders.
+#:
+#: The leading key is a *partition*, not a ranking: releases we do not hold yet
+#: come before the ones we do.  Without it a limit could squeeze a new release out
+#: of the page behind an album the owner already has — the one way the
+#: deduplication could hide the thing this surface exists to show.  The rest is
+#: the ranking: score, then newest release date (a score tie is broken by the
+#: newer record), then the Spotify album id, which makes the order total.
+NEW_RELEASES_ORDER: tuple[tuple[str, str], ...] = (
+    ("whether we already hold it (new first)", "(held_tracks = 0) DESC"),
+    ("the match score against the taste profile", "score DESC"),
+    ("release date, newest first", "released_on DESC NULLS LAST"),
+    ("the Spotify album id", "album_id ASC"),
+)
+
+
+def new_releases_order_clause() -> str:
+    """The statement's ``ORDER BY`` clause, key by key."""
+    return ", ".join(sql for _, sql in NEW_RELEASES_ORDER)
+
+
+def new_releases_order_words() -> str:
+    """The same keys as a sentence: ``"x, then y, then z"``."""
+    return ", then ".join(words for words, _ in NEW_RELEASES_ORDER)
+
+
+def new_releases_state(source: str) -> TextClause:
+    """The rail's own row for the releases category: its freshness and its size.
+
+    Two facts the surface cannot read off the rows: *when* the category last
+    succeeded (the stale-ingest criterion) and *how much* is stored when the
+    rows in the window are none.  A category with no row at all returns no rows,
+    which is the "never ingested" state and is deliberately distinguishable from
+    "ingested, nothing stored".
+
+    ``source`` is passed rather than defaulted: the ``sync_state`` key belongs to
+    the ingest module that writes it (``services/releases.SOURCE``), and a second
+    spelling of the string in this file is exactly how a page starts reading a
+    category nothing writes.
+    """
+    return text(
+        """
+        SELECT
+            s.source                        AS source,
+            s.last_run_at                   AS last_run_at,
+            s.last_status                   AS last_status,
+            s.last_error                    AS last_error,
+            s.items_total                   AS items_total,
+            COALESCE(
+                jsonb_array_length(s.details -> 'releases'), 0
+            )                               AS stored_releases,
+            (s.details ->> 'artists')::int  AS artists_asked,
+            (s.details ->> 'fetched')::int  AS fetched,
+            s.details ->> 'fetched_at'      AS fetched_at,
+            jsonb_array_length(
+                COALESCE(s.details -> 'errors', '[]'::jsonb)
+            )                               AS error_count,
+            EXISTS (
+                SELECT 1 FROM taste_profiles tp WHERE tp.artist_affinity IS NOT NULL
+            )                               AS has_profile
+        FROM sync_state s
+        WHERE s.source = :source
+        """
+    ).bindparams(source=source)
+
+
+def new_releases_for_followed_artists(
+    source: str,
+    *,
+    limit: int = NEW_RELEASES_LIMIT_DEFAULT,
+    window_days: int = NEW_RELEASE_WINDOW_DAYS,
+) -> TextClause:
+    """The releases the rail stored, in the window, scored and deduplicated (E-6).
+
+    One statement for the whole surface, from four places we already control:
+
+    * ``state`` — the stored release records, unnested out of the category's
+      ``sync_state.details``;
+    * ``release`` — one row per album.  ``DISTINCT ON (album_id)`` because the
+      same release is credited to every artist on it: a collaboration between two
+      followed artists is fetched twice and is one release, and a list of
+      artist-release pairs would show it twice.  The stored date is padded by the
+      ingest for the years and months Spotify leaves coarse
+      (``services/releases.normalize_release_date``); the *raw* string travels on
+      the row, so the page renders what Spotify said and not the padding.
+    * ``signal`` — the profile's own reading of the row: where the artist sits in
+      ``artist_affinity`` (with its ordinal rank and play count, read with
+      ``WITH ORDINALITY`` because that list is ordered strongest-first), the
+      artist's best-matching entry in ``genre_affinity``, the two maxima those are
+      normalised by, and the count of tracks we already hold from the album.
+      Every join is a ``LEFT JOIN``, so a followed artist the profile has never
+      heard of, an artist with no genre tags, and a missing taste profile row all
+      produce a row with zeroed signals rather than dropping the release — the
+      surface has to be able to *say* "nothing to match this against".
+    * ``scored`` — the arithmetic: ``100 × (ARTIST_WEIGHT × artist_signal +
+      GENRE_WEIGHT × genre_signal)``, rounded to one decimal exactly as
+      ``services/releases.match_score`` rounds it in Python.
+
+    The deduplication against ``tracks`` is the ``held_tracks`` count: the
+    statement *returns* the already-held rows (marked) rather than filtering them
+    out, so the surface can state how many it left out instead of silently
+    shortening the list.  ``in_window`` is the "new" test, and the counts travel on
+    every row — ``new_count`` is the true size of the list before the limit, which
+    is what lets a truncated page say so.
+    """
+    return text(
+        f"""
+        WITH state AS (
+            SELECT details FROM sync_state WHERE source = :source
+        ),
+        profile AS (
+            SELECT artist_affinity, genre_affinity
+            FROM taste_profiles
+            ORDER BY id DESC
+            LIMIT 1
+        ),
+        stored AS (
+            SELECT r
+            FROM state s,
+                 LATERAL jsonb_array_elements(
+                     COALESCE(s.details -> 'releases', '[]'::jsonb)
+                 ) AS r
+        ),
+        release AS (
+            SELECT DISTINCT ON (r ->> 'album_id')
+                r ->> 'album_id'                        AS album_id,
+                r ->> 'uri'                             AS album_uri,
+                r ->> 'name'                            AS name,
+                r ->> 'album_type'                      AS album_type,
+                r ->> 'release_date'                    AS release_date,
+                r ->> 'release_date_precision'          AS release_date_precision,
+                (r ->> 'released_on')::date             AS released_on,
+                COALESCE((r ->> 'total_tracks')::int, 0) AS total_tracks,
+                (r ->> 'artist_id')::int                AS artist_id,
+                r ->> 'artist_name'                     AS artist_name
+            FROM stored
+            WHERE r ->> 'album_id' IS NOT NULL
+            ORDER BY r ->> 'album_id', (r ->> 'released_on')::date DESC NULLS LAST
+        ),
+        signal AS (
+            SELECT
+                rel.*,
+                COALESCE(held.tracks, 0)                AS held_tracks,
+                p.artist_affinity IS NOT NULL           AS has_profile,
+                af.score                                AS artist_score,
+                af.plays                                AS artist_plays,
+                af.rank                                 AS artist_rank,
+                af.max_score                            AS max_artist_score,
+                bg.genre                                AS matched_genre,
+                bg.score                                AS matched_genre_score,
+                mg.max_score                            AS max_genre_score,
+                COALESCE(
+                    af.score / NULLIF(af.max_score, 0), 0
+                )::float8                               AS artist_signal,
+                COALESCE(
+                    bg.score / NULLIF(mg.max_score, 0), 0
+                )::float8                               AS genre_signal
+            FROM release rel
+            LEFT JOIN profile p ON TRUE
+            LEFT JOIN albums al ON al.spotify_uri = 'spotify:album:' || rel.album_id
+            LEFT JOIN LATERAL (
+                SELECT count(t.id) AS tracks
+                FROM tracks t
+                WHERE t.album_id = al.id
+            ) held ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    (e ->> 'score')::float8         AS score,
+                    (e ->> 'plays')::int            AS plays,
+                    t.ord                           AS rank,
+                    (SELECT max((m ->> 'score')::float8)
+                       FROM jsonb_array_elements(
+                                COALESCE(p.artist_affinity, '[]'::jsonb)
+                            ) m)                    AS max_score
+                FROM jsonb_array_elements(
+                         COALESCE(p.artist_affinity, '[]'::jsonb)
+                     ) WITH ORDINALITY AS t(e, ord)
+                WHERE (e ->> 'artist_id')::int = rel.artist_id
+                LIMIT 1
+            ) af ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    g ->> 'genre'                   AS genre,
+                    (g ->> 'score')::float8         AS score
+                FROM jsonb_array_elements(
+                         COALESCE(a.genres, '[]'::jsonb)
+                     ) ag,
+                     LATERAL jsonb_array_elements(
+                         COALESCE(p.genre_affinity, '[]'::jsonb)
+                     ) g
+                WHERE g ->> 'genre' = ag ->> 'genre'
+                ORDER BY (g ->> 'score')::float8 DESC
+                LIMIT 1
+            ) bg ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT max((g ->> 'score')::float8) AS max_score
+                FROM jsonb_array_elements(
+                         COALESCE(p.genre_affinity, '[]'::jsonb)
+                     ) g
+            ) mg ON TRUE
+        ),
+        scored AS (
+            SELECT
+                s.*,
+                (
+                    s.released_on >= CURRENT_DATE
+                        - CAST(:window_days AS int) * INTERVAL '1 day'
+                )                                       AS in_window,
+                ROUND(
+                    (
+                        100 * (
+                            {NEW_RELEASES_ARTIST_WEIGHT} * s.artist_signal
+                            + {NEW_RELEASES_GENRE_WEIGHT} * s.genre_signal
+                        )
+                    )::numeric,
+                    1
+                )::float8                               AS score
+            FROM signal s
+        )
+        SELECT
+            album_id,
+            album_uri,
+            name,
+            album_type,
+            release_date,
+            release_date_precision,
+            released_on,
+            total_tracks,
+            artist_id,
+            artist_name,
+            held_tracks,
+            has_profile,
+            artist_score,
+            artist_plays,
+            artist_rank,
+            max_artist_score,
+            matched_genre,
+            matched_genre_score,
+            max_genre_score,
+            artist_signal,
+            genre_signal,
+            score,
+            in_window,
+            (SELECT count(*) FROM scored WHERE in_window)                AS in_window_count,
+            (SELECT count(*) FROM scored
+              WHERE in_window AND held_tracks = 0)                       AS new_count,
+            (SELECT count(*) FROM scored
+              WHERE in_window AND held_tracks > 0)                       AS already_held_count,
+            (SELECT count(*) FROM scored)                                AS stored_count,
+            CAST(:window_days AS int)                                    AS window_days,
+            CAST(:limit AS int)                                          AS row_limit
+        FROM scored
+        WHERE in_window
+        ORDER BY {new_releases_order_clause()}
+        LIMIT CAST(:limit AS int)
+        """
+    ).bindparams(
+        source=source,
+        limit=_clamped(limit, NEW_RELEASES_LIMIT_MAX),
+        window_days=_clamped(window_days, NEW_RELEASES_WINDOW_MAX_DAYS),
+    )
