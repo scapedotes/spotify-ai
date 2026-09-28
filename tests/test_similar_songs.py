@@ -66,6 +66,7 @@ from spotify_ai.services.similar_songs import (
     create_playlist_handoff,
     explain,
     mood_filter,
+    preview_available,
     preview_url,
 )
 from spotify_ai.web import pages
@@ -691,13 +692,41 @@ class TestTheHandoff:
         )
         assert handoff == {"available": True, "url": expected, "reason": None}
 
-    def test_the_page_renders_the_inert_control_and_says_why(self) -> None:
+    def test_the_page_renders_the_live_link_now_that_d_3_has_landed(self) -> None:
+        """D-3 landed, so the same page renders the handoff as a link.
+
+        This pin used to assert the *inert* control: D-3 had not landed on this
+        branch, so the button could only point at a 404.  D-3's preview now sits
+        at exactly this address on the pages router, so the button is live — and
+        the inert branch stays pinned by
+        ``test_the_handoff_is_inert_while_d_3_has_not_landed``, which asks a bare
+        app with no D-3 route at all.
+        """
         body = client().get(f"{pages.SIMILAR_PATH}?seed=7").text
-        assert "disabled" in body
         assert "data-create-playlist" in body
-        assert 'data-testid="similar-handoff-blocked"' in body
-        assert "the button is inert rather than pointing at a 404" in body
-        assert "D-3" in body
+        assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
+        assert "disabled" not in body
+        assert D3_NOT_BUILT_REASON not in body
+
+    def test_the_published_address_is_a_route_this_app_serves(self) -> None:
+        """The address the button publishes is the route D-3 registered."""
+        paths = [getattr(route, "path", None) for route in pages.router.routes]
+        assert D3_PREVIEW_PATH in paths
+
+    def test_the_walk_finds_a_route_behind_an_include_router(self) -> None:
+        """``preview_available`` must see a route an ``include_router`` mounted.
+
+        FastAPI 0.139 keeps an ``include_router`` call as one wrapper route
+        rather than flattening its children into ``app.router.routes``, so the
+        original one-level walk answered ``False`` for a route the application
+        really served — and this module's own tests could not see it, because
+        they register their stub *directly* on a bare app.  The real app mounts
+        every page through a router, so the bug would have left the button inert
+        forever while claiming D-3 had landed.
+        """
+        app = FastAPI()
+        app.include_router(pages.router)
+        assert preview_available(app)
 
     def test_the_page_renders_a_live_link_when_the_preview_exists(self) -> None:
         body = (

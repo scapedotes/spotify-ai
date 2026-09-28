@@ -108,6 +108,7 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     # ``new_releases`` row renders.
     "releases": {"releases": None},
     "unknown-tracks": {"tracks": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
+    "create-similar": {"plan": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -352,6 +353,27 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
                         "12-d feature cosine 0.9716 to the shape of what you "
                         "already like (the centroid of 270,778 plays). You have "
                         "never played this track."
+                    ),
+                )
+            ],
+            empty_reason=None,
+            limit=25,
+        )
+    },
+    "create-similar": {
+        "plan": SimpleNamespace(
+            rows=[
+                SimpleNamespace(
+                    track_id=42,
+                    name="Roof Garden",
+                    artist_name="DJ Roxx",
+                    spotify_id=None,
+                    spotify_uri=None,
+                    score=1.0212,
+                    why=(
+                        "12-d feature cosine 0.97 to the seed; no vibe vector "
+                        "yet, so the vibe term does not apply. Your taste model "
+                        "rates DJ Roxx 0.42 of its strongest artist affinity."
                     ),
                 )
             ],
