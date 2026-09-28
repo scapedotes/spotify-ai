@@ -1583,6 +1583,352 @@ def playlist_tracks_page(
 
 
 # ---------------------------------------------------------------------------
+# Playlist insights (D-6): ``playlist_tracks`` ⋈ ``listening_history`` on track_id
+# ---------------------------------------------------------------------------
+
+#: How many tracks the insight lists show at once (most played, neglected,
+#: artists) — and the ceiling a caller may ask for.  Same order of magnitude as
+#: the D-2 page size: these are lists a phone scrolls, not exports.
+PLAYLIST_INSIGHTS_LIMIT_DEFAULT = 20
+PLAYLIST_INSIGHTS_LIMIT_MAX = 100
+
+#: The playlist's own membership rows, resolved against ``tracks`` — the left
+#: side of every D-6 statement.  A membership row whose track no longer exists
+#: (the FK is ``ON DELETE SET NULL``) has no name and no Spotify identity, so it
+#: is not a track this page can say anything about; the INNER JOIN drops it, the
+#: same way :func:`playlist_header` and :func:`playlist_tracks_page` do.
+#:
+#: Written once because **both** sides of the D-6 join have to be the same set:
+#: the played count is "these tracks have a play" and the neglected list is
+#: "these tracks do not", which is only the complement of the other if the two
+#: statements count over the identical rows.
+_PLAYLIST_MEMBER_CTE = """
+        member_rows AS (
+            SELECT pt.track_id AS track_id,
+                   pt.position AS position
+            FROM playlist_tracks pt
+            JOIN tracks t ON t.id = pt.track_id
+            WHERE pt.playlist_id = :playlist_id
+        )
+"""
+
+#: The playlist's plays, keyed by ``track_id``.
+#:
+#: This is the join the roadmap's D-6 row names, and its shape is forced by the
+#: schema: ``listening_history`` carries **no playlist column** (verified
+#: 2026-09-28 against ``information_schema.columns``: the table's columns are
+#: id, ts, platform, ms_played, conn_country, track_id, reason_start, reason_end,
+#: shuffle, skipped, offline, incognito_mode, data_source), so a play reaches a
+#: playlist only through its track.  The join is driven *from* ``member_rows``
+#: rather than the other way round: ``ix_listening_history_track_id`` turns it
+#: into one indexed pass per track in the playlist instead of an aggregate over
+#: all 271,650 plays.
+#:
+#: A row here means "there is at least one play of this track", which is exactly
+#: what the neglected list negates.  A play that was skipped still wrote its row,
+#: so a skipped track is *played*, not neglected — the honest reading of the only
+#: fact stored: the event exists.
+_PLAYLIST_PLAYS_CTE = """
+        playlist_plays AS (
+            SELECT lh.track_id          AS track_id,
+                   count(*)             AS plays,
+                   sum(lh.ms_played)    AS ms_played,
+                   min(lh.ts)           AS first_play_at,
+                   max(lh.ts)           AS last_play_at
+            FROM listening_history lh
+            JOIN member_rows m ON m.track_id = lh.track_id
+            GROUP BY lh.track_id
+        )
+"""
+
+
+def playlist_play_coverage(playlist_id: int) -> TextClause:
+    """How much of a playlist the play history actually covers (roadmap **D-6**).
+
+    One row, every number a scalar subquery over the same two sets, so the page
+    can state the coverage without a second round trip:
+
+    * ``tracks`` — the playlist's membership rows that resolve to a track, the
+      same count D-2's header shows.
+    * ``distinct_tracks`` — how many *different* tracks those rows name.  The
+      join is by ``track_id``, so every play figure is per distinct track: a
+      track listed twice is one track to the history.
+    * ``played_tracks`` / ``never_played_tracks`` — the split the D-6 row exists
+      for ("which tracks you never actually played"), and its denominator.
+    * ``total_plays`` / ``total_ms_played`` — summed over distinct tracks, so a
+      duplicated membership row cannot count one track's plays twice.
+    * ``first_play_at`` / ``last_play_at`` — the window of the playlist's tracks
+      in the history, ``NULL`` when nothing in it was ever played.
+    * ``plays_per_played_track`` — the mean, ``0`` when nothing was played.
+    * ``played_share`` — played over distinct, the fraction the page shows.
+    """
+    return text(
+        f"""
+        WITH {_PLAYLIST_MEMBER_CTE},
+        {_PLAYLIST_PLAYS_CTE},
+        distinct_tracks AS (
+            SELECT DISTINCT track_id FROM member_rows
+        ),
+        played AS (
+            SELECT d.track_id       AS track_id,
+                   p.plays          AS plays,
+                   p.ms_played      AS ms_played,
+                   p.first_play_at  AS first_play_at,
+                   p.last_play_at   AS last_play_at
+            FROM distinct_tracks d
+            JOIN playlist_plays p ON p.track_id = d.track_id
+        )
+        SELECT
+            (SELECT count(*) FROM member_rows)     AS tracks,
+            (SELECT count(*) FROM distinct_tracks) AS distinct_tracks,
+            (SELECT count(*) FROM played)          AS played_tracks,
+            (SELECT count(*) FROM distinct_tracks)
+                - (SELECT count(*) FROM played)    AS never_played_tracks,
+            COALESCE((SELECT sum(plays) FROM played), 0)     AS total_plays,
+            COALESCE((SELECT sum(ms_played) FROM played), 0) AS total_ms_played,
+            (SELECT min(first_play_at) FROM played)          AS first_play_at,
+            (SELECT max(last_play_at) FROM played)           AS last_play_at,
+            COALESCE(round(
+                (SELECT sum(plays) FROM played)::numeric
+                / NULLIF((SELECT count(*) FROM played), 0), 2
+            ), 0)                                            AS plays_per_played_track,
+            COALESCE(round(
+                (SELECT count(*) FROM played)::numeric
+                / NULLIF((SELECT count(*) FROM distinct_tracks), 0), 4
+            ), 0)                                            AS played_share
+        """
+    ).bindparams(playlist_id=int(playlist_id))
+
+
+def playlist_track_plays(
+    playlist_id: int, limit: int = PLAYLIST_INSIGHTS_LIMIT_DEFAULT
+) -> TextClause:
+    """Per-track plays for a playlist, most played first — first and last play.
+
+    One row per **distinct track** in the playlist (the join is by ``track_id``,
+    so a track listed twice is one row here and its membership rows' positions
+    are collapsed to the first one).  ``play_count`` is ``0`` with NULL first/last
+    play for a track the history never saw — the same rows
+    :func:`playlist_never_played` returns, kept here so one statement answers
+    "what is played most and when was it last played" for the whole playlist.
+
+    Ordering is total: plays descending, then the most recent play, then name and
+    id — the same inputs always render the same list.
+    """
+    return text(
+        f"""
+        WITH {_PLAYLIST_MEMBER_CTE},
+        {_PLAYLIST_PLAYS_CTE},
+        distinct_tracks AS (
+            SELECT m.track_id AS track_id, min(m.position) AS position
+            FROM member_rows m
+            GROUP BY m.track_id
+        )
+        SELECT
+            d.track_id                     AS track_id,
+            d.position                     AS position,
+            t.name                         AS name,
+            COALESCE(a.name, '(unknown)')  AS artist_name,
+            t.spotify_uri                  AS spotify_uri,
+            t.duration_ms                  AS duration_ms,
+            COALESCE(p.plays, 0)           AS play_count,
+            COALESCE(p.ms_played, 0)       AS ms_played,
+            p.first_play_at                AS first_play_at,
+            p.last_play_at                 AS last_play_at
+        FROM distinct_tracks d
+        JOIN tracks t ON t.id = d.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN playlist_plays p ON p.track_id = d.track_id
+        ORDER BY COALESCE(p.plays, 0) DESC, p.last_play_at DESC NULLS LAST,
+                 t.name, d.track_id
+        LIMIT :limit
+        """
+    ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
+
+
+def playlist_never_played(
+    playlist_id: int, limit: int = PLAYLIST_INSIGHTS_LIMIT_DEFAULT
+) -> TextClause:
+    """The playlist's tracks with no play in 17 years of history (**D-6**).
+
+    The neglected list — the answer the roadmap says this page can give and the
+    Spotify-side insights cannot, because ours crosses the playlist with the
+    whole ``listening_history``.
+
+    The set is the **complement of the played set by construction**, not by a
+    second, independently written predicate: it is the same
+    :data:`_PLAYLIST_MEMBER_CTE` left-joined to the same
+    :data:`_PLAYLIST_PLAYS_CTE` and filtered on ``p.track_id IS NULL``.  A played
+    track therefore cannot appear here — it has a row in ``playlist_plays``, so
+    the left join matches and the filter drops it — which is the property a test
+    asserts against the real database.
+
+    Ordered by the playlist's own position so the page reads like the playlist,
+    with the row id breaking a duplicated position.
+    """
+    return text(
+        f"""
+        WITH {_PLAYLIST_MEMBER_CTE},
+        {_PLAYLIST_PLAYS_CTE}
+        SELECT
+            m.track_id                    AS track_id,
+            min(m.position)               AS position,
+            t.name                        AS name,
+            COALESCE(a.name, '(unknown)') AS artist_name,
+            t.spotify_uri                 AS spotify_uri,
+            t.duration_ms                 AS duration_ms
+        FROM member_rows m
+        LEFT JOIN playlist_plays p ON p.track_id = m.track_id
+        JOIN tracks t ON t.id = m.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE p.track_id IS NULL
+        GROUP BY m.track_id, t.name, a.name, t.spotify_uri, t.duration_ms
+        ORDER BY min(m.position), m.track_id
+        LIMIT :limit
+        """
+    ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
+
+
+def playlist_tempo_distribution(playlist_id: int) -> TextClause:
+    """How a playlist's tracks fall across the tempo buckets (roadmap **D-6**).
+
+    The buckets are :data:`TEMPO_EDGES`' — the same four the C-8 breakdown uses,
+    from the *same* :data:`_TEMPO_CASE` expression, so the playlist page and the
+    library-wide tempo chart cannot bucket a tempo differently.  Each count is a
+    ``FILTER`` over one ``mapped`` row set, which is what makes them exhaustive:
+    the columns are built from ``TEMPO_EDGES`` itself, so they cover every branch
+    of the CASE, and their sum is ``tracks_with_tempo`` by construction.
+
+    A membership row with no feature row, or a tempo that is NULL or not
+    positive, is excluded and counted in neither — ``tracks_with_tempo`` is the
+    stated denominator instead of an implied one.  Each bucket's share is
+    selected beside its count (not divided in Python), so every figure the page
+    shows is a column of this statement.
+    """
+    buckets = ", ".join(
+        f"count(*) FILTER (WHERE bucket = '{name}') AS {name.lower()}, "
+        f"COALESCE(round(count(*) FILTER (WHERE bucket = '{name}')::numeric "
+        f"/ NULLIF(count(*), 0), 4), 0) AS {name.lower()}_share"
+        for name, _label, _low, _high in TEMPO_EDGES
+    )
+    return text(
+        f"""
+        WITH {_PLAYLIST_MEMBER_CTE},
+        mapped AS (
+            SELECT {_TEMPO_CASE} AS bucket
+            FROM member_rows m
+            JOIN track_features tf ON tf.track_id = m.track_id
+            WHERE tf.tempo IS NOT NULL AND tf.tempo > 0
+        )
+        SELECT
+            count(*) AS tracks_with_tempo,
+            {buckets}
+        FROM mapped
+        """
+    ).bindparams(playlist_id=int(playlist_id))
+
+
+def playlist_mood_distribution(playlist_id: int) -> TextClause:
+    """How a playlist's tracks fall across the valence/energy quadrants (**D-6**).
+
+    :data:`MOOD_QUADRANTS`' four names, from the same :data:`_QUADRANT_CASE` the
+    C-3 mood map counts with — one definition of what *Happy* means, so the
+    playlist's distribution and the map's quadrants agree.  The columns are built
+    from the tuple, so they are exhaustive over the CASE's branches and sum to
+    ``tracks_with_mood``.  Each quadrant's share, like the tempo buckets', is
+    selected beside its count.
+
+    Both ``valence`` and ``energy`` are filtered NOT NULL: a track missing either
+    has no quadrant and is excluded rather than defaulted into one (the C-3 rule,
+    which is why ``ELSE 'Chill'`` is only reachable with a real valence/energy
+    pair).
+    """
+    quadrants = ", ".join(
+        f"count(*) FILTER (WHERE quadrant = '{name}') AS {name.lower()}, "
+        f"COALESCE(round(count(*) FILTER (WHERE quadrant = '{name}')::numeric "
+        f"/ NULLIF(count(*), 0), 4), 0) AS {name.lower()}_share"
+        for name in MOOD_QUADRANTS
+    )
+    return text(
+        f"""
+        WITH {_PLAYLIST_MEMBER_CTE},
+        mapped AS (
+            SELECT {_QUADRANT_CASE} AS quadrant
+            FROM member_rows m
+            JOIN track_features tf ON tf.track_id = m.track_id
+            WHERE tf.valence IS NOT NULL AND tf.energy IS NOT NULL
+        )
+        SELECT
+            count(*) AS tracks_with_mood,
+            {quadrants}
+        FROM mapped
+        """
+    ).bindparams(playlist_id=int(playlist_id))
+
+
+def playlist_artist_concentration(
+    playlist_id: int, limit: int = PLAYLIST_INSIGHTS_LIMIT_DEFAULT
+) -> TextClause:
+    """Who a playlist is made of, and how concentrated that is (**D-6**).
+
+    One row per artist, most-represented first, each carrying the three figures
+    the page states beside the list:
+
+    * ``share`` — the artist's tracks over the playlist's membership rows that
+      resolve (the same denominator as ``tracks`` in
+      :func:`playlist_play_coverage`, so the shares sum to 1 over the artists).
+    * ``top_tracks`` / ``distinct_artists`` / ``top_artist`` / ``top_share`` —
+      the concentration's two ends, named: the most-represented artist and how
+      much of the playlist it holds.
+    * ``herfindahl`` — ``sum(share²)`` over every artist, the standard
+      concentration index: ``1.0`` when one artist has the whole playlist,
+      ``1/distinct_artists`` when they are all equal.  It rides on every row
+      (a window over the grouped rows) so the list and the index cannot be
+      computed from different sets.
+
+    An artist with no name is ``(unknown)`` rather than dropped, so the shares
+    stay truthful about a track whose ``artist_id`` is NULL.
+    """
+    return text(
+        f"""
+        WITH {_PLAYLIST_MEMBER_CTE},
+        by_artist AS (
+            SELECT COALESCE(a.name, '(unknown)') AS artist_name,
+                   count(*)                      AS tracks
+            FROM member_rows m
+            JOIN tracks t ON t.id = m.track_id
+            LEFT JOIN artists a ON a.id = t.artist_id
+            GROUP BY 1
+        ),
+        totals AS (
+            SELECT count(*)                          AS distinct_artists,
+                   COALESCE(sum(by_artist.tracks), 0) AS tracks,
+                   COALESCE(max(by_artist.tracks), 0) AS top_tracks,
+                   (SELECT artist_name FROM by_artist
+                     ORDER BY tracks DESC, artist_name LIMIT 1) AS top_artist
+            FROM by_artist
+        )
+        SELECT
+            b.artist_name        AS artist_name,
+            b.tracks             AS tracks,
+            COALESCE(round(b.tracks::numeric / NULLIF(t.tracks, 0), 4), 0) AS share,
+            t.tracks             AS total_tracks,
+            t.distinct_artists   AS distinct_artists,
+            t.top_tracks         AS top_tracks,
+            t.top_artist         AS top_artist,
+            COALESCE(round(t.top_tracks::numeric / NULLIF(t.tracks, 0), 4), 0) AS top_share,
+            COALESCE(round(sum(
+                power(b.tracks::numeric / NULLIF(t.tracks, 0), 2)
+            ) OVER (), 4), 0)    AS herfindahl
+        FROM by_artist b
+        CROSS JOIN totals t
+        ORDER BY b.tracks DESC, b.artist_name
+        LIMIT :limit
+        """
+    ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
+
+
+# ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
 

@@ -976,3 +976,210 @@ class PlaylistDetail(BaseModel):
     def is_owned(self) -> bool:
         """Whether the account owns (and could write) this playlist."""
         return self.ownership == "owned"
+
+
+# ---------------------------------------------------------------------------
+# Playlist insights (D-6)
+# ---------------------------------------------------------------------------
+
+
+class PlaylistPlayCoverage(BaseModel):
+    """How much of a playlist the 17 years of play history covers (D-6).
+
+    Every figure is computed in SQL over ``playlist_tracks`` ⋈
+    ``listening_history`` **on ``track_id``** — the history carries no playlist
+    column, so a play reaches a playlist only through its track.
+
+    ``tracks`` counts the playlist's membership rows (D-2's own count);
+    ``distinct_tracks`` counts the different tracks among them, and the play
+    figures are per distinct track because that is what the join is keyed by.
+    ``never_played_tracks`` is ``distinct_tracks - played_tracks`` in the same
+    statement, so the two can never be counted over different sets.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tracks: int = Field(ge=0, description="Membership rows that resolve to a track")
+    distinct_tracks: int = Field(ge=0, description="Different tracks among them")
+    played_tracks: int = Field(ge=0, description="Distinct tracks with ≥1 play")
+    never_played_tracks: int = Field(
+        ge=0, description="Distinct tracks with no play at all"
+    )
+    total_plays: int = Field(ge=0, description="Plays of this playlist's tracks")
+    total_ms_played: int = Field(ge=0, description="Milliseconds played across them")
+    first_play_at: datetime.datetime | None = Field(
+        default=None, description="Earliest play of any track in the playlist"
+    )
+    last_play_at: datetime.datetime | None = Field(
+        default=None, description="Most recent play of any track in the playlist"
+    )
+    plays_per_played_track: float = Field(
+        ge=0, description="Mean plays over the tracks that were played"
+    )
+    played_share: float = Field(
+        ge=0, le=1, description="played_tracks / distinct_tracks (0 when empty)"
+    )
+
+
+class PlaylistTrackPlay(BaseModel):
+    """One track of a playlist and what the history did with it (D-6).
+
+    ``play_count`` is ``0`` and both moments ``None`` for a track no play event
+    ever named — the neglected tracks, which this list carries at its end and
+    :class:`PlaylistNeglectedTrack` carries on its own.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    position: int = Field(description="First position this track holds in the playlist")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(
+        default=None, description="Track duration, ``None`` when unknown"
+    )
+    play_count: int = Field(ge=0, description="Plays of this track, ever")
+    ms_played: int = Field(ge=0, description="Milliseconds played, ever")
+    first_play_at: datetime.datetime | None = Field(
+        default=None, description="First play, ``None`` when never played"
+    )
+    last_play_at: datetime.datetime | None = Field(
+        default=None, description="Last play, ``None`` when never played"
+    )
+
+
+class PlaylistNeglectedTrack(BaseModel):
+    """A playlist track the play history never touched (D-6).
+
+    The list this page exists for: computed as the complement of the played set
+    over the playlist's own tracks, so a played track cannot be in it.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    position: int = Field(description="First position this track holds in the playlist")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(
+        default=None, description="Track duration, ``None`` when unknown"
+    )
+
+
+class PlaylistTempoShare(BaseModel):
+    """One tempo bucket of a playlist, and its share (D-6).
+
+    The bucket names and their BPM edges are :data:`TEMPO_EDGES`' — the same
+    four the library-wide tempo breakdown uses.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    bucket: str = Field(description="Bucket identifier: Slow, Medium, Upbeat, Fast")
+    label: str = Field(description="Label with BPM range, e.g. 'Upbeat (120–150 BPM)'")
+    track_count: int = Field(ge=0, description="Tracks in this bucket")
+    share: float = Field(
+        ge=0, le=1, description="track_count / tracks_with_tempo (0 when none)"
+    )
+
+
+class PlaylistMoodShare(BaseModel):
+    """One valence/energy quadrant of a playlist, and its share (D-6)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    quadrant: str = Field(description="Quadrant name (Happy | Angry | Sad | Chill)")
+    track_count: int = Field(ge=0, description="Tracks in this quadrant")
+    share: float = Field(
+        ge=0, le=1, description="track_count / tracks_with_mood (0 when none)"
+    )
+
+
+class PlaylistArtistShare(BaseModel):
+    """One artist's representation in a playlist (D-6)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_name: str = Field(description="Artist name, '(unknown)' when unset")
+    tracks: int = Field(ge=0, description="Membership rows by this artist")
+    share: float = Field(ge=0, le=1, description="tracks / the playlist's rows")
+
+
+class PlaylistConcentration(BaseModel):
+    """How concentrated a playlist is on a few artists (D-6).
+
+    ``herfindahl`` is ``sum(share²)`` over every artist: ``1.0`` when one artist
+    holds the playlist, ``1/distinct_artists`` when they are all equal.  It is
+    computed in SQL beside the artist list, from the same grouped rows that list
+    shows, so the index and the list cannot describe different sets.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    distinct_artists: int = Field(
+        default=0, ge=0, description="Artists the playlist names"
+    )
+    tracks: int = Field(
+        default=0, ge=0, description="Membership rows those artists hold"
+    )
+    top_artist: str | None = Field(
+        default=None, description="The artist with the most tracks"
+    )
+    top_tracks: int = Field(default=0, ge=0, description="Tracks that artist holds")
+    top_share: float = Field(
+        default=0, ge=0, le=1, description="top_tracks / tracks (0 when empty)"
+    )
+    herfindahl: float = Field(
+        default=0, ge=0, le=1, description="sum(share²), 1.0 = one artist only"
+    )
+
+
+class PlaylistInsights(BaseModel):
+    """A playlist crossed with the play history (roadmap **D-6**).
+
+    ``coverage`` says how much of the playlist the history covers;
+    ``feature_averages`` is D-2's mean-features block over the same tracks;
+    ``tempo`` and ``mood`` are the distributions over the feature-bearing ones,
+    each with its own explicit denominator; ``artists`` and ``concentration``
+    say who the playlist is made of; ``most_played`` carries the first and last
+    play per track; and ``neglected`` is the tracks with no play at all.
+
+    Every number here is the value of a column of one of the D-6 statements —
+    nothing is recomputed in Python from another field, so each figure can be
+    traced back to the query that produced it.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    playlist_id: int = Field(description="``user_playlists.id``")
+    name: str = Field(description="Playlist name")
+    coverage: PlaylistPlayCoverage = Field(description="The ⋈ track_id coverage")
+    feature_averages: PlaylistFeatureAverages | None = Field(
+        default=None, description="D-2's mean features, or None when unmeasured"
+    )
+    tempo: list[PlaylistTempoShare] = Field(
+        default_factory=list,
+        description="The tempo buckets, in TEMPO_EDGES order, empty buckets included",
+    )
+    tracks_with_tempo: int = Field(ge=0, description="Denominator of the tempo shares")
+    mood: list[PlaylistMoodShare] = Field(
+        default_factory=list,
+        description="The four quadrants, in MOOD_QUADRANTS order",
+    )
+    tracks_with_mood: int = Field(ge=0, description="Denominator of the mood shares")
+    artists: list[PlaylistArtistShare] = Field(
+        default_factory=list, description="Most-represented artists, first"
+    )
+    concentration: PlaylistConcentration = Field(description="The artist concentration")
+    most_played: list[PlaylistTrackPlay] = Field(
+        default_factory=list, description="Tracks by play count, most played first"
+    )
+    neglected: list[PlaylistNeglectedTrack] = Field(
+        default_factory=list,
+        description="Tracks with no play at all, in playlist order",
+    )
+    limit: int = Field(ge=1, description="List size that produced these rows")

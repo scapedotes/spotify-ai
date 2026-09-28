@@ -53,8 +53,16 @@ from spotify_ai.analytics.schemas import (
     PlatformUsageItem,
     PlaybackHistoryPage,
     PlaybackHistoryRow,
+    PlaylistArtistShare,
+    PlaylistConcentration,
     PlaylistDetail,
     PlaylistFeatureAverages,
+    PlaylistInsights,
+    PlaylistMoodShare,
+    PlaylistNeglectedTrack,
+    PlaylistPlayCoverage,
+    PlaylistTempoShare,
+    PlaylistTrackPlay,
     PlaylistTrackRow,
     SearchResult,
     StatsHome,
@@ -74,6 +82,8 @@ from spotify_ai.db.queries import (
     MOOD_QUADRANTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
+    PLAYLIST_INSIGHTS_LIMIT_DEFAULT,
+    PLAYLIST_INSIGHTS_LIMIT_MAX,
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
     TEMPO_EDGES,
@@ -114,8 +124,14 @@ from spotify_ai.db.queries import (
     get_unique_counts_range,
     library_counts,
     library_grid,
+    playlist_artist_concentration,
     playlist_feature_averages,
     playlist_header,
+    playlist_mood_distribution,
+    playlist_never_played,
+    playlist_play_coverage,
+    playlist_tempo_distribution,
+    playlist_track_plays,
     playlist_tracks_page,
     search_catalog,
 )
@@ -1313,6 +1329,174 @@ class AnalyticsService:
             rows=mapped,
             next_cursor=next_cursor,
             limit=page_size,
+        )
+
+    async def playlist_insights(
+        self,
+        playlist_id: int,
+        limit: int = PLAYLIST_INSIGHTS_LIMIT_DEFAULT,
+    ) -> PlaylistInsights | None:
+        """One playlist crossed with the whole play history (roadmap **D-6**).
+
+        ``None`` means "there is no such playlist" and only that — the same
+        contract as :meth:`playlist_detail`, so the page answers 404 for it and
+        not for a database it could not read.
+
+        The join is ``playlist_tracks`` ⋈ ``listening_history`` **on
+        ``track_id``**: the history has no playlist column, so the only way a
+        play reaches a playlist is through its track.  Everything is counted per
+        *distinct track* for that reason, while the membership-row counts stay
+        the playlist's own shape (a track listed twice is two rows, one track).
+
+        Eight statements, each one figure per column — the header (whose absence
+        is the 404), the coverage, the tempo and mood distributions, D-2's
+        feature averages over the same tracks, the artist concentration, the
+        per-track plays (first and last play each) and the neglected list.  The
+        page renders only what these return; no number is derived in Python, so
+        each one can be traced to the query that produced it.
+
+        Not cached: a playlist's membership moves as the sync imports, and this
+        is a destination page rather than a hot aggregate.
+
+        Args:
+            playlist_id: ``user_playlists.id``.
+            limit: list size for the three ranked lists; clamped to
+                :data:`~spotify_ai.db.queries.PLAYLIST_INSIGHTS_LIMIT_MAX`.
+        """
+        header = await self._fetch_one(playlist_header(playlist_id))
+        if header is None:
+            return None
+        list_size = max(1, min(int(limit), PLAYLIST_INSIGHTS_LIMIT_MAX))
+
+        coverage_row = await self._fetch_one(playlist_play_coverage(playlist_id))
+        tempo_row = await self._fetch_one(playlist_tempo_distribution(playlist_id))
+        mood_row = await self._fetch_one(playlist_mood_distribution(playlist_id))
+        feature_row = await self._fetch_one(playlist_feature_averages(playlist_id))
+        artist_rows = await self._fetch_all(
+            playlist_artist_concentration(playlist_id, limit=list_size)
+        )
+        play_rows = await self._fetch_all(
+            playlist_track_plays(playlist_id, limit=list_size)
+        )
+        neglected_rows = await self._fetch_all(
+            playlist_never_played(playlist_id, limit=list_size)
+        )
+
+        feature_averages = None
+        if feature_row is not None and self._coerce_int(
+            feature_row["tracks_with_features"]
+        ):
+            feature_averages = PlaylistFeatureAverages(**feature_row)
+
+        tempo = (
+            [
+                PlaylistTempoShare(
+                    bucket=name,
+                    label=label,
+                    track_count=self._coerce_int(tempo_row[name.lower()]),
+                    share=self._coerce_float(tempo_row[f"{name.lower()}_share"]),
+                )
+                for name, label, _low, _high in TEMPO_EDGES
+            ]
+            if tempo_row is not None
+            else []
+        )
+        mood = (
+            [
+                PlaylistMoodShare(
+                    quadrant=name,
+                    track_count=self._coerce_int(mood_row[name.lower()]),
+                    share=self._coerce_float(mood_row[f"{name.lower()}_share"]),
+                )
+                for name in MOOD_QUADRANTS
+            ]
+            if mood_row is not None
+            else []
+        )
+        # The concentration rides on every artist row; an empty playlist has no
+        # artist rows, and then there is nothing to concentrate.
+        concentration = PlaylistConcentration()
+        if artist_rows:
+            first = artist_rows[0]
+            concentration = PlaylistConcentration(
+                distinct_artists=self._coerce_int(first["distinct_artists"]),
+                tracks=self._coerce_int(first["total_tracks"]),
+                top_artist=first["top_artist"],
+                top_tracks=self._coerce_int(first["top_tracks"]),
+                top_share=self._coerce_float(first["top_share"]),
+                herfindahl=self._coerce_float(first["herfindahl"]),
+            )
+
+        return PlaylistInsights(
+            playlist_id=self._coerce_int(header["id"]),
+            name=header["name"],
+            coverage=PlaylistPlayCoverage(
+                tracks=self._coerce_int(coverage_row["tracks"]),
+                distinct_tracks=self._coerce_int(coverage_row["distinct_tracks"]),
+                played_tracks=self._coerce_int(coverage_row["played_tracks"]),
+                never_played_tracks=self._coerce_int(
+                    coverage_row["never_played_tracks"]
+                ),
+                total_plays=self._coerce_int(coverage_row["total_plays"]),
+                total_ms_played=self._coerce_int(coverage_row["total_ms_played"]),
+                first_play_at=coverage_row["first_play_at"],
+                last_play_at=coverage_row["last_play_at"],
+                plays_per_played_track=self._coerce_float(
+                    coverage_row["plays_per_played_track"]
+                ),
+                played_share=self._coerce_float(coverage_row["played_share"]),
+            ),
+            feature_averages=feature_averages,
+            tempo=tempo,
+            tracks_with_tempo=(
+                self._coerce_int(tempo_row["tracks_with_tempo"])
+                if tempo_row is not None
+                else 0
+            ),
+            mood=mood,
+            tracks_with_mood=(
+                self._coerce_int(mood_row["tracks_with_mood"])
+                if mood_row is not None
+                else 0
+            ),
+            artists=[
+                PlaylistArtistShare(
+                    artist_name=r["artist_name"],
+                    tracks=self._coerce_int(r["tracks"]),
+                    share=self._coerce_float(r["share"]),
+                )
+                for r in artist_rows
+            ],
+            concentration=concentration,
+            most_played=[
+                PlaylistTrackPlay(
+                    track_id=self._coerce_int(r["track_id"]),
+                    position=self._coerce_int(r["position"]),
+                    name=r["name"],
+                    artist_name=r["artist_name"],
+                    spotify_id=spotify_track_id(r["spotify_uri"]),
+                    spotify_uri=r["spotify_uri"],
+                    duration_ms=r["duration_ms"],
+                    play_count=self._coerce_int(r["play_count"]),
+                    ms_played=self._coerce_int(r["ms_played"]),
+                    first_play_at=r["first_play_at"],
+                    last_play_at=r["last_play_at"],
+                )
+                for r in play_rows
+            ],
+            neglected=[
+                PlaylistNeglectedTrack(
+                    track_id=self._coerce_int(r["track_id"]),
+                    position=self._coerce_int(r["position"]),
+                    name=r["name"],
+                    artist_name=r["artist_name"],
+                    spotify_id=spotify_track_id(r["spotify_uri"]),
+                    spotify_uri=r["spotify_uri"],
+                    duration_ms=r["duration_ms"],
+                )
+                for r in neglected_rows
+            ],
+            limit=list_size,
         )
 
     async def export_history(
