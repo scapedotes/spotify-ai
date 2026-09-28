@@ -20,6 +20,8 @@ Layout::
     GET /time-machine              "this week in 2013" + the rediscovery queue (C-11)
     GET /track/<track_id>           one track: features, plays, memories (C-5)
     GET /playlist/<playlist_id>     one playlist: metadata, ordered tracks (D-2)
+    GET /playlist/<playlist_id>/cover  that playlist's cover picker (D-10)
+    GET /album/cover/<album_id>     one album's candidate artwork (D-10)
     GET /insights/session           one listening session: its plays in order (C-10)
     GET /playlist/<playlist_id>/studio     an edit's preview: merge/split/order/
                                            shuffle/dedupe (D-5)
@@ -49,7 +51,16 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
@@ -94,6 +105,7 @@ from spotify_ai.services.learning_journal import (
 from spotify_ai.services.period import PERIODS, parse_period, resolve_period
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
+    Album,
     ConversationMemory,
     LearningRun,
     ListeningHistory,
@@ -116,6 +128,7 @@ from spotify_ai.db.queries import (
     TIME_MACHINE_WINDOW_DEFAULT,
     TIME_MACHINE_WINDOW_MAX,
 )
+from spotify_ai.db import playlist_covers
 from spotify_ai.db.session import get_db, sync_session_factory
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
 from spotify_ai.services.insight_service import (
@@ -143,7 +156,13 @@ from spotify_ai.services.similar_songs import (
     create_playlist_handoff,
     mood_filter,
 )
-from spotify_ai.web.covers import cover_etag, cover_path, cover_svg
+from spotify_ai.web.covers import (
+    album_cover_svg,
+    cover_etag,
+    cover_etag_for,
+    cover_path,
+    cover_svg,
+)
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.year_review_export import (
     export_etag,
@@ -1344,29 +1363,199 @@ async def page_library(
     )
 
 
+# ---------------------------------------------------------------------------
+# D-10 · a playlist's chosen cover — the picker, and the image it serves
+# ---------------------------------------------------------------------------
+# The store (``spotify_ai.db.playlist_covers``) answers in *codes*; the wording
+# is here, on the page side, so a code can be asserted on and a sentence can be
+# reworded without touching the store.  Three of these are the store's own
+# refusals (``upload_rejection``); the last two are the ones only a request can
+# discover — an album this playlist does not hold, and a database that would not
+# take the row.  Every one of them is reachable, so none is dead wording.
+_COVER_ERRORS: dict[str, str] = {
+    "empty-upload": "No image was selected. Choose a file, then submit again.",
+    "too-large": (
+        f"That image is larger than the {playlist_covers.UPLOAD_MAX_BYTES // (1024 * 1024)} MB "
+        "cover limit. A cover renders small, so a smaller image loses nothing."
+    ),
+    "not-an-image": (
+        "That file is not a PNG, JPEG, GIF or WebP — the type is read from the "
+        "file's own bytes, and SVG is refused because a cover is served from "
+        "this site's own origin."
+    ),
+    "not-candidate": (
+        "That album is not in this playlist, so its artwork is not one of the "
+        "candidates. Pick one of the albums this playlist holds."
+    ),
+    "store-unavailable": (
+        "The database refused the change, so nothing was stored and the cover is "
+        "what it was. Try again when the database answers."
+    ),
+}
+
+#: What a successful change says.  ``?result=`` carries one code and the page
+#: renders whichever table holds it, so the success half and the refusal half
+#: are one mechanism rather than two.
+_COVER_NOTES: dict[str, str] = {
+    "album": "The cover now comes from that album's artwork.",
+    "upload": "The cover is now the image you uploaded.",
+    "reset": "The cover is back to the generated one.",
+}
+
+#: How many candidates the picker asks for.  The store clamps as well; the page
+#: asks for its own default so the two limits cannot drift apart silently.
+_COVER_CANDIDATES_LIMIT = playlist_covers.COVER_CANDIDATES_LIMIT_DEFAULT
+
+
+def _cover_redirect(playlist_id: int, result: str) -> RedirectResponse:
+    """Send the picker back to itself, with the outcome in the query string.
+
+    POST/redirect/GET on purpose: a reload after a write re-reads the stored row
+    instead of re-submitting it, and ``result`` is the code the page turns into a
+    sentence (``_COVER_ERRORS`` or ``_COVER_NOTES``).  The codes are this
+    module's own literals, so nothing user-supplied reaches the Location header.
+    """
+    return RedirectResponse(
+        f"/playlist/{playlist_id}/cover?result={result}", status_code=303
+    )
+
+
+async def _cover_choice_or_none(db: AsyncSession, playlist_id: int) -> Any:
+    """The stored cover choice, or ``None`` when there is none *or it is unreadable*.
+
+    The two are one answer here on purpose: ``covers.playlist_covers`` is
+    migration 015's table, so on a database where that additive migration has not
+    been applied yet every read raises — and a card must still be an image, which
+    is exactly the generated fallback D-1 already served.  The distinction is not
+    lost: the picker page keeps it (``cover_unavailable``).
+    """
+    try:
+        return await playlist_covers.cover_choice(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.info("cover %s: stored choice unreadable: %s", playlist_id, exc)
+        return None
+
+
+async def _cover_bytes_or_none(
+    db: AsyncSession, playlist_id: int
+) -> tuple[bytes, str] | None:
+    """An uploaded cover's bytes and type, or ``None`` when unreadable (D-10)."""
+    try:
+        return await playlist_covers.cover_image_bytes(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.info("cover %s: stored bytes unreadable: %s", playlist_id, exc)
+        return None
+
+
+def _cover_image_response(
+    request: Request, content: bytes | str, media_type: str, etag: str
+) -> Response:
+    """One cover image, revalidating on *etag* (the 304 is the whole point).
+
+    ``private`` caching, deliberately: the response is one playlist's name or the
+    owner's own upload, and a shared proxy has no business holding a page of a
+    signed-in app.
+    """
+    headers = {"ETag": etag, "Cache-Control": _COVER_CACHE_CONTROL}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=content, media_type=media_type, headers=headers)
+
+
+async def _cover_picker_state(
+    request: Request, db: AsyncSession, playlist_id: int
+) -> dict[str, Any]:
+    """Everything the picker renders, degrading instead of 500-ing (D-10).
+
+    Three answers kept apart, exactly as the playlist page keeps them: the
+    playlist is **not there** (``missing`` — the only 404), the reads worked, or a
+    read **failed** (``read_failed``).  A database that could not be asked is not
+    proof that a playlist is gone, so it is never a 404.
+
+    ``cover_unavailable`` is narrower still and is the expected shape on a
+    database whose ``covers`` schema predates this item: the *stored choice*
+    could not be read while the candidates — which come from tables that have
+    always been here — still could, so the picker offers them and says the
+    current choice could not be read.
+    """
+    state: dict[str, Any] = {
+        "name": None,
+        "candidates": [],
+        "choice": None,
+        "missing": False,
+        "read_failed": False,
+        "cover_unavailable": False,
+    }
+    if _db_offline(request):
+        state["read_failed"] = True
+        return state
+    try:
+        name = await playlist_covers.playlist_name(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("cover picker %s: name lookup failed: %s", playlist_id, exc)
+        state["read_failed"] = True
+        return state
+    if name is None:
+        state["missing"] = True
+        return state
+    state["name"] = name
+    try:
+        state["candidates"] = await playlist_covers.cover_candidates(
+            db, playlist_id, limit=_COVER_CANDIDATES_LIMIT
+        )
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.info("cover picker %s: candidates unreadable: %s", playlist_id, exc)
+        state["read_failed"] = True
+    choice = await _cover_choice_or_none(db, playlist_id)
+    if choice is None:
+        # ``None`` means either "no row" or "the read failed"; ask the store once
+        # more so the page can say which, rather than claiming there is no choice
+        # when it could not look.  (``library_cover`` does not need the
+        # distinction — a missing choice and an unreadable one both mean "draw
+        # the generated cover".)
+        try:
+            state["choice"] = await playlist_covers.cover_choice(db, playlist_id)
+        except Exception as exc:  # noqa: BLE001
+            await _discard_failed_read(db)
+            log.info("cover picker %s: stored choice unreadable: %s", playlist_id, exc)
+            state["cover_unavailable"] = True
+    else:
+        state["choice"] = choice
+    return state
+
+
 @router.get("/library/cover/{playlist_id}", include_in_schema=False)
 async def library_cover(
     request: Request,
     playlist_id: int,
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """The generated cover image for one playlist card (D-1).
+    """One playlist's cover image — the chosen one, or the generated (D-1, D-10).
 
-    The drawing is seeded by the playlist's *name* as well as its id — that is
-    what puts a readable monogram on it — so this reads one row by primary key.
-    That is a point lookup, not the grid's scan, and ``loading="lazy"`` on the
-    cards means only the covers a phone is actually showing are fetched.
+    D-1 drew every cover from the playlist's id and name.  D-10 makes this route
+    the one place a **stored choice** becomes a response: an album the playlist
+    already holds (its deterministic candidate artwork) or an uploaded image.  No
+    stored row means the generated cover, which is unchanged — so a card is never
+    a broken image, on any of the three paths.
 
-    Why the image is generated rather than Spotify's artwork is documented in
-    :mod:`spotify_ai.web.covers`; the short version is that no artwork column
-    exists in this database and real cover handling is D-10's item.
+    The name lookup is the 404 (a playlist that is not there has no cover), and it
+    is a point lookup by primary key — that is what puts a readable monogram on
+    the generated cover.  ``loading="lazy"`` on the cards means only the covers a
+    phone is actually showing are fetched.
 
-    ``private`` caching, deliberately: the response is one playlist's name, which
-    the grid already shows the owner, and a shared proxy has no business holding
-    a page of a signed-in app.  The ``ETag`` is derived from the same inputs as
-    the drawing, so a renamed playlist revalidates and a repeat scroll is a 304.
+    ``private`` caching, deliberately: the response is one playlist's name or the
+    owner's own upload, and a shared proxy has no business holding a page of a
+    signed-in app.  The ``ETag`` is derived from the same inputs as the drawing —
+    id and name for the generated one, the album (and its name) or the upload's
+    timestamp and size for a chosen one — so a renamed playlist, a different
+    album, or a replaced image all revalidate, and a repeat scroll is a 304.
     """
     name: str | None = None
+    choice: Any = None
     if not _db_offline(request):
         try:
             stmt = select(UserPlaylist.name).where(UserPlaylist.id == playlist_id)
@@ -1377,20 +1566,213 @@ async def library_cover(
         else:
             if name is None:
                 return Response(status_code=404)
+            choice = await _cover_choice_or_none(db, playlist_id)
+
+    if choice is not None and choice.source == playlist_covers.COVER_SOURCE_ALBUM:
+        if choice.album_id is not None:
+            album_name = choice.album_name or ""
+            return _cover_image_response(
+                request,
+                album_cover_svg(choice.album_id, album_name),
+                "image/svg+xml",
+                cover_etag_for("album", choice.album_id, album_name),
+            )
+    elif choice is not None and choice.source == playlist_covers.COVER_SOURCE_UPLOAD:
+        stored = await _cover_bytes_or_none(db, playlist_id)
+        if stored is not None:
+            data, mime = stored
+            return _cover_image_response(
+                request,
+                data,
+                mime,
+                cover_etag_for("upload", playlist_id, choice.updated_at, len(data)),
+            )
 
     # A degraded database still gets an image: the cover is drawn from the id
     # alone (the monogram falls back), rather than leaving every card broken.
     etag = cover_etag(playlist_id, name or "")
-    if request.headers.get("if-none-match") == etag:
-        return Response(
-            status_code=304,
-            headers={"ETag": etag, "Cache-Control": _COVER_CACHE_CONTROL},
-        )
-    return Response(
-        content=cover_svg(playlist_id, name or ""),
-        media_type="image/svg+xml",
-        headers={"ETag": etag, "Cache-Control": _COVER_CACHE_CONTROL},
+    return _cover_image_response(
+        request, cover_svg(playlist_id, name or ""), "image/svg+xml", etag
     )
+
+
+@router.get("/album/cover/{album_id}", include_in_schema=False)
+async def album_cover(
+    request: Request,
+    album_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """One album's candidate artwork, drawn deterministically (D-10).
+
+    The picker's candidates are album *rows* the playlist already contains, and
+    this database carries no artwork URL or image bytes for any album, so the
+    image is :func:`spotify_ai.web.covers.album_cover_svg`'s deterministic
+    drawing — the same discipline D-1's playlist covers follow.  A real artwork
+    URL would become a third source in ``covers.playlist_covers`` and this route
+    would serve it instead; nothing about the choice changes.
+
+    No playlist is involved, so the only 404 is an album this database does not
+    have.  The ``ETag`` is the album's id and name — the drawing's own inputs —
+    so a renamed album repaints and a repeat scroll is a 304.
+    """
+    name: str | None = None
+    if not _db_offline(request):
+        try:
+            stmt = select(Album.name).where(Album.id == album_id)
+            name = (await db.execute(stmt)).scalar_one_or_none()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("album cover %s: name lookup failed: %s", album_id, exc)
+            await _discard_failed_read(db)
+        else:
+            if name is None:
+                return Response(status_code=404)
+    return _cover_image_response(
+        request,
+        album_cover_svg(album_id, name or ""),
+        "image/svg+xml",
+        cover_etag_for("album", album_id, name or ""),
+    )
+
+
+@router.get(
+    "/playlist/{playlist_id}/cover",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_playlist_cover(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    result: str | None = Query(None),
+) -> HTMLResponse:
+    """The cover picker for one playlist (D-10).
+
+    The acceptance line's own surface: *"a cover can be chosen from candidate
+    artwork already in the DB"*.  The candidates are the albums this playlist's
+    own tracks belong to (``playlist_covers.cover_candidates``), most-represented
+    first, each shown through ``/album/cover/<id>``; choosing one stores the
+    album, and the card's own image route (``/library/cover/<id>``) serves it from
+    then on.
+
+    An uploaded image is the store's *real bytes* half — the type is sniffed from
+    the bytes, never taken from the client's declared content type.  Both writes
+    are plain form POSTs (the upload is ``multipart/form-data``), so the whole
+    picker works with scripting off; each answers with a redirect back here, and
+    ``?result=`` is the outcome the page turns into a sentence.
+
+    The playlist's *current* cover is shown through the same image route the grid
+    uses, so what the owner sees here is what the cards will show.
+    """
+    state = await _cover_picker_state(request, db, playlist_id)
+    return _render(
+        request,
+        "playlist_cover.html",
+        {
+            "playlist_id": playlist_id,
+            "playlist_name": state["name"],
+            "candidates": state["candidates"],
+            "choice": state["choice"],
+            "cover_read_failed": state["read_failed"],
+            "cover_unavailable": state["cover_unavailable"],
+            "cover_error": _COVER_ERRORS.get(result or ""),
+            "cover_note": _COVER_NOTES.get(result or ""),
+        },
+        status_code=404 if state["missing"] else 200,
+    )
+
+
+@router.post("/playlist/{playlist_id}/cover/album", include_in_schema=False)
+async def choose_album_cover(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    album_id: int = Form(0),
+) -> RedirectResponse:
+    """Set the playlist's cover from an album it already holds (D-10).
+
+    The store refuses an album the playlist does not contain (``is_candidate``)
+    rather than storing a cover that could never be reproduced, and this route
+    turns that refusal into ``not-candidate`` — the acceptance's own invariant,
+    stated back to the reader instead of assumed.
+    """
+    if _db_offline(request):
+        return _cover_redirect(playlist_id, "store-unavailable")
+    try:
+        chosen = await playlist_covers.set_album_cover(db, playlist_id, album_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("cover album choice %s: %s", playlist_id, exc)
+        return _cover_redirect(playlist_id, "store-unavailable")
+    log.info(
+        "cover album choice: playlist=%s album=%s stored=%s",
+        playlist_id,
+        album_id,
+        chosen,
+    )
+    return _cover_redirect(playlist_id, "album" if chosen else "not-candidate")
+
+
+@router.post("/playlist/{playlist_id}/cover/upload", include_in_schema=False)
+async def upload_playlist_cover(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    image: UploadFile | None = File(None),
+) -> RedirectResponse:
+    """Store an uploaded image as the playlist's cover (D-10).
+
+    The bytes are read first and judged by :func:`upload_rejection` — nothing
+    selected, too large, or not one of the four raster types — and only then
+    stored, with the type *sniffed from the bytes*.  The client's declared
+    ``Content-Type`` and file name are never consulted.
+    """
+    if _db_offline(request):
+        return _cover_redirect(playlist_id, "store-unavailable")
+    data = b""
+    if image is not None:
+        try:
+            data = await image.read()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("cover upload %s: body unreadable: %s", playlist_id, exc)
+            data = b""
+    refusal = playlist_covers.upload_rejection(data)
+    if refusal is not None:
+        return _cover_redirect(playlist_id, refusal)
+    mime = playlist_covers.sniff_image_mime(data)
+    if mime is None:  # unreachable after upload_rejection, kept as the guard
+        return _cover_redirect(playlist_id, "not-an-image")
+    try:
+        await playlist_covers.set_upload_cover(db, playlist_id, data, mime)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("cover upload %s: store failed: %s", playlist_id, exc)
+        return _cover_redirect(playlist_id, "store-unavailable")
+    log.info("cover upload: playlist=%s bytes=%s mime=%s", playlist_id, len(data), mime)
+    return _cover_redirect(playlist_id, "upload")
+
+
+@router.post("/playlist/{playlist_id}/cover/reset", include_in_schema=False)
+async def reset_playlist_cover(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> RedirectResponse:
+    """Drop the chosen cover, returning the playlist to the generated one (D-10).
+
+    A delete, not a stored ``generated`` value: "no row means the generated
+    cover" is the schema's own rule, so the reset cannot leave a row that claims
+    a cover nothing draws.  A playlist that never had a choice is not an error.
+    """
+    if _db_offline(request):
+        return _cover_redirect(playlist_id, "store-unavailable")
+    try:
+        await playlist_covers.clear_cover(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("cover reset %s: %s", playlist_id, exc)
+        return _cover_redirect(playlist_id, "store-unavailable")
+    log.info("cover reset: playlist=%s", playlist_id)
+    return _cover_redirect(playlist_id, "reset")
 
 
 @router.get("/recommend", response_class=HTMLResponse, include_in_schema=False)

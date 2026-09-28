@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block title %}Cover — {{ playlist_name or "Playlist" }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-10 · the cover picker.
+
+   The acceptance line's own surface: *"a cover can be chosen from candidate
+   artwork already in the DB"*.  The candidates are the albums this playlist's
+   tracks already belong to (``playlist_covers.cover_candidates``, most-
+   represented first), each painted deterministically through ``/album/cover`` —
+   this database holds no artwork URL or image bytes for any album, so the album
+   *row* is the artwork, exactly as D-1's playlist covers are drawn.  An uploaded
+   image is the store's real-bytes half, its type sniffed from the bytes.
+
+   Everything is a plain form POST (the upload is ``multipart/form-data``), so the
+   picker works with scripting off; each write answers with a redirect back here
+   carrying ``?result=``, which the route turns into the sentence below. #}
+<style>
+  .cover-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-md);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .cover-picker-candidate { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
+  .cover-picker-image {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-input);
+  }
+  .cover-picker-name { margin: 0; overflow-wrap: anywhere; }
+  .cover-picker-form { margin: 0; }
+  .cover-picker-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+</style>
+
+{% if cover_read_failed %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The cover could not be read, so nothing is shown rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% elif playlist_name is none %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% else %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="cover-title">Cover for {{ playlist_name }}</h1>
+    <p class="page-subtitle ui-text-muted">A cover can come from the artwork of an album this playlist already holds, or from an image you upload.</p>
+  </div>
+  <div class="page-header-right">
+    <a class="ui-btn ui-btn-secondary" data-testid="cover-playlist-link" href="/playlist/{{ playlist_id }}">Back to the playlist</a>
+  </div>
+</header>
+
+{% if cover_error %}
+<div class="ui-banner ui-banner-warning" role="alert" data-testid="cover-error">{{ cover_error }}</div>
+{% elif cover_note %}
+<div class="ui-banner" role="status" data-testid="cover-note">{{ cover_note }}</div>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="cover-current-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="cover-current-heading">In use now</h2>
+      <span class="ui-text-muted" data-testid="cover-source">
+        {%- if choice and choice.source == "album" %}album artwork
+        {%- elif choice and choice.source == "upload" %}an uploaded image
+        {%- else %}the generated cover{% endif -%}
+      </span>
+    </div>
+    <div class="card-body ui-stack ui-stack-gap-sm">
+      {# The same image route the grid's cards use, so what is shown here is what
+         the cards will show — not a second drawing that could disagree. #}
+      <div class="cover-picker-grid">
+        <div class="cover-picker-candidate">
+          <img class="cover-picker-image" src="{{ cover_path(playlist_id) }}" alt=""
+               width="300" height="300" decoding="async" data-testid="cover-current-image">
+        </div>
+      </div>
+      {% if cover_unavailable %}
+      <p class="ui-text-muted" data-testid="cover-unavailable">The stored cover choice could not be read, so the generated cover is drawn. Nothing is claimed about a choice that could not be looked at.</p>
+      {% endif %}
+      <p class="ui-text-muted" data-testid="cover-current-description">
+        {%- if choice and choice.source == "album" and choice.album_name %}The artwork of <strong>{{ choice.album_name }}</strong>, an album this playlist holds.
+        {%- elif choice and choice.source == "album" %}An album that has since left the catalogue, so the generated cover is drawn instead.
+        {%- elif choice and choice.source == "upload" %}Your uploaded image{% if choice.image_mime %} ({{ choice.image_mime }}{% if choice.image_bytes %}, {{ "{:,}".format(choice.image_bytes) }} bytes{% endif %}){% endif %}.
+        {%- elif cover_unavailable %}No choice is shown because the store could not be read.
+        {%- else %}The generated cover — no choice has been stored for this playlist.
+        {%- endif %}
+      </p>
+      <form class="cover-picker-form" method="post" action="/playlist/{{ playlist_id }}/cover/reset">
+        <div class="cover-picker-actions">
+          <button class="ui-btn ui-btn-ghost" type="submit" data-testid="cover-reset">Use the generated cover</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="cover-candidates-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="cover-candidates-heading">Artwork this playlist already holds</h2>
+      <span class="ui-text-muted" data-testid="cover-candidate-count">{{ candidates | length }} album{{ "" if candidates | length == 1 else "s" }}</span>
+    </div>
+    <div class="card-body">
+      {% if candidates %}
+      <ul class="cover-picker-grid" data-testid="cover-candidates">
+        {% for candidate in candidates %}
+        <li class="cover-picker-candidate" data-testid="cover-candidate" data-album-id="{{ candidate.album_id }}">
+          <img class="cover-picker-image" src="/album/cover/{{ candidate.album_id }}" alt=""
+               width="300" height="300" loading="lazy" decoding="async">
+          <p class="cover-picker-name" data-testid="cover-candidate-name">{{ candidate.album_name }}</p>
+          <p class="ui-text-muted" data-testid="cover-candidate-tracks">{{ candidate.tracks }} track{{ "" if candidate.tracks == 1 else "s" }}</p>
+          <form class="cover-picker-form" method="post" action="/playlist/{{ playlist_id }}/cover/album">
+            <input type="hidden" name="album_id" value="{{ candidate.album_id }}">
+            <button class="ui-btn ui-btn-secondary" type="submit" data-testid="cover-candidate-choose">Use this album</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="ui-empty">
+        <p class="ui-empty-title">No album artwork to borrow</p>
+        <p class="ui-text-muted">None of this playlist's tracks resolve to an album in the catalogue, so there is no candidate artwork to choose from — uploading an image is the other half of this screen.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="cover-upload-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="cover-upload-heading">Upload your own</h2>
+    </div>
+    <div class="card-body ui-stack ui-stack-gap-sm">
+      <p class="ui-text-muted">A PNG, JPEG, GIF or WebP. The type is read from the file's own bytes, never from what the browser claims; SVG is refused, because a cover is served from this site's own origin.</p>
+      <form class="cover-picker-form" method="post"
+            action="/playlist/{{ playlist_id }}/cover/upload" enctype="multipart/form-data">
+        <div class="ui-field">
+          <label class="ui-label" for="cover-image">Cover image</label>
+          <input class="ui-input" id="cover-image" type="file" name="image"
+                 accept="image/png,image/jpeg,image/gif,image/webp"
+                 data-testid="cover-upload-file">
+        </div>
+        <div class="cover-picker-actions">
+          <button class="ui-btn ui-btn-primary" type="submit" data-testid="cover-upload-submit">Upload and use it</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

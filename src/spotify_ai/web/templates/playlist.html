@@ -70,6 +70,9 @@
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-studio-link" href="/playlist/{{ playlist.id }}/studio">Edit playlist</a>
     {# D-6 · *View insights* — this playlist crossed with the play history. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-insights-link" href="/playlist/{{ playlist.id }}/insights">View insights</a>
+    {# D-10 · the cover picker — the surface where this playlist's cover is chosen
+       from the albums it already holds or from an uploaded image. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-cover-link" href="/playlist/{{ playlist.id }}/cover">Choose cover</a>
     {% if playlist.spotify_url %}
     <a class="ui-btn ui-btn-secondary playlist-spotify" data-testid="playlist-spotify" href="{{ playlist.spotify_url }}" target="_blank" rel="noopener">Open on Spotify</a>
     {% endif %}
