@@ -34,7 +34,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -52,7 +52,14 @@ from spotify_ai.analytics.schemas import (
     PlaybackHistoryPage,
     TotalStats,
 )
+from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.analytics.service import AnalyticsService
+from spotify_ai.services.learning_journal import (
+    DEFAULT_DAYS as JOURNAL_DAYS,
+    MAX_DAYS as JOURNAL_MAX_DAYS,
+    build_journal,
+    parse_day,
+)
 from spotify_ai.services.period import PERIODS, parse_period, resolve_period
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
@@ -911,10 +918,90 @@ async def page_recommend(request: Request) -> HTMLResponse:
     return _render(request, "recommend.html")
 
 
+#: Where the job audit trail is reached from the journal.  G-6 owns the surface
+#: that renders ``learning_runs`` (and ``GET /api/taste/runs`` is the trail it
+#: reads); F-11 **links** to it rather than restating runs on the memory page, so
+#: the app does not grow two job-history views that can disagree.
+_JOB_HISTORY_PATH = "/api/taste/runs"
+
+
+async def _memory_facts(db: AsyncSession) -> dict[str, Any]:
+    """The two numbers the memory page states: the total, and the last write.
+
+    Both are read straight from ``conversation_memory`` — the store's own table is
+    the only thing that can answer "how many" and "when was the newest one" without
+    the answer going stale between the count and the page.
+    """
+    total = (
+        await db.execute(select(func.count()).select_from(ConversationMemory))
+    ).scalar()
+    last_write = (
+        await db.execute(select(func.max(ConversationMemory.created_at)))
+    ).scalar()
+    return {
+        "total": int(total or 0),
+        "last_write": last_write,
+        "retired": await memory_lifecycle.count_retired(db),
+    }
+
+
 @router.get("/memory", response_class=HTMLResponse, include_in_schema=False)
-async def page_memory(request: Request) -> HTMLResponse:
-    """RAG memory browser — backed by ``/api/memory``."""
-    return _render(request, "memory.html")
+async def page_memory(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    view: Annotated[str, Query(pattern="^(memories|journal)$")] = "memories",
+    day: Annotated[str | None, Query()] = None,
+    days: Annotated[int, Query(ge=1, le=JOURNAL_MAX_DAYS)] = JOURNAL_DAYS,
+    memory_type: Annotated[
+        str | None, Query(description="One memory type; the per-type filter")
+    ] = None,
+) -> HTMLResponse:
+    """Memory browser *and* learning journal — one page, two filters (F-11).
+
+    ``?view=memories&memory_type=preference`` browses memories by type, each with
+    its provenance, editable and retirable; ``?view=journal&day=2026-09-27``
+    narrates one night.  They are the same destination because two surfaces
+    narrating the same memories would be one nav destination too many — the
+    review's reason for merging the items, and the reason the two filters sit
+    beside each other here.
+    """
+    journal = None
+    facts: dict[str, Any] = {"total": None, "last_write": None, "retired": None}
+    if not _db_offline(request):
+        try:
+            journal = await build_journal(db, days=days)
+        except Exception as exc:  # noqa: BLE001
+            # The failed statement left the session refusing every later one, so
+            # the facts below would fail too; roll back first and render the
+            # journal as absent rather than the whole page as an error.
+            await _discard_failed_read(db)
+            log.warning("journal query failed (%s) — rendering without it", exc)
+        try:
+            facts = await _memory_facts(db)
+        except Exception as exc:  # noqa: BLE001
+            await _discard_failed_read(db)
+            log.warning("memory facts query failed (%s) — rendering without them", exc)
+
+    selected = parse_day(day) or (journal.newest_first_day if journal else None)
+    entry = journal.on(selected) if (journal and selected is not None) else None
+    return _render(
+        request,
+        "memory.html",
+        {
+            "view": view,
+            "memory_types": memory_lifecycle.MEMORY_TYPES,
+            "memory_type": memory_type,
+            "memory_total": facts["total"],
+            "memory_last_write": facts["last_write"],
+            "memory_retired": facts["retired"],
+            "journal": journal.days if journal else [],
+            "journal_entry": entry,
+            "journal_counted_through": journal.counted_through if journal else None,
+            "journal_days": days,
+            "journal_selected_day": selected.isoformat() if selected else None,
+            "job_history_path": _JOB_HISTORY_PATH,
+        },
+    )
 
 
 @router.get("/explore", response_class=HTMLResponse, include_in_schema=False)

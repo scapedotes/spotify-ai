@@ -166,21 +166,35 @@ class ListeningStats(TypedDict):
 
 
 class MemoryItem(TypedDict):
-    """A single RAG memory entry."""
+    """A single RAG memory entry, with the provenance the browser shows."""
 
     category: NotRequired[str | None]
     content: Required[str]
     created_at: NotRequired[str | None]
     id: Required[int]
+    last_recalled_at: NotRequired[str | None]
     mood_tag: NotRequired[str | None]
+    retired: NotRequired[bool]
+    retired_at: NotRequired[str | None]
     sentiment_score: NotRequired[float | None]
+    session_id: NotRequired[str | None]
 
 
 class MemoryListResponse(TypedDict):
     """Paginated memory list response."""
 
     memories: Required[list["MemoryItem"]]
+    retired: NotRequired[int]
     total: Required[int]
+
+
+class MemoryUpdate(TypedDict):
+    """Body for PATCH /api/memory/{id} — every owner-editable field is optional. Only the fields the request actually sends are written (``exclude_unset``), so clearing the mood is the explicit act of sending ``null``, not the accident of leaving a control out."""
+
+    category: NotRequired[str | None]
+    content: NotRequired[str | None]
+    mood_tag: NotRequired[str | None]
+    sentiment_score: NotRequired[float | None]
 
 
 class OembedResponse(TypedDict):
@@ -387,6 +401,7 @@ class GetApiMemoryQuery(TypedDict):
     """Query parameters for ``GET /api/memory``."""
 
     limit: NotRequired[int]
+    memory_type: NotRequired[str | None]
     offset: NotRequired[int]
     search: NotRequired[str | None]
 
@@ -782,6 +797,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "ui",
         "Delete Memory",
         "delete_memory_api_memory__memory_id__delete",
+    ),
+    ApiOperation(
+        "PATCH",
+        "/api/memory/{memory_id}",
+        "patch_api_memory_memory_id",
+        "ui",
+        "Update Memory",
+        "update_memory_api_memory__memory_id__patch",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/memory/{memory_id}/restore",
+        "post_api_memory_memory_id_restore",
+        "ui",
+        "Restore Memory",
+        "restore_memory_api_memory__memory_id__restore_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/memory/{memory_id}/retire",
+        "post_api_memory_memory_id_retire",
+        "ui",
+        "Retire Memory",
+        "retire_memory_api_memory__memory_id__retire_post",
     ),
     ApiOperation(
         "GET",
@@ -1206,7 +1245,9 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/insights/sessions": ("get",),
     "/api/insights/vibe-search": ("get",),
     "/api/memory": ("get",),
-    "/api/memory/{memory_id}": ("delete",),
+    "/api/memory/{memory_id}": ("delete", "patch"),
+    "/api/memory/{memory_id}/restore": ("post",),
+    "/api/memory/{memory_id}/retire": ("post",),
     "/api/patterns/hourly": ("get",),
     "/api/platforms": ("get",),
     "/api/quiz/export": ("post",),
@@ -1491,6 +1532,33 @@ class Client:
             "DELETE", "/api/memory/{memory_id}", path_params={"memory_id": memory_id}
         )
 
+    def patch_api_memory_memory_id(
+        self, memory_id: int, *, body: "MemoryUpdate"
+    ) -> httpx.Response:
+        """``PATCH /api/memory/{memory_id}`` — Update Memory"""
+        return self.request(
+            "PATCH",
+            "/api/memory/{memory_id}",
+            path_params={"memory_id": memory_id},
+            body=body,
+        )
+
+    def post_api_memory_memory_id_restore(self, memory_id: int) -> httpx.Response:
+        """``POST /api/memory/{memory_id}/restore`` — Restore Memory"""
+        return self.request(
+            "POST",
+            "/api/memory/{memory_id}/restore",
+            path_params={"memory_id": memory_id},
+        )
+
+    def post_api_memory_memory_id_retire(self, memory_id: int) -> httpx.Response:
+        """``POST /api/memory/{memory_id}/retire`` — Retire Memory"""
+        return self.request(
+            "POST",
+            "/api/memory/{memory_id}/retire",
+            path_params={"memory_id": memory_id},
+        )
+
     def get_api_patterns_hourly(self) -> httpx.Response:
         """``GET /api/patterns/hourly`` — Hourly listening patterns"""
         return self.request("GET", "/api/patterns/hourly")
@@ -1773,6 +1841,7 @@ __all__ = [
     "ListeningStats",
     "MemoryItem",
     "MemoryListResponse",
+    "MemoryUpdate",
     "OembedResponse",
     "PeriodRange",
     "PlatformUsageItem",
