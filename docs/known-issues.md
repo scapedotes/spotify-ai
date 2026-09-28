@@ -192,6 +192,25 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   that is supposed to fill it is not producing rows.
 - **Fix.** Roadmap **F-12**: either make the scrapers write (with a real job record) or retire the
   page and the table honestly.
+- **Verdict on `enrichment_jobs` (G-6, 2026-09-28): it becomes the enrichment pass ledger.** The table
+  is repurposed, not dropped. `EnrichmentPipeline.run_all` — the one door the CLI (`spotify-ai
+  enrich`), `POST /api/enrich`, the in-process enrichment timer and the learning loop all come
+  through — now records one row per pass, with rows in, rows out, cost, duration and a verdict
+  (`ok` | `partial` | `failed`) plus the error text on the passes that fail
+  (`src/spotify_ai/enrichment/pass_ledger.py`). `POST /api/enrich` hands the job id it created to the
+  pass, so the row the caller polls *is* the ledger row rather than a second one beside it, and a row
+  cannot be left claiming `running`. Cost is the delta of the process's own LLM meter across the pass
+  and is labelled `cost_source: telemetry-delta` — an estimate, not a provider invoice; the monthly
+  cost report still sums `learning_runs.details->>'cost_usd'`, which this item does not change.
+  The learning family keeps recording in `learning_runs`, and the learning loop no longer writes a
+  `learning.enrich` row for the same pass (`_run_recorded(..., record=False)`): one pass, one row.
+  `GET /jobs` (roadmap **G-6**, `src/spotify_ai/web/templates/jobs.html`) reads both tables back and
+  shows the last ten runs of every job with their deltas and the last run of every job with its
+  verdict. So the "nothing writes to it" half of this entry is closed — the table earns its keep from
+  the next pass the app runs — while the `cultural_references` half stays with **F-12**.
+  Verified locally: `tests/test_pass_ledger.py` and `tests/test_job_runs.py` (70 tests) drive the
+  write path and the page against fake sessions; the "≥ 1 row in the deployed table" half is an
+  owner-side check and is left open with the deployed-URL half of G-6.
 
 ### KI-011 · Played artists with no genres, and the Spotify ceiling behind it
 - **Evidence.** `artists`: 19,646 total, 5,075 attempted (`genre_synced_at`), **3,266 with genres**

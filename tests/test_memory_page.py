@@ -274,7 +274,10 @@ class TestJournalView:
     @pytest.mark.live
     def test_the_job_history_is_linked_not_restated(self, client: TestClient) -> None:
         html = client.get("/memory", params={"view": "journal"}).text
-        assert "/api/taste/runs" in html
+        # G-6 landed the surface F-11's journal was written to link: the jobs
+        # page, not the JSON trail behind it.  The assertion names the link, not
+        # just the path — the sidebar links /jobs on every page too.
+        assert '<a href="/jobs"><code>learning_runs</code>' in html
         assert "linked rather than repeated" in html
         # G-6's trail is named and reached, never re-rendered here.
         assert "learning_runs" in html

@@ -14,6 +14,7 @@ Layout::
     GET /cultural|/compatibility|/quiz|/system-status
     GET /discover                   the discovery hub: five entry points (E-1)
     GET /discover/<slug>            a surface's entry screen (E-1)
+    GET /jobs                      the last runs of every job (G-6)
     GET /history                   playback history, newest first (C-5)
     GET /track/<track_id>           one track: features, plays, memories (C-5)
 
@@ -57,6 +58,7 @@ from spotify_ai.analytics.schemas import (
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.caching import data_generation, invalidate_on_write
+from spotify_ai.services import job_runs
 from spotify_ai.services.learning_journal import (
     DEFAULT_DAYS as JOURNAL_DAYS,
     MAX_DAYS as JOURNAL_MAX_DAYS,
@@ -969,10 +971,11 @@ async def page_discovery_surface(request: Request, slug: str) -> Response:
 
 
 #: Where the job audit trail is reached from the journal.  G-6 owns the surface
-#: that renders ``learning_runs`` (and ``GET /api/taste/runs`` is the trail it
-#: reads); F-11 **links** to it rather than restating runs on the memory page, so
-#: the app does not grow two job-history views that can disagree.
-_JOB_HISTORY_PATH = "/api/taste/runs"
+#: that renders the two ledgers (``learning_runs`` for the learning family,
+#: ``enrichment_jobs`` for enrichment passes); F-11 **links** to it rather than
+#: restating runs on the memory page, so the app does not grow two job-history
+#: views that can disagree.
+_JOB_HISTORY_PATH = "/jobs"
 
 
 async def _memory_facts(db: AsyncSession) -> dict[str, Any]:
@@ -1127,6 +1130,57 @@ async def page_digest(
     """The weekly digest (G-4) — the last one the job produced, read in the app."""
     return _render(
         request, "digest.html", {"digest": await _latest_digest(request, db)}
+    )
+
+
+async def _job_history(
+    request: Request, db: AsyncSession, *, limit: int = job_runs.DEFAULT_LIMIT
+) -> job_runs.JobHistory | None:
+    """The last runs of every job, from the two ledgers (G-6).
+
+    Returns ``None`` when the ledgers could not be read at all, which the page
+    renders as its own banner: "we could not read it" and "there is nothing
+    there" are different statements, and a page that shows an empty ledger for a
+    failed read is exactly the false comfort this item removes.  When the startup
+    probe already failed there is nothing to try — the template's offline banner
+    covers that case and this returns an empty history.
+    """
+    if _db_offline(request):
+        return job_runs.JobHistory(limit=limit)
+    try:
+        runs = await job_runs.read_runs(db)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("job ledger unreadable (%s) — saying so on the page", exc)
+        return None
+    return job_runs.history(runs, limit=limit)
+
+
+@router.get("/jobs", response_class=HTMLResponse, include_in_schema=False)
+async def page_jobs(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    limit: Annotated[int, Query(ge=1, le=job_runs.MAX_LIMIT)] = job_runs.DEFAULT_LIMIT,
+) -> HTMLResponse:
+    """Job history (G-6) — the last runs of every job, with rows in/out, cost,
+    duration and a verdict.
+
+    Every number on it was written by the job that ran: ``learning_runs`` for
+    ingest, taste, snapshots, the digest and the backfill; ``enrichment_jobs``
+    for every enrichment pass, whichever trigger started it.  A run that ended in
+    an error is a word on this page — with the error text beside it — rather than
+    a line in a log somebody has to go and read.
+    """
+    history = await _job_history(request, db, limit=limit)
+    return _render(
+        request,
+        "jobs.html",
+        {
+            "history": history,
+            "history_limit": limit,
+            "max_limit": job_runs.MAX_LIMIT,
+            "window": job_runs.RUN_WINDOW,
+        },
     )
 
 

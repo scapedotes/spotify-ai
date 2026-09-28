@@ -60,6 +60,7 @@ PAGE_PATHS: tuple[str, ...] = (
     "/quiz",
     "/system-status",
     "/onboarding",
+    "/jobs",
 )
 
 #: The two destinations B-8's second criterion names — chat and library — and

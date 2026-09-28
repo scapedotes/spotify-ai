@@ -74,6 +74,9 @@ PAGE_SECTION: dict[str, str] = {
     "/compatibility": "you",
     "/system-status": "you",
     "/digest": "you",
+    # G-6's job history: the "You" tab already owns the surfaces that report on
+    # the system (Status, Digest), and job runs are the third one.
+    "/jobs": "you",
 }
 
 #: Pages the router serves under two paths.  ``/dashboard`` is the same page as
@@ -87,7 +90,7 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "library": ("/library", "/insights", "/explore", "/visualizer", "/history"),
     "discover": ("/discover", "/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
-    "you": ("/memory", "/compatibility", "/system-status", "/digest"),
+    "you": ("/memory", "/compatibility", "/system-status", "/digest", "/jobs"),
 }
 
 #: The breakpoint query style.css is allowed to name: design-tokens.css tells
@@ -280,8 +283,9 @@ class TestTheMapping:
         # 13 before this wave; 16 from its three new pages — /history (C-5),
         # /digest (G-4) and the library grid's own page (D-1); 17 since E-1
         # added the discovery hub (the five entry screens behind it are
-        # two-segment pages, reached from the hub like /track/<id>).
-        assert len(served) == 17, sorted(served)
+        # two-segment pages, reached from the hub like /track/<id>); 18 with
+        # G-6's /jobs.
+        assert len(served) == 18, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

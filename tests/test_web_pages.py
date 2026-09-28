@@ -170,6 +170,7 @@ PAGES = [
     ("/compatibility", "Taste Compatibility & AI Blend — Spotify AI Analytics"),
     ("/quiz", "Vibe Quiz & Personality Profiler — Spotify AI Analytics"),
     ("/system-status", "System Observability & Health — Spotify AI Analytics"),
+    ("/jobs", "Job history — Spotify AI Analytics"),
 ]
 
 
