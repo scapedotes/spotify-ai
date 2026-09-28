@@ -39,13 +39,14 @@ and fetching every row, exactly what ``AnalyticsService._fetch_all`` times).
 
 The targets
 -----------
-``H-1`` ("name the budget") owns the latency targets and **has not landed** — no
-budget document exists in the repository.  Rather than invent a second place for the
-numbers, each target is carried on its own registry row (``QUERIES``), with the
-provenance of the number in the same entry, and the run prints actual-vs-target.  When
-``H-1``'s document lands it supersedes this table; until then it is the only named
-budget, and every number in it is labelled with where it came from.  ``explore.
-search_catalog``'s target is the item's own (``E-9``: "< 200 ms on the deployed app").
+``H-1`` ("name the budget") owns the latency targets, and it has landed: they live in
+``docs/performance-budget.md`` — ten rows, each carrying its target *and* where the target
+came from — and this script **reads that document** instead of keeping a second copy of the
+numbers (:func:`load_budget`).  The document wins every disagreement, and a registry row with
+no row there, a documented row with nothing to run, a duplicate key or a different order
+stops the run *before* it connects, so the benchmark and the budget cannot drift apart.
+``explore.search_catalog``'s target is ``E-9``'s own stated criterion ("< 200 ms on the
+deployed app") and is the one row under the 250 ms band.
 
 The bands are the application's own latency-histogram buckets
 (:data:`spotify_ai.observability.metrics.LATENCY_BUCKETS`): 0.5 s for a query the
@@ -55,7 +56,8 @@ a target on the network: the run therefore measures and prints that floor (``SEL
 round trips, **FLOOR** line) beside the table, so a 300 ms materialized-view read on a
 host whose floor is 250 ms is read for what it is.  A floor that high is a fact about
 the path (WSL → Cloud SQL Auth Proxy → Cloud SQL), not about the query, and it is the
-reason the numbers in this file are only ever compared between runs on the same path.
+reason the numbers in this file are only ever compared between runs on the same path.  The
+budget document states the same rationale for a reader who has only that document.
 
 Exit status: ``0`` when every query is at or under its target, ``1`` when any query
 breaches its target or fails to run, ``2`` when the target could not be reached at
@@ -81,6 +83,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -141,85 +144,201 @@ class BenchQuery:
     params: Mapping[str, Any] = field(default_factory=dict)
 
 
-#: The top ten.  ``target_p95_ms`` provenance is in each row's ``note``; a target here
-#: is a *budget*, not a hope — the run exits non-zero when one is missed.
-QUERIES: tuple[BenchQuery, ...] = (
-    BenchQuery(
+@dataclass(frozen=True)
+class RegistryRow:
+    """What *this file* owns: a key, the page it belongs to, and the app's own statement.
+
+    Deliberately no target and no note.  A budget is not a property of a benchmark script:
+    the ten numbers live in ``docs/performance-budget.md``, the document roadmap ``H-1``
+    names them in, and this registry cannot hold a second, staler copy of them.
+    """
+
+    key: str
+    page: str
+    statement: Callable[[], Any]
+    params: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BudgetRow:
+    """What ``docs/performance-budget.md`` owns: one target and where it came from."""
+
+    key: str
+    target_p95_ms: float
+    provenance: str
+
+
+#: The document ``H-1`` names the budget in.  This script reads its ten targets from it.
+BUDGET_DOC = REPO_ROOT / "docs" / "performance-budget.md"
+#: The same document as the repository writes it — what a run's output names.
+BUDGET_DOC_NAME = "docs/performance-budget.md"
+#: The heading that document's ten-row budget table lives under.
+BUDGET_SECTION = "The ten"
+
+#: One budget row: ``| # | `key` | page | target ms | where the target came from |``.
+_BUDGET_ROW = re.compile(
+    r"^\|\s*\d+\s*\|\s*`(?P<key>[^`]+)`\s*\|\s*(?P<page>[^|]+?)\s*\|"
+    r"\s*(?P<target>[0-9]+(?:\.[0-9]+)?)\s*\|\s*(?P<provenance>[^|]+?)\s*\|\s*$"
+)
+
+
+def _budget_table(text: str, source: str) -> str:
+    """The text of *source*'s ``## BUDGET_SECTION`` section — where the ten rows are."""
+    heading = re.search(rf"^## {re.escape(BUDGET_SECTION)}\s*$", text, re.MULTILINE)
+    if heading is None:
+        raise SystemExit(
+            f"bench_db: {source} has no '## {BUDGET_SECTION}' section, so the budget "
+            "cannot be read from it"
+        )
+    rest = text[heading.end() :]
+    end = re.search(r"^## ", rest, re.MULTILINE)
+    return rest[: end.start()] if end else rest
+
+
+def parse_budget(text: str, source: str = BUDGET_DOC.name) -> list[BudgetRow]:
+    """Every budget row in *text*, in the order the document writes them.
+
+    The table *is* the budget: a row that cannot be parsed is an error, never a row that
+    was quietly skipped, because a budget with a hole in it is worse than no budget.
+    """
+    rows: list[BudgetRow] = []
+    for line in _budget_table(text, source).splitlines():
+        match = _BUDGET_ROW.match(line)
+        if match is None:
+            if line.startswith("|") and "`" in line:
+                raise SystemExit(
+                    f"bench_db: malformed budget row in {source}: {line.strip()}"
+                )
+            continue
+        target = float(match.group("target"))
+        if target <= 0:
+            raise SystemExit(
+                f"bench_db: {source} gives {match.group('key')} a target of {target} ms"
+            )
+        rows.append(
+            BudgetRow(
+                key=match.group("key").strip(),
+                target_p95_ms=target,
+                provenance=match.group("provenance").strip(),
+            )
+        )
+    if not rows:
+        raise SystemExit(f"bench_db: {source} carries no budget rows")
+    return rows
+
+
+def load_budget(
+    path: Path = BUDGET_DOC, keys: Sequence[str] = ()
+) -> dict[str, BudgetRow]:
+    """``docs/performance-budget.md``'s targets, keyed, validated against *keys*.
+
+    *keys* is this script's own registry, in registry order.  A budget row with no query,
+    a query with no budget row, a duplicate, or a different order is a mismatch between
+    the document and the benchmark — and the *document* wins, so this stops before
+    anything connects instead of measuring against a number nobody agreed to.
+    """
+    if not path.is_file():
+        raise SystemExit(f"bench_db: the budget document is missing: {path}")
+    rows = parse_budget(path.read_text(), path.name)
+    budget: dict[str, BudgetRow] = {}
+    for row in rows:
+        if row.key in budget:
+            raise SystemExit(f"bench_db: {path.name} lists {row.key} twice")
+        budget[row.key] = row
+    if keys:
+        missing = [key for key in keys if key not in budget]
+        unknown = [key for key in budget if key not in set(keys)]
+        if missing or unknown:
+            raise SystemExit(
+                f"bench_db: {path.name} and this script's registry disagree — "
+                f"undocumented here: {missing}; documented there but not runnable: {unknown}"
+            )
+        if [row.key for row in rows] != list(keys):
+            raise SystemExit(
+                f"bench_db: {path.name}'s rows are in a different order than the "
+                f"registry: {[row.key for row in rows]} != {list(keys)}"
+            )
+    return budget
+
+
+#: The top ten — the surface each belongs to and the app's own SQL, and nothing else.
+_REGISTRY: tuple[RegistryRow, ...] = (
+    RegistryRow(
         key="dashboard.top_artists_30d",
         page="/ (dashboard)",
-        target_p95_ms=500.0,
-        note="budget: a window aggregate on the page's critical path (0.5 s)",
         statement=lambda: get_top_artists(period_days=30, limit=10),
         params={"data_anchor": None},
     ),
-    BenchQuery(
+    RegistryRow(
         key="dashboard.top_tracks_30d",
         page="/ (dashboard)",
-        target_p95_ms=500.0,
-        note="budget: same shape as the artist leaderboard (0.5 s)",
         statement=lambda: get_top_tracks(period_days=30, limit=10),
         params={"data_anchor": None},
     ),
-    BenchQuery(
+    RegistryRow(
         key="dashboard.total_unique_artists",
         page="/ (dashboard)",
-        target_p95_ms=1000.0,
-        note="budget: a lifetime DISTINCT over the whole join (1.0 s)",
         statement=get_total_unique_artists,
     ),
-    BenchQuery(
+    RegistryRow(
         key="dashboard.daily_trend_30d",
         page="/ (dashboard)",
-        target_p95_ms=500.0,
-        note="budget: materialized-view read, first paint (0.5 s band)",
         statement=lambda: get_daily_trend(days=30),
         params={"data_anchor": None},
     ),
-    BenchQuery(
+    RegistryRow(
         key="dashboard.hourly_patterns",
         page="/ (dashboard)",
-        target_p95_ms=500.0,
-        note="budget: 24-row materialized view, first paint (0.5 s band)",
         statement=get_hourly_patterns,
     ),
-    BenchQuery(
+    RegistryRow(
         key="dashboard.platform_breakdown",
         page="/ (dashboard)",
-        target_p95_ms=500.0,
-        note="budget: materialized-view read, first paint (0.5 s band)",
         statement=get_platform_breakdown,
     ),
-    BenchQuery(
+    RegistryRow(
         key="insights.stats_home_genres_30d",
         page="/insights (stats home)",
-        target_p95_ms=1000.0,
-        note="budget: jsonb_array_elements lateral over the window (1.0 s)",
         statement=lambda: get_genre_distribution(period_days=30),
         params={"data_anchor": None},
     ),
-    BenchQuery(
+    RegistryRow(
         key="insights.mood_map_30d",
         page="/insights (C-3 mood map)",
-        target_p95_ms=1000.0,
-        note="budget: one row per feature-bearing track of the window (1.0 s)",
         statement=lambda: get_mood_map(period_days=30),
         params={"data_anchor": None},
     ),
-    BenchQuery(
+    RegistryRow(
         key="insights.tempo_breakdown_30d",
         page="/insights (C-8 tempo)",
-        target_p95_ms=1000.0,
-        note="budget: full-window feature join, same class as the mood map (1.0 s)",
         statement=lambda: get_tempo_breakdown(period_days=30),
         params={"data_anchor": None},
     ),
-    BenchQuery(
+    RegistryRow(
         key="explore.search_catalog",
         page="/explore (search box)",
-        target_p95_ms=200.0,
-        note="E-9's own stated budget: < 200 ms on the deployed app",
         statement=lambda: search_catalog(SEARCH_TERM, limit=20),
     ),
+)
+
+
+#: ``H-1``'s budget, read from the document that owns it and checked against the registry
+#: above *before* a connection is opened: a row in one and not the other stops the run.
+_BUDGET: dict[str, BudgetRow] = load_budget(
+    BUDGET_DOC, tuple(row.key for row in _REGISTRY)
+)
+
+#: The top ten with the target the document names — what a run is judged against.
+QUERIES: tuple[BenchQuery, ...] = tuple(
+    BenchQuery(
+        key=row.key,
+        page=row.page,
+        target_p95_ms=_BUDGET[row.key].target_p95_ms,
+        note=_BUDGET[row.key].provenance,
+        statement=row.statement,
+        params=row.params,
+    )
+    for row in _REGISTRY
 )
 
 
@@ -489,6 +608,10 @@ def render_markdown(
         f"- dataset: {_dataset_line(facts)} · newest play {facts.get('newest_play')}",
         f"- {iterations} iterations after {warmup} warm-up · {CONCURRENCY}",
         (
+            f"- budget: `{BUDGET_DOC_NAME}` (roadmap H-1) — the targets this table "
+            "judges against are read from that document"
+        ),
+        (
             "- **FLOOR** — `SELECT 1` round trips on this path: "
             f"p50 {_ms(floor.p50_ms)} ms, p95 {_ms(floor.p95_ms)} ms, "
             f"min {_ms(min(floor.samples_ms) if floor.samples_ms else None)}, "
@@ -557,6 +680,7 @@ def render_json(
         {
             "label": label,
             "dsn": redact(dsn),
+            "budget_doc": BUDGET_DOC_NAME,
             "dataset": {key: str(value) for key, value in facts.items()},
             "iterations": iterations,
             "warmup": warmup,
@@ -734,16 +858,27 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     dsn, source = resolve_dsn(args.database_url)
     label = args.label or redact(dsn)
-    engine = build_engine(dsn)
+
+    # The source is always printed, and printed before anything is connected: an inherited
+    # DATABASE_URL in the shell beats the app's own .env, so a run that measured the wrong
+    # database must be visible in the first line of its own output rather than inferred from
+    # the p95s — and a DSN no driver can load has to leave with exit 2 and its reason named,
+    # because a traceback is not a reproducible measurement (H-1).
+    print(f"bench_db: target {redact(dsn)} (from {source})")
+
+    try:
+        engine = build_engine(dsn)
+    except Exception as exc:  # noqa: BLE001 - exit 2, with the reason named
+        print(
+            f"bench_db: cannot build an engine for that target — {type(exc).__name__}: "
+            f"{str(exc).splitlines()[0]}"
+        )
+        print("bench_db: nothing was simulated; fix the DSN and re-run.")
+        return 2
 
     if args.seed:
         print(f"bench_db: seeding {redact(dsn)} from {Path(args.fixture).name}")
         seed_target(engine, Path(args.fixture))
-
-    # The source is always printed: an inherited DATABASE_URL in the shell beats the
-    # app's own .env, so a run that measured the wrong database must be visible in the
-    # first line of its own output rather than inferred from the p95s.
-    print(f"bench_db: target {redact(dsn)} (from {source})")
     try:
         with engine.connect() as conn:
             facts = dataset_facts(conn)
