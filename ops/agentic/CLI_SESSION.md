@@ -193,3 +193,5 @@ Delivered, verified and committed:
 Full offline gate: **2223 passed, 10 skipped, 0 failed**. `ruff check` clean repo-wide.
 Campaign: **30/98 = 30.6%**.
 - 2026-09-27 21:45 CEST — 30% milestone reported to Telegram (msg 11846); C-4 landed; 30/98 (30.6%) — feature `ff10929`, snapshot `476a109`
+- 2026-09-27 22:00 CEST — C-7 landed; 31/98 (31.6%); iteration budget increased to 500 — feature `6d1d494`, snapshot `d2d2766`
+- 2026-09-28 06:05 CEST — wave 11 landed (C-8, E-9, G-7, A-11, I-13, B-8) plus the C-7 stub fix and the C-8 live-test engine fix; 38/98 (38.8%); offline gate 2542 passed with one order-sensitive live test since fixed — feature `f663ee3`
