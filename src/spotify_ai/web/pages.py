@@ -866,6 +866,10 @@ async def page_insights(
     The C-3 mood map follows the same shape: resolved here, rendered server-side from the period's
     own rows, and degraded to ``None`` (the partial renders nothing) if its query fails.
 
+    The C-9 recent-sound radar follows it too: one service call returns both the period's six
+    feature means and the previous period's, and ``None`` here means the query failed — the
+    partial's own empty state is what an empty *period* renders.
+
     The C-14 streak calendar is a year by definition, not by the page's period: it is resolved
     here too, and degrades to ``None`` the same way.
     """
@@ -892,6 +896,12 @@ async def page_insights(
         None,
         what="tempo_breakdown",
     )
+    radar = await _safe(
+        request,
+        lambda: service.recent_sound_radar(period_days=context["period"]),
+        None,
+        what="recent_sound_radar",
+    )
     streak_calendar = await _safe(
         request, lambda: service.streak_calendar(), None, what="streak_calendar"
     )
@@ -904,6 +914,7 @@ async def page_insights(
             "mood_map": mood_map,
             "clock": clock,
             "tempo_breakdown": tempo,
+            "sound_radar": radar,
             "streak_calendar": streak_calendar,
             **context,
         },

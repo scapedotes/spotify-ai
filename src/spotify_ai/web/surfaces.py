@@ -145,6 +145,12 @@ SURFACES: tuple[Surface, ...] = (
         "No audio-feature data available for this period, so there is nothing to plot.",
     ),
     Surface(
+        "sound-radar",
+        "partials/_sound_radar.html",
+        "Recent-sound radar",
+        "No track played in this period has a usable audio-feature row, so there is no radar to draw.",
+    ),
+    Surface(
         "explore-chart",
         "partials/_explore_chart.html",
         "Explorer chart",

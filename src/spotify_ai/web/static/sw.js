@@ -113,6 +113,7 @@ const OFFLINE_SURFACES = [
   { name: 'listening-clock', label: 'Listening clock' },
   { name: 'tempo-breakdown', label: 'Tempo breakdown' },
   { name: 'mood-map', label: 'Mood map' },
+  { name: 'sound-radar', label: 'Recent-sound radar' },
   { name: 'explore-chart', label: 'Explorer chart' },
   { name: 'history', label: 'Playback history' },
   { name: 'ingest-health', label: 'Ingest health' },
