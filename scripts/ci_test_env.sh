@@ -58,10 +58,15 @@ export API_KEY=""
 # ── The service database starts empty ───────────────────────────────────────
 # The selection's DB-backed tests assert against the *schema*, not only against
 # fixtures they make themselves (measured: 32 × `relation "listening_history"
-# does not exist`).  Applying the repository's own migrations is what makes
-# those assertions a claim about this code rather than about the runner.
+# does not exist`).  A fresh database needs **both** steps, in order, because
+# the base tables are owned by the ORM models and the SQL migrations only ALTER
+# them: without `bootstrap_schema.py` first, `apply_migrations.py` dies on
+# `psycopg2.errors.UndefinedTable: relation "tracks" does not exist` (measured
+# on pipeline 2889811309, sha `68fdc92`).  The order is the one documented in
+# scripts/bootstrap_schema.py's own docstring.
 # Guarded by `$CI` so that sourcing this file on a developer tree pins the
 # environment but never migrates a database by surprise.
 if [ -n "${CI:-}" ]; then
+  uv run python scripts/bootstrap_schema.py
   uv run python scripts/apply_migrations.py
 fi
