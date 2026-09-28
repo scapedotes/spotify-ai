@@ -55,6 +55,18 @@ revision is still `spotify-ai-00010-2ff`.
   pointing at a 404, and a seed with no usable 12-d vector says that instead of ranking `NaN`s;
   497 of the 84,207 tracks carry a vibe vector, so most rows are ranked on features alone and
   disclose it. The deployed half of this item stays open until the owner deploys.
+- **`C-12` — the year in review: any year on demand, exportable as an image or a PDF**
+  (`fa8bbbb`, `aa9b311`). `GET /year-in-review` answers *what did calendar year N sound like?* for
+  every year the app holds listening: a month chart, the year's top artists, tracks and genres with
+  real names and links, and a year picker built from the database's own per-year index — so the year
+  it opens on is the newest year with listening, not the newest year on a calendar. A year is asked
+  for by number, not by width: the predicate is built from the display timezone and stays a plain
+  range on `lh.ts`, and the year a row was counted for travels on the row (`:year AS year`).
+  `GET /year-in-review/export.svg` and `…/export.pdf` hand back the same payload as a *drawn*
+  poster — no browser and no screenshot — with an ETag for revalidation, and the page sits in the
+  Library section beside Insights. A year the data does not hold gets an honest empty state, never
+  another year's numbers. Verified locally (offline suite plus live tests against the shared
+  database); the deployed-URL half stays open until the owner deploys.
 - **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
   `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
   discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says
