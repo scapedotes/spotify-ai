@@ -36,6 +36,13 @@ from spotify_ai.analytics.schemas import (
     DailyTrend,
     DashboardSummary,
     DayOfWeekBreakdown,
+    Discography,
+    DiscographyAlbum,
+    DiscographyArtistChoice,
+    DiscographyCoverage,
+    DiscographyPlaylist,
+    DiscographyPlaylistEntry,
+    DiscographyTrackRow,
     GenreDistribution,
     HistoryExportRow,
     HourlyPattern,
@@ -81,8 +88,13 @@ from spotify_ai.analytics.schemas import (
     TrackMemory,
 )
 from spotify_ai.db.queries import (
+    ALBUM_RELEASE_DATE_AVAILABLE,
     ANNIVERSARY_PLAYS_PER_YEAR,
     ARTIST_CONTEXT_TRACK_LIMIT,
+    DISCOGRAPHY_ARTIST_LIMIT_DEFAULT,
+    DISCOGRAPHY_ARTIST_LIMIT_MAX,
+    DISCOGRAPHY_TRACKS_LIMIT_DEFAULT,
+    DISCOGRAPHY_TRACKS_LIMIT_MAX,
     MOOD_QUADRANTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
@@ -98,6 +110,10 @@ from spotify_ai.db.queries import (
     TIME_MACHINE_WINDOW_MAX,
     TRACK_CONTEXT_HISTORY_LIMIT,
     TRACK_CONTEXT_MEMORY_LIMIT,
+    discography_artists,
+    discography_header,
+    discography_order_keys,
+    discography_tracks,
     get_anniversary_plays,
     get_anniversary_windows,
     get_artist_header,
@@ -1997,3 +2013,213 @@ class AnalyticsService:
         )
         global_query_cache.set(key, result)
         return result
+
+    # ------------------------------------------------------------------
+    # Artist discography (E-3)
+    # ------------------------------------------------------------------
+
+    async def discography_artists(
+        self,
+        query: str | None = None,
+        limit: int = DISCOGRAPHY_ARTIST_LIMIT_DEFAULT,
+    ) -> list[DiscographyArtistChoice]:
+        """The artists a discography can be asked about, most played first (E-3).
+
+        Deliberately **not** cached: the key space is the artist's name, and a
+        cache that grew a key per search term would be a leak with a 300-second
+        lifetime (the same reason D-1's grid and E-9's catalogue search are not
+        cached).  One statement, whoever asks.
+        """
+        stmt = discography_artists(
+            query=query, limit=max(1, min(int(limit), DISCOGRAPHY_ARTIST_LIMIT_MAX))
+        )
+        rows = await self._fetch_all(stmt)
+        return [
+            DiscographyArtistChoice(
+                artist_id=self._coerce_int(r["artist_id"]),
+                name=r["name"],
+                genres=_artist_genres(r.get("genres")),
+                spotify_id=r.get("spotify_id")
+                or search_entity_id(r.get("spotify_uri")),
+                track_count=self._coerce_int(r["tracks"]),
+                album_count=self._coerce_int(r["albums"]),
+                plays=self._coerce_int(r["plays"]),
+                last_played_at=r.get("last_played_at"),
+            )
+            for r in rows
+        ]
+
+    async def discography(
+        self,
+        artist_id: int,
+        limit: int = DISCOGRAPHY_TRACKS_LIMIT_DEFAULT,
+    ) -> Discography | None:
+        """One artist's whole discography, marked and ordered (E-3).
+
+        ``None`` means "the catalogue has no such artist" and only that: an
+        artist we hold no track for still returns a ``Discography``, with a
+        coverage block saying ``tracks = 0`` — the distinction C-6 established
+        between "not there" and "nothing of theirs is here".
+
+        Two reads, not four: the header statement carries the exhaustive
+        totals, and the row statement carries every track with its marks, its
+        album and the pre-limit window count.  The album groups are built here
+        from those rows in the order the statement produced, so the groups, the
+        flat list, the playlist preview and the coverage counts are all one
+        reading of one result — they cannot disagree about the order or a mark.
+
+        Not cached, for the same reason as the picker: the surface is reachable
+        with any artist's id, and the marks are the point of the page (a cached
+        "liked" would be a stale one).
+        """
+        header = await self._fetch_one(discography_header(artist_id))
+        if header is None:
+            return None
+
+        rows = await self._fetch_all(
+            discography_tracks(
+                artist_id,
+                has_release_date=ALBUM_RELEASE_DATE_AVAILABLE,
+                limit=max(1, min(int(limit), DISCOGRAPHY_TRACKS_LIMIT_MAX)),
+            )
+        )
+        artist_name = header["name"]
+        tracks = [self._discography_row(r, artist_name) for r in rows]
+
+        total_tracks = self._coerce_int(rows[0]["total_tracks"]) if rows else 0
+        listed = len(tracks)
+        marked_owned = [row for row in tracks if row.owned]
+        marked_liked = [row for row in tracks if row.liked]
+        marked_played = [row for row in tracks if row.played]
+        with_features = [row for row in tracks if row.has_features]
+        addable = [row for row in tracks if row.spotify_id]
+        albums = self._discography_albums(tracks)
+        entries: list[DiscographyPlaylistEntry] = []
+        for row in tracks:
+            if not row.spotify_id:
+                continue
+            entries.append(
+                DiscographyPlaylistEntry(
+                    position=len(entries) + 1,
+                    track_id=row.track_id,
+                    name=row.name,
+                    artist_name=row.artist_name,
+                    spotify_id=row.spotify_id,
+                    spotify_uri=row.spotify_uri or f"spotify:track:{row.spotify_id}",
+                    duration_ms=row.duration_ms,
+                )
+            )
+
+        coverage = DiscographyCoverage(
+            tracks=self._coerce_int(header["tracks"]),
+            albums=self._coerce_int(header["albums"]),
+            tracks_without_album=self._coerce_int(header["tracks_without_album"]),
+            plays=self._coerce_int(header["plays"]),
+            duration_ms=self._coerce_int(header["duration_ms"]),
+            listed_tracks=listed,
+            truncated=total_tracks > listed,
+            release_date_available=ALBUM_RELEASE_DATE_AVAILABLE,
+            order_keys=discography_order_keys(ALBUM_RELEASE_DATE_AVAILABLE),
+            liked=len(marked_liked),
+            owned=len(marked_owned),
+            played=len(marked_played),
+            with_features=len(with_features),
+            with_spotify_id=len(addable),
+            albums_saved=sum(1 for album in albums if album.saved),
+        )
+
+        playlist = DiscographyPlaylist(
+            entries=entries,
+            omitted=[row.name for row in tracks if not row.spotify_id],
+            total_duration_ms=sum(row.duration_ms or 0 for row in addable),
+        )
+
+        return Discography(
+            artist_id=self._coerce_int(header["artist_id"]),
+            name=artist_name,
+            genres=_artist_genres(header.get("genres")),
+            spotify_id=header.get("spotify_id")
+            or search_entity_id(header.get("spotify_uri")),
+            spotify_url=self._artist_url(header),
+            first_played_at=header.get("first_played_at"),
+            last_played_at=header.get("last_played_at"),
+            albums=albums,
+            rows=tracks,
+            coverage=coverage,
+            playlist=playlist,
+            limit=max(1, min(int(limit), DISCOGRAPHY_TRACKS_LIMIT_MAX)),
+        )
+
+    @staticmethod
+    def _artist_url(header: dict[str, Any]) -> str | None:
+        """The artist's page on Spotify, or ``None`` when the id is synthetic.
+
+        ``artists.spotify_uri`` is ``local:artist:<hex>`` for most rows and a
+        real id lives in ``artists.spotify_id``; the rule is the one
+        :func:`spotify_playlist_url` already follows — a synthetic id links
+        nowhere rather than to a page that does not exist.
+        """
+        entity = header.get("spotify_id") or search_entity_id(header.get("spotify_uri"))
+        return f"https://open.spotify.com/artist/{entity}" if entity else None
+
+    def _discography_row(
+        self, row: dict[str, Any], artist_name: str
+    ) -> DiscographyTrackRow:
+        """One rendered row: the marks as booleans, the ids as real ones."""
+        return DiscographyTrackRow(
+            track_id=self._coerce_int(row["track_id"]),
+            name=row["track_name"],
+            artist_name=artist_name,
+            album_id=(
+                self._coerce_int(row["album_id"]) if row.get("album_id") else None
+            ),
+            album_name=row.get("album_name"),
+            album_spotify_uri=row.get("album_spotify_uri"),
+            album_saved=bool(row.get("album_saved")),
+            spotify_id=spotify_track_id(row.get("track_spotify_uri")),
+            spotify_uri=row.get("track_spotify_uri"),
+            duration_ms=(
+                self._coerce_int(row["duration_ms"])
+                if row.get("duration_ms") is not None
+                else None
+            ),
+            liked=bool(row.get("liked")),
+            owned=bool(row.get("owned")),
+            plays=self._coerce_int(row["plays"]),
+            first_played_at=row.get("first_played_at"),
+            last_played_at=row.get("last_played_at"),
+            has_features=bool(row.get("has_features")),
+        )
+
+    @staticmethod
+    def _discography_albums(
+        tracks: list[DiscographyTrackRow],
+    ) -> list[DiscographyAlbum]:
+        """Group ordered tracks into albums, keeping the statement's order.
+
+        The grouping is by ``album_id`` in first-seen order, so the albums come
+        out in the order the SQL ordered them (the documented rule) rather than
+        in an order this function invents.  Album-less tracks form one group of
+        their own with ``name = None``; the surface gives it a heading instead
+        of inventing an album name for it.
+        """
+        grouped: dict[int | None, DiscographyAlbum] = {}
+        for row in tracks:
+            album = grouped.get(row.album_id)
+            if album is None:
+                album = DiscographyAlbum(
+                    album_id=row.album_id,
+                    name=row.album_name,
+                    spotify_url=(
+                        f"https://open.spotify.com/album/"
+                        f"{search_entity_id(row.album_spotify_uri)}"
+                        if row.album_id is not None
+                        and row.album_spotify_uri
+                        and search_entity_id(row.album_spotify_uri)
+                        else None
+                    ),
+                    saved=row.album_saved,
+                )
+                grouped[row.album_id] = album
+            album.rows.append(row)
+        return list(grouped.values())

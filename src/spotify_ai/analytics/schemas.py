@@ -1284,3 +1284,254 @@ class PlaylistInsights(BaseModel):
         description="Tracks with no play at all, in playlist order",
     )
     limit: int = Field(ge=1, description="List size that produced these rows")
+
+
+# ---------------------------------------------------------------------------
+# Artist discography (E-3)
+# ---------------------------------------------------------------------------
+
+
+class DiscographyArtistChoice(BaseModel):
+    """One artist the discography surface can be asked about (E-3).
+
+    Carries what the choice needs and nothing more, so the picker is one
+    statement: how much of the artist's catalogue we hold (``track_count``,
+    ``album_count``), how much of it the owner has heard (``plays``,
+    ``last_played_at``), and the genre tags the row shows.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_id: int = Field(description="``artists.id``, the discography's own key")
+    name: str = Field(description="Artist name")
+    genres: list[str] = Field(default_factory=list, description="Genre tags, sorted")
+    spotify_id: str | None = Field(
+        default=None, description="Real Spotify artist id, when the row has one"
+    )
+    track_count: int = Field(default=0, ge=0, description="Tracks of theirs we hold")
+    album_count: int = Field(default=0, ge=0, description="Albums we hold a track from")
+    plays: int = Field(default=0, ge=0, description="Plays of theirs, all time")
+    last_played_at: datetime.datetime | None = Field(
+        default=None, description="Most recent play, ``None`` when never played"
+    )
+
+
+class DiscographyTrackRow(BaseModel):
+    """One track of an artist's catalogue, with its three marks (E-3).
+
+    ``name``/``artist_name``/``track_id``/``spotify_id``/``spotify_uri`` are the
+    projection :func:`track_actions` (B-6) reads, so a discography row carries the
+    same dual-action row as a history or playlist row.
+
+    The marks are three separate facts — ``owned`` (in a playlist the account
+    owns), ``liked`` (in ``saved_tracks``) and ``plays`` (whose zero *is* "never
+    played here") — plus ``has_features``, which the coverage statement counts
+    rather than any row needing.  ``album_id``/``album_name`` are ``None`` for
+    the 567 tracks this catalogue holds without an album.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name, for the action row")
+    album_id: int | None = Field(default=None, description="``albums.id``, when held")
+    album_name: str | None = Field(default=None, description="Album name, when held")
+    album_spotify_uri: str | None = Field(
+        default=None, description="The album's stored URI, as the row read it"
+    )
+    album_saved: bool = Field(
+        default=False, description="The row's album is in ``saved_albums``"
+    )
+    spotify_id: str | None = Field(
+        default=None,
+        description="Real Spotify track id (KI-027: not every row has one)",
+    )
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    liked: bool = Field(default=False, description="In ``saved_tracks``")
+    owned: bool = Field(default=False, description="In a playlist the account owns")
+    plays: int = Field(default=0, ge=0, description="Plays here, all time")
+    first_played_at: datetime.datetime | None = Field(default=None)
+    last_played_at: datetime.datetime | None = Field(default=None)
+    has_features: bool = Field(
+        default=False, description="Has a ``track_features`` row"
+    )
+
+    @property
+    def played(self) -> bool:
+        """Whether this track has ever been played here — the third mark.
+
+        Derived, never stored twice: a row with ``plays == 0`` and a row marked
+        ``played`` cannot disagree because there is only one number.
+        """
+        return self.plays > 0
+
+
+class DiscographyAlbum(BaseModel):
+    """One album of a discography, with its tracks in the discography's order (E-3).
+
+    ``album_id`` is ``None`` for the tracks that carry no album; they form one
+    group of their own rather than being attached to an album that is not
+    theirs.  ``saved`` is ``saved_albums`` for this album — the album-level half
+    of "already owned".
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    album_id: int | None = Field(default=None, description="``albums.id``, or None")
+    name: str | None = Field(
+        default=None, description="Album name; None for the album-less group"
+    )
+    spotify_url: str | None = Field(
+        default=None, description="``open.spotify.com`` URL, when the album has an id"
+    )
+    saved: bool = Field(default=False, description="In ``saved_albums``")
+    rows: list[DiscographyTrackRow] = Field(
+        default_factory=list, description="Its tracks, in the discography's order"
+    )
+
+    @property
+    def track_count(self) -> int:
+        """How many of this album's tracks we hold."""
+        return len(self.rows)
+
+    @property
+    def total_duration_ms(self) -> int:
+        """The group's length, summed from the tracks' own durations."""
+        return sum(row.duration_ms or 0 for row in self.rows)
+
+
+class DiscographyCoverage(BaseModel):
+    """Everything the surface knows about its own completeness (E-3).
+
+    This is the object behind the criterion *"coverage gaps (missing catalog)
+    are stated, not hidden"*, so every number that could be mistaken for "the
+    whole artist" has a companion that qualifies it:
+
+    * ``tracks``/``albums``/``plays``/``duration_ms`` are **exhaustive** — the
+      artist's whole row set in our catalogue, counted before any limit;
+    * ``listed_tracks`` and ``truncated`` say how much of it this page renders,
+      so a capped list can never look like a complete one;
+    * ``liked``/``owned``/``played``/``with_features``/``with_spotify_id`` and
+      ``albums_saved`` are counted **over the listed rows** (the page says so),
+      because they are read off the rows the reader is looking at;
+    * ``release_date_available`` and ``order_keys`` are the ordering rule this
+      render was produced under — the criterion's *"documented tie-break"*,
+      carried on the payload rather than restated in the template.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tracks: int = Field(ge=0, description="Every track of the artist we hold")
+    albums: int = Field(ge=0, description="Albums we hold a track from")
+    tracks_without_album: int = Field(
+        ge=0, description="Tracks of theirs with no album in our catalogue"
+    )
+    plays: int = Field(ge=0, description="Their plays here, all time")
+    duration_ms: int = Field(ge=0, description="The whole catalogue's length")
+    listed_tracks: int = Field(ge=0, description="Rows this page renders")
+    truncated: bool = Field(
+        default=False, description="Whether the limit cut the list short"
+    )
+    release_date_available: bool = Field(
+        default=False, description="Whether the ordering's leading key exists"
+    )
+    order_keys: tuple[str, ...] = Field(
+        default_factory=tuple, description="The ORDER BY keys actually applied"
+    )
+    liked: int = Field(default=0, ge=0, description="Listed rows in ``saved_tracks``")
+    owned: int = Field(
+        default=0, ge=0, description="Listed rows in a playlist the account owns"
+    )
+    played: int = Field(default=0, ge=0, description="Listed rows played at least once")
+    with_features: int = Field(default=0, ge=0, description="Listed rows with features")
+    with_spotify_id: int = Field(
+        default=0, ge=0, description="Listed rows a Spotify playlist could take"
+    )
+    albums_saved: int = Field(
+        default=0, ge=0, description="Listed albums in ``saved_albums``"
+    )
+
+
+class DiscographyPlaylistEntry(BaseModel):
+    """One track in the ordered list a playlist would be built from (E-3)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    position: int = Field(ge=1, description="1-based position in the list")
+    track_id: int = Field(description="``tracks.id``")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Artist name")
+    spotify_id: str = Field(description="Real Spotify track id — the entry's payload")
+    spotify_uri: str = Field(description="``spotify:track:<id>`` as stored")
+    duration_ms: int | None = Field(default=None)
+
+
+class DiscographyPlaylist(BaseModel):
+    """The ordered list this surface builds — *described*, not written (E-3).
+
+    E-3's row says "build a playlist of an artist's full discography" and the
+    phase's rule is that creation is preview-first: writing the playlist belongs
+    to **D-3** (in-app) and **D-9** (Spotify, behind ``A-11``'s scope check),
+    neither of which is this item.  So the surface renders the payload those
+    items would send, with its own counts, and says whose change the write is.
+
+    ``entries`` hold only tracks with a genuine Spotify id, in the discography's
+    order — the same order the page drew — and ``omitted`` names the ones
+    without one, because a playlist that silently dropped tracks would be a
+    smaller playlist than the header claims.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    entries: list[DiscographyPlaylistEntry] = Field(default_factory=list)
+    omitted: list[str] = Field(
+        default_factory=list, description="Tracks with no Spotify id, by name"
+    )
+    total_duration_ms: int = Field(default=0, ge=0)
+
+    @property
+    def track_count(self) -> int:
+        """How many tracks the playlist would hold."""
+        return len(self.entries)
+
+    @property
+    def omitted_count(self) -> int:
+        """How many listed tracks could not be added."""
+        return len(self.omitted)
+
+
+class Discography(BaseModel):
+    """One artist's discography as the surface renders it (E-3).
+
+    ``rows`` is the same tracks the ``albums`` groups hold, flat and in the
+    statement's order: the page renders the groups, the playlist preview and the
+    tests read the flat list, and both come from one read so they cannot
+    disagree about the order or the marks.
+
+    ``None`` from the service means "the catalogue has no such artist" (a 404);
+    an artist we hold no track for is a ``Discography`` with ``coverage.tracks``
+    of 0 and its own sentence.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    artist_id: int = Field(description="``artists.id``")
+    name: str = Field(description="Artist name")
+    genres: list[str] = Field(default_factory=list, description="Genre tags, sorted")
+    spotify_id: str | None = Field(default=None, description="Real Spotify artist id")
+    spotify_url: str | None = Field(
+        default=None, description="``open.spotify.com`` artist URL, when real"
+    )
+    first_played_at: datetime.datetime | None = Field(default=None)
+    last_played_at: datetime.datetime | None = Field(default=None)
+    albums: list[DiscographyAlbum] = Field(
+        default_factory=list, description="The albums, in the discography's order"
+    )
+    rows: list[DiscographyTrackRow] = Field(
+        default_factory=list, description="The same tracks, flat and ordered"
+    )
+    coverage: DiscographyCoverage = Field(description="What is held and what is not")
+    playlist: DiscographyPlaylist = Field(description="The list a playlist would take")
+    limit: int = Field(ge=1, description="Row limit that produced ``rows``")
