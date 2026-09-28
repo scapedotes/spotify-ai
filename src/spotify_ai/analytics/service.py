@@ -39,6 +39,10 @@ from spotify_ai.analytics.streak import (
     local_today,
     streak_sentence,
 )
+from spotify_ai.analytics.provenance import (
+    DailyTrendSeries,
+    build_daily_series,
+)
 from spotify_ai.analytics.year_review import (
     empty_sentence,
     headline_sentence,
@@ -46,7 +50,10 @@ from spotify_ai.analytics.year_review import (
     months as year_months,
     offered_years,
     requested_year,
-    window_label,
+    # Aliased: this module defines its own ``window_label(start, end)`` for the
+    # time machine (C-11), which would shadow this year-shaped one and be called
+    # with a single ``int``.  The two are different functions with one name.
+    window_label as year_window_label,
 )
 from spotify_ai.analytics.schemas import (
     AnniversaryYear,
@@ -1111,6 +1118,45 @@ class AnalyticsService:
         global_query_cache.set(key, results)
         return results
 
+    async def daily_trend_series(
+        self,
+        days: int = 30,
+        *,
+        period_label: str = "",
+        period_days: int | None = None,
+    ) -> DailyTrendSeries:
+        """C-13 · the daily trend as a calendar series, gaps included.
+
+        The same rows :meth:`daily_trend` returns — no second query — laid over
+        the window they were measured against, one point per calendar day.  A day
+        the ``daily_listening`` view has no row for is a **gap**: it is marked
+        ``present=False`` and carries no value, so a chart drawn from this payload
+        can only break its line where the data breaks, never smooth across it.
+
+        The window ends at the data anchor (``DATA_ANCHOR_DATE``, else the newest
+        play) and runs back ``days`` calendar days, so it is measured against the
+        dataset rather than the wall clock (KI-006).  ``date.today()`` is only
+        reachable when there is no anchor *and* no rows at all — an empty window,
+        which the surface renders as its empty state.
+
+        ``provenance.coverage`` is the series' own coverage of that window:
+        present days over calendar days.  Its ``rows`` is what the query returned,
+        which the acceptance test checks against the present points.
+        """
+        rows = await self.daily_trend(days=days)
+        last_row_day = max((row.date for row in rows), default=None)
+        window_end = self._data_anchor_date or last_row_day or date.today()
+        window_start = window_end - timedelta(days=max(days, 1) - 1)
+        label = period_label or f"last {days} days"
+        return build_daily_series(
+            ((row.date, row.plays, row.hours) for row in rows),
+            window_start=window_start,
+            window_end=window_end,
+            period_days=period_days or days,
+            period_label=label,
+            query="get_daily_trend",
+        )
+
     async def platform_breakdown(self) -> list[PlatformUsageItem]:
         """Return aggregate listening metrics per platform.
 
@@ -1425,7 +1471,7 @@ class AnalyticsService:
         if entry is None or not entry.has_data:
             review = YearInReview(
                 year=chosen,
-                window_label=window_label(chosen),
+                window_label=year_window_label(chosen),
                 timezone=effective_tz,
                 promised=is_promised(chosen),
                 has_data=False,
@@ -1489,7 +1535,7 @@ class AnalyticsService:
 
         review = YearInReview(
             year=chosen,
-            window_label=window_label(chosen),
+            window_label=year_window_label(chosen),
             timezone=effective_tz,
             promised=is_promised(chosen),
             has_data=plays > 0,
