@@ -95,7 +95,11 @@
             Tracks
             <span class="mood-list-filter" data-testid="mood-list-filter">all quadrants</span>
           </h3>
-          <ol class="ranked-list mood-list" data-testid="mood-list">
+          {# B-8 · the list scrolls (`max-height: 50vh` below), so it must be
+             reachable without a pointer: a keyboard user scrolls it with the
+             arrow keys once it holds focus.  Without `tabindex` axe reports
+             `scrollable-region-focusable` (serious). #}
+          <ol class="ranked-list mood-list" data-testid="mood-list" tabindex="0" aria-label="Tracks by mood quadrant">
             {% for p in mood_map.points[:60] %}
             <li class="ranked-item mood-list-item" data-mm-quadrant="{{ p.quadrant }}">
               <span class="rank-number">{{ loop.index }}</span>

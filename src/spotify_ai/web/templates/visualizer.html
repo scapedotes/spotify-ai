@@ -43,7 +43,7 @@
 
         <div style="display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 0.85rem;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-          <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="0.7" oninput="setVolume(this.value)" style="width: 80px; accent-color: #1db954;">
+          <input type="range" id="volume-slider" aria-label="Volume" min="0" max="1" step="0.05" value="0.7" oninput="setVolume(this.value)" style="width: 80px; accent-color: #1db954;">
         </div>
       </div>
 
@@ -56,7 +56,7 @@
 
       <!-- Audio Source Selector -->
       <div style="min-width: 0;">
-        <select id="track-selector" onchange="loadSelectedTrack(this.value)" style="max-width: 100%; min-width: 0; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.15); padding: 8px 12px; border-radius: 6px; font-size: 0.88rem; cursor: pointer;">
+        <select id="track-selector" aria-label="Audio source track" onchange="loadSelectedTrack(this.value)" style="max-width: 100%; min-width: 0; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.15); padding: 8px 12px; border-radius: 6px; font-size: 0.88rem; cursor: pointer;">
           <option value="">Select Track...</option>
         </select>
       </div>
@@ -80,37 +80,37 @@
         <!-- Energy -->
         <div class="stat-card" style="padding: 16px;">
           <div style="display: justify-content; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <span style="font-weight: 500; color: #ff5555;">Energy</span>
+            <span style="font-weight: 500; color: var(--color-danger);">Energy</span>
             <span id="energy-val" style="font-weight: 600;">0.75</span>
           </div>
-          <input type="range" id="slider-energy" min="0.0" max="1.0" step="0.01" value="0.75" oninput="updateFeature('energy', this.value)" style="width: 100%; accent-color: #ff5555;">
+          <input type="range" id="slider-energy" aria-label="Energy" min="0.0" max="1.0" step="0.01" value="0.75" oninput="updateFeature('energy', this.value)" style="width: 100%; accent-color: var(--color-danger);">
         </div>
 
         <!-- Valence -->
         <div class="stat-card" style="padding: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <span style="font-weight: 500; color: #1db954;">Valence (Mood)</span>
+            <span style="font-weight: 500; color: var(--color-accent);">Valence (Mood)</span>
             <span id="valence-val" style="font-weight: 600;">0.60</span>
           </div>
-          <input type="range" id="slider-valence" min="0.0" max="1.0" step="0.01" value="0.60" oninput="updateFeature('valence', this.value)" style="width: 100%; accent-color: #1db954;">
+          <input type="range" id="slider-valence" aria-label="Valence (mood)" min="0.0" max="1.0" step="0.01" value="0.60" oninput="updateFeature('valence', this.value)" style="width: 100%; accent-color: var(--color-accent);">
         </div>
 
         <!-- Tempo -->
         <div class="stat-card" style="padding: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <span style="font-weight: 500; color: #ffb86c;">Tempo (BPM)</span>
+            <span style="font-weight: 500; color: var(--color-warning);">Tempo (BPM)</span>
             <span id="tempo-val" style="font-weight: 600;">120</span>
           </div>
-          <input type="range" id="slider-tempo" min="60" max="180" step="1" value="120" oninput="updateFeature('tempo', this.value)" style="width: 100%; accent-color: #ffb86c;">
+          <input type="range" id="slider-tempo" aria-label="Tempo (BPM)" min="60" max="180" step="1" value="120" oninput="updateFeature('tempo', this.value)" style="width: 100%; accent-color: var(--color-warning);">
         </div>
 
         <!-- Danceability -->
         <div class="stat-card" style="padding: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <span style="font-weight: 500; color: #bd93f9;">Danceability</span>
+            <span style="font-weight: 500; color: var(--color-purple);">Danceability</span>
             <span id="danceability-val" style="font-weight: 600;">0.65</span>
           </div>
-          <input type="range" id="slider-danceability" min="0.0" max="1.0" step="0.01" value="0.65" oninput="updateFeature('danceability', this.value)" style="width: 100%; accent-color: #bd93f9;">
+          <input type="range" id="slider-danceability" aria-label="Danceability" min="0.0" max="1.0" step="0.01" value="0.65" oninput="updateFeature('danceability', this.value)" style="width: 100%; accent-color: var(--color-purple);">
         </div>
 
       </div>
@@ -213,6 +213,7 @@
     var playIcon = document.getElementById("play-icon");
 
     if (isPlaying) {
+      scheduleDraw();
       synthGain.gain.setTargetAtTime(0.3, audioCtx.currentTime, 0.05);
       btnText.textContent = "Pause Audio";
       playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
@@ -238,6 +239,9 @@
       b.classList.remove("active-mode", "btn-primary");
     });
     document.getElementById("mode-" + mode).classList.add("active-mode");
+    // B-8 · repaint once so the new mode is visible even when the idle loop is
+    // stopped by the motion preference.
+    scheduleDraw();
   };
 
   window.loadSelectedTrack = function(trackId) {
@@ -295,8 +299,35 @@
   }
 
   // ── Render Loop ──────────────────────────────────────────────────────────
-  function draw() {
+  /*
+   * B-8 · the loop below animates even while the audio is paused ("simulate
+   * soft ambient frequency values"), which is exactly the decorative motion
+   * `prefers-reduced-motion: reduce` asks an app not to run.  The preference
+   * therefore stops the *idle* animation: `draw` reschedules itself only while
+   * the audio is playing, or when the user has not asked for reduced motion.
+   * Pressing Play is an explicit request for motion, so playback still
+   * animates.  The media query is read live rather than once, so changing the
+   * setting does not need a reload, and `scheduleDraw` is idempotent so the
+   * playback restart cannot leave two loops running.
+   */
+  var motionPreference = window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+
+  function prefersReducedMotion() {
+    return !!(motionPreference && motionPreference.matches);
+  }
+
+  var drawScheduled = false;
+
+  function scheduleDraw() {
+    if (drawScheduled) return;
+    drawScheduled = true;
     requestAnimationFrame(draw);
+  }
+
+  function draw() {
+    drawScheduled = false;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -305,9 +336,13 @@
     if (analyser && isPlaying) {
       analyser.getByteFrequencyData(dataArray);
     } else {
-      // Simulate soft ambient frequency values when paused
+      // Simulate soft ambient frequency values when paused.  Under reduced
+      // motion the paused frame is held still instead of drifting with the
+      // clock: one quiet frame, not an animation.
       for (var i = 0; i < bufferLength; i++) {
-        dataArray[i] = Math.sin(Date.now() * 0.003 + i * 0.2) * 20 + 25;
+        dataArray[i] = prefersReducedMotion()
+          ? 25
+          : Math.sin(Date.now() * 0.003 + i * 0.2) * 20 + 25;
       }
     }
 
@@ -317,6 +352,12 @@
       renderRing(dataArray, bufferLength);
     } else if (visualizerMode === "particles") {
       renderParticles(dataArray);
+    }
+
+    // Keep the loop alive for playback, and for the idle ambient drift when
+    // the user has not asked for reduced motion.
+    if (isPlaying || !prefersReducedMotion()) {
+      scheduleDraw();
     }
   }
 
@@ -379,7 +420,7 @@
     });
   }
 
-  draw();
+  scheduleDraw();
 })();
 </script>
 {% endblock %}

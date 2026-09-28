@@ -127,6 +127,13 @@
 </head>
 <body>
   {#
+    B-8 · the skip link — the first focusable element in the document, so a
+    keyboard user reaches it before the sidebar's twelve links and can jump
+    straight to the `<main>` landmark.  It is off-screen until it holds focus
+    (`.skip-link` in components.css) and needs no script.
+  #}
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  {#
     B-2 · Bottom tab navigation.
 
     The five destinations and the pages each one owns are declared once, here,
@@ -199,7 +206,14 @@
   {% endfor %}
   <div class="app-layout">
     <!-- Sidebar -->
-    <aside class="sidebar" role="navigation" aria-label="Main navigation">
+    {#
+      B-8 · this app's primary navigation, so it is a `<nav>` and not an
+      `<aside role="navigation">` (axe's `aria-allowed-role` rejects the
+      explicit role on `aside`); the inner `<nav class="sidebar-nav">` became a
+      plain `<div>` because a landmark inside a landmark of the same role adds
+      nothing.  The visible label stays "Main navigation".
+    #}
+    <nav class="sidebar" aria-label="Main navigation">
       <div class="sidebar-header">
         <svg class="sidebar-logo" viewBox="0 0 168 168" fill="none" aria-hidden="true">
           <circle cx="84" cy="84" r="84" fill="#1DB954"/>
@@ -209,7 +223,7 @@
         <span class="sidebar-title">Spotify AI</span>
       </div>
 
-      <nav class="sidebar-nav">
+      <div class="sidebar-nav">
         <a href="/" class="sidebar-link {% if request.url.path == '/' %}active{% endif %}" data-tooltip="Analytics dashboard">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
           <span>Dashboard</span>
@@ -254,7 +268,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <span>Quiz</span>
         </a>
-      </nav>
+      </div>
 
 
 
@@ -271,10 +285,12 @@
         {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
         <span class="sidebar-version">v0.1.0</span>
       </div>
-    </aside>
+    </nav>
 
     <!-- Main content -->
-    <main class="main-content">
+    {# B-8 · ``tabindex="-1"`` is what lets the skip link put focus *inside*
+       the landmark rather than merely scrolling the page to it. #}
+    <main class="main-content" id="main-content" tabindex="-1">
       {#
         B-2 · the section switcher: the pages inside the tab you are on, one tap
         away, so every page is at most "tab, then one link" from any other.
@@ -307,6 +323,15 @@
         {% endif %}
       </div>
       {% endif %}
+      {# G-7 · ingest staleness, on every surface that shows ingested data. The
+         mark is fetched from /ingest-health/banner rather than passed in by each
+         page route, so a page added later cannot forget it; the body is empty
+         when every category is fresh. Refreshed every 60s so a stall that starts
+         while the page is open still shows up. #}
+      <div id="ingest-health-banner"
+           hx-get="/ingest-health/banner"
+           hx-trigger="load, every 60s"
+           hx-swap="innerHTML"></div>
       {% block content %}{% endblock %}
     </main>
   </div>

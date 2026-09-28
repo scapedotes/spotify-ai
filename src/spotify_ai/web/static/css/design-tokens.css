@@ -26,7 +26,12 @@
 
   /* ── Colour · text ─────────────────────────────────────────────────── */
   --color-text: #eeeeee;
-  --color-text-secondary: #888888;
+  /* B-8 · #888888 measured 3.95 to 1 on --color-surface-input (#2a2a3e):
+     the inactive period pills paint this ramp on the dark input tint at
+     11.5px (axe color-contrast, serious, 38 nodes across the eleven
+     pages).  #a0a0a0 clears AA there (5.36) and on the page surfaces
+     (7.16), and stays a clear step under --color-text (#eeeeee). */
+  --color-text-secondary: #a0a0a0;
   /* B-7 contrast.  The muted grey used to be #555555, which measures 2.51 to 1
      on the surface and 2.20 to 1 on the card - unreadable metadata rather than
      de-emphasised metadata.  #878787 clears AA (4.5 to 1) on surface, raised,
@@ -40,7 +45,7 @@
   --color-accent-hover: #1ed760;
   --color-accent-dim: rgba(29, 185, 84, 0.15);
   --color-success: #1db954;
-  --color-danger: #e74c3c;
+  --color-danger: #ef5f4d;
   --color-danger-hover: #ff6b5c;
   --color-danger-dim: rgba(231, 76, 60, 0.15);
   --color-warning: #f39c12;
@@ -109,6 +114,25 @@
   --tap-min: 44px;
   --tap-comfortable: 48px;
 
+  /* B-8 · the *text* half of the active navigation link's pair.  The tint
+     behind it (`--accent-dim`) and its label were both the brand green, which
+     measures 4.29:1 in the light theme — 0.2 under the AA floor for its 13.3px
+     label (axe `color-contrast`, serious).  The light theme points the label
+     at the plain text colour instead (13.75:1 on the same tint); the tint and
+     the icon keep carrying the state. */
+  --nav-active-text: var(--color-accent);
+
+  /* B-8 · the clip box the visually-hidden pattern needs.  A zero-sized box
+     can drop out of the accessibility tree in some browsers, so the pattern
+     keeps a hairline; naming it here keeps the 1px out of the ad-hoc census
+     (B-1's ratchet) and out of the page stylesheets. */
+  --hairline: 1px;
+
+  /* B-8 · the visible focus ring, in one place: the width doubles as the
+     offset, so the ring reads the same everywhere it is drawn (and the ad-hoc
+     census stays at its ceiling). */
+  --focus-ring: 2px;
+
   /* ── Breakpoints (custom properties are static; see @media below) ──── */
   --bp-sm: 480px;
   --bp-md: 768px;
@@ -173,7 +197,12 @@ html[data-theme="light"] {
   --color-accent-hover: #0b5f2b;
   --color-accent-dim: rgba(29, 185, 84, 0.12);
   --color-info: #2f6fb3;
-  --color-purple: #7c5cd6;
+  /* B-8 · #7c5cd6 measured 4.41 to 1 as heading text on the light cards'
+     #f6f4fa tint (axe color-contrast, serious, /cultural and
+     /compatibility); one step darker clears AA on that tint (4.90) and on
+     white (5.35), and white text on the same purple as a badge fill improves
+     from 4.82 to 5.35.  Mirrored in the auto block below. */
+    --color-purple: #7554cf;
 
   --border-color: #d8d8d8;
   --border-subtle: #e6e6e6;
@@ -182,6 +211,19 @@ html[data-theme="light"] {
   /* Feedback tints recalc against the light surfaces. */
   --color-danger-dim: rgba(231, 76, 60, 0.12);
   --color-warning-dim: rgba(243, 156, 18, 0.12);
+
+  /* B-8 · the two solid feedback colours are *text* on these surfaces as well
+     (system-status' values, the quiz's feature numbers), and the dark-first
+     ramps fall short of AA there — #e74c3c measures 3.87 to 1 on white and
+     #f39c12 only 2.20.  The light palette points them at the same text-safe
+     values the shell's legacy aliases already paint with; every pair is
+     measured with tests/test_accessibility.py's ratio helper and in the
+     browser by tests/e2e/test_a11y.py, in both themes. */
+  --color-danger: #c0392b;
+  --color-warning: #8a5a00;
+
+  /* B-8 · the active navigation link's label — see the dark palette. */
+  --nav-active-text: var(--color-text);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.1);
@@ -249,7 +291,12 @@ html[data-theme="light"] {
     --color-accent-hover: #0b5f2b;
     --color-accent-dim: rgba(29, 185, 84, 0.12);
     --color-info: #2f6fb3;
-    --color-purple: #7c5cd6;
+    /* B-8 · #7c5cd6 measured 4.41 to 1 as heading text on the light cards'
+     #f6f4fa tint (axe color-contrast, serious, /cultural and
+     /compatibility); one step darker clears AA on that tint (4.90) and on
+     white (5.35), and white text on the same purple as a badge fill improves
+     from 4.82 to 5.35.  Mirrored in the auto block below. */
+    --color-purple: #7554cf;
 
     --border-color: #d8d8d8;
     --border-subtle: #e6e6e6;
@@ -257,6 +304,11 @@ html[data-theme="light"] {
 
     --color-danger-dim: rgba(231, 76, 60, 0.12);
     --color-warning-dim: rgba(243, 156, 18, 0.12);
+
+    /* B-8 · mirrors the light palette above, see the note there. */
+    --color-danger: #c0392b;
+    --color-warning: #8a5a00;
+    --nav-active-text: var(--color-text);
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
     --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.1);

@@ -7,6 +7,12 @@
 {% endblock %}
 
 {% block content %}
+{#
+  B-8 · every document needs a level-one heading (axe `page-has-heading-one`),
+  and this screen's only visible title is the welcome `<h2>` below.  The
+  heading is announced, not shown — the composer is the page.
+#}
+<h1 class="ui-visually-hidden">Chat</h1>
 <div class="chat-layout">
   <!-- Chat messages -->
   <div class="chat-messages" id="chat-messages" role="log" aria-label="Chat messages">
@@ -32,7 +38,7 @@
   <div class="chat-error" id="chat-error" role="alert" hidden>
     <span id="chat-error-text"></span>
     <button class="chat-error-retry" id="chat-error-retry" hidden>Retry</button>
-    <button class="chat-error-dismiss" id="chat-error-dismiss">&times;</button>
+    <button class="chat-error-dismiss" id="chat-error-dismiss" aria-label="Dismiss error">&times;</button>
   </div>
 
   <!-- Input bar -->

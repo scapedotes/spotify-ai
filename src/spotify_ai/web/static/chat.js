@@ -142,7 +142,12 @@
   // ── SQL Toggle (global function, called from onclick) ──────────────────
 
   window.toggleSqlBlock = function (btn) {
-    const body = btn.nextElementSibling;
+    // B-8 · the completed-answer markup puts a copy button between the toggle
+    // and its body, so `nextElementSibling` was the *copy button*: activating
+    // the toggle (by mouse or keyboard) marked the wrong element and left the
+    // SQL collapsed.  The body is found inside the toggle's own block instead.
+    const block = btn.closest(".chat-sql-block");
+    const body = block ? block.querySelector(".chat-sql-body") : btn.nextElementSibling;
     if (!body) return;
     const isCollapsed = body.classList.contains("collapsed");
     body.classList.toggle("collapsed");
