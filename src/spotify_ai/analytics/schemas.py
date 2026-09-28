@@ -491,6 +491,109 @@ class TempoBreakdown(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Recent-sound radar (C-9)
+# ---------------------------------------------------------------------------
+
+#: The word a reader sees for each radar axis, keyed by the ``track_features``
+#: column.  The axis *set and order* live once, in
+#: ``spotify_ai.db.queries.RADAR_AXES`` (the SQL averages exactly those columns);
+#: this is only the display name for each of them, and
+#: ``tests/test_sound_radar.py`` pins the two together so a seventh axis cannot
+#: enter the query without a label, nor a label without a column behind it.
+RADAR_AXIS_LABELS: dict[str, str] = {
+    "danceability": "Danceability",
+    "energy": "Energy",
+    "speechiness": "Speechiness",
+    "instrumentalness": "Instrumentalness",
+    "valence": "Valence",
+    "acousticness": "Acousticness",
+}
+
+
+class RadarAxis(BaseModel):
+    """C-9 · one radar axis over the period, and over the period before it.
+
+    ``current`` is the period's mean and is always present: an axis only appears
+    in a payload when the period has tracks to average, so there is never a
+    "mean of nothing" to misreport as ``0.0``.
+
+    ``previous`` is ``None`` — **not** ``0.0`` — when there is no earlier window
+    to average.  A zero would be a number the database never held and would read
+    as "the previous period was silent on this axis", which is a different and
+    false claim; C-9's acceptance is that the previous series is *absent*.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    axis: str = Field(description="Column name in track_features, e.g. danceability")
+    label: str = Field(description="Display name for the axis")
+    current: float = Field(ge=0, le=1, description="Mean over the period's tracks")
+    previous: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="Mean over the previous period; None when there is no earlier data",
+    )
+
+
+class SoundRadar(BaseModel):
+    """C-9 · the period's mean audio-feature shape, the period before it behind it.
+
+    ``axes`` is empty when the period has no feature-bearing track at all — there
+    is no mean to draw, and the surface says so rather than drawing a polygon at
+    zero.  Otherwise it holds all six axes in draw order, from one query that
+    returned both series (see :func:`spotify_ai.db.queries.get_sound_radar`).
+
+    ``previous_available`` is the chart's own sentence and is derived, not
+    stored: True only when a complete second series exists to ghost.
+    ``current_tracks``/``previous_tracks`` are the feature-bearing track counts
+    the means were taken over, and ``played_tracks``/``excluded_tracks`` the
+    period's explicit denominator (the C-3 rule), so a partial series can never
+    be stated as if it covered every track played.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    period_days: int = Field(ge=1, description="Trailing window in days")
+    period_label: str = Field(description="Human label from the period table")
+    axes: list[RadarAxis] = Field(
+        description="The six axis means in draw order (empty when nothing is mapped)"
+    )
+    current_tracks: int = Field(
+        ge=0, description="Feature-bearing tracks the current means were taken over"
+    )
+    current_plays: int = Field(ge=0, description="Plays of those tracks in the period")
+    played_tracks: int = Field(
+        ge=0, description="Every distinct track played in the period"
+    )
+    excluded_tracks: int = Field(
+        ge=0, description="Played tracks without a usable feature row"
+    )
+    previous_tracks: int = Field(
+        ge=0, description="Feature-bearing tracks the previous means were taken over"
+    )
+    previous_plays: int = Field(
+        ge=0, description="Plays of those tracks in the previous window"
+    )
+
+    @property
+    def previous_available(self) -> bool:
+        """Whether there is a complete second series to ghost behind the first.
+
+        True only when a polygon exists to be ghosted (``axes`` is non-empty)
+        *and* the earlier window contributed one: every axis carries a mean and
+        the earlier window mapped at least one track.  The partial asks this, so
+        "there is no previous period" is a statement the chart makes rather than
+        six zeros it draws.
+        """
+        return (
+            bool(self.axes)
+            and self.previous_tracks > 0
+            and all(axis.previous is not None for axis in self.axes)
+        )
+
+
+# ---------------------------------------------------------------------------
 # Search result
 # ---------------------------------------------------------------------------
 

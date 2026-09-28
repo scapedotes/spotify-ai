@@ -549,6 +549,109 @@ def get_tempo_breakdown_excluded(period_days: int = 30) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Recent-sound radar (C-9)
+# ---------------------------------------------------------------------------
+
+#: The six axes of the radar, in the order the polygon is drawn: the fixed set
+#: ``track_features`` carries as 0..1 columns.  It is the one place the axis set
+#: lives — the SQL averages exactly these, the payload is built in this order and
+#: the chart's geometry table is pinned to it by ``tests/test_sound_radar.py``.
+RADAR_AXES: tuple[str, ...] = (
+    "danceability",
+    "energy",
+    "speechiness",
+    "instrumentalness",
+    "valence",
+    "acousticness",
+)
+
+#: The two series the one radar query returns.  ``current`` is the selected
+#: window, ``previous`` the equally long window immediately before it.
+RADAR_CURRENT = "current"
+RADAR_PREVIOUS = "previous"
+
+
+def _radar_usable_filter() -> str:
+    """The predicate a feature row must satisfy to be plotted on the radar.
+
+    A track missing any one of the six axes has no complete shape, so it is
+    excluded from the means *and* from the denominator rather than averaged with
+    a zero standing in for the missing axis: a zero is a value the database never
+    held, and drawing one is exactly the fabrication C-9's "absent, not zeroed"
+    rule forbids.
+    """
+    return " AND ".join(f"tf.{axis} IS NOT NULL" for axis in RADAR_AXES)
+
+
+def get_sound_radar(period_days: int = 30) -> TextClause:
+    """The six axis means over the period **and** over the period before it.
+
+    One query, both series: the rows it returns are keyed by ``series``
+    (``current``/``previous``), and each carries the six means, the
+    feature-bearing track count they were taken over and the window's played
+    track count.  Asking twice would let the ghost be computed at a different
+    instant than the series it is ghosted behind — the two halves of one chart
+    coming from two answers is the defect this shape exists to prevent.
+
+    The two windows tile ``[anchor - 2·period, anchor)``: ``current`` is
+    ``[anchor - period, anchor)`` and ``previous`` is
+    ``[anchor - 2·period, anchor - period)``, both measured from the same
+    ``COALESCE(:data_anchor, MAX(ts))`` anchor every other trailing-window query
+    here uses, so a period's radar and its ghost describe one continuous stretch
+    of history with no gap and no overlap between them.
+
+    **The previous series is absent, not zeroed.**  When nothing with a usable
+    feature row was played in the earlier window, this query returns no
+    ``previous`` row at all, so the caller has no number to draw and has to say
+    so; a row of six zeros would instead claim the earlier period was silent on
+    all six axes.  ``played_tracks`` is carried beside ``mapped_tracks`` so the
+    caller can state the denominator rather than let the excluded tracks vanish
+    (the C-3 rule).
+
+    Returns 0, 1 or 2 rows: ``series``, ``played_tracks``, ``mapped_tracks``,
+    ``total_plays``, the six means, ``period_days``.
+    """
+    anchor = f"COALESCE(:data_anchor, {_ANCHOR_TS})"
+    current_start = f"{anchor} - INTERVAL '1' DAY * :period_days"
+    previous_start = f"{anchor} - INTERVAL '1' DAY * (2 * :period_days)"
+    usable = _radar_usable_filter()
+    means = ",\n            ".join(
+        f"AVG(tf.{axis}) FILTER (WHERE {usable}) AS {axis}" for axis in RADAR_AXES
+    )
+    return text(
+        f"""
+        WITH bounded AS (
+            SELECT
+                lh.track_id,
+                CASE
+                    WHEN lh.ts >= {current_start} THEN '{RADAR_CURRENT}'
+                    ELSE '{RADAR_PREVIOUS}'
+                END AS series
+            FROM listening_history lh
+            WHERE lh.track_id IS NOT NULL
+              AND lh.ts >= {previous_start}
+        ),
+        period_plays AS (
+            SELECT series, track_id, COUNT(*) AS plays
+            FROM bounded
+            GROUP BY series, track_id
+        )
+        SELECT
+            pp.series,
+            COUNT(*)                                           AS played_tracks,
+            COUNT(*) FILTER (WHERE {usable})                   AS mapped_tracks,
+            COALESCE(SUM(pp.plays) FILTER (WHERE {usable}), 0) AS total_plays,
+            {means},
+            {_PERIOD_DAYS_COLUMN}
+        FROM period_plays pp
+        LEFT JOIN track_features tf ON tf.track_id = pp.track_id
+        GROUP BY pp.series
+        ORDER BY CASE pp.series WHEN '{RADAR_CURRENT}' THEN 0 ELSE 1 END
+        """
+    ).bindparams(period_days=period_days, data_anchor=None)
+
+
+# ---------------------------------------------------------------------------
 # Hourly patterns  (uses hourly_patterns MV)
 # ---------------------------------------------------------------------------
 

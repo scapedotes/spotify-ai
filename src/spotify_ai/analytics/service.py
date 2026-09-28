@@ -81,12 +81,15 @@ from spotify_ai.analytics.schemas import (
     PlaylistTrackPlay,
     PlaylistTrackRow,
     RediscoveryTrack,
+    RADAR_AXIS_LABELS,
+    RadarAxis,
     SearchResult,
     SeedPick,
     SeedPicks,
     SimilarSeedTrack,
     SimilarSongs,
     SimilarTrack,
+    SoundRadar,
     StatsHome,
     StreakCalendar,
     StreakCalendarDay,
@@ -120,6 +123,9 @@ from spotify_ai.db.queries import (
     REDISCOVERY_LIMIT_MAX,
     REDISCOVERY_YEARS_DEFAULT,
     SEED_PICK_LIMIT,
+    RADAR_AXES,
+    RADAR_CURRENT,
+    RADAR_PREVIOUS,
     TEMPO_EDGES,
     TIME_MACHINE_WINDOW_DEFAULT,
     TIME_MACHINE_WINDOW_MAX,
@@ -152,6 +158,7 @@ from spotify_ai.db.queries import (
     get_recent_plays,
     get_rediscovery_queue,
     get_related_memories,
+    get_sound_radar,
     get_streak_calendar,
     get_tempo_breakdown,
     get_tempo_breakdown_excluded,
@@ -848,6 +855,91 @@ class AnalyticsService:
         )
         global_query_cache.set(key, result)
         return result
+
+    async def recent_sound_radar(self, period_days: int = 30) -> SoundRadar:
+        """C-9 · the period's six mean features, and the previous period ghosted.
+
+        **One query produces both series.**  :func:`get_sound_radar` returns a
+        row per window (``current``, ``previous``) from one statement, so the
+        ghost cannot be counted over a different set of rows or at a different
+        instant than the series it is drawn behind.
+
+        **The previous series is absent, not zeroed.**  When the earlier window
+        contributed no usable feature row, the query returns no ``previous`` row,
+        every axis's ``previous`` stays ``None`` and ``previous_available`` is
+        False — the chart then says there is no earlier period instead of drawing
+        a shape at zero.  A payload with no ``axes`` at all is the same
+        discipline one level up: the period has no mean to draw, and the surface
+        states that rather than plotting a zero polygon.
+
+        The window is read off the query that produced the numbers
+        (``:period_days AS period_days``), the rule ``stats_home``, ``mood_map``
+        and ``artist_context`` follow, so a "7d" heading cannot sit over a
+        30-day shape.
+        """
+        key = self._cache_key("recent_sound_radar", period_days=period_days)
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stmt = get_sound_radar(period_days=period_days)
+        named_window = self._named_window(stmt)
+        params: dict[str, object] = {}
+        if self._data_anchor_date is not None:
+            params["data_anchor"] = self._data_anchor_date
+
+        rows = await self._fetch_all(stmt, params or None)
+        by_series = {r["series"]: r for r in rows}
+        current = by_series.get(RADAR_CURRENT)
+        previous = by_series.get(RADAR_PREVIOUS)
+
+        current_tracks = (
+            self._coerce_int(current["mapped_tracks"]) if current is not None else 0
+        )
+        previous_tracks = (
+            self._coerce_int(previous["mapped_tracks"]) if previous is not None else 0
+        )
+        played_tracks = (
+            self._coerce_int(current["played_tracks"]) if current is not None else 0
+        )
+
+        # The polygon only exists when the period has a mean to draw: an axis is
+        # in the payload only if the current window has tracks behind it, and a
+        # previous value only if the earlier window does too.  Nothing is
+        # defaulted to 0.0 on the way through.
+        axes: list[RadarAxis] = []
+        if current is not None and current_tracks > 0:
+            axes = [
+                RadarAxis(
+                    axis=axis,
+                    label=RADAR_AXIS_LABELS[axis],
+                    current=round(self._coerce_float(current[axis]), 4),
+                    previous=(
+                        round(self._coerce_float(previous[axis]), 4)
+                        if previous is not None and previous_tracks > 0
+                        else None
+                    ),
+                )
+                for axis in RADAR_AXES
+            ]
+
+        radar = SoundRadar(
+            period_days=named_window,
+            period_label=resolve_period(named_window).label,
+            axes=axes,
+            current_tracks=current_tracks,
+            current_plays=(
+                self._coerce_int(current["total_plays"]) if current is not None else 0
+            ),
+            played_tracks=played_tracks,
+            excluded_tracks=max(played_tracks - current_tracks, 0),
+            previous_tracks=previous_tracks,
+            previous_plays=(
+                self._coerce_int(previous["total_plays"]) if previous is not None else 0
+            ),
+        )
+        global_query_cache.set(key, radar)
+        return radar
 
     async def hourly_patterns(self) -> list[HourlyPattern]:
         """Return listening volume across all hours of the day.
