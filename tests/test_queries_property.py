@@ -2239,6 +2239,9 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # and a genre playlist with no genre is not a thing this file can build.
         "genre_affinity_artists",
         "genre_playlist_candidates",
+        # D-7's read: one playlist's rows with the liked/followed state a bulk
+        # sync plans against.  A playlist id is the whole subject of it.
+        "playlist_sync_rows",
     }
 )
 
@@ -2545,6 +2548,55 @@ class TestNewReleasesBuilders:
         ):
             first = str(builder(source))
             assert str(builder(source)) == first, builder.__name__
+class TestPlaylistSyncRows:
+    """D-7's read: one playlist's rows with the state a bulk sync plans against.
+
+    The behaviour lives in ``tests/test_bulk_sync.py``; what this class adds is
+    the *property* half — a ``TextClause``, bound parameters, LEFT joins that
+    cannot shorten the playlist, a total order, and purity under repetition — so
+    the ratchet below can find the builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        assert isinstance(queries.playlist_sync_rows(7, limit=10), TextClause)
+
+    def test_the_playlist_and_limit_are_bound_parameters(self) -> None:
+        stmt = queries.playlist_sync_rows(2918, limit=500)
+        assert stmt._bindparams["playlist_id"].value == 2918
+        assert stmt._bindparams["limit"].value == 500
+        assert "WHERE pt.playlist_id = :playlist_id" in str(stmt)
+        assert "LIMIT :limit" in str(stmt)
+
+    def test_the_read_carries_the_identity_and_the_state_a_write_needs(self) -> None:
+        sql = re.sub(r"\s+", " ", str(queries.playlist_sync_rows(1, limit=10)))
+        for column in (
+            "t.spotify_uri AS track_uri",
+            "a.spotify_uri AS artist_uri",
+            "a.spotify_id AS artist_spotify_id",
+            "p.spotify_id AS playlist_spotify_id",
+            "(st.track_id IS NOT NULL) AS liked",
+            "(fa.artist_id IS NOT NULL) AS followed",
+        ):
+            assert column in sql, column
+
+    def test_the_joins_are_left_so_no_membership_row_is_dropped(self) -> None:
+        """An unresolved track, artist or flag must come through as a row."""
+        sql = re.sub(r"\s+", " ", str(queries.playlist_sync_rows(1, limit=10)))
+        assert sql.count("LEFT JOIN") == 4
+        assert "COALESCE(t.name, '(unknown)')" in sql
+        assert "COALESCE(a.name, '(unknown)')" in sql
+
+    def test_the_row_read_orders_totally(self) -> None:
+        sql = re.sub(r"\s+", " ", str(queries.playlist_sync_rows(1, limit=10)))
+        assert "ORDER BY pt.position ASC, pt.id ASC" in sql
+
+    @given(playlist_id=integers(min_value=1, max_value=2**31 - 1), limit=small_ints)
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_input(
+        self, playlist_id: int, limit: int
+    ) -> None:
+        first = str(queries.playlist_sync_rows(playlist_id, limit))
+        assert str(queries.playlist_sync_rows(playlist_id, limit)) == first
 
 
 class TestEveryBuilderIsPropertyTested:

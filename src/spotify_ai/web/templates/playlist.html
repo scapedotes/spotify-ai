@@ -73,6 +73,9 @@
     {# D-10 · the cover picker — the surface where this playlist's cover is chosen
        from the albums it already holds or from an uploaded image. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-cover-link" href="/playlist/{{ playlist.id }}/cover">Choose cover</a>
+    {# D-7 · bulk like / follow sync — IMG-7's six syncing tools, each previewed
+       with its exact count; the write itself is scope-gated and dry-run first. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-sync-link" href="/playlist/{{ playlist.id }}/sync">Sync likes &amp; follows</a>
     {% if playlist.spotify_url %}
     <a class="ui-btn ui-btn-secondary playlist-spotify" data-testid="playlist-spotify" href="{{ playlist.spotify_url }}" target="_blank" rel="noopener">Open on Spotify</a>
     {% endif %}

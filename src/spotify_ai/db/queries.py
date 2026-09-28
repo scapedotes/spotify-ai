@@ -3940,6 +3940,62 @@ def playlist_edit_rows(playlist_id: int, limit: int) -> TextClause:
     ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
 
 
+def playlist_sync_rows(playlist_id: int, limit: int) -> TextClause:
+    """One playlist's membership rows with the state a bulk sync reads (D-7).
+
+    The rows are the same unit :func:`playlist_edit_rows` returns — the playlist's
+    membership, in the playlist's own order, LEFT-joined so an unresolved track or
+    artist is still a row — plus the three facts a *syncing tool* needs:
+
+    * ``track_uri`` / ``artist_uri`` / ``artist_spotify_id`` — the identities a
+      write must carry.  They are the raw columns on purpose: whether a URI is a
+      real ``spotify:`` one or a synthetic ``local:`` one (KI-027) is a decision
+      :func:`spotify_ai.bulk_sync.ops.plan` makes and *reports*, so this query
+      never silently drops the rows it cannot act on;
+    * ``liked`` / ``followed`` — whether the track is in ``saved_tracks`` and the
+      artist in ``followed_artists``, as ``EXISTS``-style flags.  They are the
+      local mirror of Spotify, as of the last ingest, which is exactly what the
+      preview says its counts are exact against;
+    * ``playlist_spotify_id`` — the playlist's own ``spotify:`` id, carried on the
+      row because a playlist edit needs it in the request path and a second header
+      read would be a second statement to keep in step.  ``None`` for a synthetic
+      ``local:`` playlist (KI-027), which is the case the plan reports as
+      un-executable rather than guessing.
+
+    ``ORDER BY pt.position ASC, pt.id ASC`` is the total order ``playlist_tracks``
+    is read in everywhere else, so the same playlist plans the same items in the
+    same order twice.  ``LIMIT`` is the caller's honesty bound: D-7's preview has
+    to state an *exact* count, so a short read is reported as truncated rather
+    than rendered as complete.
+    """
+    return text(
+        """
+        SELECT
+            pt.id                 AS playlist_track_id,
+            pt.position           AS position,
+            pt.track_id           AS track_id,
+            COALESCE(t.name, '(unknown)')  AS title,
+            t.artist_id           AS artist_id,
+            COALESCE(a.name, '(unknown)')  AS artist_name,
+            t.spotify_uri         AS track_uri,
+            a.spotify_uri         AS artist_uri,
+            a.spotify_id          AS artist_spotify_id,
+            p.spotify_id          AS playlist_spotify_id,
+            (st.track_id IS NOT NULL)   AS liked,
+            (fa.artist_id IS NOT NULL)  AS followed
+        FROM playlist_tracks pt
+        JOIN user_playlists p ON p.id = pt.playlist_id
+        LEFT JOIN tracks t ON t.id = pt.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN saved_tracks st ON st.track_id = pt.track_id
+        LEFT JOIN followed_artists fa ON fa.artist_id = t.artist_id
+        WHERE pt.playlist_id = :playlist_id
+        ORDER BY pt.position ASC, pt.id ASC
+        LIMIT :limit
+        """
+    ).bindparams(playlist_id=int(playlist_id), limit=int(limit))
+
+
 # ---------------------------------------------------------------------------
 # Explore genres (E-4) — the genre list with the owner's plays, one genre's
 # top artists, the playlist's candidates, and the KI-011 exclusion count

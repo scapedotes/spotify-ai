@@ -26,6 +26,9 @@ Layout::
     GET /playlist/<playlist_id>/studio     an edit's preview: merge/split/order/
                                            shuffle/dedupe (D-5)
     GET /playlist/<playlist_id>/insights  that playlist crossed with history (D-6)
+    GET /playlist/<playlist_id>/sync    bulk like/follow sync: six operations, each
+                                        with its exact count (D-7)
+    POST /playlist/<playlist_id>/sync/run  run one of them — a dry run by default
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -90,6 +93,12 @@ from spotify_ai.analytics.service import (
     window_label,
 )
 from spotify_ai.caching import data_generation, invalidate_on_write
+from spotify_ai.bulk_sync import engine as bulk_engine
+from spotify_ai.bulk_sync import ops as bulk_ops
+from spotify_ai.bulk_sync import preview as bulk_preview
+from spotify_ai.bulk_sync import schemas as bulk_schemas
+from spotify_ai.bulk_sync import scope as bulk_scope
+from spotify_ai.bulk_sync.client import build_client as build_bulk_client
 from spotify_ai.playlist_studio.preview import (
     STATUS_MISSING_PLAYLIST,
     request_for_path,
@@ -2953,6 +2962,266 @@ async def page_playlist_studio(
         },
         status_code=404 if missing else 200,
     )
+
+
+# ---------------------------------------------------------------------------
+# Bulk like / follow sync (D-7) — the six syncing tools, preview-first
+# ---------------------------------------------------------------------------
+#
+# IMG-7's syncing tools are six (Like/Unlike all songs, Remove liked/unliked
+# songs, Follow/Unfollow all artists).  This surface renders **all six at once,
+# each with its exact count**, because the roadmap's acceptance line is "the
+# preview states the exact number of items affected before anything happens" —
+# and the number has to be on screen before a control can be offered.
+#
+# The write path is the item's other two thirds: the run is chunked to Spotify's
+# request ceilings with backoff, every batch writes a ``learning_runs`` audit row,
+# and **the default is a dry run** — a dry run sends nothing, so it is always
+# offered, and the real run's control is hidden unless A-11's measurement says the
+# capability is granted.  Nothing here mutates Spotify on a GET.
+
+#: The sentences the page turns a run's result code into.  The codes are this
+#: module's own literals, so nothing user-supplied reaches the Location header
+#: (the same rule ``_cover_redirect`` follows).
+_SYNC_RESULTS: dict[str, str] = {
+    "dry_run": "Dry run — nothing was sent to Spotify.",
+    "ok": "Finished; every batch was applied and audited.",
+    "nothing-to-do": "Nothing to do — the playlist is already in the state that operation wants.",
+    "partial": "Finished with problems — the audit rows carry the detail.",
+    "error": "Nothing was applied — the audit rows carry the failures.",
+    "refused": "Refused before sending anything; the operation's reason is below.",
+    "count-mismatch": (
+        "The confirmation number did not match the count this preview stated, so "
+        "nothing was sent."
+    ),
+    "unknown-operation": "That is not one of the six sync operations.",
+    "missing-playlist": "There is no such playlist.",
+    "store-unavailable": "The database could not be reached.",
+}
+
+#: Form values that mean "actually write".  Anything else — including an absent
+#: field — is a dry run, which is the safe default the tests rely on.
+_SYNC_WRITE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def _sync_report(request: Request) -> Any:
+    """A-11's scope report as the app measured it at startup, or ``None``.
+
+    ``None`` is *not measured*, which hides the write affordance without claiming
+    the token lacks the scope — A-11's own distinction, restated in
+    :mod:`spotify_ai.bulk_sync.scope`.
+    """
+    return getattr(request.app.state, "spotify_scope_report", None)
+
+
+def _sync_redirect(
+    playlist_id: int,
+    result: str,
+    *,
+    op: str | None = None,
+    applied: int | None = None,
+) -> RedirectResponse:
+    """POST/redirect/GET back to the sync page with the outcome in the query.
+
+    A real run redirects rather than rendering: a reload of a POST response
+    re-submits it, and this is the item with the largest blast radius.  The
+    numbers that ride along are this module's own code and ints — never a value
+    the caller supplied.
+    """
+    params: dict[str, str] = {"result": result}
+    if op:
+        params["op"] = op
+    if applied is not None:
+        params["applied"] = str(int(applied))
+    return RedirectResponse(
+        f"/playlist/{playlist_id}/sync?{urlencode(params)}", status_code=303
+    )
+
+
+async def _sync_write_client(request: Request) -> Any:
+    """The real Spotify client for a non-dry run, or ``None`` when no token exists.
+
+    Only reached on a run that is *not* a dry run, which the template offers only
+    while A-11's measurement says the capability is granted.  The broker read is
+    off the event loop because it is a blocking HTTP call.
+    """
+    from spotify_ai.config.settings import Settings
+    from spotify_ai.services import spotify_scopes
+
+    settings = getattr(request.app.state, "session_settings", None) or Settings()
+    token = await asyncio.to_thread(spotify_scopes.load_owner_token, settings)
+    return build_bulk_client(token.token)
+
+
+def _sync_context(
+    request: Request,
+    playlist_id: int,
+    *,
+    preview: Any,
+    read_failed: bool,
+    result: str | None = None,
+    op: str | None = None,
+    applied: int | None = None,
+    run: Any = None,
+) -> dict[str, Any]:
+    """The context ``sync.html`` renders, whether it is a page or a dry run."""
+    note = _SYNC_RESULTS.get(result or "")
+    if note and applied is not None and result in {"ok", "partial"}:
+        note = f"{note} {applied} item(s) applied."
+    return {
+        "preview": preview,
+        "sync_read_failed": read_failed,
+        "playlist_id": playlist_id,
+        "sync_result": result,
+        "sync_result_note": note,
+        "sync_result_op": op if op in bulk_ops.SYNC_OPS else None,
+        "sync_applied": applied,
+        "run": run,
+        "sync_report": _sync_report(request),
+    }
+
+
+@router.get(
+    "/playlist/{playlist_id}/sync",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_playlist_sync(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    result: str | None = Query(None),
+    op: str | None = Query(None),
+    applied: int | None = Query(None, ge=0),
+) -> HTMLResponse:
+    """The six syncing tools for one playlist, each with its exact count (D-7).
+
+    A read of our own tables — ``playlist_tracks`` joined to ``saved_tracks`` and
+    ``followed_artists`` — so every number is traceable to a query and none of
+    them is a Spotify call.  Three outcomes, told apart the way D-2's page tells
+    them apart:
+
+    * a preview — 200, six operations, each with its count, its sample and the
+      capability that gates its write;
+    * a playlist the library does not hold — 404 (``missing_playlist``), because
+      "it is not there" is not "we could not look";
+    * a *read* that failed — 200 with the degraded banner and no numbers, because
+      a guess here would be a claim about somebody's library.
+
+    **Nothing here writes.**  The GET is the preview; the POST below runs an
+    operation, and its default is a dry run.
+    """
+    if _db_offline(request):
+        return _render(
+            request,
+            "sync.html",
+            _sync_context(request, playlist_id, preview=None, read_failed=True),
+        )
+    try:
+        preview = await bulk_preview.preview_for(db, playlist_id, _sync_report(request))
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("sync preview %s: %s", playlist_id, exc)
+        return _render(
+            request,
+            "sync.html",
+            _sync_context(request, playlist_id, preview=None, read_failed=True),
+        )
+    missing = preview.status == bulk_schemas.STATUS_MISSING_PLAYLIST
+    return _render(
+        request,
+        "sync.html",
+        _sync_context(
+            request,
+            playlist_id,
+            preview=preview,
+            read_failed=False,
+            result=result,
+            op=op,
+            applied=applied,
+        ),
+        status_code=404 if missing else 200,
+    )
+
+
+@router.post("/playlist/{playlist_id}/sync/run", include_in_schema=False)
+async def run_playlist_sync(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    op: str = Form(""),
+    dry_run: str = Form("1"),
+    confirm: int = Form(0),
+) -> Response:
+    """Run one sync operation — a dry run unless the form asks otherwise (D-7).
+
+    The four gates, in order, and each one refuses rather than half-does:
+
+    1. the operation has to be one of the six;
+    2. a *write* has to carry the exact count the preview stated (``confirm``) —
+       a number the caller read off the page, so an operation cannot be fired by
+       a stale form;
+    3. a write is refused while A-11's measurement says the capability is missing;
+    4. a plan whose read was truncated is refused, because its count is a floor.
+
+    A dry run passes none of those gates and sends nothing: it returns the page
+    with the requests that *would* have been made, which is what the tests use.
+    """
+    if op not in bulk_ops.SYNC_OPS:
+        return _sync_redirect(playlist_id, "unknown-operation")
+    if _db_offline(request):
+        return _sync_redirect(playlist_id, "store-unavailable")
+    try:
+        read = await bulk_preview.read_playlist(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("sync run read %s: %s", playlist_id, exc)
+        return _sync_redirect(playlist_id, "store-unavailable")
+    if read is None:
+        return _sync_redirect(playlist_id, "missing-playlist")
+
+    wants_write = dry_run.strip().lower() in _SYNC_WRITE_VALUES
+    report = _sync_report(request)
+    plan = bulk_preview.plan_for(read, op)
+    if wants_write:
+        # The gates are checked *before* a client is built: a refused write must
+        # not even read a token, let alone send anything.
+        if confirm != plan.count:
+            return _sync_redirect(playlist_id, "count-mismatch", op=op)
+        if bulk_scope.capability_view(report, plan.capability).refuses:
+            return _sync_redirect(playlist_id, "refused", op=op)
+        if not plan.exact:
+            return _sync_redirect(playlist_id, "refused", op=op)
+
+    client = await _sync_write_client(request) if wants_write else None
+    audit = bulk_engine.LearningRunSink(db) if wants_write else None
+    run = await bulk_engine.execute(
+        plan, client, dry_run=not wants_write, audit=audit, report=report
+    )
+    log.info(
+        "bulk sync %s playlist=%s dry_run=%s status=%s applied=%s batches=%s",
+        op,
+        playlist_id,
+        run.dry_run,
+        run.status,
+        run.applied,
+        len(run.batches),
+    )
+    if run.dry_run:
+        return _render(
+            request,
+            "sync.html",
+            _sync_context(
+                request,
+                playlist_id,
+                preview=bulk_preview.build_preview(read, report),
+                read_failed=False,
+                run=bulk_preview.run_view(run),
+            ),
+        )
+    if run.status == "ok" and not run.batches:
+        return _sync_redirect(playlist_id, "nothing-to-do", op=op, applied=0)
+    return _sync_redirect(playlist_id, run.status, op=op, applied=run.applied)
 
 
 # ---------------------------------------------------------------------------
