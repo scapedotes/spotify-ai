@@ -143,6 +143,62 @@ filed under the session `global`, and the four recall queries answer for
 `session_id IN (<this session>, 'global')` — a fact learned from the owner's own
 listening is not the property of the turn that happened to ask.
 
+## Retrieval, as built (roadmap F-5, 2026-09-28)
+
+M-2 is implemented: recall is hybrid, and the number the roadmap asked for is measured rather than
+claimed. `spotify_ai.ai.memory.retrieval` runs two **Postgres-native lanes** and fuses them:
+
+| Stage | What it does | Where the reasoning lives |
+|---|---|---|
+| vector lane | `memory_vector <=> :query_vec`, best cosine first (the HNSW index from migration 008) | `_vector_lane` |
+| lexical lane | `to_tsvector('english', memory_text) @@ websearch_to_tsquery(...)`, ranked by `ts_rank_cd` | `_lexical_lane` |
+| fusion | weighted reciprocal-rank fusion, `Σ weight / (k + rank)` | `RRF_K`, `LANE_WEIGHTS` |
+| rerank | a *bounded* adjustment: `fusion × (1 + 0.2·coverage + 0.1·recency)` | `RERANK_W_COVERAGE`, `RERANK_W_RECENCY` |
+
+Three values were set by measurement, not by taste, and each constant carries its evidence: **k = 10**
+(the paper's 60 flattens rank 1 and rank 20 into the same number on a store of tens of rows — with
+k = 60 a lexical ghost at rank 9 outranked the vector lane's rank 1), **lane weights 1.0 / 0.5** (the
+lexical lane is an `or` of the question's words, so word overlap can manufacture agreement; at equal
+weights "How long is my journey to work?" returned a memory about a car journey above the commute
+memory the vector lane ranked first), and a **multiplicative rerank** (an additive one let a
+0.1-weighted recency term, whose range is the same size as the whole fusion range here, demote a
+memory both lanes ranked first down to fourth).
+
+Wiring: `MemoryStore.recall_hybrid` embeds the query, runs both lanes, fuses, reranks and stamps
+`last_recalled_at`. `MemoryInjector` uses it by default for a real question; `retrieval="vector"`
+keeps the pre-F-5 path — cosine with its 0.7 floor — and a store that does not implement
+`recall_hybrid` falls back to it automatically. That fallback is the "always-available Postgres path"
+F-6's service is written against, and it is a test, not a comment.
+
+**The score** (`tests/fixtures/memory_recall_fixture.json`: 28 memories, 33 questions, real
+`bge-base-en-v1.5` vectors for both sides, seeded into the real table inside a rolled-back transaction
+and read back through the real lanes — `uv run pytest -s tests/test_memory_recall_fixture.py` prints
+this table):
+
+| Retrieval | hit@1 | hit@3 |
+|---|---|---|
+| **hybrid (shipped)** | 30/33 = 90.9 % | **32/33 = 97.0 %** |
+| vector lane alone | 31/33 = 93.9 % | 32/33 = 97.0 % |
+| lexical lane alone | 27/33 = 81.8 % | 29/33 = 87.9 % |
+
+The bar is 90 % hit@3 and the suite fails below it (`HIT_AT_3_BAR`, one constant for the test, a
+future CI job and a human). What is **not** claimed: the hybrid beats the vector lane at hit@1 — it is
+one case behind — and the rerank does not move the score at all (0.0 weights and the shipped 0.2/0.1
+both measure 30/33 and 32/33; the fusion constants are what moved it). The three hit@1 misses are the
+embedder's near-ties and one RRF trade-off, itemised in the fixture's printout; a cross-encoder or
+Vertex rerank would address them and belongs to F-6, not here.
+
+**Why no `tsvector` column and no GIN index.** The same argument as F-9's provenance: a migration the
+live database has not applied is drift against KI-023's rebuild-versus-live guard, and applying one is
+the owner's action. The lexical lane computes `to_tsvector` at query time, which is the right cost for
+a table holding 53 rows; a stored `tsvector` plus a GIN index is the change to make when the store is
+in the thousands, and it is a migration, not a rewrite of this module.
+
+Reused by: **F-6** (the service implements the same interface and falls back to the vector path),
+**F-7** (a recorded retrieval fixture — the corpus and the scorer are in `src/`, not in `tests/`, for
+exactly that reason) and **F-10** (a retired memory must stop being recalled, asserted through this
+fixture).
+
 ## Decision record
 
 | # | Decision | Rationale | Revisit when |
