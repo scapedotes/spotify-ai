@@ -2,10 +2,16 @@
 # CI sequence for spotify-ai — the local mirror of .github/workflows/tests.yml.
 # Usage: ./scripts/ci.sh [--only <step>] [--skip <step>] [--dry-run]
 #
-# Steps: format, check, ty, pytest, e2e
+# Steps: format, check, ty, pytest, e2e, scan
 #
 # Steps mirror the workflow so that a green run here means the workflow would be
-# green on a runner.  Install the same environment first:
+# green on a runner.  `scan` is the image-hygiene scan (roadmap I-6): pinned base
+# images, no secrets in the build context or in git history, the Dockerfile
+# misconfiguration checks, and a vulnerability scan of the pinned base images.
+# It skips (with its reason) when trivy is not installed; in CI the same step is
+# strict, so a scanner that cannot run fails the job instead of passing quietly.
+#
+# Install the same environment first:
 #
 #   uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
 #
@@ -26,7 +32,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-STEPS=(format check ty pytest e2e)
+STEPS=(format check ty pytest e2e scan)
 ONLY=()
 SKIP=()
 DRY_RUN=false
@@ -109,6 +115,14 @@ if should_run e2e; then
     # Skips with a reason when Chromium or the database is missing; the workflow
     # installs Chromium first so it runs for real there.
     run uv run pytest -q --tb=short tests/e2e
+fi
+
+if should_run scan; then
+    # Image hygiene (roadmap I-6): the repository's static checks, the secret
+    # scan of the build context and of git history, the Dockerfile
+    # misconfiguration checks, and a vulnerability scan of the pinned base
+    # images.  `--strict` is implied by $CI, so a masquerading skip fails there.
+    run uv run python scripts/image_scan.py
 fi
 
 echo ""

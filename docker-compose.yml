@@ -1,3 +1,6 @@
+# Both images are pinned by digest as well as tag (roadmap I-6): a tag is a
+# moving reference, so a tag-only `image:` pulls a different release — and a
+# different set of CVEs — than the one this commit was tested against.
 services:
   # ── A-4: the local dev database, so `scripts/dev_up.sh` has something to start ──
   # DEV_DB_PORT defaults to 5433 — NOT 5432, so nothing here can ever touch a real
@@ -6,7 +9,7 @@ services:
   # bootstrap superuser who owns the vector extension (no separate postgres role
   # exists in this image — see the probe log in docs / the item's progress entry).
   db:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
     container_name: spotify-ai-dev-db
     environment:
       POSTGRES_DB: spotify
@@ -23,7 +26,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     container_name: spotify-ai-redis
     ports:
       - "127.0.0.1:6379:6379"

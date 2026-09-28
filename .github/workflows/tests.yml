@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
         env:
           POSTGRES_USER: spotify_admin
           POSTGRES_PASSWORD: test_password
@@ -123,7 +123,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
         env:
           POSTGRES_USER: spotify_admin
           POSTGRES_PASSWORD: test_password
@@ -150,3 +150,52 @@ jobs:
       # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a
       # reason) when no browser can be found, so this job is honest either way.
       - run: uv run pytest -q --tb=short tests/e2e
+
+  image-hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # image_scan.py treats a step it cannot run as a failure when $CI is set:
+      # a scan that silently skips is the failure mode this job exists to stop.
+      CI: "true"
+    steps:
+      # fetch-depth: 0 is load-bearing.  The scan's `history` step dumps
+      # `git log -p --all` and looks for credentials in it; the default shallow
+      # checkout would reduce that to the last commit and pass while saying
+      # nothing about the history the leaked-secret task is about.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Trivy is pinned by version on purpose (the scan is a security control
+      # and should not move under the repository's feet); v0.73.0 is the release
+      # the item was verified with.  Its vulnerability database is downloaded on
+      # first use.
+      - name: Install Trivy (pinned)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b "$HOME/.local/bin" v0.73.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Roadmap I-6: pinned base images, no secrets in the build context or in
+      # git history, the Dockerfile misconfiguration checks, and a vulnerability
+      # scan of the pinned base images.  The scripts are stdlib-only, so this job
+      # needs no project environment — it runs before any sync could fail.
+      - name: Image-hygiene scan
+        run: python3 scripts/image_scan.py
+      - name: Publish the scan summary to the run summary
+        if: always()
+        run: |
+          if [ -f .image-scan/summary.json ]; then
+            {
+              echo '## Image hygiene'
+              echo
+              echo '```json'
+              cat .image-scan/summary.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-scan
+          path: .image-scan/
+          retention-days: 14

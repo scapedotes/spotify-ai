@@ -15,6 +15,9 @@ wheels/
 .ruff_cache/
 tests/e2e/artifacts/
 
+# Image-hygiene scan output (roadmap I-6): regenerated per run, never committed.
+.image-scan/
+
 # Logs
 logs
 *.log
