@@ -19,26 +19,27 @@
 # `Connection refused`.  42 failed, 27 errors, one cause.
 #
 # A shell `export` runs *after* GitLab has injected its variables, so it is the
-# only mechanism that beats an ambient CI variable.  Values here match
-# `.github/workflows/tests.yml`'s `env:` block exactly; that block stays
-# environment-shaped because a GitHub Actions `run:` step is a fresh shell, so
-# an export cannot carry across steps there.
+# only mechanism that beats an ambient CI variable.  The values here match
+# `.github/workflows/tests.yml`'s `env:` block in every respect but one — the
+# service host, which each runner publishes differently (see RDS_HOST below).
+# That block stays environment-shaped because a GitHub Actions `run:` step is a
+# fresh shell, so an export cannot carry across steps there.
 #
-# `RDS_HOST=localhost` is deliberate, not sloppy: `smoke/test_enrichment_live.py`
-# skips its live assertions when the DSN points at loopback (that suite needs the
-# real, seeded database, not the service's empty one).  That guard is what makes
-# the unit gate's selection the same selection on both runners.
-
-set -u
-
-# ── The provider, pinned to the AWS-shaped DSN the app already understands ──
+# `RDS_HOST=127.0.0.1`, not `localhost`, and not the `postgres` service alias:
+# the runner publishes the service on the job's loopback over **IPv4 only**,
+# while `localhost` resolves to `::1` first inside the job container.  Measured
+# on pipeline 2889788606 (sha `c10acd5`): `connection to server at "localhost"
+# (::1), port 5432 failed: Connection refused`.  The literal is also what
+# `smoke/test_enrichment_live.py`'s guard looks for, so the live smoke suite
+# skips with its documented reason — it needs the real, seeded database, not
+# the service's empty one — instead of failing on data it cannot have.
 export CLOUD_PROVIDER=aws
 # Every variable that could make the DSN resolve anywhere else is removed, not
 # merely unset-to-empty: an empty `GCP_HOST` still selects the Google branch.
 unset GCP_HOST GCP_PORT GCP_DB GCP_USER GCP_PASSWORD GCP_PROJECT_ID GCP_REGION
 unset GCP_VERTEXAI_PROJECT_ID GCP_VERTEXAI_LOCATION GCP_GENAI_LOCATION
 unset GCP_VERTEXAI_MODEL_ID CLOUD_SQL_INSTANCE
-export RDS_HOST=localhost RDS_PORT=5432 RDS_USER=spotify_admin
+export RDS_HOST=127.0.0.1 RDS_PORT=5432 RDS_USER=spotify_admin
 export RDS_PASSWORD=test_password RDS_DB=spotify
 
 # ── Credentials the suite must never take from the developer's .env ─────────
