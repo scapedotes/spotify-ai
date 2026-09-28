@@ -387,9 +387,21 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                         "Failed to persist chat turn for %s", body.session_id
                     )
 
-                # Extract and persist memories from this turn
-                extractor = svc.memory_extractor
-                await extractor.extract(body.session_id, body.question, answer)
+                # Extract and persist memories from this turn.  F-9: the write
+                # now carries provenance (source=chat, the turn's observed_at,
+                # the extractor's confidence), and a failure to remember must
+                # never break the reply the owner is reading — so it is caught
+                # here rather than surfacing as a stream error.  The extractor
+                # and the write-back both swallow their own failures too; this
+                # is the third and outermost guard, and the one a test pins.
+                try:
+                    extractor = svc.memory_extractor
+                    await extractor.extract(body.session_id, body.question, answer)
+                except Exception:  # noqa: BLE001 — remembering is decoration
+                    logger.warning(
+                        "Memory write-back failed for %s; the reply stands",
+                        body.session_id,
+                    )
 
             # Normal completion: terminal event, then a clean end-of-response.
             lifecycle.record_message()

@@ -313,7 +313,28 @@ class LearningScheduler:
                     "details": result,
                 }
 
-        return await self._run_tracked("ingest", _run)
+        result = await self._run_tracked("ingest", _run)
+        # F-9: a sync that brought in new likes, follows or memberships is worth
+        # remembering.  This runs after the audit row, never instead of it, and
+        # the write-back swallows its own failures.
+        await self._write_back_ingest(result)
+        return result
+
+    async def _write_back_ingest(self, result: dict[str, Any]) -> None:
+        """Remember what the ingest run brought in, and any unremembered signals."""
+        from spotify_ai.ai.memory.write_back import default_write_back
+
+        try:
+            details = result.get("details") if isinstance(result, dict) else None
+            write_back = default_write_back()
+            if isinstance(details, dict):
+                await write_back.from_ingest_result(details)
+            # Feedback is the fourth source, and it is observed here because this
+            # is the job that watches for new activity; the cursor in
+            # ``sync_state`` keeps every signal to exactly one memory.
+            await write_back.from_recent_feedback()
+        except Exception:  # noqa: BLE001 — the sync succeeded; this is decoration
+            logger.warning("Memory write-back after ingest failed", exc_info=True)
 
     async def _job_enrich(self) -> dict[str, Any]:
         """Run the enrichment pipeline for tracks that still lack data."""
@@ -329,6 +350,10 @@ class LearningScheduler:
                     mode=self._settings.enrichment_scheduler_mode,
                     limit=self._settings.enrichment_scheduler_limit,
                 )
+                # F-9: the run's own result carries the tracks whose sound data
+                # it just filled in; the write-back remembers the most-played
+                # one of them.  It never raises, so the run's outcome stands.
+                await self._write_back_enrichment(result)
                 return {
                     "status": "success",
                     "items_processed": result.tracks_processed,
@@ -337,6 +362,15 @@ class LearningScheduler:
                 }
 
         return await self._run_tracked_async("enrich", _run)
+
+    async def _write_back_enrichment(self, result: Any) -> None:
+        """Remember the most-played, newly-enriched track of one run."""
+        from spotify_ai.ai.memory.write_back import default_write_back
+
+        try:
+            await default_write_back().from_enrichment_result(result)
+        except Exception:  # noqa: BLE001 — the pass succeeded; this is decoration
+            logger.warning("Memory write-back after enrichment failed", exc_info=True)
 
     async def _job_taste(self) -> dict[str, Any]:
         """Recompute the taste model from all evidence streams."""

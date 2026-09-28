@@ -8,7 +8,25 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.ai.memory.provenance import (
+    GLOBAL_SESSION_ID,
+    MemoryProvenance,
+    ProvenanceError,
+    insert_provenance,
+    provenance_for,
+    provenance_rows,
+)
+
 logger = logging.getLogger(__name__)
+
+#: Recall is scoped to a session, plus this one: the session every memory
+#: written back from the owner's own activity is filed under (F-9).  A fact
+#: learned from an ingest run or a taste signal is not the property of the turn
+#: that happened to recall it, so it answers for every session.  Keeping it as
+#: one *named* session rather than dropping the filter keeps recall's contract —
+#: "what this conversation knows" — intact until F-5's hybrid retrieval replaces
+#: the scoping rule with a ranked one.
+_SESSION_SCOPE = "session_id IN (:sid, :global_sid)"
 
 
 def _build_plain_rows(result: Any) -> list[dict[str, Any]]:
@@ -84,23 +102,42 @@ class MemoryStore:
         session_id: str,
         memory_type: str,
         memory_text: str,
+        *,
+        provenance: MemoryProvenance,
         sentiment_score: float | None = None,
         mood_tag: str | None = None,
     ) -> int:
-        """Store a new memory with its embedding vector.
+        """Store a new memory, with the provenance that explains it.
+
+        The memory row and its provenance row are written in one transaction
+        (F-9): a memory that cannot say where it came from is not written at
+        all, which is why *provenance* is a required keyword argument rather
+        than an optional one.  There is deliberately no default.
 
         Args:
-            session_id: The conversation session identifier.
+            session_id: The conversation session identifier, or
+                ``GLOBAL_SESSION_ID`` for a memory observed outside a chat.
             memory_type: One of ``preference``, ``observation``,
-                ``behavioral_pattern``.
+                ``behavioral_pattern``, ``sentimental``.
             memory_text: The natural-language memory content.
+            provenance: Where this memory came from — source, observed_at and
+                confidence.  :class:`ProvenanceError` when it is not one.
             sentiment_score: Optional sentiment score 0-1 (- =negative,
                 0.5 =neutral, + =positive).
             mood_tag: Optional mood label (happy, sad, etc.).
 
         Returns:
             The auto-generated primary key of the new row.
+
+        Raises:
+            ProvenanceError: If *provenance* is missing or incomplete.
         """
+        if not isinstance(provenance, MemoryProvenance):
+            raise ProvenanceError(
+                "store_memory needs a MemoryProvenance — a memory without a "
+                "source, an observed_at and a confidence cannot be checked"
+            )
+
         vector = await self._embed.embed_text(memory_text)
         now = datetime.now(UTC)
 
@@ -124,8 +161,28 @@ class MemoryStore:
                     "mood": mood_tag,
                 },
             )
+            memory_id = int(result.scalar_one())
+            # Same transaction on purpose: the memory and its provenance commit
+            # together, so a crash cannot leave one without the other.
+            await insert_provenance(
+                session,
+                memory_id=memory_id,
+                memory_type=memory_type,
+                session_id=session_id,
+                provenance=provenance,
+            )
             await session.commit()
-            return result.scalar_one()
+            return memory_id
+
+    async def provenance_for(self, memory_id: int) -> dict[str, Any] | None:
+        """The provenance row for one memory (``None`` when it has none)."""
+        async with self._session_factory() as session:
+            return await provenance_for(session, memory_id)
+
+    async def write_back_rows(self, limit: int = 100) -> list[dict[str, Any]]:
+        """The newest write-back records, each carrying its provenance."""
+        async with self._session_factory() as session:
+            return await provenance_rows(session, limit=limit)
 
     async def update_memory_sentiment(
         self,
@@ -210,7 +267,7 @@ class MemoryStore:
         """
         async with self._session_factory() as session:
             result = await session.execute(
-                text("""
+                text(f"""
                     SELECT
                         id,
                         memory_type,
@@ -220,13 +277,17 @@ class MemoryStore:
                         sentiment_score,
                         mood_tag
                     FROM conversation_memory
-                    WHERE session_id = :sid
+                    WHERE {_SESSION_SCOPE}
                     ORDER BY
                         COALESCE(last_recalled_at, created_at) DESC,
                         created_at DESC
                     LIMIT :limit
                 """),
-                {"sid": session_id, "limit": top_k},
+                {
+                    "sid": session_id,
+                    "global_sid": GLOBAL_SESSION_ID,
+                    "limit": top_k,
+                },
             )
             rows = _build_plain_rows(result)
             await _touch_rows(rows, session)
@@ -253,7 +314,7 @@ class MemoryStore:
         """
         async with self._session_factory() as session:
             result = await session.execute(
-                text("""
+                text(f"""
                     SELECT
                         id,
                         memory_type,
@@ -263,14 +324,19 @@ class MemoryStore:
                         sentiment_score,
                         mood_tag
                     FROM conversation_memory
-                    WHERE session_id = :sid
+                    WHERE {_SESSION_SCOPE}
                       AND mood_tag = ANY(:moods)
                     ORDER BY
                         COALESCE(last_recalled_at, created_at) DESC,
                         created_at DESC
                     LIMIT :limit
                 """),
-                {"sid": session_id, "moods": mood_tags, "limit": top_k},
+                {
+                    "sid": session_id,
+                    "global_sid": GLOBAL_SESSION_ID,
+                    "moods": mood_tags,
+                    "limit": top_k,
+                },
             )
             rows = _build_plain_rows(result)
             await _touch_rows(rows, session)
@@ -302,7 +368,7 @@ class MemoryStore:
 
         async with self._session_factory() as session:
             result = await session.execute(
-                text("""
+                text(f"""
                     SELECT
                         id,
                         memory_type,
@@ -312,7 +378,7 @@ class MemoryStore:
                         sentiment_score,
                         mood_tag
                     FROM conversation_memory
-                    WHERE session_id = :sid
+                    WHERE {_SESSION_SCOPE}
                       AND sentiment_score IS NOT NULL
                       AND (sentiment_score <= :lower OR sentiment_score >= :upper)
                     ORDER BY
@@ -322,6 +388,7 @@ class MemoryStore:
                 """),
                 {
                     "sid": session_id,
+                    "global_sid": GLOBAL_SESSION_ID,
                     "lower": lower,
                     "upper": upper,
                     "limit": top_k,
@@ -360,7 +427,7 @@ class MemoryStore:
     ) -> list[dict[str, Any]]:
         """Execute the pgvector cosine similarity query and update timestamps."""
         result = await session.execute(
-            text("""
+            text(f"""
                 SELECT
                     id,
                     memory_type,
@@ -371,7 +438,7 @@ class MemoryStore:
                     sentiment_score,
                     mood_tag
                 FROM conversation_memory
-                WHERE session_id = :sid
+                WHERE {_SESSION_SCOPE}
                   AND memory_vector IS NOT NULL
                   AND 1 - (memory_vector <=> :query_vec) >= :threshold
                 ORDER BY similarity DESC
@@ -380,6 +447,7 @@ class MemoryStore:
             {
                 "query_vec": str(query_vector),
                 "sid": session_id,
+                "global_sid": GLOBAL_SESSION_ID,
                 "threshold": threshold,
                 "limit": top_k,
             },

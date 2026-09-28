@@ -3,6 +3,13 @@
 After each chat turn, the extractor asks the LLM to identify noteworthy
 information (preferences, observations, patterns, and emotional/sentimental
 reactions) and stores them in the conversation_memory table via MemoryStore.
+
+Roadmap **F-9** made this the *chat* half of the write-back: every memory it
+stores carries provenance (``source='chat'``, the turn's ``observed_at``, the
+extractor's confidence) and it decides, deterministically, what is worth
+remembering at all — see :mod:`spotify_ai.ai.memory.write_back`.  It writes
+through ``MemoryWriteBack`` so that rule exists in one place and a failure to
+remember can never escape into the chat turn that triggered it.
 """
 
 import json
@@ -10,6 +17,7 @@ import logging
 from typing import Any
 
 from spotify_ai.ai.memory.scorer import score_memory_text
+from spotify_ai.ai.memory.write_back import MemoryWriteBack
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +49,17 @@ class MemoryExtractor:
     Args:
         llm: An ``LLMClient`` instance for text generation.
         memory_store: A ``MemoryStore`` instance for persistence.
+        write_back: The F-9 write-back that enforces the "worth remembering"
+            rule and the provenance on every write.  Defaults to one wrapping
+            *memory_store*.
     """
 
-    def __init__(self, llm: Any, memory_store: Any) -> None:
+    def __init__(
+        self, llm: Any, memory_store: Any, *, write_back: MemoryWriteBack | None = None
+    ) -> None:
         self.llm = llm
         self._store = memory_store
+        self.write_back = write_back or MemoryWriteBack(memory_store)
 
     async def extract(
         self,
@@ -81,12 +95,13 @@ class MemoryExtractor:
             logger.exception("Memory extraction LLM call failed")
             return []
 
-        return await self._parse_and_store(session_id, raw)
+        return await self._parse_and_store(session_id, raw, question)
 
     async def _parse_and_store(
         self,
         session_id: str,
         raw: str,
+        question: str = "",
     ) -> list[dict[str, str]]:
         """Parse the LLM response and store valid memories."""
         try:
@@ -112,13 +127,18 @@ class MemoryExtractor:
 
             try:
                 sent_score, mood = score_memory_text(content)
-                await self._store.store_memory(
-                    session_id=session_id,
-                    memory_type=mem_type,
-                    memory_text=content,
+                memory_id = await self.write_back.from_chat_turn(
+                    session_id,
+                    mem_type,
+                    content,
+                    question=question,
                     sentiment_score=sent_score,
                     mood_tag=mood,
                 )
+                if memory_id is None:
+                    # The rule refused it (too short, an acknowledgement) or the
+                    # write failed; either way it is not a stored memory.
+                    continue
                 stored.append({"type": mem_type, "content": content})
             except Exception:
                 logger.exception("Failed to store extracted memory")

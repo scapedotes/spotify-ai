@@ -777,6 +777,17 @@ class AppFeedback(Base):
     Every signal the UI, the chat or an ingest job observes lands here so the
     learning engine can recompute a taste model from evidence rather than from a
     single mutable counter on ``tracks``.
+
+    Since roadmap **F-9** this table also carries the *provenance* of every
+    memory the write-back stores: one row per memory, ``signal='remember'``,
+    ``source`` the activity it came from (``chat`` / ``ingest`` / ``enrichment``
+    / ``feedback``), ``weight`` its confidence, ``created_at`` the moment it was
+    observed, and ``context`` the rule that fired and the memory id.  Those
+    columns already *are* the provenance triple ``(source, observed_at,
+    confidence)``, which is why the write-back needed no migration; they are
+    inert in learning, because such a row carries no ``track_id`` and its signal
+    is not in ``FeedbackService.SIGNAL_WEIGHTS``.  See
+    ``spotify_ai.ai.memory.provenance``.
     """
 
     __tablename__ = "app_feedback"
@@ -788,7 +799,10 @@ class AppFeedback(Base):
     signal: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
-        doc="like | dislike | skip | play | repeat | save | unsave | queue_add | remove | mood",
+        doc=(
+            "like | dislike | skip | play | repeat | save | unsave | queue_add | "
+            "remove | mood | remember (an F-9 memory write-back record)"
+        ),
     )
     track_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("tracks.id", ondelete="SET NULL"), nullable=True
@@ -804,7 +818,7 @@ class AppFeedback(Base):
         String(32),
         nullable=False,
         default="ui",
-        doc="ui | chat | spotify_sync | quiz | digest",
+        doc="ui | chat | spotify_sync | quiz | digest | ingest | enrichment | feedback",
     )
     context: Mapped[dict] = mapped_column(
         JSONB,

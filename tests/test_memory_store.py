@@ -1,8 +1,18 @@
 """Tests for MemoryStore — conversation_memory CRUD with vector search."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
+from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.store import MemoryStore
+
+#: F-9 made provenance a required argument on every write.
+_PROVENANCE = MemoryProvenance(
+    source=MemorySource.CHAT,
+    observed_at=datetime(2026, 9, 28, 21, 15, tzinfo=UTC),
+    confidence=0.7,
+    rule="chat.turn_extraction",
+)
 
 
 class TestMemoryStore:
@@ -24,7 +34,9 @@ class TestMemoryStore:
         )
 
         async def run():
-            mem_id = await store.store_memory("s1", "preference", "User likes jazz")
+            mem_id = await store.store_memory(
+                "s1", "preference", "User likes jazz", provenance=_PROVENANCE
+            )
             assert mem_id == 42
             mock_embed.embed_text.assert_called_once()
 
@@ -278,7 +290,9 @@ class TestMemoryStore:
         )
 
         async def run():
-            await store.store_memory("s1", "observation", "something")
+            await store.store_memory(
+                "s1", "observation", "something", provenance=_PROVENANCE
+            )
             call_args = mock_session.__aenter__.return_value.execute.call_args
             # First call is store (second is the RETURNING fetch)
             assert call_args is not None

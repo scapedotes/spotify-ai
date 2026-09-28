@@ -104,6 +104,45 @@ Nothing in the roadmap needs a VM. The candidates that usually motivate one:
 `--no-address` + OS Login, and the proxy bound to localhost with Cloud Run reaching it over the VPC.
 Estimated ≈ **$15/month** all-in.
 
+## The write-back, as built (roadmap F-9, 2026-09-28)
+
+Option A's first point — *coverage* — is now implemented. There is one writer,
+`spotify_ai.ai.memory.write_back.MemoryWriteBack`, and four explicit rules, one
+per source. A rule is a named predicate with a threshold and a confidence, not a
+prompt:
+
+| Source | Rule | What it remembers | Confidence |
+|---|---|---|---|
+| chat turn | `chat.turn_extraction` | a statement about the listener that the post-turn extractor read out of one exchange, when it is a sentence (≥ 12 characters) and not an acknowledgement | 0.70 |
+| ingest | `ingest.new_likes` / `ingest.new_follows` / `ingest.new_memberships` | one memory per sync that *added* something: new Liked Songs, new followed artists, new playlist memberships | 0.90 |
+| ingest | `ingest.play_volume` | the play history grew by ≥ 25 newly-seen plays — a bulk sync is otherwise not a fact about the listener | 0.90 |
+| enrichment | `enrichment.sound_filled` | the most-played track whose sound data the pass just filled in, if the owner has played it ≥ 25 times | 0.60 |
+| feedback | `feedback.explicit_signal` | a deliberate like / dislike / save / unsave, stated as a sentence. Implicit signals (play, skip, repeat) stay taste evidence and are never memories | `min(1, \|weight\| / 1.5)` |
+
+**Provenance is required, and it is stored with the memory.** Every write goes
+through `MemoryStore.store_memory(..., provenance=MemoryProvenance(...))`, which
+has no default: an incomplete provenance raises, and the memory row and its
+provenance row commit in one transaction. The provenance row lives in
+`app_feedback` (`signal = 'remember'`), whose columns are already the triple the
+roadmap names — `source`, `created_at` (`observed_at`), `weight`
+(`confidence`) — plus `context` for the rule, the memory id and the two fields
+restated by name.
+
+**Why there is no migration for this.** A `conversation_memory` column would
+have been the obvious home, and it is not available: an agent may not reconfigure
+the live database, and a migration that live has not applied makes KI-023's
+rebuild-versus-live parity guard fail — the guard compares `public`, so any new
+column there is drift until the owner runs `scripts/apply_migrations.py`. The
+campaign's own precedent for this is F-11's retirement flag in `sync_state`.
+When the owner does apply a migration (F-10 needs one for lifecycle), moving
+these three fields onto `conversation_memory` is a mechanical change behind
+`MemoryProvenance`'s two functions.
+
+Recall now reaches these memories: a write from ingest, enrichment or feedback is
+filed under the session `global`, and the four recall queries answer for
+`session_id IN (<this session>, 'global')` — a fact learned from the owner's own
+listening is not the property of the turn that happened to ask.
+
 ## Decision record
 
 | # | Decision | Rationale | Revisit when |

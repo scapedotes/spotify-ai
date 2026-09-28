@@ -318,6 +318,12 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** Memory-dependent behaviour (recall in chat, personalisation) has almost nothing to
   recall. The taste model is good; the memory store is not.
 - **Fix.** Roadmap **F-5**…**F-11** (the whole memory phase) and `docs/memory-strategy.md`.
+- **Progress.** **F-9** landed the write-back on 2026-09-28: the four activity sources now write
+  memories automatically, each with provenance (`source`, `observed_at`, `confidence`) recorded
+  beside it in `app_feedback` under `signal = 'remember'`.  The register stays open — coverage is
+  now a function of the owner using the app, and retrieval quality (F-5) and lifecycle (F-10) are
+  still ahead.  `tests/test_doc_freshness.py` gates this counter monotonically, so it can only
+  grow; `tests/test_memory_write_back.py` asserts that no write-back row lacks provenance.
 
 ---
 

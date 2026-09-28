@@ -53,9 +53,9 @@ class TestMemoryExtractor:
         mock_llm.invoke = AsyncMock(
             return_value=json.dumps(
                 [
-                    {"type": "preference", "content": "Valid"},
+                    {"type": "preference", "content": "User likes long ambient sets"},
                     {"type": "invalid_type", "content": "Should be skipped"},
-                    {"type": "observation", "content": "Also valid"},
+                    {"type": "observation", "content": "User listens late at night"},
                 ]
             )
         )
