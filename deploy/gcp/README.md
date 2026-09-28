@@ -90,9 +90,16 @@ Deliberate choices:
   --port=8081` and browse `http://127.0.0.1:8081`.
 - **`--timeout=3600`** because `/api/chat` streams over SSE and a default 300 s
   cutoff kills long conversations.
-- **`--concurrency=40`, `max-instances=3`**: the pool is `DB_POOL_SIZE` (5) plus
-  `DB_MAX_OVERFLOW` (5) per instance, so 3 instances × 10 stays inside
-  `db-g1-small`'s connection cap.
+- **`--concurrency=40`, `max-instances=3`**: the pool is **derived** from those
+  two numbers and the instance's `max_connections` (roadmap I-6) — the arithmetic
+  lives in `src/spotify_ai/config/pool_sizing.py`, its inputs in
+  `deploy/gcp/scale.env`. With `max_connections=100` and 10 connections reserved
+  for migrations and admin work: 90 usable ÷ 3 instances = 30 per instance, split
+  into `DB_POOL_SIZE=20` (steady state) and `DB_MAX_OVERFLOW=10` (burst), so the
+  worst case is 3 × 30 + 10 = 100 ≤ 100. Raise `max-instances` and the pool
+  shrinks by itself; the derivation refuses a fleet that does not fit instead of
+  over-subscribing the database. Read the numbers in force with
+  `spotify-ai pool-plan`.
 - **No `--min-instances`**: scale-to-zero, accepting a cold start (the ONNX model
   is in the image, so a cold start is a container start, not a download).
 

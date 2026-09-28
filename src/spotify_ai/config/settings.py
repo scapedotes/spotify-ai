@@ -13,6 +13,12 @@ from typing import Any, Optional
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from spotify_ai.config.pool_sizing import (
+    DEFAULT_RESERVE,
+    PoolSizing,
+    derive_pool_sizing,
+)
+
 
 def dsn_for(settings: "Settings", *, async_driver: bool = False) -> str:
     """The DSN ``db.session`` connects with for *settings*' provider.
@@ -197,13 +203,74 @@ class Settings(BaseSettings):
     gcp_project_id: str = ""
     gcp_region: str = "us-central1"
 
-    # ── Connection pool sizing ──────────────────────────────────────────────
-    # Cloud SQL instances cap concurrent connections based on instance memory
-    # (shared-core tiers are small), and Cloud Run multiplies the pool by its
-    # instance count, so keep the default pool small and raise it per
-    # deployment instead of opening 50+ connections per engine.
-    db_pool_size: int = 5
-    db_max_overflow: int = 5
+    # ── Connection pool sizing (roadmap I-6, v2's E-5) ───────────────────────
+    # The pool is *derived* from the fleet size and the database's own cap, not
+    # chosen per deployment: Cloud Run multiplies the pool by an instance count
+    # the app does not control, so a pool that is fine on one instance exhausts
+    # the database at maxScale.  ``config.pool_sizing`` holds the arithmetic and
+    # ``settings.pool_sizing()`` states its result; the three lines below are the
+    # inputs it reads, and they mirror ``deploy/gcp/scale.env``.
+    #
+    # Defaults derive to DB_POOL_SIZE=20 / DB_MAX_OVERFLOW=10 with maxScale=3
+    # against ``max_connections=100``: 3 x 30 + 10 reserved = 100.  Setting any
+    # of the three inputs re-derives the pair, unless the pair is itself set
+    # explicitly — in which case the pair wins, and is still checked to fit.
+    cloud_run_max_instances: int = 3
+    db_max_connections: int = 100
+    db_connection_reserve: int = DEFAULT_RESERVE
+    db_pool_size: int = 20
+    db_max_overflow: int = 10
+
+    @model_validator(mode="after")
+    def _derive_pool_sizing(self) -> "Settings":
+        """Resolve the pool pair from the capacity inputs, then check it fits.
+
+        Setting any of the three capacity inputs re-derives the pair, because
+        those inputs *are* the deployment's shape.  An explicitly set
+        ``DB_POOL_SIZE`` / ``DB_MAX_OVERFLOW`` wins over the derivation — an
+        operator pinning a number is making a decision, not making a mistake —
+        but the result is still checked.
+
+        The check is the point of the item: the fleet's worst case (every
+        instance holding its pool *and* its whole overflow) plus the reserve must
+        stay at or under ``DB_MAX_CONNECTIONS``.  An oversubscribed pool is
+        invisible until Cloud Run scales out, and then it is the database
+        refusing connections to a request that used to work.
+        """
+        inputs = {
+            "cloud_run_max_instances",
+            "db_max_connections",
+            "db_connection_reserve",
+        }
+        stated = {"db_pool_size", "db_max_overflow"}
+        if self.model_fields_set & inputs and not self.model_fields_set & stated:
+            plan = derive_pool_sizing(
+                max_instances=self.cloud_run_max_instances,
+                max_connections=self.db_max_connections,
+                reserve=self.db_connection_reserve,
+            )
+            self.db_pool_size = plan.pool_size
+            self.db_max_overflow = plan.max_overflow
+
+        plan = self.pool_sizing()
+        if not plan.fits:
+            raise ValueError(
+                "connection pool over budget: raise DB_MAX_CONNECTIONS, lower "
+                "DB_POOL_SIZE/DB_MAX_OVERFLOW, lower DB_CONNECTION_RESERVE, or "
+                "lower the Cloud Run maxScale — the fleet plus the reserve must "
+                f"fit inside {self.db_max_connections} connections\n" + plan.describe()
+            )
+        return self
+
+    def pool_sizing(self) -> PoolSizing:
+        """The resolved connection-pool plan, with the arithmetic that produced it."""
+        return PoolSizing(
+            max_instances=self.cloud_run_max_instances,
+            max_connections=self.db_max_connections,
+            reserve=self.db_connection_reserve,
+            pool_size=self.db_pool_size,
+            max_overflow=self.db_max_overflow,
+        )
 
     # ── Database connect timeout (KI-022) ───────────────────────────────────
     # A host that blackholes packets (neither refuses nor answers) would

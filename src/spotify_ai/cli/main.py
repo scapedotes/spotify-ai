@@ -16,6 +16,7 @@ Subcommands:
 
 import argparse
 import asyncio
+import json
 import sys
 import time
 from typing import Any
@@ -187,7 +188,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="Which learning job to run once",
     )
 
+    # -- pool-plan -- the derived connection pool, stated (roadmap I-6)
+    pp = sub.add_parser(
+        "pool-plan",
+        help="Print the connection-pool sizing derived from Cloud Run's maxScale "
+        "and the database's max_connections",
+    )
+    pp.add_argument("--json", action="store_true", help="Print the numbers as JSON")
+
     return parser
+
+
+def _handle_pool_plan(args: argparse.Namespace) -> None:
+    """Print the derived connection-pool sizing (roadmap I-6).
+
+    The point of the derivation is that it can be *read*, so it is printed with
+    its arithmetic rather than as two bare numbers: given maxScale, the database's
+    ``max_connections`` and the reserve, anyone can check the result against the
+    database's own limit.  ``--json`` is for a deploy script that wants the pair.
+    """
+    from spotify_ai.config.settings import Settings
+
+    plan = Settings().pool_sizing()
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "max_instances": plan.max_instances,
+                    "max_connections": plan.max_connections,
+                    "reserve": plan.reserve,
+                    "per_instance": plan.per_instance,
+                    "pool_size": plan.pool_size,
+                    "max_overflow": plan.max_overflow,
+                    "worst_case": plan.worst_case,
+                    "fits": plan.fits,
+                }
+            )
+        )
+        return
+    print(plan.describe())
 
 
 # ---------------------------------------------------------------------------
@@ -589,6 +628,9 @@ def main(argv: list[str] | None = None) -> None:
         code = _handle_job(args)
         if code != 0:
             sys.exit(code)
+        return
+    elif args.command == "pool-plan":
+        _handle_pool_plan(args)
         return
     else:
         parser.print_help()
