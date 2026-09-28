@@ -383,3 +383,79 @@ weaker claim than it sounds and shrinking the diff is the fix.
 offline suite runs serially here (it cannot be trusted while four children share the cloud database —
 two runs during dispatch segfaulted in `markupsafe._speedups` under that load and one hit the 180 s
 pytest timeout, and both files pass in isolation).
+
+## 2026-09-28 22:05 CEST — wave 18 dispatched as **two**, and the red pipeline was part real
+
+**Why two.** Ten children killed the provider. `errors.log` holds 33 `error_type=APIConnectionError`
+lines, and in the crash window they arrive one every ~25 s (13:31:53 → 13:43:28) while ten
+`_chat_run_agent` threads are in flight; the `429`s cluster where concurrency was high (15:25–15:26Z,
+then again 20:25–21:23Z while wave 17's four children ran). Two is the shape that keeps the provider
+healthy; four is the most this host has sustained without a 429, and ten is measured to fail.
+
+**The provider itself was checked, not assumed.** `curl` against `https://opencode.ai/zen/go/v1`
+returns **400 `MissingSessionID`** with no `x-opencode-session` header and **200** with one, and
+OpenCode's own docs now say every request must carry a stable session id. The installed build
+(`v0.21.4+…g6d42313`, `agent/opencode_affinity.py`) already sends it — `OPENCODE_SESSION_HEADER`
+plus `opencode_session_headers()` — so nothing needed changing, and the header is *not* what broke
+the campaign. The 13:31 and 15:23 failures are the ten-way storm, not a missing header. Verified
+read-only; no credential was touched and no key was printed.
+
+**Infrastructure was down and is up again.** No listener on 5432: the Cloud SQL proxy had died with
+the crashed session. Restarted as a tracked process; `select version()` reports **PostgreSQL
+17.11**, `listening_history` **271,676** plays. The wave-17 children had been running against a
+dead proxy at the end, which is why several of their live assertions never ran.
+
+**Wave 17's four children all died mid-item; their work was salvaged and left unintegrated.**
+`wip/D-5`, `wip/E-4`, `wip/E-6`, `wip/D-10` each carry two commits — the `b619103` cherry-pick (the
+same patch as `HEAD`'s, so cherry-picking the salvage commit alone will not conflict in
+`analytics/schemas.py`) plus a `wip(ID): salvage the interrupted work` commit holding 987–1,656
+lines of implementation. None of it is tested, wired or marked done. **Wave 18** therefore dispatches
+**D-5** and **E-4** — the two with the most complete salvage — as two children on their existing
+worktrees, with `ops/agentic/briefs/w18-*.md` carrying a *what already exists in your worktree*
+section so the child finishes ~1,200 lines instead of rewriting them.
+
+**Nine of the pipeline's 80 failures are real defects, not CI's environment — fixed in `95e5c21`.**
+The classification came from running the suspects on this tree against the live database: the
+live-data assertions do fail differently, but these nine fail here too, and each was left behind by
+an item that landed *after* the file it broke.
+
+1. `src/spotify_ai/api_client/generated.py` was one generation behind the app: C-10's
+   `GET /api/insights/session` was in `create_app().openapi()` and missing from the checked-in
+   client, so the freshness gate (6 tests) was right. Regenerated through the generator — 78 paths /
+   81 operations → **79 / 82**, `--check` now says `is current`. Never hand-edited.
+2. `tests/test_system_routes.py` patched `system_routes.global_query_cache`, which I-10's flush no
+   longer consults (it goes through `caching.invalidate_all` so the button and the registry cannot
+   disagree about what "flush" means). Two tests were watching a collaborator the route had stopped
+   using and read `0` against their own `5`. They now patch the real one and assert the documented
+   shape (`cleared_entries` as the total, `cleared_by_cache`, `generation`).
+3. `tests/test_action_row.py` asserted the literal `"import track_actions with context"`;
+   `insights.html` imports `track_actions, chart_provenance with context`. The macro *was* shared —
+   the assertion was over-literal, so it now parses the import and asserts the rule it exists for.
+
+`87 passed, 0 failed` over the three files (`uv run --no-sync pytest`, `.venv/bin` on `PATH` — the
+api-client tests shell out to `ruff`, so a bare `.venv/bin/python -m pytest` reads 4 failures that
+are purely missing-`PATH` noise; measured both ways).
+
+**Two honest corrections to the campaign's own record.** (1) The "Verification baseline: 1407
+passed, 0 failed" at the top of this file is **stale** — nine tests were failing on this tree before
+this session, hidden by the delta-against-base method every `PROGRESS.md` entry uses ("this item adds
+no failure"). The delta method is sound for attributing a regression and blind to a standing one.
+(2) The remaining ~71 pipeline failures are the CI environment: a schema-only service database with
+no live data (`test_*_live.py`, `TestLive*`, ~55 tests), no browser for `test_deploy_smoke_assertions`
+and the `e2e` job's sync-Playwright-inside-a-loop errors, no `trivy` in the image, and the pgvector
+`typmod` difference (10 vs 11) that makes the recorded schema hash un-matchable in CI. Making those
+green — either a seeded service database or a `live` marker the unit gate deselects — is what **I-2**
+owns, and it is now the largest single blocker left.
+
+**GitLab.** Mirrored with `bin/spotify-gitlab-sync.sh` (**rc=0**, `gitlab master == github master`),
+MR !1 carries the new commit. `glab duo cli` was installed (**v9.25.0**) and driven headless —
+`glab duo cli --yes run --workflow-type chat --goal …` — for an independent pass over `95e5c21` and
+over the failure taxonomy above; its report lands in
+`/home/hoffe/.hermes/cache/scratch/duo_review.txt`. Duo's standing complaint about MR !1 is
+unchanged and still true: it sees ~7.6 % of a 165-commit diff, so its review of *this* commit is the
+first one in the campaign that is not a sample.
+
+**Still unverified.** Every claim the two children make, until `wip/D-5` and `wip/E-4` are
+cherry-picked here and the suite runs serially. Both items append to `src/spotify_ai/db/queries.py`,
+so that integration is expected to conflict and will be resolved hunk by hunk. Nothing was deployed;
+`A-5`/`A-9`/`A-13`/`I-2` remain owner-gated.
