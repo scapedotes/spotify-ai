@@ -1392,6 +1392,197 @@ def library_counts(query: str | None = None) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Playlist detail (D-2): the header, the feature averages, one page of tracks
+# ---------------------------------------------------------------------------
+
+#: How many tracks one page of the playlist detail shows, and the ceiling a
+#: caller may ask for.  Deliberately larger than the history's page: a playlist
+#: is read as a list, not as a stream of events, and 50 rows is still one
+#: request a phone can absorb.
+PLAYLIST_TRACKS_LIMIT_DEFAULT = 50
+PLAYLIST_TRACKS_LIMIT_MAX = 200
+
+
+def playlist_header(playlist_id: int) -> TextClause:
+    """One playlist's metadata — the D-2 header, or no rows when it is gone.
+
+    Every field the roadmap's D-2 row names as *playlist metadata* is derived
+    from the playlist's own membership rows, not from the columns
+    ``user_playlists`` was imported with:
+
+    * ``ownership`` — the **same** classification D-1's grid renders, from
+      :data:`_OWNERSHIP_CTES`.  Reusing the CTEs rather than re-deriving it
+      locally is what keeps the header and the grid from disagreeing about the
+      same playlist; a per-playlist shortcut ("its own additions name more than
+      one user") would call the 17 playlists whose every addition is somebody
+      else's *owned*, which the grid calls *followed*.
+    * ``owner`` — the ``added_by`` that accounts for the most additions **inside
+      this playlist** (``mode() WITHIN GROUP``), i.e. who curates it.
+    * ``account`` — the account holder's own id, the same global mode the CTEs
+      derive, so the page can say *whose* playlist an owned one is.
+    * ``track_count`` — counted over ``playlist_tracks`` ⋈ ``tracks``: a
+      membership row whose track no longer exists cannot be listed, so it is not
+      counted either.  Measured 2026-09-28: all 636,229 membership rows resolve,
+      so this equals the raw membership count today.
+    * ``total_duration_ms`` — ``sum(tracks.duration_ms)``.  This is the field
+      D-2 exists to fix: ``user_playlists.total_duration_ms`` is **0 for all
+      1,739 rows** (the import stored the column and never filled it), so a
+      "real durations" header has to sum the track rows
+      (``COALESCE``/``SUM`` ignore the NULLs).
+    * ``first_added_at`` / ``last_added_at`` — ``min``/``max`` of
+      ``playlist_tracks.added_at``, over the rows that carry one (364,793 of
+      636,229; the rest are NULL and the page says "unknown" rather than
+      inventing a date).
+
+    Cost, measured 2026-09-28 on the campaign's database: the ownership CTEs
+    scan ``playlist_tracks`` exactly once, as they do on the grid — see
+    :func:`library_grid` for the 779 ms that scan costs and why it is not
+    indexed (no DDL on the cloud instance from this item).
+    """
+    return text(
+        f"""
+        WITH {_OWNERSHIP_CTES}
+        SELECT
+            p.id                AS id,
+            p.name              AS name,
+            p.description       AS description,
+            p.spotify_id        AS spotify_id,
+            p.last_modified     AS last_modified,
+            {_LIBRARY_OWNERSHIP} AS ownership,
+            (SELECT account.spotify_user FROM account) AS account,
+            (
+                SELECT mode() WITHIN GROUP (ORDER BY pt.added_by)
+                FROM playlist_tracks pt
+                WHERE pt.playlist_id = p.id
+                  AND pt.added_by IS NOT NULL AND pt.added_by <> ''
+            )                   AS owner,
+            (
+                SELECT count(*)
+                FROM playlist_tracks pt
+                JOIN tracks t ON t.id = pt.track_id
+                WHERE pt.playlist_id = p.id
+            )                   AS track_count,
+            (
+                SELECT COALESCE(sum(t.duration_ms), 0)
+                FROM playlist_tracks pt
+                JOIN tracks t ON t.id = pt.track_id
+                WHERE pt.playlist_id = p.id
+            )                   AS total_duration_ms,
+            (
+                SELECT min(pt.added_at) FROM playlist_tracks pt
+                WHERE pt.playlist_id = p.id AND pt.added_at IS NOT NULL
+            )                   AS first_added_at,
+            (
+                SELECT max(pt.added_at) FROM playlist_tracks pt
+                WHERE pt.playlist_id = p.id AND pt.added_at IS NOT NULL
+            )                   AS last_added_at
+        FROM user_playlists p
+        LEFT JOIN followed_playlists followed ON followed.playlist_id = p.id
+        WHERE p.id = :playlist_id
+        """
+    ).bindparams(playlist_id=int(playlist_id))
+
+
+def playlist_feature_averages(playlist_id: int) -> TextClause:
+    """The mean audio features of a playlist, and how many tracks carry them.
+
+    Averages over the playlist's **membership rows** joined to
+    ``track_features``, so a track listed twice counts twice — that is the
+    playlist's own shape, and D-5's dedupe is the item that changes it.  A track
+    with no feature row is simply not in the average; ``tracks_with_features``
+    is returned beside the means so the page can say what the average covers
+    instead of implying it covers the playlist.
+    """
+    return text(
+        """
+        SELECT
+            count(*)                    AS tracks_with_features,
+            avg(tf.danceability)        AS danceability,
+            avg(tf.energy)              AS energy,
+            avg(tf.loudness)            AS loudness,
+            avg(tf.speechiness)         AS speechiness,
+            avg(tf.acousticness)        AS acousticness,
+            avg(tf.instrumentalness)    AS instrumentalness,
+            avg(tf.liveness)            AS liveness,
+            avg(tf.valence)             AS valence,
+            avg(tf.tempo)               AS tempo
+        FROM playlist_tracks pt
+        JOIN track_features tf ON tf.track_id = pt.track_id
+        WHERE pt.playlist_id = :playlist_id
+        """
+    ).bindparams(playlist_id=int(playlist_id))
+
+
+def playlist_tracks_page(
+    playlist_id: int,
+    limit: int = PLAYLIST_TRACKS_LIMIT_DEFAULT,
+    after_position: Any = None,
+    after_id: Any = None,
+) -> TextClause:
+    """One page of a playlist's tracks, in the playlist's own order (D-2).
+
+    The ordering is ``(pt.position, pt.id)`` and the cursor is the same pair
+    compared with ``>`` — keyset, not ``OFFSET``, which is what "paging is
+    stable" asks for: a re-import that inserts a row between two requests cannot
+    push a row past a page boundary, so a reader cannot see one twice or miss
+    one.  ``position`` carries the playlist's order and is unique per playlist
+    today (0 of 1,739 playlists have a duplicate, measured 2026-09-28); the row
+    id is the tie-breaker, so an ever-duplicated position still pages.
+
+    The projection is the shape the shared dual-action row (B-6) reads — name,
+    artist, ``spotify_uri`` and ``track_id`` — plus the row's own position,
+    duration and addition moment.
+
+    A membership row whose ``track_id`` is NULL or dangling (the FK is
+    ``ON DELETE SET NULL``) is not a row: there is no name, no artist and no
+    Spotify identity to render.  The INNER JOIN drops it, and
+    :func:`playlist_header` counts over the same join so the header's track
+    count and the pages agree by construction.
+
+    Parameters:
+        limit: page size.
+        after_position, after_id: the last row already delivered.  Both are
+            given together or neither; neither means the first page.  The
+            ``CAST(...) IS NULL`` guard short-circuits rather than relying on
+            NULL comparison semantics, and both halves carry an explicit cast
+            because a castless ``:p IS NULL`` reaches asyncpg without a type
+            (D-1's measured ``AmbiguousParameterError``).
+    """
+    return text(
+        f"""
+        SELECT
+            pt.id               AS playlist_track_id,
+            pt.position         AS position,
+            pt.added_at         AS added_at,
+            pt.added_by         AS added_by,
+            t.id                AS track_id,
+            t.name              AS name,
+            COALESCE(a.name, '(unknown)') AS artist_name,
+            t.spotify_uri       AS spotify_uri,
+            t.duration_ms       AS duration_ms,
+            {_ARTIST_GENRE_TAG} AS genre
+        FROM playlist_tracks pt
+        JOIN tracks t ON t.id = pt.track_id
+        LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE pt.playlist_id = :playlist_id
+          AND (
+              CAST(:after_position AS integer) IS NULL
+              OR (pt.position, pt.id) > (
+                  CAST(:after_position AS integer), CAST(:after_id AS bigint)
+              )
+          )
+        ORDER BY pt.position, pt.id
+        LIMIT :limit
+        """
+    ).bindparams(
+        playlist_id=int(playlist_id),
+        limit=int(limit),
+        after_position=after_position,
+        after_id=after_id,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
 

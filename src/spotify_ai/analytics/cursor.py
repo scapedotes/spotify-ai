@@ -17,17 +17,34 @@ the format can change without a redirect.  The id is part of it because
 share a timestamp, and an id-less cursor would loop on them forever.  It is a
 *secondary* key in the ordering, not a correctness fudge: the query orders by
 ``(ts, id)`` both descending, and the cursor breaks the tie the same way.
+
+The playlist detail (D-2) pages the same way over a different key, so it has
+its own prefix and its own pair — see :func:`encode_playlist_cursor`.  The two
+share :class:`InvalidCursor` and the base64url envelope, and the prefix is what
+keeps a history token from being half-parsed as a playlist boundary.
 """
 
 import base64
 import binascii
 from datetime import UTC, datetime
 
-__all__ = ["CURSOR_PREFIX", "InvalidCursor", "decode_cursor", "encode_cursor"]
+__all__ = [
+    "CURSOR_PREFIX",
+    "PLAYLIST_CURSOR_PREFIX",
+    "InvalidCursor",
+    "decode_cursor",
+    "decode_playlist_cursor",
+    "encode_cursor",
+    "encode_playlist_cursor",
+]
 
 #: Names the cursor format, so a token minted by an older deploy is rejected
 #: loudly instead of being half-parsed as a timestamp.
 CURSOR_PREFIX = "h1"
+
+#: The playlist detail's own prefix (D-2).  Distinct from :data:`CURSOR_PREFIX`
+#: so the two pages cannot accept each other's tokens.
+PLAYLIST_CURSOR_PREFIX = "p1"
 
 _SEPARATOR = "|"
 
@@ -85,3 +102,46 @@ def decode_cursor(token: str | None) -> tuple[datetime, int] | None:
     if observed_at.tzinfo is None:
         observed_at = observed_at.replace(tzinfo=UTC)
     return observed_at, play_id
+
+
+def encode_playlist_cursor(position: int, playlist_track_id: int) -> str:
+    """The opaque cursor for the last track row of a playlist page (D-2).
+
+    The pair is ``(playlist_tracks.position, playlist_tracks.id)`` — what the
+    track list is ordered and keyset-paged by.  ``position`` is the playlist's
+    own order and is unique within a playlist today (measured 2026-09-28: 0 of
+    1,739 playlists carry a duplicate position), but the row id rides along as
+    the tie-breaker: a re-import that ever wrote two rows at one position must
+    still page without looping, and the query's ``ORDER BY (position, id)``
+    breaks the tie the same way.
+    """
+    payload = _SEPARATOR.join(
+        (PLAYLIST_CURSOR_PREFIX, str(int(position)), str(int(playlist_track_id)))
+    )
+    return base64.urlsafe_b64encode(payload.encode("ascii")).decode("ascii").rstrip("=")
+
+
+def decode_playlist_cursor(token: str | None) -> tuple[int, int] | None:
+    """The ``(position, playlist_track_id)`` a playlist cursor names, or ``None``.
+
+    An empty or whitespace-only token means "no cursor" — the first page — the
+    same as :func:`decode_cursor`.  Anything else is parsed strictly and raises
+    :class:`InvalidCursor` when it is not a token this module minted; the page
+    then renders the first page and says so rather than 500-ing.
+    """
+    if token is None or not token.strip():
+        return None
+    stripped = token.strip()
+    padded = stripped + "=" * (-len(stripped) % 4)
+    try:
+        payload = base64.urlsafe_b64decode(padded.encode("ascii")).decode("ascii")
+    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+        raise InvalidCursor("cursor is not base64url text") from exc
+
+    parts = payload.split(_SEPARATOR)
+    if len(parts) != 3 or parts[0] != PLAYLIST_CURSOR_PREFIX:
+        raise InvalidCursor(f"cursor is not a {PLAYLIST_CURSOR_PREFIX} cursor")
+    try:
+        return int(parts[1]), int(parts[2])
+    except ValueError as exc:
+        raise InvalidCursor("cursor does not carry a position and a row id") from exc

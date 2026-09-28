@@ -13,7 +13,13 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.analytics.cache import global_query_cache
-from spotify_ai.analytics.cursor import InvalidCursor, decode_cursor, encode_cursor
+from spotify_ai.analytics.cursor import (
+    InvalidCursor,
+    decode_cursor,
+    decode_playlist_cursor,
+    encode_cursor,
+    encode_playlist_cursor,
+)
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.core.relative_time import relative_time
 from spotify_ai.services.period import resolve_period
@@ -47,6 +53,9 @@ from spotify_ai.analytics.schemas import (
     PlatformUsageItem,
     PlaybackHistoryPage,
     PlaybackHistoryRow,
+    PlaylistDetail,
+    PlaylistFeatureAverages,
+    PlaylistTrackRow,
     SearchResult,
     StatsHome,
     StreakCalendar,
@@ -65,6 +74,8 @@ from spotify_ai.db.queries import (
     MOOD_QUADRANTS,
     PLAYBACK_HISTORY_LIMIT_DEFAULT,
     PLAYBACK_HISTORY_LIMIT_MAX,
+    PLAYLIST_TRACKS_LIMIT_DEFAULT,
+    PLAYLIST_TRACKS_LIMIT_MAX,
     TEMPO_EDGES,
     TRACK_CONTEXT_HISTORY_LIMIT,
     TRACK_CONTEXT_MEMORY_LIMIT,
@@ -103,6 +114,9 @@ from spotify_ai.db.queries import (
     get_unique_counts_range,
     library_counts,
     library_grid,
+    playlist_feature_averages,
+    playlist_header,
+    playlist_tracks_page,
     search_catalog,
 )
 
@@ -1181,6 +1195,124 @@ class AnalyticsService:
             total=self._coerce_int(row["total"]),
             owned=self._coerce_int(row["owned"]),
             followed=self._coerce_int(row["followed"]),
+        )
+
+    # ------------------------------------------------------------------
+    # Playlist detail (D-2)
+    # ------------------------------------------------------------------
+
+    async def playlist_detail(
+        self,
+        playlist_id: int,
+        limit: int = PLAYLIST_TRACKS_LIMIT_DEFAULT,
+        cursor: str | None = None,
+        now: datetime | None = None,
+    ) -> PlaylistDetail | None:
+        """One playlist's metadata and one ordered page of its tracks (D-2).
+
+        ``None`` means "there is no such playlist" and only that: the page
+        answers 404 for it.  A playlist with no tracks, no addition moments and
+        no feature rows still returns a ``PlaylistDetail`` — those are three
+        different absences, and the page states each in its own words rather
+        than 404-ing a playlist the grid just listed.
+
+        ``cursor`` is the token the previous page handed out as
+        ``next_cursor``; ``None`` asks for the first page.  Paging is keyset on
+        ``(position, playlist_track_id)``, so an insert between two requests
+        cannot make the reader see a row twice or miss one — see
+        :func:`spotify_ai.analytics.cursor.encode_playlist_cursor`.
+
+        A malformed cursor is treated as "no cursor" and logged, not raised: the
+        page then renders the playlist's first page, which is the honest
+        degradation and never a silent *half* honouring of the token.
+
+        Three statements, in this order: the header (whose absence is the 404),
+        the page, then the feature averages.  Not cached — a playlist's
+        membership changes as the sync imports, and the detail page is a
+        destination a back tap re-renders, not a hot aggregate.
+
+        Args:
+            playlist_id: ``user_playlists.id``.
+            limit: page size; clamped to
+                :data:`~spotify_ai.db.queries.PLAYLIST_TRACKS_LIMIT_MAX`.
+            cursor: the previous page's cursor, or ``None``.
+            now: the reference instant for the rows' relative labels; the wall
+                clock when omitted.  Tests pass it to pin the phrases.
+        """
+        header = await self._fetch_one(playlist_header(playlist_id))
+        if header is None:
+            return None
+
+        page_size = max(1, min(int(limit), PLAYLIST_TRACKS_LIMIT_MAX))
+        bounds: tuple[int, int] | None
+        try:
+            bounds = decode_playlist_cursor(cursor)
+        except InvalidCursor as exc:
+            log.warning("playlist_detail: ignoring an unreadable cursor (%s)", exc)
+            bounds = None
+
+        after_position, after_id = bounds if bounds is not None else (None, None)
+        rows = await self._fetch_all(
+            playlist_tracks_page(
+                playlist_id,
+                limit=page_size,
+                after_position=after_position,
+                after_id=after_id,
+            )
+        )
+        reference = now if now is not None else datetime.now(dt_timezone.utc)
+        mapped = [
+            PlaylistTrackRow(
+                playlist_track_id=self._coerce_int(r["playlist_track_id"]),
+                position=self._coerce_int(r["position"]),
+                track_id=self._coerce_int(r["track_id"]),
+                name=r["name"],
+                artist_name=r["artist_name"],
+                genre=r["genre"],
+                duration_ms=r["duration_ms"],
+                added_at=r["added_at"],
+                added_at_label=(
+                    relative_time(r["added_at"], reference)
+                    if r["added_at"] is not None
+                    else None
+                ),
+                added_by=r["added_by"],
+                spotify_id=spotify_track_id(r["spotify_uri"]),
+                spotify_uri=r["spotify_uri"],
+            )
+            for r in rows
+        ]
+        feature_row = await self._fetch_one(playlist_feature_averages(playlist_id))
+        feature_averages = None
+        if feature_row is not None and self._coerce_int(
+            feature_row["tracks_with_features"]
+        ):
+            feature_averages = PlaylistFeatureAverages(**feature_row)
+        # A cursor only when the page came back full: a short page is the end of
+        # the playlist, and a cursor past it would invite an empty request.
+        next_cursor = (
+            encode_playlist_cursor(mapped[-1].position, mapped[-1].playlist_track_id)
+            if len(mapped) == page_size
+            else None
+        )
+        return PlaylistDetail(
+            id=self._coerce_int(header["id"]),
+            name=header["name"],
+            description=header["description"],
+            spotify_id=header["spotify_id"],
+            spotify_url=spotify_playlist_url(header["spotify_id"]),
+            last_modified=header["last_modified"],
+            ownership=header["ownership"],
+            owner=header["owner"],
+            account=header["account"],
+            track_count=self._coerce_int(header["track_count"]),
+            total_duration_ms=self._coerce_int(header["total_duration_ms"]),
+            first_added_at=header["first_added_at"],
+            last_added_at=header["last_added_at"],
+            feature_averages=feature_averages,
+            rows=mapped,
+            next_cursor=next_cursor,
+            limit=page_size,
         )
 
     async def export_history(

@@ -847,3 +847,132 @@ class LibraryGrid(BaseModel):
     def has_playlists(self) -> bool:
         """Whether the grid has any card; the page's empty state is the negation."""
         return bool(self.cards)
+
+
+# ---------------------------------------------------------------------------
+# Playlist detail (D-2)
+# ---------------------------------------------------------------------------
+
+
+class PlaylistTrackRow(BaseModel):
+    """One track in a playlist's ordered list — and the dual-action row's input.
+
+    The projection is deliberately the shape :func:`track_actions` (B-6) reads:
+    ``name``, ``artist_name``, ``track_id``, ``spotify_id``, ``spotify_uri``.
+    The playlist's own order is ``position``; ``added_at`` is the membership
+    row's addition moment, ``None`` for the 271,436 rows the import stored
+    without one, and ``added_at_label`` is its server-rendered relative phrase
+    — the same treatment the history rows get (C-5), so no script is needed.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    playlist_track_id: int = Field(description="``playlist_tracks.id`` of this row")
+    position: int = Field(description="The playlist's own order for this track")
+    track_id: int = Field(description="``tracks.id``, for the Open context link")
+    name: str = Field(description="Track name")
+    artist_name: str = Field(description="Primary artist name")
+    genre: str | None = Field(default=None, description="First artist genre tag")
+    duration_ms: int | None = Field(
+        default=None, description="Track duration, ``None`` when unknown"
+    )
+    added_at: datetime.datetime | None = Field(
+        default=None, description="When the track was added, when known"
+    )
+    added_at_label: str | None = Field(
+        default=None, description='Relative phrase for added_at, e.g. "a month ago"'
+    )
+    added_by: str | None = Field(
+        default=None, description="Spotify user who added the track, when stored"
+    )
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+
+
+class PlaylistFeatureAverages(BaseModel):
+    """The mean audio features of a playlist's tracks (D-2).
+
+    ``tracks_with_features`` is how many membership rows carried a
+    ``track_features`` row; it is *not* the playlist's track count, and the page
+    says which of the two the means cover.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tracks_with_features: int = Field(ge=0, description="Rows the means cover")
+    danceability: float = Field(description="0.0-1.0")
+    energy: float = Field(description="0.0-1.0")
+    loudness: float = Field(description="dB, typically -60 to 0")
+    speechiness: float = Field(description="0.0-1.0")
+    acousticness: float = Field(description="0.0-1.0")
+    instrumentalness: float = Field(description="0.0-1.0")
+    liveness: float = Field(description="0.0-1.0")
+    valence: float = Field(description="0.0-1.0 musical positivity")
+    tempo: float = Field(description="Beats per minute")
+
+
+class PlaylistDetail(BaseModel):
+    """One playlist's metadata plus one ordered page of its tracks (D-2).
+
+    ``ownership`` is the grid's classification, verbatim; ``owner`` names the
+    user who added most of the tracks, and ``account`` is the account holder, so
+    the page can say *whose* playlist an owned one is rather than only that it is
+    owned.
+
+    ``total_duration_ms`` is summed from the tracks' own durations (the stored
+    ``user_playlists.total_duration_ms`` is 0 for every row);
+    ``track_count`` is counted over the rows that resolve to a track.
+
+    ``next_cursor`` is present only when a full page came back, so "no cursor"
+    means "this is the end" — the same contract ``PlaybackHistoryPage`` keeps.
+    ``limit`` is the page size that produced ``rows``.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(description="``user_playlists.id``")
+    name: str = Field(description="Playlist name")
+    description: str | None = Field(default=None, description="Playlist description")
+    spotify_id: str | None = Field(
+        default=None, description="Real Spotify playlist id, when the row has one"
+    )
+    spotify_url: str | None = Field(
+        default=None, description="``open.spotify.com`` URL, ``None`` for a local id"
+    )
+    last_modified: datetime.date | None = Field(
+        default=None, description="Spotify-side modification date, when known"
+    )
+    ownership: Ownership = Field(
+        default="owned", description="Whether the account owns or follows it"
+    )
+    owner: str | None = Field(
+        default=None, description="Who added most of the tracks, when known"
+    )
+    account: str | None = Field(
+        default=None, description="The account holder's own Spotify user id"
+    )
+    track_count: int = Field(default=0, ge=0, description="Tracks that resolve")
+    total_duration_ms: int = Field(
+        default=0, ge=0, description="Summed from the tracks' own durations"
+    )
+    first_added_at: datetime.datetime | None = Field(
+        default=None, description="Earliest addition moment, when known"
+    )
+    last_added_at: datetime.datetime | None = Field(
+        default=None, description="Most recent addition moment, when known"
+    )
+    feature_averages: PlaylistFeatureAverages | None = Field(
+        default=None, description="Mean features, or None when none are measured"
+    )
+    rows: list[PlaylistTrackRow] = Field(
+        default_factory=list, description="This page of tracks, in playlist order"
+    )
+    next_cursor: str | None = Field(
+        default=None, description="Opaque cursor for the next page, or None at the end"
+    )
+    limit: int = Field(ge=1, description="Page size that produced these rows")
+
+    @property
+    def is_owned(self) -> bool:
+        """Whether the account owns (and could write) this playlist."""
+        return self.ownership == "owned"
