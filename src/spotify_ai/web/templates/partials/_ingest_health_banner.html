@@ -1,0 +1,19 @@
+{# G-7 · the staleness mark, carried by base.html on every page.
+
+   Rendered by GET /ingest-health/banner. Body is empty when every category is
+   fresh, so a healthy rail adds no markup. Each stale category is named with
+   why it is marked: a category that never ran and one that last failed read as
+   different problems, and the owner needs to tell them apart. #}
+{% if stale %}
+<div class="ui-banner ui-banner-warning" role="status"
+     data-testid="ingest-stale-banner"
+     data-surface="{{ surface or 'all' }}">
+  <strong>Ingest is behind</strong>
+  <p>
+    {% for entry in stale %}{{ entry.label }} ({{ entry.overdue_label }}){% if not loop.last %}, {% endif %}{% endfor %}
+    &mdash; {{ "these categories are" if stale|length > 1 else "this category is" }} stale,
+    so data on this page may be out of date.
+    <a href="/system-status">Ingest health</a>
+  </p>
+</div>
+{% endif %}

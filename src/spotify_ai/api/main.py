@@ -42,6 +42,7 @@ from spotify_ai.api.ui_routes import router as ui_router
 from spotify_ai.api.visualizer_routes import router as visualizer_router
 
 from spotify_ai.db.session import async_engine
+from spotify_ai.web.ingest_health_routes import router as ingest_health_router
 from spotify_ai.web.pages import router as pages_router
 from spotify_ai.web.routes import router as web_router
 
@@ -236,9 +237,13 @@ def create_app() -> FastAPI:
     # Server-rendered pages (Jinja2 + HTMX) — mounted before the root-level
     # Spotify OAuth routes so the dashboard owns "/".
     app.include_router(pages_router)
+    app.include_router(ingest_health_router)
     app.include_router(session_router)
     app.include_router(spotify_router)
     app.include_router(spotify_root_router)
+    # I-13: GET /metrics (Prometheus text), GET /api/system/traces and
+    # GET /api/system/trace/{correlation_id} — the observability router.
+    app.include_router(observability_router)
     app.include_router(system_router)
     app.include_router(taste_router)
     app.include_router(ui_router)

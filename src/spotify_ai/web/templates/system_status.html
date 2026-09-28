@@ -72,6 +72,18 @@
     </div>
     <div class="card-body">
       <div id="events-log" style="font-family: monospace; font-size: 0.85rem; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;">
+<!-- G-7 · ingest health: the last success and the interval of every ingest
+     category, and the manual run beside them. Loaded as a fragment so the read
+     and the action stay in one module; refreshed every 60s so the table catches
+     up with a run whose button press already returned. -->
+<section class="dashboard-section" id="ingest-health-panel"
+         hx-get="/ingest-health/table"
+         hx-trigger="load, every 60s"
+         hx-swap="innerHTML">
+  <div class="card">
+    <div class="card-body ui-text-muted">Loading ingest health…</div>
+  </div>
+</section>
         <span style="color: var(--text-secondary);">No system events recorded yet.</span>
       </div>
     </div>
