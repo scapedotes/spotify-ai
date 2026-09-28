@@ -63,6 +63,11 @@ being built here. Feature names in `code` are the roadmap item ids that deliver 
 - **Social presence / online-user strips** (image 1): needs other users; contradicts `R-5`'s default
   of a private single-user tool.
 - **Comments and Video tabs** (image 18): YouTube-Music-shaped features with no data source here.
-- **AI-generated cover images** (image 9): a paid image-model dependency for a cosmetic result; the
-  roadmap's `D-10` covers playlist cover *selection* from existing artwork instead, and records the
-  AI-image idea as a deliberate deferral.
+- **AI-generated cover images** (image 9): **deferred by `D-10`, recorded here for its reason rather
+  than left as an unimplemented stub.** The reason is cost against value: a paid image model (its
+  per-image price, a new network dependency and a second failure mode on the request path) buys a
+  purely cosmetic result, while `D-10` already covers the functional need — a cover is chosen from
+  the album artwork this database already holds, or uploaded as real bytes. Nothing in
+  `spotify_ai.db.playlist_covers` or `spotify_ai.web.covers` generates, or calls out for, an image,
+  and none of it sits behind a disabled flag: there is nothing to switch on. The roadmap's own
+  `## Anti-scope` section carries the same record under `IMG-9`.
