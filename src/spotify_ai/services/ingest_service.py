@@ -3,14 +3,20 @@
 Six independent sources, each idempotent and each recording its own cursor in
 ``sync_state`` so the scheduler can ask "what is due?" and run only that:
 
-===============  ==========================================================
-recently_played  new plays into ``listening_history``
-liked_songs      Liked Songs into ``saved_tracks`` (+ a ``save`` taste signal)
-playlists        playlists and their memberships
-followed_artists followed artists
-top_items        Spotify's top artists and tracks for a time range
-artist_genres    Spotify genres + popularity per artist, by play volume
-===============  ==========================================================
+==========================  ==================================================
+recently_played             new plays into ``listening_history``
+liked_songs                 Liked Songs into ``saved_tracks`` (+ a ``save`` taste signal)
+playlists                   playlists and their memberships
+followed_artists            followed artists
+top_items                   Spotify's top artists and tracks for a time range
+artist_genres               Spotify genres + popularity per artist, by play volume
+==========================  ==================================================
+
+The *second* genre source (roadmap F-13) is deliberately not one of the six: it
+is a bounded, rate-limited backfill for the artists Spotify answered with
+nothing, and it runs as its own one-shot pass (``spotify-ai second-genres``, or
+``GenreProvenanceService``) rather than on the ingest tick.  See
+:mod:`spotify_ai.services.genre_provenance_service`.
 
 Everything runs on synchronous sessions in a worker thread — the scheduler owns
 the event loop, and a slow Spotify page must never stall a request.  Tokens come
@@ -665,12 +671,24 @@ class SpotifyIngestService:
 
     @classmethod
     def _genre_pending_statement(cls, min_plays: int, max_artists: int = 0) -> Any:
-        """Artists still missing genres, most-played first."""
+        """Artists still missing genres, most-played first.
+
+        An artist the *second* genre source has already answered is skipped: an
+        empty answer from Spotify is exactly what sent it to the second source,
+        and asking Spotify again would overwrite the genres that source found
+        with the same empty list (roadmap F-13).
+        """
+        from spotify_ai.db.models import ArtistGenreSource
+
         play_counts = cls._play_counts_subquery(min_plays)
+        answered_elsewhere = select(ArtistGenreSource.artist_id).where(
+            ArtistGenreSource.source != "spotify"
+        )
         stmt = (
             select(Artist)
             .join(play_counts, play_counts.c.artist_id == Artist.id)
             .where(Artist.genre_synced_at.is_(None))
+            .where(Artist.id.not_in(answered_elsewhere))
             .order_by(play_counts.c.plays.desc())
         )
         if max_artists:

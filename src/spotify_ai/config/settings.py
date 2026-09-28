@@ -486,6 +486,29 @@ class Settings(BaseSettings):
     genius_api_key: str = ""
     newsapi_api_key: str = ""
 
+    # ── Second genre source (roadmap F-13 / v2 P1-8) ───────────────────────────
+    # Spotify's artist endpoint is the first genre source and its ceiling is
+    # KI-011: 1,620 played artists whose Spotify genres came back empty.  The
+    # second source fills that gap and labels every genre it produces.
+    #
+    #   SECOND_GENRE_SOURCE=off          the documented default: no calls at all
+    #   SECOND_GENRE_SOURCE=musicbrainz  key-less; ≤1 request/second by its terms
+    #   SECOND_GENRE_SOURCE=lastfm       needs LASTFM_API_KEY
+    #   SECOND_GENRE_SOURCE=discogs      needs DISCOGS_TOKEN
+    second_genre_source: str = "off"
+    lastfm_api_key: str = ""
+    discogs_token: str = ""
+    #: MusicBrainz's terms require a descriptive User-Agent, not a credential.
+    musicbrainz_user_agent: str = "spotify-ai/1.0 ( personal analytics )"
+    #: Seconds between two calls to the second source (its published ceiling).
+    second_genre_min_interval_seconds: float = 1.0
+    #: How long a cached lookup — found *or* empty — is trusted before re-asking.
+    second_genre_cache_ttl_days: int = 30
+    #: Backoff before an artist whose lookup errored is retried.
+    second_genre_error_backoff_seconds: int = 3600
+    #: Only artists with at least this many plays are worth an external lookup.
+    second_genre_min_plays: int = 5
+
     # ── Enrichment: Pipeline Settings ──────────────────────────────────────────
     enrichment_batch_size: int = 10
     enrichment_batch_delay: float = 1.0
