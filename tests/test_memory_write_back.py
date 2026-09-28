@@ -67,6 +67,7 @@ from spotify_ai.ai.memory.write_back import (
     FEEDBACK_RULE,
     INGEST_CONFIDENCE,
     INGEST_MIN_NEW_PLAYS,
+    INGEST_PLAY_CATEGORY,
     INGEST_RULES,
     MemoryWriteBack,
     chat_candidate,
@@ -300,6 +301,30 @@ class TestIngestRule:
             )
             == []
         )
+
+    def test_the_rulebook_names_sources_the_ingest_service_runs(self):
+        """A rename in the service must fail here, not silently stop writes."""
+        from spotify_ai.services.ingest_service import SOURCE_INTERVALS
+
+        sources = set(SOURCE_INTERVALS)
+        assert set(INGEST_RULES) <= sources
+        assert INGEST_PLAY_CATEGORY in sources
+
+    def test_the_rulebook_count_keys_are_the_ones_the_summaries_carry(self):
+        """The count keys, checked against the summaries' own field names.
+
+        ``sync_liked_songs`` returns ``inserted``, ``sync_followed_artists``
+        ``added``, ``sync_playlists`` ``memberships_added`` and
+        ``sync_recently_played`` ``inserted`` — the four keys below.
+        """
+        assert {key for key, _, _ in INGEST_RULES.values()} == {
+            "inserted",
+            "added",
+            "memberships_added",
+        }
+        assert INGEST_RULES["liked_songs"][0] == "inserted"
+        assert INGEST_RULES["followed_artists"][0] == "added"
+        assert INGEST_RULES["playlists"][0] == "memberships_added"
 
     def test_artist_genres_and_top_items_are_not_remembered(self):
         """They re-derive what is already known; the rulebook does not list them."""
@@ -789,6 +814,7 @@ class TestAWeekOfDailyUseFillsTheStore:
                         written += 1
 
         assert written >= 100, f"a week of use produced only {written} rows"
+        print(f"\n[a week of daily use] {written} memories, one per activity")
         assert len(store.calls) == written
         assert all(call["provenance"].rule for call in store.calls)
         assert all(0.0 <= call["provenance"].confidence <= 1.0 for call in store.calls)

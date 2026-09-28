@@ -108,6 +108,11 @@ INGEST_MIN_NEW_PLAYS = 25
 
 INGEST_PLAY_RULE = "ingest.play_volume"
 
+#: The ``run_due`` source whose summary carries the play delta.  Named here so
+#: the rule and the service's own source list can be checked against each other
+#: (``tests/test_memory_write_back.py``).
+INGEST_PLAY_CATEGORY = "recently_played"
+
 #: Spotify's own API said so, and the row is a copy of its answer.
 INGEST_CONFIDENCE = 0.9
 
@@ -263,7 +268,7 @@ def worth_remembering_from_ingest(result: Mapping[str, Any]) -> list[Candidate]:
             )
         )
 
-    plays = summaries.get("recently_played")
+    plays = summaries.get(INGEST_PLAY_CATEGORY)
     if isinstance(plays, Mapping) and plays.get("status") in (None, "success"):
         inserted = _as_int(plays.get("inserted"))
         if inserted >= INGEST_MIN_NEW_PLAYS:
