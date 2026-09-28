@@ -67,6 +67,26 @@ revision is still `spotify-ai-00010-2ff`.
   Library section beside Insights. A year the data does not hold gets an honest empty state, never
   another year's numbers. Verified locally (offline suite plus live tests against the shared
   database); the deployed-URL half stays open until the owner deploys.
+- **`C-13` — the chart honesty pass: every chart states its query, its period, its row count and its
+  coverage, and no chart interpolates a series.** A new vocabulary
+  (`spotify_ai.analytics.provenance` — `Coverage`, `ChartProvenance`, `DailyTrendSeries`) and one
+  Jinja macro (`chart_provenance`, in `_macros.html`) put a footer on all eleven chart surfaces
+  (daily trend, the explorer's bar/line/heatmap, mood map, tempo breakdown, listening clock, hourly
+  heatmap, streak calendar, platform bars, and the three leaderboards), each naming the `db.queries`
+  function that produced it, the window it was counted over, how many rows it returned, and its
+  coverage — partial coverage states the fraction *and its denominator*
+  (*"99.00 % of 100 played tracks have audio features"*), and a complete series says so in words
+  rather than inventing a percentage. The daily trend is the substantive fix: `daily_listening` has
+  one row per day **with** plays, so a day with none was simply absent and the line was drawn between
+  the rows either side of it — `daily_trend_series` now lays the query's rows over the window they
+  were measured against, one point per calendar day, marking a day the query returned nothing for as
+  a gap with no value. The SVG draws one path per run of consecutive present days (`line_segments`),
+  so the line cannot span a gap, and the gap renders as its own marker at its own calendar position;
+  the explorer's line chart breaks the same way. `tests/test_chart_honesty.py` (68 tests) renders
+  every chart partial and reads the four facts off the footer, pins the rendered series to a fixture
+  query in both directions, counts the runs and the gap markers, holds the template's percentage
+  format to `coverage_phrase` to the character, and re-checks the series-equals-the-query invariant
+  against the live database.
 - **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
   `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
   discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says
