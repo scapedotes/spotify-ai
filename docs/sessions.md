@@ -86,4 +86,7 @@ live longest (365d): start=2026-05-11T09:50:59+00:00 minutes=1620.5 plays=516
 ```
 
 Every number above is printed by `tests/test_listening_sessions.py` when it runs with `-s` against a
-reachable database.
+reachable database, except the all-time longest session in the limits above: that one comes from the
+same `SESSION_ISLAND_CTES` with the window removed (`GROUP BY session_id ORDER BY plays DESC`), read
+once through the proxy.  Nothing in this file is a projection — a reader can reproduce each line with
+the query it names.
