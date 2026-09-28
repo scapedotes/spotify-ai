@@ -31,6 +31,16 @@ from spotify_ai.services.cost_guardrails import SPENDING_JOBS
 logger = logging.getLogger(__name__)
 
 
+def _seconds_between(started: datetime, finished: datetime) -> float:
+    """The whole seconds between two moments, never negative.
+
+    A clock that steps backwards between the two readings (NTP, a test's fake
+    clock) must not put a negative duration on a ledger row: the page would
+    render it as if the job had finished before it began.
+    """
+    return round(max(0.0, (finished - started).total_seconds()), 3)
+
+
 class LearningScheduler:
     """Run the ingest, enrich, taste, snapshot and insight jobs on timers."""
 
@@ -218,20 +228,36 @@ class LearningScheduler:
         return await self._run_recorded(name, lambda: asyncio.to_thread(fn))
 
     async def _run_tracked_async(
-        self, name: str, factory: Callable[[], Any]
+        self, name: str, factory: Callable[[], Any], *, record: bool = True
     ) -> dict[str, Any]:
         """Run an *async* job on the app's event loop.
 
         Async jobs must not be pushed through ``asyncio.run`` in a worker thread:
         the shared async engine's connections are bound to the app's loop, and a
         fresh loop fails with "attached to a different loop".
+
+        ``record=False`` means the job writes its own ledger row (see
+        :meth:`_run_recorded`).
         """
-        return await self._run_recorded(name, factory)
+        return await self._run_recorded(name, factory, record=record)
 
     async def _run_recorded(
-        self, name: str, invoke: Callable[[], Any]
+        self,
+        name: str,
+        invoke: Callable[[], Any],
+        *,
+        record: bool = True,
     ) -> dict[str, Any]:
-        """Execute *invoke*, record bookkeeping and a ``learning_runs`` row."""
+        """Execute *invoke*, record bookkeeping and a ``learning_runs`` row.
+
+        ``record=False`` is for a job that writes its own ledger row: the
+        bookkeeping below still happens, but the loop does not add a second row
+        for the same pass.  ``enrich`` is the one job that does this (G-6): every
+        enrichment pass records itself in ``enrichment_jobs`` from inside the
+        pipeline, so a loop-written ``learning.enrich`` row beside it would be
+        the same pass counted twice.  ``vibe-backfill`` and ``digest`` write
+        their rows themselves on the same principle.
+        """
         state = self._jobs[name]
         started = datetime.now(UTC)
         try:
@@ -247,9 +273,16 @@ class LearningScheduler:
             state["last_status"] = "error"
             state["last_error"] = str(exc)[:500]
             state["runs"] += 1
-            self._record_run(
-                f"learning.{name}", "error", 0, 0, {"error": str(exc)[:500]}
-            )
+            if record:
+                self._record_run(
+                    f"learning.{name}",
+                    "error",
+                    0,
+                    0,
+                    {"error": str(exc)[:500]},
+                    started_at=started,
+                    finished_at=datetime.now(UTC),
+                )
             return {"status": "error", "error": str(exc)[:500]}
 
         state["last_run"] = started
@@ -260,34 +293,61 @@ class LearningScheduler:
             int(result.get("items_processed", 0)) if isinstance(result, dict) else 0
         )
         created = int(result.get("items_created", 0)) if isinstance(result, dict) else 0
-        self._record_run(
-            f"learning.{name}",
-            status,
-            processed,
-            created,
-            result if isinstance(result, dict) else {},
-        )
+        if record:
+            self._record_run(
+                f"learning.{name}",
+                status,
+                processed,
+                created,
+                result if isinstance(result, dict) else {},
+                started_at=started,
+                finished_at=datetime.now(UTC),
+            )
         return result if isinstance(result, dict) else {"status": status}
 
     @staticmethod
     def _record_run(
-        kind: str, status: str, processed: int, created: int, details: dict[str, Any]
+        kind: str,
+        status: str,
+        processed: int,
+        created: int,
+        details: dict[str, Any],
+        *,
+        started_at: datetime | None = None,
+        finished_at: datetime | None = None,
     ) -> None:
-        """Write one ``learning_runs`` audit row (best-effort)."""
+        """Write one ``learning_runs`` audit row (best-effort).
+
+        The row carries what the page needs to account for the pass: rows in
+        (``items_processed``), rows out (``items_created``), the status it
+        earned, and the duration — ``started_at`` is the moment the job began
+        and ``finished_at`` the moment it returned.  Both used to be ``now()``
+        inside the same statement, so every row in the ledger claimed to have
+        taken no time at all; that zero is why the page reads
+        ``details->>'duration_seconds'`` first and shows an em dash when a row
+        has neither.  A cost line is recorded when the job reports one (the
+        LLM-spending jobs put ``cost_usd`` in their result); a job that spends
+        nothing records none rather than a fabricated zero.
+        """
         try:
             from spotify_ai.db.models import LearningRun
             from spotify_ai.db.session import sync_session_factory
 
+            now = datetime.now(UTC)
+            started = started_at or now
+            finished = finished_at or now
+            payload: dict[str, Any] = dict(details)
+            payload.setdefault("duration_seconds", _seconds_between(started, finished))
             with sync_session_factory() as db:
                 db.add(
                     LearningRun(
                         kind=kind,
                         status=status,
-                        started_at=datetime.now(UTC),
-                        finished_at=datetime.now(UTC),
+                        started_at=started,
+                        finished_at=finished,
                         items_processed=processed,
                         items_created=created,
-                        details=details,
+                        details=payload,
                     )
                 )
                 db.commit()
@@ -358,9 +418,23 @@ class LearningScheduler:
                     "items_processed": result.tracks_processed,
                     "items_created": result.vibe_enriched + result.lyrics_enriched,
                     "errors": result.errors,
+                    # G-6: the pass's own accounting, so the loop's state and the
+                    # ledger agree on what the pass did.
+                    "rows_in": result.tracks_processed
+                    + result.vibe_tracks_seen
+                    + result.audio_tracks_seen,
+                    "rows_out": result.lyrics_enriched
+                    + result.cultural_enriched
+                    + result.vibe_enriched
+                    + result.audio_enriched
+                    + result.tracks_stats_updated
+                    + result.scraper_references_stored,
                 }
 
-        return await self._run_tracked_async("enrich", _run)
+        # The pipeline records the pass itself, in ``enrichment_jobs`` (G-6), so
+        # this loop must not add a ``learning.enrich`` row for the same pass:
+        # one pass, one row.  The bookkeeping below still runs either way.
+        return await self._run_tracked_async("enrich", _run, record=False)
 
     async def _write_back_enrichment(self, result: Any) -> None:
         """Remember the most-played, newly-enriched track of one run."""

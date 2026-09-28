@@ -10,6 +10,7 @@ The enrichment is *async-compatible* and runs as an ``asyncio.Task`` so the
 request handler returns immediately — no blocking.
 """
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +23,8 @@ from spotify_ai.db.models import EnrichmentJob
 from spotify_ai.db.session import async_session_factory
 from spotify_ai.enrichment.pipeline import EnrichmentPipeline
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api", tags=["enrich"])
 
 # ---------------------------------------------------------------------------
@@ -30,36 +33,42 @@ router = APIRouter(prefix="/api", tags=["enrich"])
 
 
 async def _run_enrichment(job_id: str, mode: str = "all", limit: int = 100) -> None:
-    """Execute the pipeline and store the outcome on the job record."""
+    """Execute the pipeline; the pass ledger records the outcome on the job row.
+
+    The row the route created is the row the pass writes itself — ``job_id`` is
+    handed to :meth:`EnrichmentPipeline.run_all`, so G-6's accounting (rows
+    in/out, cost, duration, verdict) lands on the job the caller is polling
+    instead of a second row beside it.  A pass that raises has already recorded
+    its own ``failed`` row; this handler only makes sure a row cannot be left
+    claiming ``running`` because that write did not land.
+    """
     async with async_session_factory() as session:
+        job = await session.get(EnrichmentJob, job_id)
+        if job is None:
+            return  # Job was deleted before we could start
+
+        job.status = "running"
+        job.started_at = datetime.now(UTC)
+        await session.commit()
+
+        pipeline = EnrichmentPipeline()
         try:
-            job = await session.get(EnrichmentJob, job_id)
-            if job is None:
-                return  # Job was deleted before we could start
-
-            job.status = "running"
-            job.started_at = datetime.now(UTC)
-            await session.commit()
-
-            pipeline = EnrichmentPipeline()
-            result = await pipeline.run_all(session=session, mode=mode, limit=limit)
-
-            job.status = "completed"
-            job.result = {
-                "tracks_processed": result.tracks_processed,
-                "lyrics_enriched": result.lyrics_enriched,
-                "cultural_enriched": result.cultural_enriched,
-                "vibe_enriched": result.vibe_enriched,
-                "audio_enriched": result.audio_enriched,
-                "errors": result.errors,
-                "details": result.details,
-            }
+            await pipeline.run_all(
+                session=session,
+                mode=mode,
+                limit=limit,
+                job_id=job_id,
+            )
         except Exception as exc:
-            job.status = "failed"
-            job.error = str(exc)
-        finally:
-            job.completed_at = datetime.now(UTC)
-            await session.commit()
+            logger.exception("Enrichment job %s failed", job_id)
+            # Terminal on purpose: when the ledger's own write landed this is a
+            # no-op restatement, and when it did not this is the last chance to
+            # stop the poller reading "running" for ever.
+            if job.status == "running":
+                job.status = "failed"
+                job.error = f"{type(exc).__name__}: {exc}"[:500]
+                job.completed_at = datetime.now(UTC)
+                await session.commit()
 
 
 # ---------------------------------------------------------------------------

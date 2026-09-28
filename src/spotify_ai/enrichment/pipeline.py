@@ -32,6 +32,7 @@ from spotify_ai.db.queries import (
 from spotify_ai.enrichment.audio_feature_service import AudioFeatureService
 from spotify_ai.enrichment.cultural_service import CulturalService
 from spotify_ai.enrichment.lyrics_service import LyricsService
+from spotify_ai.enrichment.pass_ledger import PassLedger
 from spotify_ai.enrichment.scrapers.scraper_service import ScraperService
 from spotify_ai.enrichment.track_stats_service import TrackStatsService
 from spotify_ai.enrichment.vibe_vector_service import VibeVectorService
@@ -60,6 +61,11 @@ class EnrichmentResult:
     scraper_references_stored: int = 0
     scraper_errors: int = 0
     audio_enriched: int = 0
+    #: Tracks the audio pass looked at — the third work list, and the one that
+    #: used to leave no trace at all.  G-6's ledger sums the work lists into
+    #: ``rows_in``, so a pass that could not report its own size was a pass whose
+    #: rows-in was silently short.
+    audio_tracks_seen: int = 0
     errors: int = 0
     details: list[dict[str, Any]] = field(default_factory=list)
     tracks_vibe_details: list[dict[str, Any]] = field(default_factory=list)
@@ -143,8 +149,23 @@ class EnrichmentPipeline:
         limit: int = 100,
         spotify_token: str | None = None,
         min_plays: int | None = None,
+        job_id: str | None = None,
     ) -> EnrichmentResult:
-        """Run the enrichment pipeline for tracks needing it.
+        """Run the enrichment pipeline, and record the pass in the ledger (G-6).
+
+        This is the one door every enrichment trigger comes through — the CLI
+        (``spotify-ai enrich``), ``POST /api/enrich``, the in-process
+        :class:`~spotify_ai.services.background_scheduler.BackgroundScheduler`
+        and the learning loop — which is why the pass is timed and accounted
+        *here* rather than in each caller: one row per pass, whichever door it
+        used.
+
+        The row is written **after** the passes end (or after one raises): a
+        failed pass leaves an ``enrichment_jobs`` row with its ``error`` and a
+        ``failed`` verdict, so an errored run is readable on ``/jobs`` without
+        opening a log.  Auditing is best-effort and never changes the pass's
+        outcome — the result is returned, and the exception re-raised, exactly
+        as before.
 
         Args:
             session: An async SQLAlchemy session (already acquired).
@@ -155,9 +176,42 @@ class EnrichmentPipeline:
                 ``settings.enrichment_min_plays``; the work list is ordered by
                 play count either way, so a bounded run always spends its LLM
                 calls on the most-listened tracks first.
+            job_id: The ``enrichment_jobs`` row this pass belongs to, when the
+                caller created one to poll (``POST /api/enrich``).  The ledger
+                then updates that row instead of adding a second one.
 
         Returns:
             An ``EnrichmentResult`` with counts.
+        """
+        ledger = PassLedger(mode=mode, limit=limit, job_id=job_id)
+        try:
+            result = await self._run_passes(
+                session=session,
+                mode=mode,
+                limit=limit,
+                spotify_token=spotify_token,
+                min_plays=min_plays,
+            )
+        except Exception as exc:
+            await ledger.failed(session, exc)
+            raise
+        await ledger.finished(session, result)
+        return result
+
+    async def _run_passes(
+        self,
+        session: AsyncSession,
+        mode: str = "all",
+        limit: int = 100,
+        spotify_token: str | None = None,
+        min_plays: int | None = None,
+    ) -> EnrichmentResult:
+        """Run every pass the mode enables and return their tallies.
+
+        The body of the pipeline, without the ledger: a caller that needs the
+        counts but not a recorded pass (a probe, a backfill's own bookkeeping)
+        can call this directly, and :meth:`run_all` wraps it with the pass's
+        timing, cost and verdict.
         """
         result = EnrichmentResult()
         min_plays = (
@@ -456,6 +510,7 @@ class EnrichmentPipeline:
             session,
             limit=limit,
         )
+        result.audio_tracks_seen = len(audio_tracks)
         if not audio_tracks:
             logger.info("No tracks need audio features")
             return
