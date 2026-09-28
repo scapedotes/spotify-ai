@@ -18,7 +18,7 @@ from spotify_ai.db.queries import (
     get_tracks_needing_enrichment,
     get_tracks_needing_stats,
     get_tracks_needing_vibe_vectors,
-    search_tracks,
+    search_catalog,
     upsert_track_audio_features_stmt,
 )
 from sqlalchemy import TextClause
@@ -325,31 +325,35 @@ class TestTracksNeedingEnrichment:
 
 
 # ---------------------------------------------------------------------------
-# Search Tracks
+# Search (E-9: one field over tracks, artists, albums and playlists)
 # ---------------------------------------------------------------------------
 
 
-class TestSearchTracks:
-    """Property-based invariants for ``search_tracks``."""
+class TestSearchCatalog:
+    """Property-based invariants for ``search_catalog``."""
 
     @given(query=valid_text, limit=small_ints)
     @settings(max_examples=50)
     def test_returns_textclause(self, query: str, limit: int) -> None:
-        stmt = search_tracks(query=query, limit=limit)
+        stmt = search_catalog(query=query, limit=limit)
         _assert_textclause(stmt, "SELECT")
-        sql = str(stmt)
+        sql = str(stmt).upper()
         assert "LOWER" in sql
         assert "LIMIT" in sql
+        # Every kind is in the statement unless the caller narrows it, and the
+        # user's own wildcards are escaped so no branch can match everything.
+        assert sql.count("UNION ALL") == 3
+        assert "ESCAPE" in sql
 
     @given(limit=large_ints)
     @settings(max_examples=5)
     def test_large_limit(self, limit: int) -> None:
-        stmt = search_tracks(query="test", limit=limit)
+        stmt = search_catalog(query="test", limit=limit)
         _assert_textclause(stmt, "LIMIT")
 
     def test_empty_query(self) -> None:
         """Empty search query still produces valid SQL with LOWER and LIMIT."""
-        stmt = search_tracks(query="", limit=20)
+        stmt = search_catalog(query="", limit=20)
         _assert_textclause(stmt, "LOWER")
         _assert_textclause(stmt, "LIMIT")
 

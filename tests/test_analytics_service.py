@@ -967,82 +967,120 @@ class TestStreak:
 
 
 # =============================================================================
-# search_tracks
+# search_catalog (E-9: tracks, artists, albums and playlists in one field)
 # =============================================================================
 
+#: The columns the search statement selects, in order.
+_SEARCH_COLUMNS = [
+    "kind",
+    "id",
+    "name",
+    "subtitle",
+    "duration_ms",
+    "display",
+    "spotify_uri",
+    "match_rank",
+]
 
-class TestSearchTracks:
+
+class TestSearchCatalog:
     def setup_method(self) -> None:
         _reset()
 
-    def test_returns_search_results(self) -> None:
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
+    def test_returns_every_kind_with_its_own_context(self) -> None:
         rows = [
-            (1, "Bohemian Rhapsody", "Queen", 354000, "Queen -- Bohemian Rhapsody"),
-            (2, "Imagine", "John Lennon", 183000, "John Lennon -- Imagine"),
+            (
+                "artist",
+                1,
+                "Queen",
+                "",
+                None,
+                "Queen",
+                "spotify:artist:1dfeR4HaWDbWqQkyWmB13v",
+                0,
+            ),
+            (
+                "track",
+                2,
+                "Bohemian Rhapsody",
+                "Queen",
+                354000,
+                "Queen -- Bohemian Rhapsody",
+                "spotify:track:7tFiyTwD0nx5a1eklYtX2J",
+                0,
+            ),
+            (
+                "album",
+                3,
+                "A Night at the Opera",
+                "",
+                None,
+                "A Night at the Opera",
+                "local:album:ebc92f294a1fa9c4",
+                1,
+            ),
         ]
-        session = make_mock_session(columns, fetchall_rows=rows)
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=rows)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("imagine"))
+        result = _asyncio_run(svc.search_catalog("queen"))
 
-        assert len(result) == 2
+        assert [row.kind for row in result] == ["artist", "track", "album"]
         assert isinstance(result[0], SearchResult)
-        assert result[0].id == 1
-        assert result[0].name == "Bohemian Rhapsody"
-        assert result[0].artist_name == "Queen"
-        assert result[0].duration_ms == 354000
-        assert result[0].display == "Queen -- Bohemian Rhapsody"
+        assert result[1].id == 2
+        assert result[1].name == "Bohemian Rhapsody"
+        assert result[1].artist_name == "Queen"
+        assert result[1].subtitle == "Queen"
+        assert result[1].duration_ms == 354000
+        assert result[1].display == "Queen -- Bohemian Rhapsody"
+        assert result[1].spotify_id == "7tFiyTwD0nx5a1eklYtX2J"
+        # A synthetic URI (KI-027) leaves the id empty so the surface falls back
+        # to Spotify's search URL instead of linking a page that does not exist.
+        assert result[0].artist_name == ""
+        assert result[2].spotify_id is None
 
     def test_empty_query_returns_empty_list(self) -> None:
-        session = make_mock_session(
-            ["id", "name", "artist_name", "duration_ms", "display"]
-        )
+        session = make_mock_session(_SEARCH_COLUMNS)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks(""))
+        result = _asyncio_run(svc.search_catalog(""))
         assert result == []
         session.execute.assert_not_called()
 
     def test_whitespace_query_returns_empty_list(self) -> None:
-        session = make_mock_session(
-            ["id", "name", "artist_name", "duration_ms", "display"]
-        )
+        session = make_mock_session(_SEARCH_COLUMNS)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("   \t  "))
+        result = _asyncio_run(svc.search_catalog("   \t  "))
         assert result == []
         session.execute.assert_not_called()
 
     def test_none_duration_ms_stays_none(self) -> None:
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
-        rows = [(1, "Track", "Artist", None, "Artist -- Track")]
-        session = make_mock_session(columns, fetchall_rows=rows)
+        rows = [("artist", 1, "Queen", "", None, "Queen", None, 0)]
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=rows)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("track"))
+        result = _asyncio_run(svc.search_catalog("queen"))
 
         assert result[0].duration_ms is None
 
     def test_no_results(self) -> None:
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
-        session = make_mock_session(columns, fetchall_rows=[])
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=[])
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("zzz"))
+        result = _asyncio_run(svc.search_catalog("zzz"))
         assert result == []
 
     def test_search_not_cached(self) -> None:
-        """search_tracks() is NOT cached — repeated calls should hit DB."""
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
-        rows = [(1, "T", "A", 1000, "A -- T")]
-        session = make_mock_session(columns, fetchall_rows=rows)
+        """search_catalog() is NOT cached — repeated calls should hit DB."""
+        rows = [("track", 1, "T", "A", 1000, "A -- T", None, 0)]
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=rows)
         svc = AnalyticsService(session)
 
-        _asyncio_run(svc.search_tracks("T"))
+        _asyncio_run(svc.search_catalog("T"))
         assert session.execute.call_count == 1
 
-        _asyncio_run(svc.search_tracks("T"))
+        _asyncio_run(svc.search_catalog("T"))
         assert session.execute.call_count == 2
 
 

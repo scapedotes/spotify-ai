@@ -226,12 +226,14 @@ class TestAnalyticsRoutes:
     def test_search_tracks(self, client: TestClient) -> None:
         with patch("spotify_ai.api.analytics_routes.AnalyticsService") as MockService:
             mock_service = MagicMock()
-            mock_service.search_tracks = AsyncMock(
+            mock_service.search_catalog = AsyncMock(
                 return_value=[
                     SearchResult(
                         id=1,
                         name="Blinding Lights",
+                        kind="track",
                         artist_name="The Weeknd",
+                        subtitle="The Weeknd",
                         display="The Weeknd -- Blinding Lights",
                     ),
                 ]
@@ -242,6 +244,7 @@ class TestAnalyticsRoutes:
             data = resp.json()
             assert len(data) == 1
             assert data[0]["name"] == "Blinding Lights"
+            assert data[0]["kind"] == "track"
 
     def test_search_tracks_empty_query(self, client: TestClient) -> None:
         with patch("spotify_ai.api.analytics_routes.AnalyticsService") as MockService:
