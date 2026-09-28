@@ -1170,6 +1170,49 @@ class TestRecentPlays:
         assert str(queries.get_recent_plays(limit=7)) == first
 
 
+class TestSessionPlays:
+    """``get_session_plays`` — one listening session's plays, in order (C-10)."""
+
+    def test_returns_textclause_selecting_the_history_s_own_row(self) -> None:
+        stmt = queries.get_session_plays()
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt)
+        # The rows *are* the history's rows: the same projection /history renders.
+        assert queries._PLAY_ROW_COLUMNS in sql
+        assert "JOIN TRACKS" in sql.upper()
+
+    def test_it_is_cut_by_the_shared_island_rule(self) -> None:
+        """The session CTEs are interpolated, not restated (C-10's definition)."""
+        sql = str(queries.get_session_plays())
+        assert "flagged AS (" in sql and "numbered AS (" in sql
+        assert "SUM(starts) OVER (ORDER BY ts, id) AS session_id" in sql
+        assert (
+            "ts - prev_ts > (:gap_minutes * INTERVAL '1 minute')" in sql
+        )  # the one threshold
+
+    def test_the_pause_that_ends_a_session_is_strictly_longer(self) -> None:
+        islands = queries.SESSION_ISLAND_CTES
+        assert "> (:gap_minutes * INTERVAL '1 minute')" in islands
+        assert ">= (:gap_minutes" not in islands
+
+    def test_the_session_is_named_by_its_start_instant(self) -> None:
+        sql = str(queries.get_session_plays()).upper()
+        assert "HAVING MIN(TS) = CAST(:STARTED_AT AS TIMESTAMPTZ)" in sql
+
+    def test_the_plays_keep_the_order_they_were_heard_in(self) -> None:
+        sql = str(queries.get_session_plays()).upper()
+        assert "ORDER BY LH.TS, LH.ID" in sql
+        assert "LIMIT :LIMIT" in sql
+
+    def test_the_repeat_count_is_per_track_inside_the_session(self) -> None:
+        sql = str(queries.get_session_plays()).upper()
+        assert "COUNT(*) OVER (PARTITION BY LH.TRACK_ID)" in sql
+        assert "REPEATS_IN_SESSION" in sql
+
+    def test_it_is_pure(self) -> None:
+        assert str(queries.get_session_plays()) == str(queries.get_session_plays())
+
+
 class TestTrackContextBuilders:
     """``get_track_header`` / ``get_track_audio_features`` / ``get_track_play_history``."""
 
