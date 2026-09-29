@@ -271,7 +271,67 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--json", action="store_true", help="Print the report as JSON")
 
+    ms = sub.add_parser(
+        "memory-sweep",
+        help="Retire the memories decay has made stale and low-value (F-10)",
+    )
+    # The limit's default is the sweep's own constant, read in the handler: this
+    # module keeps every ai/ import lazy so `--help` works without them, and the
+    # number therefore has one home instead of one here and one there.
+    ms.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="How many memories one pass reads (default: the sweep's own bounded limit)",
+    )
+    ms.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Say what would be retired without retiring it",
+    )
+
     return parser
+
+
+def _handle_memory_sweep(args: argparse.Namespace) -> int:
+    """Retire the memories decay has made stale and low-value (roadmap F-10).
+
+    Prints what it retired, and the ids, so *"the sweep ran and found nothing"* and
+    *"the sweep never ran"* are distinguishable from the outside — which is the
+    failure mode this command exists to make visible rather than the one it guards.
+
+    Exit codes: 0 when the pass completed (whether or not it retired anything), 2
+    when the lifecycle ledger is not in the database (migration 022 not applied), so
+    a cron entry can tell "nothing to do" from "cannot do it yet".
+    """
+    from spotify_ai.ai.memory.lifecycle import SWEEP_LIMIT, sweep
+    from spotify_ai.db.session import async_session_factory
+
+    async def _run() -> list[int]:
+        async with async_session_factory() as session:
+            retired = await sweep(
+                session,
+                limit=args.limit or SWEEP_LIMIT,
+                dry_run=args.dry_run,
+            )
+            if not args.dry_run:
+                await session.commit()
+            return retired
+
+    try:
+        retired = asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 — reported, and the code says which
+        print(
+            f"memory-sweep could not run: {type(exc).__name__}: {exc}", file=sys.stderr
+        )
+        return 2
+
+    verb = "would retire" if args.dry_run else "retired"
+    print(f"memory-sweep: {verb} {len(retired)} memory(ies)")
+    if retired:
+        shown = ", ".join(str(memory_id) for memory_id in retired[:20])
+        print(f"  ids: {shown}{' …' if len(retired) > 20 else ''}")
+    return 0
 
 
 def _handle_pool_plan(args: argparse.Namespace) -> None:
@@ -938,6 +998,13 @@ def main(argv: list[str] | None = None) -> None:
         return
     elif args.command == "pool-plan":
         _handle_pool_plan(args)
+        return
+    elif args.command == "memory-sweep":
+        # The exit code is the contract (2 = nothing could be judged), so no
+        # trailing "Completed in" line: a cron entry reads the code, not the prose.
+        code = _handle_memory_sweep(args)
+        if code != 0:
+            sys.exit(code)
         return
     else:
         parser.print_help()

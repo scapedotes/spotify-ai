@@ -42,6 +42,7 @@ from spotify_ai.ai.memory.lifecycle import (
     dedupe_key,
     decay_targets,
     merge_target,
+    sweep,
 )
 from spotify_ai.ai.memory.store import MemoryStore
 from spotify_ai.ai.memory.write_back import MemoryWriteBack
@@ -515,3 +516,121 @@ class TestTheStoreMerge:
         )
         assert written == _FakeSession.INSERTED_ID
         assert normal.committed is True
+
+
+# ---------------------------------------------------------------------------
+# The sweep — the join between the rule and F-11's flag
+# ---------------------------------------------------------------------------
+
+
+class _SweepSession(_FakeSession):
+    """A session whose reads answer with the candidates a sweep is given."""
+
+    def __init__(
+        self,
+        *,
+        rows: list[dict[str, Any]] | None = None,
+        retired_details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__()
+        self.rows = rows or []
+        self.retired_details = retired_details
+
+    async def execute(self, stmt: Any, params: dict[str, Any] | None = None) -> Any:
+        text_ = str(stmt)
+        self.statements.append((text_, params or {}))
+        result = MagicMock()
+        if "FROM conversation_memory" in text_:
+            result.mappings.return_value.all.return_value = self.rows
+        else:
+            result.mappings.return_value.all.return_value = []
+        result.scalar_one.return_value = self.INSERTED_ID
+        # read_retired is the only scalar_one_or_none in this path.
+        result.scalar_one_or_none.return_value = self.retired_details
+        return result
+
+
+class TestTheDecaySweep:
+    """The sweep is a *join*, and a join is where a rule stops running unnoticed.
+
+    The rule (:func:`decay_targets`) and the write (:func:`set_many_retired`) are
+    each tested alone; these assert the thing neither of them can: that a stale
+    low-value memory actually ends up retired, and that nothing else does.
+    """
+
+    ROWS = [
+        {
+            "id": 1,
+            "created_at": NOW - timedelta(days=400),
+            "importance": 0.1,
+            "last_evidence_at": None,
+        },
+        {
+            "id": 2,
+            "created_at": NOW - timedelta(days=400),
+            "importance": 0.1,
+            "last_evidence_at": NOW - timedelta(days=1),
+        },
+        {
+            "id": 3,
+            "created_at": NOW - timedelta(days=400),
+            "importance": 0.95,
+            "last_evidence_at": None,
+        },
+    ]
+
+    def test_only_the_stale_low_value_rows_are_retired(self) -> None:
+        session = _SweepSession(rows=self.ROWS)
+        assert asyncio.run(sweep(session, now=NOW)) == [1]
+        # Reading the flag is not writing it: the write is the upsert, and it must
+        # happen once for the whole sweep rather than once per id.
+        flag_writes = [s for s, _ in session.statements if "ON CONFLICT" in s]
+        assert len(flag_writes) == 1
+        assert "sync_state" in flag_writes[0]
+
+    def test_a_store_with_nothing_stale_writes_nothing(self) -> None:
+        fresh = [
+            {
+                "id": 4,
+                "created_at": NOW - timedelta(days=1),
+                "importance": 0.5,
+                "last_evidence_at": None,
+            }
+        ]
+        session = _SweepSession(rows=fresh)
+        assert asyncio.run(sweep(session, now=NOW)) == []
+        # The flag is read (the sweep needs it to build its candidates) but never
+        # written: no stale rows means no retirement to record.
+        assert not any("ON CONFLICT" in s for s, _ in session.statements)
+        assert any("SELECT sync_state.details" in s for s, _ in session.statements)
+
+    def test_an_empty_store_sweeps_nothing(self) -> None:
+        session = _SweepSession(rows=[])
+        assert asyncio.run(sweep(session, now=NOW)) == []
+        assert len(session.statements) == 1  # the read, and no write
+
+    def test_a_row_the_owner_already_retired_is_left_alone(self) -> None:
+        # Its stale-ness is irrelevant: the owner decided first, and the sweep must
+        # not re-stamp the moment they decided.
+        session = _SweepSession(
+            rows=self.ROWS[:1],
+            retired_details={"retired_at": {"1": "2026-01-01T00:00:00+00:00"}},
+        )
+        assert asyncio.run(sweep(session, now=NOW)) == []
+        assert not any(
+            "sync_state" in s and "ON CONFLICT" in s for s, _ in session.statements
+        )
+
+    def test_the_read_is_bounded_and_oldest_evidence_first(self) -> None:
+        session = _SweepSession(rows=[])
+        asyncio.run(sweep(session, now=NOW, limit=25))
+        read_sql, params = session.statements[0]
+        assert "LIMIT :limit" in read_sql
+        assert params["limit"] == 25
+        assert "ORDER BY COALESCE(e.last_evidence_at, m.created_at) ASC" in read_sql
+        assert "e.superseded_by IS NULL" in read_sql
+
+    def test_a_dry_run_names_what_it_would_retire_and_writes_nothing(self) -> None:
+        session = _SweepSession(rows=self.ROWS)
+        assert asyncio.run(sweep(session, now=NOW, dry_run=True)) == [1]
+        assert not any("ON CONFLICT" in s for s, _ in session.statements)

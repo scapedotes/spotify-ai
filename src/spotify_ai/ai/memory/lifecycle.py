@@ -30,7 +30,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -75,6 +75,12 @@ PROTECT_IMPORTANCE = 0.7
 #: Importance a row is read as when it carries none (pre-F-10 rows, or a partial
 #: read).  The middle of the range: judgement stays honest rather than confident.
 DEFAULT_IMPORTANCE = 0.5
+
+#: How much a restatement is worth.  Restating a fact *is* evidence that it still
+#: holds, and unlike a recall it is the owner's own words — so it moves importance,
+#: not just the clock.  Ten restatements carry a memory from the default to
+#: certainty, which is slow enough to mean something and fast enough to matter.
+MERGE_IMPORTANCE_BUMP = 0.1
 
 #: The longest key the column holds; see :func:`dedupe_key` for what happens past it.
 MAX_KEY_CHARS = 128
@@ -323,3 +329,125 @@ def decay_targets(rows: Sequence[Mapping[str, Any]], *, now: datetime) -> list[i
         if left < RETIRE_BELOW:
             targets.append(int(memory_id))
     return targets
+
+
+# ---------------------------------------------------------------------------
+# F-10 · the sweep — decay actually running, through F-11's one flag
+# ---------------------------------------------------------------------------
+
+
+async def set_many_retired(
+    db: AsyncSession, memory_ids: Sequence[int], *, at: datetime | None = None
+) -> list[int]:
+    """Retire several memories in **one** write; return the ids now retired.
+
+    :func:`set_retired` is the browser's path — one id, one gesture — and rewrites
+    the whole flag map for each call.  A sweep names dozens at once, so this is the
+    same write done once: read the map, add the ids, upsert it.  Retirement is
+    F-11's flag and stays in F-11's shape; only the arity differs.
+
+    An id that is already retired keeps its original stamp (``setdefault``): the
+    moment the owner switched it off is a fact about the memory, and a later sweep
+    must not rewrite history to say otherwise.  The caller owns the transaction, as
+    with :func:`set_retired`.
+    """
+    ids = [int(memory_id) for memory_id in memory_ids]
+    if not ids:
+        return []
+    current = await read_retired(db)
+    stamp = (at or datetime.now(UTC)).isoformat()
+    for memory_id in ids:
+        current.setdefault(memory_id, stamp)
+
+    stmt = pg_insert(SyncState).values(
+        source=RETIRED_SOURCE,
+        details={_RETIRED_KEY: {str(key): value for key, value in current.items()}},
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[SyncState.source],
+        set_={"details": stmt.excluded.details},
+    )
+    await db.execute(stmt)
+    return ids
+
+
+#: How many memories one sweep reads.  Bounded on purpose: retirement is
+#: reversible and the next sweep continues where this one stopped, so acting on a
+#: few hundred judged rows beats reading a whole history to find them.
+SWEEP_LIMIT = 500
+
+
+async def sweep(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = SWEEP_LIMIT,
+    dry_run: bool = False,
+) -> list[int]:
+    """Retire everything decay has made stale and low-value; return what it retired.
+
+    The read is the ledger's access path — every memory with its importance and the
+    age of its evidence, oldest evidence first, so a bounded pass spends its budget
+    where a retirement is most likely and the next pass picks up the rest.
+
+    A row with no ledger entry (written before F-10) is read at
+    :data:`DEFAULT_IMPORTANCE` and dated by when it was written, which is the
+    honest reading: nobody has judged it yet, and its age is the only evidence
+    there is.
+
+    The judgement is :func:`decay_targets`; the write is :func:`set_many_retired`.
+    Both already exist and are tested, so this function is only the join between
+    them — which is exactly where a rule goes to die unnoticed, so it is asserted
+    end to end below rather than trusted.
+
+    ``dry_run`` returns the same ids and writes nothing: the sweep's judgement is
+    what an operator needs to see *before* it acts, and retirement is reversible
+    but not silent — the owner's browser would show the change either way.
+    """
+    moment = now or datetime.now(UTC)
+    rows = (
+        (
+            await db.execute(
+                text("""
+                    SELECT m.id,
+                           m.created_at,
+                           COALESCE(e.importance, :default_importance) AS importance,
+                           e.last_evidence_at
+                    FROM conversation_memory m
+                    LEFT JOIN lifecycle.memory_entry e ON e.memory_id = m.id
+                    WHERE e.superseded_by IS NULL
+                    ORDER BY COALESCE(e.last_evidence_at, m.created_at) ASC
+                    LIMIT :limit
+                """),
+                {"limit": int(limit), "default_importance": DEFAULT_IMPORTANCE},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if not rows:
+        return []
+    retired = await read_retired(db)
+    candidates = [
+        {
+            "id": row["id"],
+            "importance": row["importance"],
+            "created_at": row["created_at"],
+            # The ledger's clock is the evidence clock; a row without one is dated
+            # by when it was written (decay_targets' own fallback).
+            "last_recalled_at": row["last_evidence_at"],
+            "retired_at": retired.get(int(row["id"])),
+        }
+        for row in rows
+    ]
+    targets = decay_targets(candidates, now=moment)
+    if not targets:
+        return []
+    if dry_run:
+        log.info(
+            "memory.sweep dry run: %d stale low-value memory(ies) would be retired",
+            len(targets),
+        )
+        return targets
+    log.info("memory.sweep retiring %d stale low-value memory(ies)", len(targets))
+    return await set_many_retired(db, targets, at=moment)

@@ -140,3 +140,53 @@ class TestProductionDoesNotRunSchedulersInProcess:
         cli_main.main(["job", "ingest"])
         assert recorder.instances[-1].calls == ["ingest"]
         assert sys.stdout is not None  # no crash on the way through the chain
+
+
+class TestTheMemorySweepCommand:
+    """Roadmap F-10's sweep is only real if something can actually run it.
+
+    The rule and the ledger are tested where they live; this is the other half of
+    "it runs" — the command exists, takes its two flags, reports what it did, and
+    tells a cron entry apart from a database that cannot answer yet.
+    """
+
+    def test_the_command_and_its_flags_are_accepted(self):
+        parser = build_parser()
+        args = parser.parse_args(["memory-sweep"])
+        assert args.command == "memory-sweep"
+        # The limit's default is the sweep's own constant, resolved in the handler:
+        # the parser must not carry a second copy of that number.
+        assert args.limit is None
+        assert args.dry_run is False
+
+        args = parser.parse_args(["memory-sweep", "--limit", "25", "--dry-run"])
+        assert args.limit == 25
+        assert args.dry_run is True
+
+    def test_a_pass_reports_what_it_retired(self, monkeypatch, capsys):
+        import spotify_ai.ai.memory.lifecycle as lifecycle
+
+        async def _sweep(db, *, limit, dry_run):
+            assert limit == 25
+            assert dry_run is True
+            return [4, 9]
+
+        monkeypatch.setattr(lifecycle, "sweep", _sweep)
+        cli_main.main(["memory-sweep", "--limit", "25", "--dry-run"])
+        out = capsys.readouterr().out
+        assert "would retire 2 memory(ies)" in out
+        assert "4, 9" in out
+
+    def test_a_database_that_cannot_answer_exits_two(self, monkeypatch, capsys):
+        # The realistic failure is the ledger not existing yet (022 unapplied):
+        # "cannot do it yet" must be distinguishable from "nothing to do".
+        import spotify_ai.ai.memory.lifecycle as lifecycle
+
+        async def _boom(db, *, limit, dry_run):
+            raise RuntimeError('relation "lifecycle.memory_entry" does not exist')
+
+        monkeypatch.setattr(lifecycle, "sweep", _boom)
+        with pytest.raises(SystemExit) as exit_info:
+            cli_main.main(["memory-sweep"])
+        assert exit_info.value.code == 2
+        assert "could not run" in capsys.readouterr().err
