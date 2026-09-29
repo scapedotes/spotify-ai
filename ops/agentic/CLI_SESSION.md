@@ -711,3 +711,51 @@ same session wrote; the count is stable at 383 and nothing pre-existing was remo
 for the next wave: a child that tests a *writer* against the live database must scope its cleanup by
 what it created, and it must say so.
 
+
+## Wave 23 — 2026-09-29: five of six landed, and the two failures were reporting failures
+
+**Landed (89/98 = 90.8 %, up from 84/98).** Cherry-picked onto
+`feat/personalization-learning-loop` in this order, each item's own commits:
+
+| Item | Commits |
+|---|---|
+| F-3 now-playing strip + Connect transport | `9fbf921` |
+| F-2 chat context chip | `fad58cc`, `fee101e` |
+| G-1 Discover Daily | `6ae5df4`, `30d669c` |
+| H-9 lifecycle windows + audited erasure | `cd0e2b8` |
+| D-9 write-back behind A-11's scope check | `ec04cfb`, `c74c615`, `bce0198` |
+| *(integration repair)* | `010191d` regenerate the api client for F-2's schema change |
+
+**Two children failed to *report* while their work was fine.** F-3's worker stalled with the transcript
+lost — it had written a complete, correct item (verified here: real PUT/POST Connect verbs,
+`available_controls()` as one function both the strip and the route call, a state read-back after every
+modify *including rejected ones*, transfer-only when no device is active, the two card deep-links, and
+`POLL_INTERVAL_SECONDS = 30` documented as the repository default because A-13 never produced a number),
+and its 67 tests passed on review. The orchestrator reviewed and committed it. F-12's is the real
+failure and is recorded above.
+
+**One conflict, resolved deliberately.** G-1's third commit (`130a6ea`) independently found and fixed
+the same G-3 property-ratchet gap `8ad121d` had already fixed from the feature branch. Its two halves
+were a frozenset entry and a 5-test class, both already present with wider coverage, so `git checkout
+HEAD -- tests/test_queries_property.py` followed by `git cherry-pick --skip` was the correct resolution
+rather than a merged duplicate. This is the shared-closing-line trap again: the two sides' purity tests
+shared their `== first` tail, so resolving by hand would have been the risky path.
+
+**The assembled tree found one gap no item's own run could.** F-2's `context` field changed the OpenAPI
+request model, so `tests/test_api_client.py` read **3 failed** on the merged tree while all six children
+were green on their own branches — the same class as wave 22's `a946d02`. Repaired in `010191d`:
+regenerated the client (86 operations) and updated the test that pins `ChatQueryRequest`'s optional
+keys to name `context`. Worth noting both F-2's and H-9's reports correctly diagnosed the *other*
+pre-existing red (G-3's unregistered builder) and declined to edit another item's file — the hard rule
+worked as intended.
+
+**Verification of the assembled tree, not the branches:** the nine wave test files **407 passed, 0
+failed**; api-client + endpoint dispositions + api security + offline states + offline budget + migrations
++ doc freshness + schema reconciliation **214 passed, 2 skipped**; `scripts/check_doc_refs.py`
+**RESULT: PASS**. The Playwright module F-2 extended (17 tests, 4 new) is outside the default
+selection and was run by its worker; it is not re-run here.
+
+**Open after this wave:** F-12 (redo single-agent), every item's deployed-URL half, H-9's migration 021
+not yet applied to the live database, H-9's erasure table list (deliberately narrow pending an owner
+decision), and A-9's notification actually existing rather than being a log convention.
+
