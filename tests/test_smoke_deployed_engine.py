@@ -82,6 +82,10 @@ class TestSqlEventShape:
         "sql",
         [
             "SELECT SUM(plays) AS total_plays FROM daily_listening;",
+            # The shape the deployed model actually emits — a newline before
+            # FROM, which the literal " FROM " search used to reject as
+            # "names no source" (measured on the deployed URL 2026-09-30).
+            "SELECT SUM(plays) AS total_plays\nFROM daily_listening;",
             "SELECT COUNT(DISTINCT track_id) FROM listening_history WHERE ts >= NOW() - INTERVAL '30 days'",
             "  with recent as (select * from daily_listening) select sum(plays) from recent",  # WITH-form
         ],
@@ -168,6 +172,10 @@ class TestRoundTripThroughTheSmokeObject:
             def text(self) -> str:
                 return raw
 
+            def read(self) -> bytes:
+                # httpx's contract: ``.text`` is readable only after ``read()``.
+                return raw.encode()
+
         class _FakeClient:
             def stream(self, *args: Any, **kwargs: Any) -> Any:
                 return contextlib.nullcontext(_FakeResponse())
@@ -239,3 +247,123 @@ class TestRoundTripThroughTheSmokeObject:
         # And the non-200 case is not passed implicitly by the other checks —
         # the smoke object recorded exactly the one failure for the status.
         assert len(smoke.failures) == 1
+
+
+class TestTheChatStreamIsReadLikeTheRealOne:
+    """Regression: ``.text`` on an unread httpx stream raises ``ResponseNotRead``.
+
+    Every round-trip test above replays a *fake* response whose ``.text`` is a
+    plain property, so none of them could see this: the deployed run failed at
+    the first line of the round trip with a traceback (``ResponseNotRead`` is a
+    ``StreamError``, not an ``HTTPError``, so it escaped the check's own
+    handler), while the whole offline suite stayed green.  These tests drive the
+    real ``httpx`` client against a transport that hands back a genuinely
+    unread streaming response — the shape the real service returns.
+    """
+
+    def _client(self, raw: str) -> Any:
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, stream=httpx.ByteStream(raw.encode()))
+
+        return httpx.Client(transport=httpx.MockTransport(handler)), httpx
+
+    def test_a_real_streaming_response_is_read_and_passes(self) -> None:
+        raw = _stream(
+            {"type": "intent", "content": "query_db"},
+            {"type": "sql", "content": "SELECT SUM(plays) FROM daily_listening;"},
+            {"type": "text", "content": "You have 271,618 plays."},
+            {"type": "done"},
+        )
+        client, _ = self._client(raw)
+        smoke = mod.Smoke("https://example.invalid", None, "k")
+        smoke.token = "test-token"
+        with client:
+            smoke.check_chat_round_trip(client)
+        assert smoke.failures == []
+
+    def test_a_stream_error_is_one_named_failure_not_a_traceback(self) -> None:
+        """An error mid-stream must be recorded, not raised past the caller."""
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            def body() -> Any:
+                raise httpx.ReadError("connection reset mid-stream")
+
+            return httpx.Response(200, stream=body())
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        smoke = mod.Smoke("https://example.invalid", None, "k")
+        smoke.token = "test-token"
+        with client:
+            smoke.check_chat_round_trip(client)
+        assert "POST /api/chat/query answers" in smoke.failures
+
+
+class TestTheMobileCheckAuthenticatesLikeTheHttpChecks:
+    """The 380 px check must carry the identity token, or it measures a 403.
+
+    Measured on the deployed URL 2026-09-30: with no ``Authorization`` header a
+    browser is answered **403** at the Cloud Run edge and renders an empty
+    document, so the layout criterion could never pass.  The HTTP checks carry
+    an identity token; this drives the browser half with a fake Playwright and
+    asserts the token reaches the browser context.
+    """
+
+    def _fake_playwright(self, recorded: dict[str, Any]) -> Any:
+        class _Page:
+            def goto(self, url: str, **kwargs: Any) -> Any:
+                recorded["url"] = url
+                return type("_Response", (), {"status": 200})()
+
+            def evaluate(self, expr: str) -> dict[str, int]:
+                return {"scrollWidth": 380, "clientWidth": 380}
+
+        class _Context:
+            def set_extra_http_headers(self, headers: dict[str, str]) -> None:
+                recorded["headers"] = headers
+
+            def new_page(self) -> Any:
+                return _Page()
+
+            def close(self) -> None:
+                return
+
+        class _Browser:
+            def new_context(self, **kwargs: Any) -> Any:
+                return _Context()
+
+            def close(self) -> None:
+                return
+
+        class _Chromium:
+            def launch(self, **kwargs: Any) -> Any:
+                return _Browser()
+
+        class _Playwright:
+            chromium = _Chromium()
+
+            def __enter__(self) -> Any:
+                return self
+
+            def __exit__(self, *exc: object) -> bool:
+                return False
+
+        return lambda: _Playwright()
+
+    def test_the_identity_token_reaches_the_browser_context(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import playwright.sync_api
+
+        recorded: dict[str, Any] = {}
+        monkeypatch.setattr(
+            playwright.sync_api, "sync_playwright", self._fake_playwright(recorded)
+        )
+        smoke = mod.Smoke("https://example.invalid", None, "k")
+        smoke.token = "test-token"
+        smoke.check_mobile_no_horizontal_scroll()
+        assert smoke.failures == []
+        assert recorded["headers"] == {"Authorization": "Bearer test-token"}
+        assert recorded["url"].endswith("/dashboard")
