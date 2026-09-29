@@ -203,6 +203,70 @@ Reused by: **F-6** (the service implements the same interface and falls back to 
 exactly that reason) and **F-10** (a retired memory must stop being recalled, asserted through this
 fixture).
 
+## The rebuild, as built (roadmap F-7, 2026-09-29)
+
+The index is now reconstructible. `spotify_ai.ai.memory.rebuild` reads **three
+tables and nothing else** — `listening_history`, `chat_messages`,
+`app_feedback` — and re-derives the memories the write-back would have written,
+with one rule per source:
+
+| Source | Rule | What it re-derives | Rows read |
+|---|---|---|---|
+| `listening_history` | `rebuild.listening_month` | one memory per calendar month with ≥ 10 plays: the count, the distinct tracks and the most-played artist | one aggregate row per month |
+| `chat_messages` | `chat.turn_extraction` | F-9's own rule, re-run: each stored (question, answer) pair goes back through `extract_facts` and the same worth-remembering gate | the message rows, paired into turns |
+| `app_feedback` | `feedback.explicit_signal` | F-9's own rule, unchanged, over the raw signals; `signal = 'remember'` rows are the index's *provenance*, not activity, and are not an input | the explicit signal rows |
+
+Two of the three rules are imported from `write_back`, not re-implemented: a
+rebuild with its own rulebook would restore *a* store, not *the* store. Only the
+listening rule is new, because F-9's `ingest.play_volume` consumed a sync summary
+that does not exist after the fact.
+
+**Idempotency is a derived key, not a cursor.** Each candidate carries a dedupe
+key computed from its source row(s) alone — `rebuild.listening_month:2026-06`,
+`feedback.explicit_signal:9000001`,
+`chat.turn_extraction:<session>:<message id>:<n>` — recorded in its provenance
+row. A run reads the keys that are already there and skips them, so a second run
+writes nothing, and a run *after the index is deleted* re-creates exactly the
+same rows, because the keys come from the tables rather than from the index. A
+half-built store converges instead of duplicating.
+
+**The deletion half** is `clear_index(session, session_ids=None)`: it deletes the
+memories and the `signal = 'remember'` provenance rows, and nothing else. The raw
+signals a rebuild reads are never touched, and the function is scoped — the
+acceptance test proves "delete the whole index" inside the fixture's own schema,
+never against the owner's own memories.
+
+**The measurement.** `tests/fixtures/memory_rebuild_fixture.json` is a recorded
+retrieval run — 10 memories derived from 3 months of plays, 3 stored chat turns
+and 5 signals, 10 questions with the real `bge-base-en-v1.5` vectors for both
+sides and the memory each question is about. It is recorded by
+`scripts/build_memory_rebuild_fixture.py`, which seeds the sources into a
+transaction it rolls back, builds the index with the real job, asks every
+question through the real hybrid retriever and writes down what came back
+(10/10 at k = 1 and k = 3). `tests/test_memory_rebuild.py` then, inside one
+rolled-back transaction against a scratch schema of its own: builds the index
+(rows in 14 — 3 months / 33 plays, 7 chat rows → 3 turns, 4 signals — rows out
+10), **deletes all 20 index rows**, verifies the sources survived, rebuilds
+(rows out 10, 0 already present), scores the recording (**10/10 recorded hits
+restored = 100 %**, bar 95 %), and runs a third time (rows out 0, 10 already
+present). The bar is `RESTORE_BAR`, one constant for the test, the builder and a
+human.
+
+The fixture's corpus and scorer live in `src/spotify_ai/ai/memory/rebuild_eval.py`,
+for F-5's reason: the fixture is evidence about the product. Deleting the index
+means deleting *all* of it, so the harness gives the fixture its own schema
+(`create_scratch_index`, `LIKE public.<table> INCLUDING ALL`, search path pointed
+at it, its own sequences) and every statement runs in a transaction that is
+rolled back.
+
+**What is not claimed.** The chat half re-runs an LLM extraction, so a rebuild of
+chat memories needs the extractor's model reachable — that is `LLMClient` by
+default, and the fixture injects a *recorded* extraction (the same prompt and the
+same parse, pinned as an input the way F-5 pins its vectors). A turn that was
+never extracted cannot be invented, and an extractor outage is reported per turn
+rather than failing the run. F-6's service has its own database; nothing here has
+been exercised against it, because that is deployed infrastructure.
+
 ## Decision record
 
 | # | Decision | Rationale | Revisit when |

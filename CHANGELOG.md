@@ -21,6 +21,27 @@ a released section is what marks that it shipped.
 Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
 revision is still `spotify-ai-00010-2ff`.
 
+- **`F-7` — memory is reconstructible: the semantic index is rebuilt from `listening_history` +
+  `chat_messages` + `feedback` alone.** `spotify_ai.ai.memory.rebuild` reads those three tables
+  and nothing else, with one deterministic rule per source: `rebuild.listening_month` (one memory
+  per calendar month with ≥ 10 plays, its counts and most-played artist), F-9's own
+  `chat.turn_extraction` re-run over each stored (question, answer) pair through the same
+  extraction and the same worth-remembering gate, and F-9's own `feedback.explicit_signal` over the
+  raw signals — `signal = 'remember'` rows are the index's provenance, not activity, and are not an
+  input. **Idempotency is a key derived from the source row(s)** (`rebuild.listening_month:2026-06`,
+  `feedback.explicit_signal:9000001`, `chat.turn_extraction:<session>:<message id>:<n>`) recorded in
+  the memory's provenance row, so a second run writes nothing and a run *after the index is deleted*
+  re-creates exactly the same rows. `clear_index()` deletes the memories and their provenance rows
+  and nothing else, scoped so it can never be aimed at the whole shared store by accident. The job
+  reports **rows in / rows out** (`spotify-ai job memory-rebuild`, also reachable from
+  `LearningScheduler.run_job`). Measured against the recorded fixture
+  (`tests/fixtures/memory_rebuild_fixture.json`, built by `scripts/build_memory_rebuild_fixture.py`):
+  the rebuild derives 10/10 of the recorded corpus, deleting all 20 index rows and re-running
+  restores **10/10 = 100 % of the recorded hits** (bar 95 %), and the third run writes 0 rows and
+  reports 10 already present. Proven in a scratch schema inside a rolled-back transaction, so the
+  live database is untouched; a faithful rebuild of *chat* memories needs the extractor's model
+  reachable (the fixture's extraction is recorded, and that is stated in
+  `docs/memory-strategy.md`).
 - **`D-7` — bulk like / follow sync: IMG-7's six syncing tools, preview-first** (`535929c`).
   `GET /playlist/<id>/sync` renders all six — *Like all songs*, *Unlike all songs*,
   *Remove liked songs*, *Remove unliked songs*, *Follow all artists*, *Unfollow all artists* —
