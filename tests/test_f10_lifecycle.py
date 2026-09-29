@@ -32,6 +32,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from spotify_ai.ai.memory.lifecycle import (
     DECAY_HALF_LIFE_DAYS,
     DEFAULT_IMPORTANCE,
@@ -44,7 +46,7 @@ from spotify_ai.ai.memory.lifecycle import (
     merge_target,
     sweep,
 )
-from spotify_ai.ai.memory.store import MemoryStore
+from spotify_ai.ai.memory.store import MemoryStore, _is_missing_ledger
 from spotify_ai.ai.memory.write_back import MemoryWriteBack
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
@@ -407,6 +409,71 @@ class _FakeSession:
 
     async def __aexit__(self, *exc: Any) -> bool:
         return False
+
+
+class TestWhatCountsAsAMissingLedger:
+    """GitLab Duo's F-10 finding, pinned: "absent" must mean absent.
+
+    A check-constraint or foreign-key violation names ``memory_entry`` too.  Reading
+    one as "migration 022 not applied" latches ``_merge_ledger_missing`` on and stops
+    merging for the life of the process — so a real, bounded failure would silently
+    become a permanent one.  Both directions are asserted, because a predicate like
+    this fails by being too narrow as easily as by being too broad.
+    """
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            'relation "lifecycle.memory_entry" does not exist',
+            'schema "lifecycle" does not exist',
+            'asyncpg.exceptions.UndefinedTableError: relation '
+            '"lifecycle.memory_entry" does not exist',
+            "undefinedtable: lifecycle",
+            "undefined_object: lifecycle.memory_entry",
+        ],
+    )
+    def test_a_missing_table_or_schema_reads_as_missing(self, message: str) -> None:
+        assert _is_missing_ledger(RuntimeError(message)) is True
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            'new row for relation "memory_entry" violates check constraint '
+            '"ck_memory_entry_importance"',
+            'insert or update on table "memory_entry" violates foreign key '
+            'constraint "memory_entry_superseded_by_fkey"',
+            'duplicate key value violates unique constraint "memory_entry_pkey"',
+            "value too long for type character varying(128)",
+            "connection refused",
+            "current transaction is aborted, commands ignored until end of "
+            "transaction block",
+        ],
+    )
+    def test_any_other_failure_is_not_a_missing_ledger(self, message: str) -> None:
+        assert _is_missing_ledger(RuntimeError(message)) is False
+
+    def test_only_the_missing_case_latches_merging_off(self) -> None:
+        """The consequence, not just the predicate: a constraint violation must not
+        disable merging and must not write a duplicate silently."""
+
+        class _Violation(_FakeSession):
+            async def execute(
+                self, stmt: Any, params: dict[str, Any] | None = None
+            ) -> Any:
+                self.statements.append((str(stmt), params or {}))
+                raise RuntimeError(
+                    'new row for relation "memory_entry" violates check constraint '
+                    '"ck_memory_entry_importance"'
+                )
+
+        session = _Violation()
+        store = MemoryStore(
+            embed_service=MagicMock(), session_factory=lambda: session
+        )
+        assert asyncio.run(store.find_by_key("preference:x")) == []
+        assert store._merge_ledger_missing is False, (
+            "a constraint violation latched merging off for the whole process"
+        )
 
 
 class TestTheStoreMerge:

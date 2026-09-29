@@ -30,16 +30,30 @@ logger = logging.getLogger(__name__)
 def _is_missing_ledger(exc: BaseException) -> bool:
     """Whether *exc* says the lifecycle ledger is not in this database.
 
+    Two conditions, both required: the failure must *be* a missing-object error,
+    and it must name the ledger or its schema.  Naming alone is far too weak — a
+    check-constraint or foreign-key violation mentions ``memory_entry`` too, and
+    treating that as "migration not applied" would latch the flag on and stop
+    merging for the life of the process, which is the opposite of a missing table's
+    bounded, honest degradation.
+
     Two drivers, two spellings — ``asyncpg`` raises ``UndefinedTableError``,
-    ``psycopg2`` an ``InvalidSchemaName``/``UndefinedTable`` — so this matches on
-    what the message names rather than on a driver class the deployment happens to
-    use.  It is deliberately narrow: any *other* failure keeps its own log line and
-    its own meaning rather than being folded into "migration not applied".
+    ``psycopg2`` an ``InvalidSchemaName``/``UndefinedTable`` with the driver's own
+    names in the message — so this matches on what the message says rather than on
+    a driver class the deployment happens to use.  Both the table
+    (``relation "lifecycle.memory_entry" does not exist``, 022 unapplied) and the
+    schema (``schema "lifecycle" does not exist``, 021 also unapplied) count: both
+    mean the ledger cannot be read.
     """
     message = str(exc).lower()
-    if "memory_entry" in message:
-        return True
-    return "undefinedtable" in message and "lifecycle" in message
+    missing = (
+        "does not exist" in message
+        or "undefinedtable" in message
+        or "undefined_object" in message
+    )
+    if not missing:
+        return False
+    return "memory_entry" in message or "lifecycle" in message
 
 
 #: Recall is scoped to a session, plus this one: the session every memory
