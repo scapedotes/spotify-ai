@@ -164,17 +164,32 @@ def verify_add(plan: ops.WriteBackPlan, view: ReadBackView) -> ReadBack:
 
 
 def verify_remove(plan: ops.WriteBackPlan, view: ReadBackView) -> ReadBack:
-    """None of the removed rows still sits at the position it was removed from."""
+    """None of the removed rows still sits at the position it was removed from.
+
+    Checks the plan's *whole* removal set (``removal_rows``), not the screen's
+    sample: verifying ``order`` alone confirmed the first 50 positions and
+    reported "no removed row is still in place" for a removal that had sent
+    hundreds.  If only the cut sample is available, the read-back is *not* a
+    confirmation and says so rather than guessing.
+    """
     if not view.present:
         return ReadBack(False, f"playlist {view.playlist_id} could not be re-read")
-    if not plan.order:
+    rows = plan.removal_rows or plan.order
+    if not rows:
         return ReadBack(
             False, "the plan names no position, so there is nothing to confirm"
         )
-    if view.truncated and max(row.position for row in plan.order) > len(view.uris):
+    if plan.sample_truncated and not plan.removal_rows:
+        return ReadBack(
+            False,
+            f"{plan.order_total} position(s) were to be removed but the plan "
+            f"carries only the first {len(plan.order)}, so the read-back cannot "
+            f"confirm them",
+        )
+    if view.truncated and max(row.position for row in rows) > len(view.uris):
         return ReadBack(False, _TRUNCATED)
     still: list[str] = []
-    for row in plan.order:
+    for row in rows:
         index = row.position - 1
         if 0 <= index < len(view.uris) and view.uris[index] == row.uri:
             still.append(str(row.position))
@@ -185,7 +200,9 @@ def verify_remove(plan: ops.WriteBackPlan, view: ReadBackView) -> ReadBack:
             f"was removed from ({', '.join(still[:5])})",
         )
     return ReadBack(
-        True, f"re-read {len(view.uris)} row(s): no removed row is still in place"
+        True,
+        f"re-read {len(view.uris)} row(s): no removed row of {len(rows)} is still "
+        f"in place",
     )
 
 

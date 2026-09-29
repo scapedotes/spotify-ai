@@ -103,9 +103,14 @@ def remove_batches(
     Spotify takes ``{"tracks": [{"uri": ..., "positions": [...]}]}``, and a single
     uri may appear at several positions.  The batches are cut at the same ceiling
     as the adds, because it is the same endpoint's limit.
+
+    Iterates ``plan.removal_rows`` — the *whole* set — and not ``plan.order``,
+    which is cut at :data:`ops.ORDER_SAMPLE_LIMIT` for the screen.  Reading the
+    sample here sent the first 50 positions of a larger removal and dropped the
+    rest silently.
     """
     grouped: dict[str, list[int]] = {}
-    for row in plan.order:
+    for row in plan.removal_rows or plan.order:
         grouped.setdefault(row.uri, []).append(row.position)
     rows = [(uri, tuple(positions)) for uri, positions in grouped.items()]
     return _chunks(rows, ops.TRACK_BATCH)

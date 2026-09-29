@@ -148,6 +148,13 @@ class WriteBackPlan:
     insert_before: int | None
     statements: tuple[str, ...]
     notes: tuple[str, ...]
+    #: Every row a removal would send — the *whole* set, not the display sample.
+    #: ``order`` is cut at :data:`ORDER_SAMPLE_LIMIT` for the screen, and both the
+    #: batching and the read-back verification were reading that cut instead of the
+    #: plan, so a removal of more than 50 positions sent only the first 50 and then
+    #: reported success (GitLab Duo found it in wave 23's review).  Empty for every
+    #: operation that is not a removal.
+    removal_rows: tuple[PlanRow, ...] = ()
 
     @property
     def text(self) -> str:
@@ -363,6 +370,10 @@ def plan(
     count = 0
     statements: list[str] = []
 
+    #: Every row a removal would send.  Empty for the operations that remove
+    #: nothing; the removal branch below fills it, uncut.
+    removal_rows: tuple[PlanRow, ...] = ()
+
     if op == OP_CREATE:
         uris = tuple(row.uri for row in ordered)
         count = len(uris)
@@ -449,6 +460,14 @@ def plan(
             dict.fromkeys(by_position[p] for p in positions if p in by_position)
         )
         count = len(positions)
+        #: The rows to remove, in position order and *uncut*: the batching and the
+        #: verification both need the whole set, and ``order`` is only the screen's
+        #: sample.
+        removal_rows = tuple(
+            PlanRow(position=p, uri=by_position[p], label=by_position[p])
+            for p in positions
+            if p in by_position
+        )
         order = tuple(
             PlanRow(position=p, uri=by_position[p], label=by_position[p])
             for p in positions[:ORDER_SAMPLE_LIMIT]
@@ -496,6 +515,7 @@ def plan(
         positions=positions,
         order=order,
         order_total=order_total,
+        removal_rows=removal_rows,
         moved_uri=moved_uri,
         moved_index=moved_index,
         range_start=range_start,

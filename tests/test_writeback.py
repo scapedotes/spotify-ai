@@ -1155,3 +1155,68 @@ class TestTheRoutes:
         assert "fetch(" not in source
         assert "hx-" not in source
         assert "data-surface" not in source
+
+
+# ---------------------------------------------------------------------------
+# The cut, and what must never be read from it
+# ---------------------------------------------------------------------------
+
+
+class TestARemovalBiggerThanTheScreenSample:
+    """``order`` is the page's sample; the *plan* is what gets sent and confirmed.
+
+    GitLab Duo found both halves reading the cut in wave 23's review: a removal of
+    more than :data:`wb_ops.ORDER_SAMPLE_LIMIT` positions sent only that cut and
+    then reported success against the same cut, which is the opposite of the
+    item's own clause that a read-back cannot confirm a write that did not happen.
+    Both halves are pinned here, and both failed before the fix.
+    """
+
+    @staticmethod
+    def _rows() -> tuple[Any, ...]:
+        """120 rows whose uris pair up, so the dedupe rule removes 60 positions."""
+        return tuple(
+            row(i, f"spotify:track:{(i + 1) // 2}", f"T{i}", "A") for i in range(1, 121)
+        )
+
+    def _planned(self) -> Any:
+        planned = plan(wb_ops.OP_REMOVE, rows=self._rows())
+        assert planned.count == 60
+        assert planned.count > wb_ops.ORDER_SAMPLE_LIMIT
+        assert planned.sample_truncated is True
+        assert len(planned.removal_rows) == planned.count
+        return planned
+
+    def test_the_batch_sends_every_position_not_the_first_cut(self) -> None:
+        planned = self._planned()
+        sent = [
+            position
+            for batch in wb_engine.remove_batches(planned)
+            for _, positions in batch
+            for position in positions
+        ]
+        assert sorted(sent) == sorted(planned.positions)
+        assert max(sent) > wb_ops.ORDER_SAMPLE_LIMIT
+
+    def test_a_position_past_the_cut_still_in_place_is_not_a_confirmation(self) -> None:
+        planned = self._planned()
+        # The cut was removed and the re-read shows it gone — but the last position
+        # was never sent, so its row is still there.
+        uris = [f"spotify:track:{(i + 1) // 2}" for i in range(1, 121)]
+        for removed in planned.order:
+            uris[removed.position - 1] = "spotify:track:gone"
+        last = planned.removal_rows[-1]
+        uris[last.position - 1] = last.uri
+        back = wb_verify.verify_remove(planned, view(uris=tuple(uris)))
+        assert back.ok is False
+        assert "still hold" in back.detail
+
+    def test_a_sample_without_the_plan_cannot_confirm_anything(self) -> None:
+        from dataclasses import replace
+
+        planned = self._planned()
+        sample_only = replace(planned, removal_rows=())
+        clean = tuple("spotify:track:gone" for _ in range(120))
+        back = wb_verify.verify_remove(sample_only, view(uris=clean))
+        assert back.ok is False
+        assert "cannot" in back.detail
