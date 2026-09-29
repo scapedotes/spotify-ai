@@ -50,6 +50,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
+import httpx
+from sqlalchemy import select
+
+from spotify_ai.bulk_sync import ops as bulk_ops
+from spotify_ai.bulk_sync import scope as scope_module
+from spotify_ai.db.models import LearningRun, UserPlaylist
+from spotify_ai.services.ingest_service import SpotifyIngestService
+from spotify_ai.writeback import engine as writeback_engine
+from spotify_ai.writeback import ops as writeback_ops
+from spotify_ai.writeback.client import build_client
+
 log = logging.getLogger(__name__)
 
 #: The ``learning_runs.kind`` these runs are recorded under.
@@ -211,9 +222,10 @@ def plan_captures(
         current = fingerprint(source.uris)
         already = archive.uris if archive else ()
         fresh = new_uris(source.uris, already)
-        rotation = known_key.get("fingerprint") != current or known_key.get(
-            "fingerprint"
-        ) is None
+        rotation = (
+            known_key.get("fingerprint") != current
+            or known_key.get("fingerprint") is None
+        )
         if archive is not None and not fresh:
             continue
         planned.append(
@@ -373,7 +385,9 @@ class ArchiveAutomationJob:
             planned = plan_captures(sources, archives, previous)
         except Exception as exc:  # noqa: BLE001 — a failed run is a recorded run
             log.exception("archive automation could not read its sources")
-            report = ArchiveReport(status=STATUS_ERROR, error=f"{type(exc).__name__}: {exc}")
+            report = ArchiveReport(
+                status=STATUS_ERROR, error=f"{type(exc).__name__}: {exc}"
+            )
             await self._record_failure(report, previous={})
             return report
 
@@ -383,7 +397,11 @@ class ArchiveAutomationJob:
             archive = await self._ensure(capture)
             if archive is None:
                 captures.append(
-                    replace(capture, status=STATUS_ERROR, reason="the archive could not be created")
+                    replace(
+                        capture,
+                        status=STATUS_ERROR,
+                        reason="the archive could not be created",
+                    )
                 )
                 continue
             if self._dry_run:
@@ -454,7 +472,9 @@ class ArchiveAutomationJob:
             log.exception("archive could not be created for %s", capture.key)
             return None
 
-    async def _record_failure(self, report: ArchiveReport, *, previous: dict[str, Any]) -> None:
+    async def _record_failure(
+        self, report: ArchiveReport, *, previous: dict[str, Any]
+    ) -> None:
         """Record a run that failed before it could plan anything."""
         if self._dry_run:
             return
@@ -525,10 +545,6 @@ class LiveArchivePort:
 
     def _playlists(self) -> list[Any]:
         """Every playlist row the account knows, names and ids only."""
-        from sqlalchemy import select
-
-        from spotify_ai.db.models import UserPlaylist
-
         with self._factory()() as session:
             return list(session.execute(select(UserPlaylist)).scalars().all())
 
@@ -539,8 +555,6 @@ class LiveArchivePort:
         return None
 
     def _token(self) -> str:
-        from spotify_ai.services.ingest_service import SpotifyIngestService
-
         with self._factory()() as session:
             token = SpotifyIngestService.token(session)
         if not token:
@@ -551,8 +565,6 @@ class LiveArchivePort:
 
     def _live_uris(self, spotify_id: str) -> tuple[str, ...]:
         """A playlist's uris as Spotify has them now, in order."""
-        import httpx
-
         uris: list[str] = []
         url: str | None = f"{SPOTIFY_API}/playlists/{spotify_id}/tracks"
         params: dict[str, Any] | None = {
@@ -633,10 +645,6 @@ class LiveArchivePort:
 
     async def append(self, archive: ArchiveRef, uris: Sequence[str]) -> AppendResult:
         """Append through D-9's plan, so the scope gate and the read-back both apply."""
-        from spotify_ai.bulk_sync import ops as bulk_ops
-        from spotify_ai.writeback import engine as writeback_engine
-        from spotify_ai.writeback import ops as writeback_ops
-
         # A SyncRow is a *membership* row: the fields a write-back names.  These
         # rows exist only to carry the uri and its position, so the identity fields
         # are empty — nothing here claims to know a track's artist or id.
@@ -672,10 +680,6 @@ class LiveArchivePort:
         )
 
     async def previous(self) -> dict[str, Any]:
-        from sqlalchemy import select
-
-        from spotify_ai.db.models import LearningRun
-
         with self._factory()() as session:
             row = session.execute(
                 select(LearningRun)
@@ -696,8 +700,6 @@ class LiveArchivePort:
         details: dict[str, Any],
         error: str | None = None,
     ) -> None:
-        from spotify_ai.db.models import LearningRun
-
         payload = dict(details)
         payload.pop("_now", None)
         payload["captured"] = [
@@ -757,11 +759,7 @@ class LiveArchivePort:
 
     def _require_capability(self) -> None:
         """Refuse a write the account's scopes do not cover (A-11's rule)."""
-        from spotify_ai.bulk_sync import scope as scope_module
-
-        view = scope_module.capability_view(
-            self._scope_report(), "playlist_write"
-        )
+        view = scope_module.capability_view(self._scope_report(), "playlist_write")
         if not (view.enabled and view.measured):
             raise RuntimeError(
                 f"playlist_write is not granted ({view.reason or 'not measured'}) — "
@@ -770,15 +768,11 @@ class LiveArchivePort:
 
     def _writeback_client(self) -> Any:
         if self._client is None:
-            from spotify_ai.writeback.client import build_client
-
             self._client = build_client(self._token())
         return self._client
 
     def _remember_archive(self, name: str, spotify_id: str) -> int:
         """Store the new archive as an ordinary playlist row, and return its id."""
-        from spotify_ai.db.models import UserPlaylist
-
         with self._factory()() as session:
             row = UserPlaylist(spotify_id=spotify_id, name=name)
             session.add(row)
