@@ -759,3 +759,58 @@ selection and was run by its worker; it is not re-run here.
 not yet applied to the live database, H-9's erasure table list (deliberately narrow pending an owner
 decision), and A-9's notification actually existing rather than being a log convention.
 
+---
+
+## Wave 23 — the six items, F-12 by hand, and Duo's review of the merge
+
+**Landed:** D-9, F-2, F-3, G-1, H-9 as their workers left them (reviewed, cherry-picked, tested on the
+assembled tree), and F-12 landed by the orchestrator alone after its worker died on a provider 429.
+
+**F-12 is the instructive one, twice over.** Its worker's report measured the cultural layer at one row
+and would have deleted `cultural_references` as an empty surface; the live table holds **383 rows over
+381 artists**, every row with the `source_url` it was read from and the `reference_text` as published,
+so the item was a *producer* gap, not a data gap. A failure whose report is wrong is more dangerous than
+one that reports nothing, and the orchestrator's re-measure was the only thing standing between that
+false premise and a deleted surface. The additive half — `scrapers/spotify_listeners.py`, the monthly
+listener chart, registered first in `ScraperService` — was reviewed and landed; its two scraper
+deletions were not, because deleting working sources is not what "fill or remove the *empty* surface"
+asks. KI-010's "one row" was false and is rewritten.
+
+**Duo reviewed `9e5b3c4..fb63bea` and found three things; two were real and are fixed in `e3ee488`.**
+Both real ones are the same defect read twice: `engine.remove_batches` grouped `plan.order` — the
+`ORDER_SAMPLE_LIMIT` rows cut for the page — and `verify.verify_remove` then confirmed against the same
+cut. A removal of more than 50 positions therefore sent the first 50 and reported
+`ok=True` ("no removed row is still in place") for a playlist the rest were still sitting in, which is
+the exact inverse of D-9's own clause. Reachable without an exotic playlist: the dedupe rule removes
+every repeat of a uri, so importing one large playlist twice plans 60+ removals. The plan now carries
+`removal_rows` — uncut, empty for operations that remove nothing — and both readers use it; the verifier
+also refuses to confirm from a plan holding only the sample. **Proven load-bearing, not assumed:** with
+the two readers reverted the three new tests fail, including the one asserting against that false
+confirmation, and pass with the fix.
+
+**Duo's third finding is recorded rather than patched.** The erasure endpoint catches
+`ErasureAuditUnavailable` only, so a database failure *during* the deletes answers 500 with a traceback
+and no `audit_id`. It is not a violated claim: `request_erasure` marks the audit row `failed` with the
+error text and re-raises, so the evidence of the attempt survives and nothing is silent. The honest fix
+is a typed exception carrying the audit id (so the response can name the row) rather than a blanket
+`except Exception` in a destructive route, which would hide real bugs behind a friendly 503. Follow-up
+for the owner: H-9's deferral list.
+
+**The counts moved again, mid-hour, and that is the interesting part.** The 19:35 refresh went green and
+a single library sync then imported in bulk (albums +657, `playlist_tracks` +8,144, tracks +738, artists
++569, playlists +90), pushing six counters past the gate's tolerance within the hour. The six were
+refreshed to their settled values (sampled a minute apart, identical) with the two percentages that
+follow from the track denominator: feature coverage **94.46 → 93.64 %**, vibe coverage **0.59 → 0.58 %**.
+**Recorded for the owner, not changed unilaterally:** the tolerance is "one day of *plays*" (35), which
+is the right rule for play counters but wrong for library counters, which move by hundreds to thousands
+per sync. Either they get a tolerance of their own or the documents state them as dated readings.
+Widening a gate is the owner's call, so the numbers were refreshed instead.
+
+**Verification of the assembled tree:** wave files + api security + web pages + offline states +
+property ratchets + migrations **566 passed**; `tests/test_doc_freshness.py` **136 passed**;
+`scripts/check_doc_refs.py` **PASS**.
+
+**Open after this wave:** every item's deployed-URL half; H-9's migration 021 not applied to live;
+H-9's narrow erasure table list; the erasure 500-without-audit-id hardening above; and the
+library-counter tolerance question.
+
