@@ -177,6 +177,7 @@ class LearningScheduler:
             "snapshots": self._job_snapshots,
             "vibe-backfill": self._job_vibe_backfill,
             "digest": self._job_digest,
+            "discover": self._job_discover,
             "cost": self._job_cost,
             "memory-rebuild": self._job_memory_rebuild,
         }
@@ -519,6 +520,29 @@ class LearningScheduler:
 
             async with async_session_factory() as session:
                 return await WeeklyDigestJob(settings=self._settings).run(session)
+
+        return await _run()
+
+    async def _job_discover(self) -> dict[str, Any]:
+        """Build today's Discover Daily list and record it (roadmap G-1).
+
+        Same shape as ``_job_digest`` and for the same reasons: the job records
+        its own ``learning_runs`` row (kind ``discover.daily``) — the row the read
+        path looks a date's list up in — so routing it through ``_run_recorded``
+        would write a second, emptier row beside it; and its schedule is Cloud
+        Scheduler (``deploy/gcp/jobs.sh``, daily), not this loop's timers.
+
+        A build that fails comes back as ``status='error'`` — the job handles its
+        own failure so the ledger row exists — and the CLI's exit code fails the
+        execution, which is the two halves of A-9.
+        """
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.jobs.discover_daily import DiscoverDailyJob
+
+            async with async_session_factory() as session:
+                return await DiscoverDailyJob(settings=self._settings).run(session)
 
         return await _run()
 

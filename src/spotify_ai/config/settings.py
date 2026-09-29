@@ -591,6 +591,25 @@ class Settings(BaseSettings):
     #: Seconds one delivery attempt may take before it is recorded as failed.
     digest_delivery_timeout_seconds: float = 10.0
 
+    # ── Discover Daily (roadmap G-1) ────────────────────────────────────────
+    # Today's list is *produced* and *recorded* unconditionally; the daily
+    # schedule is declared in ``deploy/gcp/jobs.sh`` and the row it writes is
+    # what the app reads back.  These settings are the list's own numbers, so
+    # changing the shape of the daily list is one edit here rather than a
+    # constant buried in the job.
+    #: Days of recent listening the list is built from, counted back from the
+    #: newest play (KI-006: the dataset can lag the clock, so the window is
+    #: anchored on the data rather than on wall-clock "now").
+    discover_window_days: int = 14
+    #: How many tracks today's list holds (the job clamps it to its own bounds).
+    discover_list_length: int = 20
+    #: E-8's two controls for this list.  ``None`` means "let E-8 resolve it":
+    #: the stored taste profile's ``novelty_preference`` supplies the novelty
+    #: default — which is how that field finally gets used — and diversity falls
+    #: back to E-8's ``DEFAULT_DIVERSITY``.
+    discover_novelty: float | None = None
+    discover_diversity: float | None = None
+
     # ── Cost guardrails (roadmap H-8) ───────────────────────────────────────
     # The monthly budget the 50/80/100 % alerts measure against, and the point
     # the spend brake closes at.  The app's floor is the Cloud SQL line

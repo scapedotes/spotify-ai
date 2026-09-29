@@ -113,6 +113,7 @@ JOB_LABELS: dict[str, str] = {
     "learning.snapshots": "Period snapshots",
     "learning.digest": "Weekly digest",
     "digest.weekly": "Weekly digest",
+    "discover.daily": "Discover Daily",
     "vibe.backfill": "Vibe backfill",
     "taste.recompute": "Taste recompute",
     "ingest.recent": "Ingest (recent)",
@@ -486,6 +487,19 @@ def _detail_for(job: str, details: dict[str, Any], error: str | None) -> str:
             if start or end:
                 return f"week {start} → {end}"
         return ""
+    if job == "discover.daily":
+        # G-1: the page shows which day's list this row is and how long it is,
+        # which is the whole question a reader of the ledger has about it.
+        picks = details.get("picks")
+        count = len(picks) if isinstance(picks, list) else 0
+        day = str(details.get("list_date") or "")[:10]
+        window_days = _as_int(details.get("window_days"))
+        if details.get("status") == "error" or details.get("produced") is False:
+            return "no list produced"
+        if not day:
+            return ""
+        span = f" from a {window_days}-day window" if window_days else ""
+        return f"{count} track(s) for {day}{span}"
     if job in ("taste.recompute", "learning.taste"):
         version = details.get("version")
         plays = _as_int(details.get("sample_plays"))

@@ -191,6 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
             "snapshots",
             "vibe-backfill",
             "digest",
+            "discover",
             "cost",
             "memory-rebuild",
         ],
