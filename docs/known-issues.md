@@ -172,7 +172,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ### KI-009 · Semantic vibe vectors cover 0.48 % of the catalog
 - **Evidence.** `SELECT count(*), count(DISTINCT track_id) FROM semantic_vibe_vectors` → **408 / 408**
-  rows for **84,230** tracks in `tracks`.
+  rows for **84,968** tracks in `tracks`.
 - **Impact.** Vibe search, vibe-based pick scoring and any 128-d similarity feature are computed over
   408 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
   library.
@@ -184,14 +184,23 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   real embedding budget); its token counts are recorded as `usage_source='estimated'` because the
   LLM client returns text without a usage object.
 
-### KI-010 · The cultural layer holds a single row
-- **Evidence.** `SELECT count(*) FROM cultural_references` → **1**. `enrichment_jobs` → **0 rows**
-  (the table exists but nothing writes to it). The `cultural_references` schema does not match the
-  docs: neither a `status` nor a `source` column exists.
-- **Impact.** The "Cultural Discovery" page has essentially nothing to show; the enrichment pipeline
-  that is supposed to fill it is not producing rows.
-- **Fix.** Roadmap **F-12**: either make the scrapers write (with a real job record) or retire the
-  page and the table honestly.
+### KI-010 · The cultural layer is filled with provenance (F-12)
+- **Evidence (re-measured 2026-09-29).** `SELECT count(*) FROM cultural_references` → **383**
+  (365 `spotify_listeners`, 17 `pitchfork_bnm`, 1 `pitchfork`), **381 distinct artists**, extracted
+  2026-09-26 → 2026-09-29, and **every row** carries a `source_url` and the `reference_text` it was
+  read from. The original entry's number (one row) was taken from the register rather than the
+  database, and the schema note was right: the table has neither `status` nor `source`, only
+  `artist_name` / `source_type` / `source_url` / `reference_text` / `extracted_at` / `active`.
+- **Impact (what it was).** The "Cultural Discovery" page had essentially nothing to show, and the
+  enrichment pipeline that was supposed to fill it was not producing rows.
+- **Fix (landed, roadmap F-12).** The *fill* horn, not the retire horn. The reason nothing filled it
+  is that the wired sources cannot name this library's artists: Billboard's and Pitchfork's feeds are
+  *news* lists whose "artist" is a split of the headline, and Spotify's own chart page is a
+  JavaScript app whose HTML carries no rows. The source that does match — Spotify's monthly-listener
+  ranking as published in plain HTML by kworb.net — is now a scraper
+  (`src/spotify_ai/enrichment/scrapers/spotify_listeners.py`, registered first in `ScraperService`),
+  and it stores a row only for an artist the catalogue holds, only with that artist's own page URL
+  as provenance, and nothing at all when the page cannot be fetched or parsed.
 - **Verdict on `enrichment_jobs` (G-6, 2026-09-28): it becomes the enrichment pass ledger.** The table
   is repurposed, not dropped. `EnrichmentPipeline.run_all` — the one door the CLI (`spotify-ai
   enrich`), `POST /api/enrich`, the in-process enrichment timer and the learning loop all come
@@ -213,7 +222,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   owner-side check and is left open with the deployed-URL half of G-6.
 
 ### KI-011 · Played artists with no genres, and the Spotify ceiling behind it
-- **Evidence.** `artists`: 19,654 total, 5,080 attempted (`genre_synced_at`), **3,268 with genres**
+- **Evidence.** `artists`: 20,223 total, 5,080 attempted (`genre_synced_at`), **3,269 with genres**
   (3,231 before F-13's second source; as of 2026-09-28). Of artists with ≥5 plays, **1,587** still
   have no genres (1,620 before the first second-source passes; 1,572 left in the queue) — they were
   attempted and Spotify returned an empty genre list.
@@ -228,7 +237,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 ### KI-012 · Documentation has drifted from the database
 - **Evidence.** `docs/database-architecture.md` states `listening_history` = 294,095 rows,
   `artists` = 42,269, `conversation_memory` = 0 rows, `semantic_vibe_vectors` = 0 rows. Measured
-  2026-09-29: **271,712 / 19,654 / 106 / 497**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
+  2026-09-29: **271,712 / 20,223 / 106 / 497**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
   the repository has **88** test files and the suite reports **1,225 passed**. It also documents a
   `user_playlists.owner` column that does not exist.
 - **Impact.** Every new reader (including a future agent) starts from wrong numbers.
@@ -414,7 +423,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   against the deployed revision.
 
 ### KI-018 · 407 played tracks have no audio features — **consciously retired**
-- **Evidence.** `track_features` covers 79,560 of 84,230 tracks (94.46 %); the gap that matters is
+- **Evidence.** `track_features` covers 79,560 of 84,968 tracks (93.64 %); the gap that matters is
   the **407 distinct played** tracks with no features, since every feature-driven analysis skips
   them. Measured 2026-09-29 against the live database
   (`uv run python scripts/measure_audio_feature_gap.py`): of **54,115 distinct played** tracks,

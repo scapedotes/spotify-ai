@@ -20,8 +20,8 @@ provisioned.
 | `conversation_memory` | **106** (45 `observation`, 4 `behavioral_pattern`, 57 `preference`) | chat-visible facts about the listener | written by the memory layer; 768-d vector column added in `migrations/008_memory_vector_768.sql`, sentiment in `006`, freshness index in `002` |
 | `taste_profiles` | **21** versions, v21 confidence 0.9961 over 42,626 plays | the learned taste model (genre/artist affinity, mood mix, novelty, diversity, narrative) | recomputed by the learning loop from listening history + enrichment |
 | `semantic_vibe_vectors` | **497** | dense vector per track for vibe similarity | enrichment pass (coverage is the problem — KI-009) |
-| `cultural_references` | **1** | external cultural context per artist/track | scrapers (KI-010) |
-| `track_features` | 79,560 / 84,230 tracks | Spotify audio features | imports + backfills |
+| `cultural_references` | **383** | external cultural context per artist/track | scrapers (KI-010) |
+| `track_features` | 79,560 / 84,968 tracks | Spotify audio features | imports + backfills |
 
 Embeddings are computed **in-process** by `fastembed` (ONNX, `BAAI/bge-base-en-v1.5`, 768-d), baked
 into the container image at build time so a cold start does not download ~130 MB. That detail

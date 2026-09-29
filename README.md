@@ -244,18 +244,18 @@ one-day-of-plays tolerance.
 | Table | Rows | Notes |
 |---|---|---|
 | `listening_history` | 271,712 | 2009-02-17 → 2026-09-29 (17.6 years); the live sync appends new plays |
-| `tracks` | 84,230 | 54,115 of them played at least once |
-| `artists` | 19,654 | 3,268 with genres |
-| `albums` | 44,587 | |
-| `track_features` | 79,560 | 94.46 % of the catalog; 407 *played* tracks still lack features |
-| `user_playlists` | 1,739 | |
-| `playlist_tracks` | 636,243 | |
+| `tracks` | 84,968 | 54,115 of them played at least once |
+| `artists` | 20,223 | 3,269 with genres |
+| `albums` | 45,244 | |
+| `track_features` | 79,560 | 93.64 % of the catalog; 407 *played* tracks still lack features |
+| `user_playlists` | 1,829 | |
+| `playlist_tracks` | 644,387 | |
 | `saved_tracks` | 7,932 | Liked Songs |
 | `saved_albums` | 3,740 | |
 | `followed_artists` / `followed_users` | 143 / 9 | |
-| `semantic_vibe_vectors` | 497 | per-track vibe embeddings — 0.59 % of the 84,230-track catalogue, and **0.92 %** of the 54,115 played tracks (the played share is what B-10's 95 % bar measures). See KI-009. |
+| `semantic_vibe_vectors` | 497 | per-track vibe embeddings — 0.58 % of the 84,968-track catalogue, and **0.92 %** of the 54,115 played tracks (the played share is what B-10's 95 % bar measures). See KI-009. |
 | `conversation_memory` | **~106** | 45 observation · 4 behavioural pattern · 57 preference |
-| `cultural_references` | 1 | the cultural layer is effectively empty (KI-010) |
+| `cultural_references` | 383 | per-row provenance (the artist's own page URL and the text read from it); filled by F-12, so the layer is no longer empty (KI-010) |
 | `taste_profiles` / `taste_snapshots` | 21 / 21 | newest profile: v21, confidence 0.9961, 42,626 sample plays |
 | `learning_runs` | **~1102** | ingest/enrich/taste audit trail; 18 historical errors in the audit trail's own history |
 | `app_feedback` | 179 | explicit thumbs up/down that bends the ranking |
@@ -270,7 +270,7 @@ Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), 
 Two coverage numbers are the ones to watch, because they are the two the memory layer depends on. The
 taste model v21, confidence 0.9961 over 42,626 plays — that sample is the plays inside the profile's
 lookback window, and the model is rebuilt by the learning loop from listening history plus
-enrichment. And the vibe vectors cover 497 of 84,230 tracks: the table and its vector indexes are
+enrichment. And the vibe vectors cover 497 of 84,968 tracks: the table and its vector indexes are
 healthy, so the coverage gap is the open problem (KI-009), not the schema.
 
 `scripts/reconcile_history.py`

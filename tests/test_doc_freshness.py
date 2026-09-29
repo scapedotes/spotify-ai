@@ -367,7 +367,7 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "ROADMAP.md",
         r"\|\s*Memory\s*\|\s*~(?P<mem>\d+) memory rows; (?P<vibe>[\d,]+)/(?P<tracks>[\d,]+) "
-        r"vibe vectors; (?P<cult>\d+) cultural reference; taste model v(?P<ver>\d+)",
+        r"vibe vectors; (?P<cult>\d+) cultural references?; taste model v(?P<ver>\d+)",
         {
             "mem": "memory_rows",
             "vibe": "vibe_vectors",

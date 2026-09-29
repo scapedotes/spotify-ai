@@ -41,8 +41,8 @@ being built here. Feature names in `code` are the roadmap item ids that deliver 
    plus `listening_history` (271,613 plays) is sufficient for the mood map, radar, clock, tempo
    breakdown, top lists and genre bars. The gap is **presentation**, not data. That is why Phase C is
    written as surfacing work with tight acceptance criteria rather than as an analytics rebuild.
-2. **The playlist tools are mostly set arithmetic over rows we already have.** 1,739 playlists and
-   636,229 `playlist_tracks` rows are imported and unused (`P2-4`). Create-similar, merge, split,
+2. **The playlist tools are mostly set arithmetic over rows we already have.** 1,829 playlists and
+   644,387 `playlist_tracks` rows are imported and unused (`P2-4`). Create-similar, merge, split,
    filter-by-feature, dedupe and order are all local computation; only *write-back to Spotify* needs
    a scope, which is why `D-3`…`D-8` are specified as **preview-first** with an explicit
    write-back path.
