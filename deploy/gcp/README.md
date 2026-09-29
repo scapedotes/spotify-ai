@@ -19,8 +19,8 @@ deploy/gcp/
 | Region | `europe-north2` (Stockholm) |
 | Cloud SQL | `spotify-ai-db`, private IP `10.21.0.3`, database `spotify`, user `spotify_ai` |
 | Artifact Registry | `europe-north2-docker.pkg.dev/project-a6cd5f66-cb83-4cbd-a21/spotify-ai` |
-| Secrets | `spotify-db-password`, `appwrite-api-key`, `spotify-app-api-key`, `spotify-client-secret` |
-| Runtime SA | `965165278348-compute@developer.gserviceaccount.com` (holds `secretmanager.secretAccessor` on all four) |
+| Secrets | `spotify-db-password`, `appwrite-api-key`, `spotify-app-api-key`, `spotify-client-secret`, `session-secret`, `session-password` |
+| Runtime SA | `965165278348-compute@developer.gserviceaccount.com` (holds `secretmanager.secretAccessor` on all six) |
 
 Add a secret value (never on a command line — pipe it, so it stays out of the
 shell history and out of any log):
@@ -90,9 +90,16 @@ Deliberate choices:
   --port=8081` and browse `http://127.0.0.1:8081`.
 - **`--timeout=3600`** because `/api/chat` streams over SSE and a default 300 s
   cutoff kills long conversations.
-- **`--concurrency=40`, `max-instances=3`**: the pool is `DB_POOL_SIZE` (5) plus
-  `DB_MAX_OVERFLOW` (5) per instance, so 3 instances × 10 stays inside
-  `db-g1-small`'s connection cap.
+- **`--concurrency=40`, `max-instances=3`**: the pool is **derived** from those
+  two numbers and the instance's `max_connections` (roadmap I-6) — the arithmetic
+  lives in `src/spotify_ai/config/pool_sizing.py`, its inputs in
+  `deploy/gcp/scale.env`. With `max_connections=100` and 10 connections reserved
+  for migrations and admin work: 90 usable ÷ 3 instances = 30 per instance, split
+  into `DB_POOL_SIZE=20` (steady state) and `DB_MAX_OVERFLOW=10` (burst), so the
+  worst case is 3 × 30 + 10 = 100 ≤ 100. Raise `max-instances` and the pool
+  shrinks by itself; the derivation refuses a fleet that does not fit instead of
+  over-subscribing the database. Read the numbers in force with
+  `spotify-ai pool-plan`.
 - **No `--min-instances`**: scale-to-zero, accepting a cold start (the ONNX model
   is in the image, so a cold start is a container start, not a download).
 
@@ -116,7 +123,19 @@ Set with `--set-env-vars`: `CLOUD_PROVIDER=google`, `GCP_HOST=10.21.0.3`,
 `APPWRITE_DATABASE_ID`, `SPOTIFY_REDIRECT_URI`.
 
 Set with `--set-secrets`: `GCP_PASSWORD`, `APPWRITE_API_KEY`, `API_KEY`,
-`SPOTIFY_CLIENT_SECRET`.
+`SPOTIFY_CLIENT_SECRET`, `SESSION_SECRET`, `SESSION_PASSWORD`.
+
+`SESSION_SECRET` and `SESSION_PASSWORD` gate the browser behind a login
+(`ROADMAP.md` A-1/A-2): the page at `/signin` checks the password and sets a
+signed cookie that lasts `SESSION_TTL_DAYS` (default **90**) and is extended on
+every visit, so the owner stays signed in across deploys, restarts and long
+absences. Two levers end sessions — bumping `SESSION_TOKEN_VERSION` ("sign out
+everywhere", the cheap one) and rotating `SESSION_SECRET` (the nuclear option:
+every issued cookie **and** every in-flight login dies). **Both values are
+required**: with either one missing the gate stays off, every request is served
+as before, and the log names the missing variable. That open posture is for
+local dev only — `SESSION_SECRET` is a name other host tooling already exports,
+which is exactly why one lone variable must never close the app.
 
 ## Known gaps after the first deploy
 
@@ -133,4 +152,4 @@ Set with `--set-secrets`: `GCP_PASSWORD`, `APPWRITE_API_KEY`, `API_KEY`,
   run with CPU throttling removed... it does run, but scale-to-zero means it only
   ticks while an instance is alive. Move it to a Cloud Run Job + Cloud Scheduler.
 - **`DATA_ANCHOR_DATE` is unset**, so endpoints that default to "this month"
-  return zero against a dataset that ends 2024-05-05.
+  return zero against a dataset that ends 2026-09-26.

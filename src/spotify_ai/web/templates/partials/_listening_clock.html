@@ -1,0 +1,102 @@
+{#
+  C-7 · Listening clock: hour-of-day histogram with the peak bar highlighted,
+  plus the "You press play most at HH:00" headline sentence.
+
+  All metrics are computed dynamically from hourly_patterns (never hardcoded).
+  The peak hour bar matches the hour stated in the headline. Timezone is explicit.
+  Design tokens are used exclusively (0 spacing literals, 0 colour literals).
+#}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% set _state = surface_state(clock and clock.hours, db_offline) %}
+{% if _state == "ready" %}
+{% set max_plays = (clock.hours | map(attribute='plays') | max) or 1 %}
+{% set peak_h = clock.peak_hour %}
+{% set total_h = clock.hours | length %}
+<div class="card-body"
+     id="listening-clock"
+     data-testid="listening-clock"
+     data-surface="listening-clock"
+     data-surface-state="{{ _state }}"
+     data-peak-hour="{{ peak_h }}"
+     data-peak-plays="{{ clock.peak_plays }}"
+     data-timezone="{{ clock.timezone }}">
+
+  <div class="listening-clock-headline" style="margin-bottom: var(--space-md);">
+    <h3 class="listening-clock-sentence"
+        data-testid="listening-clock-sentence"
+        style="font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); color: var(--text-primary); margin: 0 0 var(--space-2xs) 0;">
+      {{ clock.headline_sentence }}
+    </h3>
+    <p class="listening-clock-meta"
+       data-testid="listening-clock-meta"
+       style="font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0;">
+      Peak volume: <strong style="color: var(--text-primary);">{{ '{:,}'.format(clock.peak_plays) }}</strong> plays at {{ '%02d:00'|format(peak_h) }}
+      <span class="listening-clock-tz" data-testid="listening-clock-tz">({{ clock.timezone }})</span>
+    </p>
+  </div>
+
+  <div class="listening-clock-chart" style="width: 100%; overflow-x: auto;">
+    <svg viewBox="0 0 720 180"
+         class="listening-clock-svg"
+         style="width: 100%; height: auto; display: block;"
+         preserveAspectRatio="xMidYMid meet"
+         role="img"
+         aria-label="Hour of day listening histogram">
+      <!-- Baseline and grid -->
+      <line x1="36" y1="145" x2="704" y2="145" stroke="var(--border-color)" stroke-width="1"/>
+
+      <!-- 24 Hourly Bars -->
+      {% for item in clock.hours %}
+        {% set bar_w = 22 %}
+        {% set slot_w = 27.8 %}
+        {% set bar_x = 36 + loop.index0 * slot_w %}
+        {% set bar_h = (item.plays / max_plays * 125) | round(1) %}
+        {% set bar_y = 145 - bar_h %}
+        {% set is_peak = (item.hour == peak_h) %}
+
+        <rect class="listening-clock-bar{% if is_peak %} listening-clock-peak{% endif %}"
+              data-hour="{{ item.hour }}"
+              data-plays="{{ item.plays }}"
+              data-is-peak="{{ 'true' if is_peak else 'false' }}"
+              x="{{ '%.1f'|format(bar_x) }}"
+              y="{{ '%.1f'|format(bar_y) }}"
+              width="{{ bar_w }}"
+              height="{{ '%.1f'|format(bar_h) }}"
+              rx="2"
+              fill="{% if is_peak %}var(--accent){% else %}var(--bg-input){% endif %}"
+              opacity="{% if is_peak %}1.0{% else %}0.8{% endif %}">
+          <title>{{ '%02d:00'|format(item.hour) }}: {{ '{:,}'.format(item.plays) }} plays{% if is_peak %} (Peak){% endif %}</title>
+        </rect>
+
+        <!-- Hour labels at every 3 hours (00, 03, 06, 09, 12, 15, 18, 21) -->
+        {% if item.hour % 3 == 0 %}
+        <text x="{{ '%.1f'|format(bar_x + bar_w / 2) }}"
+              y="165"
+              text-anchor="middle"
+              fill="{% if is_peak %}var(--accent){% else %}var(--text-secondary){% endif %}"
+              font-size="10"
+              font-weight="{% if is_peak %}var(--font-weight-bold){% else %}var(--font-weight-regular){% endif %}">
+          {{ '%02d'|format(item.hour) }}
+        </text>
+        {% endif %}
+      {% endfor %}
+    </svg>
+  </div>
+  {# C-13 · the histogram's domain is the 24 hours of the day (shifted into
+     ``clock.timezone``), so every hour is plotted and an hour the view has no row
+     for is a measured zero — not a gap, and not an interpolation. #}
+  {{ chart_provenance("get_hourly_patterns",
+                      rows=total_h,
+                      period_label="all time",
+                      note="all 24 hours of the day are plotted (" ~ clock.timezone ~ "); an hour the view has no row for is a measured zero, not a gap") }}
+</div>
+{% else %}
+<div class="card-body" data-surface="listening-clock" data-surface-state="{{ _state }}">
+  {% if _state == "error" %}
+  {{ surface_state_block("error", "The listening clock is unavailable while the database cannot be read.", surface="listening-clock", title="Unavailable") }}
+  {% else %}
+  {{ surface_state_block("empty", "No listening clock data available.", surface="listening-clock") }}
+  {% endif %}
+</div>
+{% endif %}

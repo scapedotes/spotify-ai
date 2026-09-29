@@ -60,7 +60,7 @@ def _json_response(status: int, data: bytes | None) -> tuple[int, dict]:
     if data:
         try:
             return status, json.loads(data.decode(errors="replace"))
-        except (json.JSONDecodeError, ValueError):
+        except json.JSONDecodeError, ValueError:
             return status, {"raw": data.decode(errors="replace")}
     return status, {}
 

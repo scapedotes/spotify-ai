@@ -1,0 +1,73 @@
+{# G-7 · per-category ingest health, rendered by GET /ingest-health/table and
+   after a POST to /ingest-health/sync-now.
+
+   Every category states its last *successful* run and the interval it runs on;
+   a stale one carries the warning badge and the reason. The button posts to the
+   guarded route, so a second press while a run is in flight starts nothing and
+   says so.
+
+   B-4 · the four-state contract.  ``health`` is ``None`` when ``sync_state``
+   could not be read and ``[]`` when it was read and holds no categories — the
+   route keeps those answers apart (``web/ingest_health_routes.py::_health``)
+   so this table can say "unavailable" for one and "nothing registered" for the
+   other instead of printing one message for both. #}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _state = surface_state(health, db_offline) %}
+<div class="card" data-testid="ingest-health-table"
+     data-surface="ingest-health" data-surface-state="{{ _state }}">
+  <div class="card-header">
+    <h3 class="card-title">Ingest health</h3>
+    <button class="ui-btn ui-btn-secondary"
+            type="button"
+            hx-post="/ingest-health/sync-now"
+            hx-target="#ingest-health-panel"
+            hx-swap="innerHTML"
+            hx-disabled-elt="this"
+            data-testid="ingest-sync-now">Sync now</button>
+  </div>
+  <div class="card-body">
+    {% if sync_outcome == "started" %}
+    <p class="ui-text-secondary" data-testid="ingest-sync-started">
+      Sync started — the bookkeeping below updates when the run finishes.
+    </p>
+    {% elif sync_outcome == "already_running" %}
+    <p class="ui-text-secondary" data-testid="ingest-sync-already-running">
+      A sync is already running; this press did not start another.
+    </p>
+    {% elif sync_outcome == "failed" %}
+    <p class="ui-text-secondary" data-testid="ingest-sync-failed">
+      The sync could not be started; nothing was changed.
+    </p>
+    {% endif %}
+
+    {% if not health %}
+    {% if _state == "error" %}
+    <div data-testid="ingest-health-unavailable">
+      {{ surface_state_block("error", "Ingest health is unavailable while the database cannot be read.", surface="ingest-health", title="Unavailable") }}
+    </div>
+    {% else %}
+    {{ surface_state_block("empty", "No ingest categories are registered yet.", surface="ingest-health", title="Nothing to report") }}
+    {% endif %}
+    {% else %}
+    <div class="ui-stack ui-stack-gap-sm" data-testid="ingest-health-list">
+      {% for entry in health %}
+      <div class="ui-row ui-row-wrap"
+           data-ingest-source="{{ entry.source }}"
+           data-stale="{{ 'true' if entry.stale else 'false' }}">
+        {% if entry.stale %}
+        <span class="ui-badge ui-badge-warning" data-testid="ingest-stale-{{ entry.source }}">stale</span>
+        {% else %}
+        <span class="ui-badge ui-badge-accent" data-testid="ingest-fresh-{{ entry.source }}">fresh</span>
+        {% endif %}
+        <strong>{{ entry.label }}</strong>
+        <span class="ui-text-secondary">last success {{ entry.last_success_label }}</span>
+        <span class="ui-text-muted">({{ entry.interval_label }})</span>
+        {% if entry.stale %}
+        <span class="ui-text-muted" data-testid="ingest-reason-{{ entry.source }}">— {{ entry.overdue_label }}</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>

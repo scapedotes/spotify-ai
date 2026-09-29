@@ -1,0 +1,2024 @@
+"""Typed client for the Spotify AI Analytics API — GENERATED FILE.
+
+Regenerate from the app's own OpenAPI document with::
+
+    env -u GIT_DIR uv run python scripts/generate_api_client.py
+
+The document is read at runtime from ``spotify_ai.api.main:create_app()``,
+never from a hand-written file.  ``scripts/generate_api_client.py --check``
+and ``tests/test_api_client.py`` fail while this module has drifted from the
+app: edit the generator (or regenerate), never this file.
+
+OpenAPI 3.1.0 · app version 0.1.0 · 83 paths · 86 operations
+"""
+
+from dataclasses import dataclass
+from typing import Any, Literal, NotRequired, Required, TypedDict, Union
+
+import httpx
+
+# ── request / response models (components.schemas) ────────────────────────
+
+
+class AudioEnrichmentRequest(TypedDict):
+    """Optional body for ``POST /api/enrichment/audio``."""
+
+    limit: NotRequired[int]
+
+
+class AudioEnrichmentResponse(TypedDict):
+    """Structured response for audio feature enrichment."""
+
+    audio_enriched: NotRequired[int]
+    details: NotRequired[list[dict[str, Any]]]
+    errors: NotRequired[int]
+    status: NotRequired[str]
+    tracks_processed: NotRequired[int]
+
+
+class BlendRequest(TypedDict):
+    """BlendRequest"""
+
+    limit: NotRequired[int]
+    user_a_name: NotRequired[str]
+    user_b_name: NotRequired[str]
+
+
+class ChatQueryRequest(TypedDict):
+    """Request body for ``POST /api/chat/query``."""
+
+    context: NotRequired[Union["SurfaceContext", None]]
+    question: Required[str]
+    session_id: NotRequired[str]
+    show_sql: NotRequired[bool]
+
+
+class DailyTrend(TypedDict):
+    """A single day in the daily listening trend."""
+
+    date: Required[str]
+    hours: Required[float]
+    plays: Required[int]
+    skip_rate: NotRequired[float | None]
+
+
+class DashboardSummary(TypedDict):
+    """Combined payload returned by the ``/api/summary`` endpoint."""
+
+    hourly_patterns: Required[list["HourlyPattern"]]
+    platform_breakdown: Required[list["PlatformUsageItem"]]
+    recent_trend: Required[list["DailyTrend"]]
+    top_artists: Required[list["TopArtistResponse"]]
+    top_tracks: Required[list["TopTrackResponse"]]
+    total_stats: Required["TotalStats"]
+
+
+class DismissRequest(TypedDict):
+    """Body for POST /api/recommend/dismiss — "don't show me again"."""
+
+    session_id: NotRequired[str]
+    track_uri: Required[str]
+
+
+class EnrichHistoryItem(TypedDict):
+    """A single entry in the history list."""
+
+    completed_at: NotRequired[str | None]
+    error: NotRequired[str | None]
+    job_id: Required[str]
+    result: NotRequired[dict[str, Any] | None]
+    started_at: NotRequired[str | None]
+    status: Required[str]
+
+
+class EnrichStartRequest(TypedDict):
+    """Optional body for ``POST /api/enrich``."""
+
+    limit: NotRequired[int]
+    mode: NotRequired[str]
+
+
+class EnrichStartResponse(TypedDict):
+    """Response returned immediately when a job is kicked off."""
+
+    job_id: Required[str]
+    status: Required[str]
+
+
+class EnrichStatusResponse(TypedDict):
+    """Polling response for ``GET /api/enrich/status/{job_id}``."""
+
+    completed_at: NotRequired[str | None]
+    error: NotRequired[str | None]
+    job_id: Required[str]
+    result: NotRequired[dict[str, Any] | None]
+    started_at: NotRequired[str | None]
+    status: Required[str]
+
+
+class ExportPlaylistRequest(TypedDict):
+    """ExportPlaylistRequest"""
+
+    description: NotRequired[str]
+    is_public: NotRequired[bool]
+    name: Required[str]
+    tracks: Required[list[dict[str, Any]]]
+
+
+class FeedbackRequest(TypedDict):
+    """Body for POST /api/recommend/feedback."""
+
+    rating: Required[int]
+    seed_track_uri: NotRequired[str | None]
+    session_id: NotRequired[str]
+    track_uri: Required[str]
+
+
+class FeedbackResponse(TypedDict):
+    """FeedbackResponse"""
+
+    message: Required[str]
+    ok: Required[bool]
+
+
+class GenreDistribution(TypedDict):
+    """A single genre with its play count and share."""
+
+    genre: Required[str]
+    percentage: Required[float]
+    plays: Required[int]
+
+
+class HTTPValidationError(TypedDict):
+    """HTTPValidationError"""
+
+    detail: NotRequired[list["ValidationError"]]
+
+
+class HourlyPattern(TypedDict):
+    """Listening volume statistics for a single hour of the day."""
+
+    avg_duration_seconds: NotRequired[float | None]
+    hour: Required[int]
+    plays: Required[int]
+
+
+class ListeningStats(TypedDict):
+    """Aggregated listening statistics for a date range."""
+
+    period: Required["PeriodRange"]
+    total_hours: Required[float]
+    total_plays: Required[int]
+    unique_artists: Required[int]
+    unique_tracks: Required[int]
+
+
+class MemoryItem(TypedDict):
+    """A single RAG memory entry, with the provenance the browser shows."""
+
+    category: NotRequired[str | None]
+    confidence: NotRequired[float | None]
+    content: Required[str]
+    created_at: NotRequired[str | None]
+    id: Required[int]
+    last_recalled_at: NotRequired[str | None]
+    mood_tag: NotRequired[str | None]
+    retired: NotRequired[bool]
+    retired_at: NotRequired[str | None]
+    sentiment_score: NotRequired[float | None]
+    session_id: NotRequired[str | None]
+
+
+class MemoryListResponse(TypedDict):
+    """Paginated memory list response."""
+
+    memories: Required[list["MemoryItem"]]
+    retired: NotRequired[int]
+    total: Required[int]
+
+
+class MemoryUpdate(TypedDict):
+    """Body for PATCH /api/memory/{id} — every owner-editable field is optional. Only the fields the request actually sends are written (``exclude_unset``), so clearing the mood is the explicit act of sending ``null``, not the accident of leaving a control out."""
+
+    category: NotRequired[str | None]
+    content: NotRequired[str | None]
+    mood_tag: NotRequired[str | None]
+    sentiment_score: NotRequired[float | None]
+
+
+class OembedResponse(TypedDict):
+    """Response from the Spotify oEmbed proxy."""
+
+    author_name: NotRequired[str | None]
+    html: NotRequired[str | None]
+    thumbnail_url: NotRequired[str | None]
+    title: NotRequired[str | None]
+
+
+class PeriodRange(TypedDict):
+    """Inclusive date range for a listening-stats query."""
+
+    from_date: Required[str]
+    to_date: Required[str]
+
+
+class PlatformUsageItem(TypedDict):
+    """Aggregated usage metrics for a single platform."""
+
+    hours: Required[float]
+    platform: Required[str]
+    plays: Required[int]
+
+
+class QuizSubmitRequest(TypedDict):
+    """QuizSubmitRequest"""
+
+    choices: Required[list[int]]
+
+
+class RecommendRequest(TypedDict):
+    """Request body for ``POST /api/chat/recommend``."""
+
+    top_n: NotRequired[int]
+    track_uri: Required[str]
+
+
+class RecommendResponse(TypedDict):
+    """Single recommendation item."""
+
+    artist_name: Required[str]
+    reason: NotRequired[str]
+    track_name: Required[str]
+
+
+class SearchResult(TypedDict):
+    """One hit from the catalogue search — a track, artist, album or playlist. E-9 widened the old track-only result: ``kind`` says which catalogue the row came from, ``subtitle`` carries the second line where the row has one (a track's artist), and ``spotify_id`` is the bare Spotify id when the row's ``spotify_uri`` holds a real one — a ``local:`` URI (KI-027) yields ``None`` and the surface falls back to Spotify's search URL."""
+
+    artist_name: NotRequired[str]
+    display: Required[str]
+    duration_ms: NotRequired[int | None]
+    id: Required[int]
+    kind: NotRequired[Literal["artist", "track", "album", "playlist"]]
+    name: Required[str]
+    spotify_id: NotRequired[str | None]
+    subtitle: NotRequired[str]
+
+
+class StoredTurn(TypedDict):
+    """One persisted chat turn, as stored in ``chat_messages``. The durable store returns richer rows than the legacy in-memory shape, so this model accepts both: ``role``/``content`` for stored turns and the legacy ``question``/``answer``/``turn`` trio."""
+
+    answer: NotRequired[str | None]
+    content: NotRequired[str | None]
+    created_at: NotRequired[str | None]
+    id: NotRequired[int | None]
+    intent: NotRequired[str | None]
+    latency_ms: NotRequired[int | None]
+    model: NotRequired[str | None]
+    provider: NotRequired[str | None]
+    question: NotRequired[str | None]
+    role: NotRequired[str | None]
+    sources: NotRequired[list[Any]]
+    tool_calls: NotRequired[list[Any]]
+    turn: NotRequired[int | None]
+
+
+class SurfaceContext(TypedDict):
+    """The entity the page in front of the owner is about. ``label`` is the entity's own name -- what the chip shows and what a pinned question says -- and ``reference`` is the stable id behind it, so the chip can be acted on later without the label having to be unique."""
+
+    kind: Required[Literal["playlist", "artist", "track", "period"]]
+    label: Required[str]
+    reference: NotRequired[str]
+
+
+class ThreadResponse(TypedDict):
+    """The owner's current chat thread, as the shell's chat sheet needs it. ``thread_id`` is where the next turn is filed; ``owner_thread_id`` is the owner's stable id (F-1, ``services/chat_thread.py``) and is what a "new chat" is minted from. ``available`` is ``False`` when the store could not be read at all, so the sheet can say *why* it is empty instead of drawing an empty thread as a fact."""
+
+    available: NotRequired[bool]
+    messages: NotRequired[list["StoredTurn"]]
+    owner_thread_id: Required[str]
+    thread_id: Required[str]
+    turn_count: NotRequired[int]
+
+
+class TopArtistResponse(TypedDict):
+    """A single artist entry in the top-artists leaderboard. ``artist_id`` is ``artists.id`` — the row's own page (C-6). It is optional only for backwards compatibility with a payload built by hand; the query always selects it, because without it a leaderboard row would have no destination."""
+
+    artist_id: NotRequired[int | None]
+    genre_hint: NotRequired[str | None]
+    hours: Required[float]
+    name: Required[str]
+    plays: Required[int]
+
+
+class TopTrackResponse(TypedDict):
+    """A single track entry in the top-tracks leaderboard. ``spotify_id``/``spotify_uri`` are what the dual-action row needs to link the official ``open.spotify.com/track/<id>`` URL instead of Spotify's search page (KI-027). Both are optional and default to ``None``: imported history can identify a track only by a synthetic local URI, and a row with no real id must keep the documented search fallback rather than point at a page Spotify will 404. ``track_id`` is ``tracks.id`` — our own track page (C-5). The artist page's rows carry it so each one opens the same context page a history row does."""
+
+    artist_name: Required[str]
+    hours: Required[float]
+    name: Required[str]
+    plays: Required[int]
+    spotify_id: NotRequired[str | None]
+    spotify_uri: NotRequired[str | None]
+    track_id: NotRequired[int | None]
+
+
+class TotalStats(TypedDict):
+    """Lifetime aggregate statistics across all listening history."""
+
+    avg_daily_plays: Required[float]
+    timespan_years: Required[float]
+    total_hours: Required[float]
+    total_plays: Required[int]
+    unique_artists: Required[int]
+    unique_tracks: Required[int]
+
+
+class TrackFeedback(TypedDict):
+    """Body for POST /api/feedback/track."""
+
+    action: Required[Literal["like", "dislike", "skip"]]
+    track_uri: Required[str]
+
+
+class ValidationError(TypedDict):
+    """ValidationError"""
+
+    ctx: NotRequired[dict[str, Any]]
+    input: NotRequired[Any]
+    loc: Required[list[str | int]]
+    msg: Required[str]
+    type: Required[str]
+
+
+# ── query parameter models ───────────────────────────────────────────────
+
+
+class GetApiChatHistoryQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/history``."""
+
+    limit: NotRequired[int]
+    session_id: NotRequired[str]
+
+
+class GetApiChatSessionsQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/sessions``."""
+
+    include_archived: NotRequired[bool]
+    limit: NotRequired[int]
+
+
+class GetApiChatThreadQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/thread``."""
+
+    limit: NotRequired[int]
+
+
+class GetApiChatThreadsQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/threads``."""
+
+    include_archived: NotRequired[bool]
+    limit: NotRequired[int]
+
+
+class GetApiCulturalReferencesQuery(TypedDict):
+    """Query parameters for ``GET /api/cultural/references``."""
+
+    limit: NotRequired[int]
+    source_type: NotRequired[str | None]
+
+
+class PostApiCulturalScrapeNowQuery(TypedDict):
+    """Query parameters for ``POST /api/cultural/scrape-now``."""
+
+    limit: NotRequired[int]
+    source_type: NotRequired[str | None]
+
+
+class GetApiFeedbackRecentQuery(TypedDict):
+    """Query parameters for ``GET /api/feedback/recent``."""
+
+    limit: NotRequired[int]
+
+
+class GetApiFeedbackSummaryQuery(TypedDict):
+    """Query parameters for ``GET /api/feedback/summary``."""
+
+    days: NotRequired[int]
+
+
+class GetApiGenresQuery(TypedDict):
+    """Query parameters for ``GET /api/genres``."""
+
+    period: NotRequired[str]
+
+
+class GetApiInsightsDriftQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/drift``."""
+
+    limit: NotRequired[int]
+
+
+class GetApiInsightsMoodJourneyQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/mood-journey``."""
+
+    months: NotRequired[int]
+
+
+class GetApiInsightsSessionQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/session``."""
+
+    days: NotRequired[int]
+    gap_minutes: NotRequired[int]
+    session: Required[str]
+
+
+class GetApiInsightsSessionsQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/sessions``."""
+
+    days: NotRequired[int]
+    gap_minutes: NotRequired[int]
+
+
+class GetApiInsightsVibeSearchQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/vibe-search``."""
+
+    limit: NotRequired[int]
+    min_similarity: NotRequired[float]
+    q: Required[str]
+
+
+class GetApiMemoryQuery(TypedDict):
+    """Query parameters for ``GET /api/memory``."""
+
+    limit: NotRequired[int]
+    memory_type: NotRequired[str | None]
+    min_confidence: NotRequired[float | None]
+    offset: NotRequired[int]
+    period: NotRequired[str | None]
+    search: NotRequired[str | None]
+
+
+class GetApiRecommendForYouQuery(TypedDict):
+    """Query parameters for ``GET /api/recommend/for-you``."""
+
+    diversity: NotRequired[float | None]
+    exclude_recent_days: NotRequired[int]
+    limit: NotRequired[int]
+    narrate: NotRequired[bool]
+    novelty: NotRequired[float | None]
+    session_id: NotRequired[str]
+
+
+class GetApiSearchQuery(TypedDict):
+    """Query parameters for ``GET /api/search``."""
+
+    limit: NotRequired[int]
+    q: Required[str]
+
+
+class GetApiSpotifyBrokerStatusQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/broker-status``."""
+
+    probe: NotRequired[bool]
+
+
+class GetApiSpotifyCallbackQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/callback``."""
+
+    code: Required[str]
+    error: NotRequired[str | None]
+    state: Required[str]
+
+
+class PostApiSpotifyPlaylistsTriggerSyncQuery(TypedDict):
+    """Query parameters for ``POST /api/spotify/playlists/trigger-sync``."""
+
+    dry_run: NotRequired[bool]
+    vibe_query: NotRequired[str]
+
+
+class GetApiSpotifyScopeProbeQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/scope-probe``."""
+
+    refresh: NotRequired[bool]
+
+
+class GetApiStatsQuery(TypedDict):
+    """Query parameters for ``GET /api/stats``."""
+
+    from_date: NotRequired[str | None]
+    to_date: NotRequired[str | None]
+
+
+class GetApiSystemCostQuery(TypedDict):
+    """Query parameters for ``GET /api/system/cost``."""
+
+    budget: NotRequired[float | None]
+
+
+class GetApiSystemTracesQuery(TypedDict):
+    """Query parameters for ``GET /api/system/traces``."""
+
+    limit: NotRequired[int]
+
+
+class GetApiTasteCandidatesQuery(TypedDict):
+    """Query parameters for ``GET /api/taste/candidates``."""
+
+    exclude_recent_days: NotRequired[int]
+    limit: NotRequired[int]
+    pool: NotRequired[int]
+
+
+class GetApiTasteProfileQuery(TypedDict):
+    """Query parameters for ``GET /api/taste/profile``."""
+
+    lookback_days: NotRequired[int]
+    recompute: NotRequired[bool]
+
+
+class PostApiTasteRecomputeQuery(TypedDict):
+    """Query parameters for ``POST /api/taste/recompute``."""
+
+    half_life_days: NotRequired[int]
+    lookback_days: NotRequired[int]
+
+
+class GetApiTasteRunsQuery(TypedDict):
+    """Query parameters for ``GET /api/taste/runs``."""
+
+    kind: NotRequired[str | None]
+    limit: NotRequired[int]
+
+
+class GetApiTasteSnapshotsQuery(TypedDict):
+    """Query parameters for ``GET /api/taste/snapshots``."""
+
+    limit: NotRequired[int]
+
+
+class PostApiTasteSnapshotsBuildQuery(TypedDict):
+    """Query parameters for ``POST /api/taste/snapshots/build``."""
+
+    mode: NotRequired[str]
+
+
+class GetApiTopArtistsQuery(TypedDict):
+    """Query parameters for ``GET /api/top-artists``."""
+
+    limit: NotRequired[int]
+    period: NotRequired[str]
+
+
+class GetApiTopTracksQuery(TypedDict):
+    """Query parameters for ``GET /api/top-tracks``."""
+
+    limit: NotRequired[int]
+    period: NotRequired[str]
+
+
+class GetApiTrendsDailyQuery(TypedDict):
+    """Query parameters for ``GET /api/trends/daily``."""
+
+    days: NotRequired[int]
+
+
+class GetApiUiOembedQuery(TypedDict):
+    """Query parameters for ``GET /api/ui/oembed``."""
+
+    url: Required[str]
+
+
+class GetApiUiRecommendTracksQuery(TypedDict):
+    """Query parameters for ``GET /api/ui/recommend/tracks``."""
+
+    limit: NotRequired[int]
+    query: NotRequired[str]
+
+
+class GetApiVisualizerSampleTracksQuery(TypedDict):
+    """Query parameters for ``GET /api/visualizer/sample-tracks``."""
+
+    artist: NotRequired[str | None]
+    genre: NotRequired[str | None]
+    limit: NotRequired[int]
+    period_days: NotRequired[int | None]
+
+
+class GetCallbackQuery(TypedDict):
+    """Query parameters for ``GET /callback``."""
+
+    code: Required[str]
+    error: NotRequired[str | None]
+    state: Required[str]
+
+
+# ── documented operations ────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class ApiOperation:
+    """One documented operation: what the app says it serves."""
+
+    method: str
+    path: str
+    name: str
+    tag: str
+    summary: str
+    operation_id: str
+
+
+OPERATIONS: tuple[ApiOperation, ...] = (
+    ApiOperation(
+        "GET",
+        "/api/chat/history",
+        "get_api_chat_history",
+        "chat",
+        "Chat History",
+        "chat_history_api_chat_history_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/chat/query",
+        "post_api_chat_query",
+        "chat",
+        "Chat Query",
+        "chat_query_api_chat_query_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/chat/recommend",
+        "post_api_chat_recommend",
+        "chat",
+        "Chat Recommend",
+        "chat_recommend_api_chat_recommend_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/sessions",
+        "get_api_chat_sessions",
+        "chat",
+        "List durable chat sessions",
+        "chat_sessions_api_chat_sessions_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/sessions/stats",
+        "get_api_chat_sessions_stats",
+        "chat",
+        "Chat store statistics",
+        "chat_session_stats_api_chat_sessions_stats_get",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/chat/sessions/{session_id}",
+        "delete_api_chat_sessions_session_id",
+        "chat",
+        "Delete a chat session",
+        "delete_chat_session_api_chat_sessions__session_id__delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/thread",
+        "get_api_chat_thread",
+        "chat",
+        "The owner's current chat thread and its messages",
+        "chat_thread_api_chat_thread_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/chat/thread/new",
+        "post_api_chat_thread_new",
+        "chat",
+        "Mint a new thread in the owner's keyspace",
+        "new_chat_thread_api_chat_thread_new_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/threads",
+        "get_api_chat_threads",
+        "chat",
+        "List the owner's chat threads, newest first",
+        "chat_threads_api_chat_threads_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/compatibility/blend",
+        "post_api_compatibility_blend",
+        "compatibility",
+        "Generate joint AI blend playlist",
+        "generate_ai_blend_api_compatibility_blend_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/compatibility/compare/{user_a_id}/{user_b_id}",
+        "get_api_compatibility_compare_user_a_id_user_b_id",
+        "compatibility",
+        "Compare listening taste overlap",
+        "compare_user_tastes_api_compatibility_compare__user_a_id___user_b_id__get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/compatibility/profiles",
+        "get_api_compatibility_profiles",
+        "compatibility",
+        "List available user profiles",
+        "get_profiles_api_compatibility_profiles_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/cultural/references",
+        "get_api_cultural_references",
+        "cultural",
+        "List stored cultural references",
+        "get_cultural_references_api_cultural_references_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/cultural/report",
+        "get_api_cultural_report",
+        "cultural",
+        "Get AI Cultural Trend Overlap report",
+        "get_cultural_trend_report_api_cultural_report_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/cultural/scrape-now",
+        "post_api_cultural_scrape_now",
+        "cultural",
+        "Trigger immediate multi-source scraper run",
+        "trigger_scraper_run_api_cultural_scrape_now_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/enrich",
+        "post_api_enrich",
+        "enrich",
+        "Start Enrichment",
+        "start_enrichment_api_enrich_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/enrich/history",
+        "get_api_enrich_history",
+        "enrich",
+        "Get Enrichment History",
+        "get_enrichment_history_api_enrich_history_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/enrich/status/{job_id}",
+        "get_api_enrich_status_job_id",
+        "enrich",
+        "Get Enrichment Status",
+        "get_enrichment_status_api_enrich_status__job_id__get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/enrichment/audio",
+        "post_api_enrichment_audio",
+        "enrich",
+        "Enrich Audio",
+        "enrich_audio_api_enrichment_audio_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/feedback/recent",
+        "get_api_feedback_recent",
+        "ui",
+        "Recent taste signals",
+        "recent_feedback_api_feedback_recent_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/feedback/summary",
+        "get_api_feedback_summary",
+        "ui",
+        "Taste-signal summary",
+        "feedback_summary_api_feedback_summary_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/feedback/track",
+        "post_api_feedback_track",
+        "ui",
+        "Track Feedback",
+        "track_feedback_api_feedback_track_post",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/gdpr/data",
+        "delete_api_gdpr_data",
+        "gdpr",
+        "Delete Gdpr Data",
+        "delete_gdpr_data_api_gdpr_data_delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/gdpr/data",
+        "get_api_gdpr_data",
+        "gdpr",
+        "Export Gdpr Data",
+        "export_gdpr_data_api_gdpr_data_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/genres",
+        "get_api_genres",
+        "analytics",
+        "Genre distribution for a trailing period",
+        "get_genres_api_genres_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/insights/drift",
+        "get_api_insights_drift",
+        "insights",
+        "Taste drift series",
+        "drift_api_insights_drift_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/insights/mood-journey",
+        "get_api_insights_mood_journey",
+        "insights",
+        "Month-by-month mood mix",
+        "mood_journey_api_insights_mood_journey_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/insights/session",
+        "get_api_insights_session",
+        "insights",
+        "One session's plays, in order",
+        "session_detail_api_insights_session_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/insights/sessions",
+        "get_api_insights_sessions",
+        "insights",
+        "Listening sessions and their openers",
+        "sessions_api_insights_sessions_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/insights/vibe-search",
+        "get_api_insights_vibe_search",
+        "insights",
+        "Search the semantic vibe space",
+        "vibe_search_api_insights_vibe_search_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/memory",
+        "get_api_memory",
+        "ui",
+        "List Memories",
+        "list_memories_api_memory_get",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/memory/{memory_id}",
+        "delete_api_memory_memory_id",
+        "ui",
+        "Delete Memory",
+        "delete_memory_api_memory__memory_id__delete",
+    ),
+    ApiOperation(
+        "PATCH",
+        "/api/memory/{memory_id}",
+        "patch_api_memory_memory_id",
+        "ui",
+        "Update Memory",
+        "update_memory_api_memory__memory_id__patch",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/memory/{memory_id}/restore",
+        "post_api_memory_memory_id_restore",
+        "ui",
+        "Restore Memory",
+        "restore_memory_api_memory__memory_id__restore_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/memory/{memory_id}/retire",
+        "post_api_memory_memory_id_retire",
+        "ui",
+        "Retire Memory",
+        "retire_memory_api_memory__memory_id__retire_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/patterns/hourly",
+        "get_api_patterns_hourly",
+        "analytics",
+        "Hourly listening patterns",
+        "get_hourly_patterns_api_patterns_hourly_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/platforms",
+        "get_api_platforms",
+        "analytics",
+        "Platform usage breakdown",
+        "get_platform_breakdown_api_platforms_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/quiz/export",
+        "post_api_quiz_export",
+        "quiz",
+        "Export quiz recommendations to Spotify",
+        "export_quiz_playlist_api_quiz_export_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/quiz/questions",
+        "get_api_quiz_questions",
+        "quiz",
+        "Get 5 interactive vibe quiz scenario questions",
+        "get_quiz_questions_api_quiz_questions_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/quiz/submit",
+        "post_api_quiz_submit",
+        "quiz",
+        "Submit quiz choices & compute archetype",
+        "submit_quiz_api_quiz_submit_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/recommend/dismiss",
+        "post_api_recommend_dismiss",
+        "recommend",
+        "Don't show me again",
+        "dismiss_api_recommend_dismiss_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/recommend/feedback",
+        "post_api_recommend_feedback",
+        "ui",
+        "Recommend Feedback",
+        "recommend_feedback_api_recommend_feedback_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/recommend/for-you",
+        "get_api_recommend_for_you",
+        "recommend",
+        "Taste-ranked picks with explanations",
+        "for_you_api_recommend_for_you_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/recommend/loop-state",
+        "get_api_recommend_loop_state",
+        "recommend",
+        "How feedback currently bends the ranking",
+        "loop_state_api_recommend_loop_state_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/search",
+        "get_api_search",
+        "analytics",
+        "Search tracks, artists, albums and playlists",
+        "search_catalog_api_search_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/broker-status",
+        "get_api_spotify_broker_status",
+        "spotify",
+        "Report Appwrite Spotify broker status and A-11 scopes",
+        "spotify_broker_status_api_spotify_broker_status_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/callback",
+        "get_api_spotify_callback",
+        "spotify",
+        "Handle Spotify OAuth callback",
+        "spotify_callback_api_spotify_callback_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/capabilities",
+        "get_api_spotify_capabilities",
+        "spotify",
+        "Which affordances the measured scopes enable, and why not (A-11)",
+        "spotify_capabilities_api_spotify_capabilities_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/connect",
+        "get_api_spotify_connect",
+        "spotify",
+        "Connect Spotify via the Appwrite broker",
+        "spotify_connect_api_spotify_connect_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/login",
+        "get_api_spotify_login",
+        "spotify",
+        "Redirect to Spotify authorization URL",
+        "spotify_login_api_spotify_login_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/me",
+        "get_api_spotify_me",
+        "spotify",
+        "Call Spotify /v1/me with the owner's token",
+        "spotify_me_api_spotify_me_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/export",
+        "post_api_spotify_playlists_export",
+        "spotify",
+        "Export a curated playlist to Spotify account",
+        "export_playlist_endpoint_api_spotify_playlists_export_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/playlists/sync-status",
+        "get_api_spotify_playlists_sync_status",
+        "spotify",
+        "Get scheduled auto-sync status",
+        "get_playlist_sync_status_api_spotify_playlists_sync_status_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/trigger-sync",
+        "post_api_spotify_playlists_trigger_sync",
+        "spotify",
+        "Trigger immediate playlist auto-sync",
+        "trigger_playlist_sync_api_spotify_playlists_trigger_sync_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/refresh",
+        "get_api_spotify_refresh",
+        "spotify",
+        "Refresh the Spotify access token",
+        "",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/refresh",
+        "post_api_spotify_refresh",
+        "spotify",
+        "Refresh the Spotify access token",
+        "",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/scope-probe",
+        "get_api_spotify_scope_probe",
+        "spotify",
+        "Probe the owner's token: refresh, /v1/me, granted scopes (A-11)",
+        "spotify_scope_probe_api_spotify_scope_probe_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/sync-status",
+        "get_api_spotify_sync_status",
+        "spotify",
+        "Get Spotify sync status",
+        "get_playlist_sync_status_api_spotify_sync_status_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/stats",
+        "get_api_stats",
+        "analytics",
+        "Aggregated listening stats for a date range",
+        "get_stats_api_stats_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/summary",
+        "get_api_summary",
+        "analytics",
+        "Dashboard summary — combined stats for the overview page",
+        "get_dashboard_summary_api_summary_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/system/cache/flush",
+        "post_api_system_cache_flush",
+        "system",
+        "Flush analytical query cache",
+        "flush_query_cache_api_system_cache_flush_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/cost",
+        "get_api_system_cost",
+        "system",
+        "The month's cost, the budget alerts and the spend brake",
+        "get_cost_report_api_system_cost_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/learning",
+        "get_api_system_learning",
+        "system",
+        "Get the continuous learning loop status",
+        "get_learning_status_api_system_learning_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/system/learning/run/{job}",
+        "post_api_system_learning_run_job",
+        "system",
+        "Run one learning job now",
+        "run_learning_job_api_system_learning_run__job__post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/scheduler",
+        "get_api_system_scheduler",
+        "system",
+        "Get background scheduler status",
+        "get_scheduler_status_api_system_scheduler_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/status",
+        "get_api_system_status",
+        "system",
+        "Get system telemetry & cache status",
+        "get_system_status_api_system_status_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/trace/{correlation_id}",
+        "get_api_system_trace_correlation_id",
+        "observability",
+        "Every span recorded for one correlation id",
+        "trace_api_system_trace__correlation_id__get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/traces",
+        "get_api_system_traces",
+        "observability",
+        "Correlation ids of recent requests",
+        "recent_traces_api_system_traces_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/taste/candidates",
+        "get_api_taste_candidates",
+        "taste",
+        "Tracks ranked against the taste profile",
+        "taste_candidates_api_taste_candidates_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/taste/ingest",
+        "post_api_taste_ingest",
+        "taste",
+        "Run every ingest job that is due",
+        "run_ingest_api_taste_ingest_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/taste/profile",
+        "get_api_taste_profile",
+        "taste",
+        "Current taste profile",
+        "taste_profile_api_taste_profile_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/taste/recompute",
+        "post_api_taste_recompute",
+        "taste",
+        "Recompute the taste profile",
+        "recompute_taste_api_taste_recompute_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/taste/runs",
+        "get_api_taste_runs",
+        "taste",
+        "Learning/ingest job audit trail",
+        "learning_runs_api_taste_runs_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/taste/snapshots",
+        "get_api_taste_snapshots",
+        "taste",
+        "Per-period listening snapshots and drift",
+        "taste_snapshots_api_taste_snapshots_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/taste/snapshots/build",
+        "post_api_taste_snapshots_build",
+        "taste",
+        "Backfill period snapshots",
+        "build_snapshots_api_taste_snapshots_build_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/taste/sync-state",
+        "get_api_taste_sync_state",
+        "taste",
+        "Per-source ingest cursors",
+        "sync_state_api_taste_sync_state_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/top-artists",
+        "get_api_top_artists",
+        "analytics",
+        "Top artists for a trailing period",
+        "get_top_artists_api_top_artists_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/top-tracks",
+        "get_api_top_tracks",
+        "analytics",
+        "Top tracks for a trailing period",
+        "get_top_tracks_api_top_tracks_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/trends/daily",
+        "get_api_trends_daily",
+        "analytics",
+        "Daily listening trend",
+        "get_daily_trend_api_trends_daily_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/ui/oembed",
+        "get_api_ui_oembed",
+        "ui",
+        "Oembed Proxy",
+        "oembed_proxy_api_ui_oembed_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/ui/recommend/tracks",
+        "get_api_ui_recommend_tracks",
+        "ui",
+        "Seed Tracks",
+        "seed_tracks_api_ui_recommend_tracks_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/visualizer/sample-tracks",
+        "get_api_visualizer_sample_tracks",
+        "visualizer",
+        "Fetch sample tracks for audio visualizer",
+        "get_sample_tracks_api_visualizer_sample_tracks_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/visualizer/track-features/{track_id}",
+        "get_api_visualizer_track_features_track_id",
+        "visualizer",
+        "Get audio features for visualizer",
+        "get_track_visualizer_features_api_visualizer_track_features__track_id__get",
+    ),
+    ApiOperation(
+        "GET",
+        "/callback",
+        "get_callback",
+        "spotify",
+        "Handle Spotify OAuth callback (root)",
+        "root_spotify_callback_callback_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/login",
+        "get_login",
+        "spotify",
+        "Redirect to Spotify authorization (root)",
+        "root_spotify_login_login_get",
+    ),
+    ApiOperation("GET", "/status", "get_status", "", "Status", "status_status_get"),
+)
+
+# Every documented path, mapped to the HTTP methods the app serves.
+API_PATHS: dict[str, tuple[str, ...]] = {
+    "/api/chat/history": ("get",),
+    "/api/chat/query": ("post",),
+    "/api/chat/recommend": ("post",),
+    "/api/chat/sessions": ("get",),
+    "/api/chat/sessions/stats": ("get",),
+    "/api/chat/sessions/{session_id}": ("delete",),
+    "/api/chat/thread": ("get",),
+    "/api/chat/thread/new": ("post",),
+    "/api/chat/threads": ("get",),
+    "/api/compatibility/blend": ("post",),
+    "/api/compatibility/compare/{user_a_id}/{user_b_id}": ("get",),
+    "/api/compatibility/profiles": ("get",),
+    "/api/cultural/references": ("get",),
+    "/api/cultural/report": ("get",),
+    "/api/cultural/scrape-now": ("post",),
+    "/api/enrich": ("post",),
+    "/api/enrich/history": ("get",),
+    "/api/enrich/status/{job_id}": ("get",),
+    "/api/enrichment/audio": ("post",),
+    "/api/feedback/recent": ("get",),
+    "/api/feedback/summary": ("get",),
+    "/api/feedback/track": ("post",),
+    "/api/gdpr/data": ("delete", "get"),
+    "/api/genres": ("get",),
+    "/api/insights/drift": ("get",),
+    "/api/insights/mood-journey": ("get",),
+    "/api/insights/session": ("get",),
+    "/api/insights/sessions": ("get",),
+    "/api/insights/vibe-search": ("get",),
+    "/api/memory": ("get",),
+    "/api/memory/{memory_id}": ("delete", "patch"),
+    "/api/memory/{memory_id}/restore": ("post",),
+    "/api/memory/{memory_id}/retire": ("post",),
+    "/api/patterns/hourly": ("get",),
+    "/api/platforms": ("get",),
+    "/api/quiz/export": ("post",),
+    "/api/quiz/questions": ("get",),
+    "/api/quiz/submit": ("post",),
+    "/api/recommend/dismiss": ("post",),
+    "/api/recommend/feedback": ("post",),
+    "/api/recommend/for-you": ("get",),
+    "/api/recommend/loop-state": ("get",),
+    "/api/search": ("get",),
+    "/api/spotify/broker-status": ("get",),
+    "/api/spotify/callback": ("get",),
+    "/api/spotify/capabilities": ("get",),
+    "/api/spotify/connect": ("get",),
+    "/api/spotify/login": ("get",),
+    "/api/spotify/me": ("get",),
+    "/api/spotify/playlists/export": ("post",),
+    "/api/spotify/playlists/sync-status": ("get",),
+    "/api/spotify/playlists/trigger-sync": ("post",),
+    "/api/spotify/refresh": ("get", "post"),
+    "/api/spotify/scope-probe": ("get",),
+    "/api/spotify/sync-status": ("get",),
+    "/api/stats": ("get",),
+    "/api/summary": ("get",),
+    "/api/system/cache/flush": ("post",),
+    "/api/system/cost": ("get",),
+    "/api/system/learning": ("get",),
+    "/api/system/learning/run/{job}": ("post",),
+    "/api/system/scheduler": ("get",),
+    "/api/system/status": ("get",),
+    "/api/system/trace/{correlation_id}": ("get",),
+    "/api/system/traces": ("get",),
+    "/api/taste/candidates": ("get",),
+    "/api/taste/ingest": ("post",),
+    "/api/taste/profile": ("get",),
+    "/api/taste/recompute": ("post",),
+    "/api/taste/runs": ("get",),
+    "/api/taste/snapshots": ("get",),
+    "/api/taste/snapshots/build": ("post",),
+    "/api/taste/sync-state": ("get",),
+    "/api/top-artists": ("get",),
+    "/api/top-tracks": ("get",),
+    "/api/trends/daily": ("get",),
+    "/api/ui/oembed": ("get",),
+    "/api/ui/recommend/tracks": ("get",),
+    "/api/visualizer/sample-tracks": ("get",),
+    "/api/visualizer/track-features/{track_id}": ("get",),
+    "/callback": ("get",),
+    "/login": ("get",),
+    "/status": ("get",),
+}
+
+DEFAULT_BASE_URL = "http://localhost:8765"
+
+
+class Client:
+    """A client for exactly the paths in :data:`API_PATHS`.
+
+    ``base_url`` is joined with the documented paths; ``http_client`` injects an
+    existing ``httpx.Client`` whose transport is used as-is (a ``MockTransport``
+    in tests, a ``TestClient`` in-process) — an injected client is the caller's
+    to close.
+    """
+
+    def __init__(
+        self,
+        base_url: str = DEFAULT_BASE_URL,
+        *,
+        http_client: httpx.Client | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float = 30.0,
+        follow_redirects: bool = True,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.headers = dict(headers or {})
+        self._owns_http = http_client is None
+        self.http = (
+            http_client
+            if http_client is not None
+            else httpx.Client(
+                headers=self.headers or None,
+                timeout=timeout,
+                follow_redirects=follow_redirects,
+            )
+        )
+
+    def close(self) -> None:
+        """Close the underlying client when this object created it."""
+        if self._owns_http:
+            self.http.close()
+
+    def __enter__(self) -> Client:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def url(self, path: str, **path_params: object) -> str:
+        """The absolute URL for a *documented* path (undocumented raises)."""
+        if path not in API_PATHS:
+            raise KeyError(
+                f"{path!r} is not in the app's OpenAPI document; regenerate "
+                "the client (scripts/generate_api_client.py) if the route is new"
+            )
+        return self.base_url + path.format(**path_params)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        body: Any = None,
+        path_params: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> httpx.Response:
+        """Send one request to a documented path (``None`` values are dropped)."""
+        query = {
+            key: value for key, value in (params or {}).items() if value is not None
+        }
+        merged = {**self.headers, **(headers or {})}
+        return self.http.request(
+            method.upper(),
+            self.url(path, **(path_params or {})),
+            params=query or None,
+            json=body,
+            headers=merged or None,
+            timeout=timeout,
+        )
+
+    def get_api_chat_history(
+        self, *, params: GetApiChatHistoryQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/history`` — Chat History"""
+        return self.request("GET", "/api/chat/history", params=params)
+
+    def post_api_chat_query(self, *, body: "ChatQueryRequest") -> httpx.Response:
+        """``POST /api/chat/query`` — Chat Query"""
+        return self.request("POST", "/api/chat/query", body=body)
+
+    def post_api_chat_recommend(self, *, body: "RecommendRequest") -> httpx.Response:
+        """``POST /api/chat/recommend`` — Chat Recommend"""
+        return self.request("POST", "/api/chat/recommend", body=body)
+
+    def get_api_chat_sessions(
+        self, *, params: GetApiChatSessionsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/sessions`` — List durable chat sessions"""
+        return self.request("GET", "/api/chat/sessions", params=params)
+
+    def get_api_chat_sessions_stats(self) -> httpx.Response:
+        """``GET /api/chat/sessions/stats`` — Chat store statistics"""
+        return self.request("GET", "/api/chat/sessions/stats")
+
+    def delete_api_chat_sessions_session_id(self, session_id: str) -> httpx.Response:
+        """``DELETE /api/chat/sessions/{session_id}`` — Delete a chat session"""
+        return self.request(
+            "DELETE",
+            "/api/chat/sessions/{session_id}",
+            path_params={"session_id": session_id},
+        )
+
+    def get_api_chat_thread(
+        self, *, params: GetApiChatThreadQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/thread`` — The owner's current chat thread and its messages"""
+        return self.request("GET", "/api/chat/thread", params=params)
+
+    def post_api_chat_thread_new(self) -> httpx.Response:
+        """``POST /api/chat/thread/new`` — Mint a new thread in the owner's keyspace"""
+        return self.request("POST", "/api/chat/thread/new")
+
+    def get_api_chat_threads(
+        self, *, params: GetApiChatThreadsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/threads`` — List the owner's chat threads, newest first"""
+        return self.request("GET", "/api/chat/threads", params=params)
+
+    def post_api_compatibility_blend(self, *, body: "BlendRequest") -> httpx.Response:
+        """``POST /api/compatibility/blend`` — Generate joint AI blend playlist"""
+        return self.request("POST", "/api/compatibility/blend", body=body)
+
+    def get_api_compatibility_compare_user_a_id_user_b_id(
+        self, user_a_id: int, user_b_id: int
+    ) -> httpx.Response:
+        """``GET /api/compatibility/compare/{user_a_id}/{user_b_id}`` — Compare listening taste overlap"""
+        return self.request(
+            "GET",
+            "/api/compatibility/compare/{user_a_id}/{user_b_id}",
+            path_params={"user_a_id": user_a_id, "user_b_id": user_b_id},
+        )
+
+    def get_api_compatibility_profiles(self) -> httpx.Response:
+        """``GET /api/compatibility/profiles`` — List available user profiles"""
+        return self.request("GET", "/api/compatibility/profiles")
+
+    def get_api_cultural_references(
+        self, *, params: GetApiCulturalReferencesQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/cultural/references`` — List stored cultural references"""
+        return self.request("GET", "/api/cultural/references", params=params)
+
+    def get_api_cultural_report(self) -> httpx.Response:
+        """``GET /api/cultural/report`` — Get AI Cultural Trend Overlap report"""
+        return self.request("GET", "/api/cultural/report")
+
+    def post_api_cultural_scrape_now(
+        self, *, params: PostApiCulturalScrapeNowQuery | None = None
+    ) -> httpx.Response:
+        """``POST /api/cultural/scrape-now`` — Trigger immediate multi-source scraper run"""
+        return self.request("POST", "/api/cultural/scrape-now", params=params)
+
+    def post_api_enrich(
+        self, *, body: Union["EnrichStartRequest", None] | None = None
+    ) -> httpx.Response:
+        """``POST /api/enrich`` — Start Enrichment"""
+        return self.request("POST", "/api/enrich", body=body)
+
+    def get_api_enrich_history(self) -> httpx.Response:
+        """``GET /api/enrich/history`` — Get Enrichment History"""
+        return self.request("GET", "/api/enrich/history")
+
+    def get_api_enrich_status_job_id(self, job_id: str) -> httpx.Response:
+        """``GET /api/enrich/status/{job_id}`` — Get Enrichment Status"""
+        return self.request(
+            "GET", "/api/enrich/status/{job_id}", path_params={"job_id": job_id}
+        )
+
+    def post_api_enrichment_audio(
+        self, *, body: Union["AudioEnrichmentRequest", None] | None = None
+    ) -> httpx.Response:
+        """``POST /api/enrichment/audio`` — Enrich Audio"""
+        return self.request("POST", "/api/enrichment/audio", body=body)
+
+    def get_api_feedback_recent(
+        self, *, params: GetApiFeedbackRecentQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/feedback/recent`` — Recent taste signals"""
+        return self.request("GET", "/api/feedback/recent", params=params)
+
+    def get_api_feedback_summary(
+        self, *, params: GetApiFeedbackSummaryQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/feedback/summary`` — Taste-signal summary"""
+        return self.request("GET", "/api/feedback/summary", params=params)
+
+    def post_api_feedback_track(self, *, body: "TrackFeedback") -> httpx.Response:
+        """``POST /api/feedback/track`` — Track Feedback"""
+        return self.request("POST", "/api/feedback/track", body=body)
+
+    def delete_api_gdpr_data(self) -> httpx.Response:
+        """``DELETE /api/gdpr/data`` — Delete Gdpr Data"""
+        return self.request("DELETE", "/api/gdpr/data")
+
+    def get_api_gdpr_data(self) -> httpx.Response:
+        """``GET /api/gdpr/data`` — Export Gdpr Data"""
+        return self.request("GET", "/api/gdpr/data")
+
+    def get_api_genres(
+        self, *, params: GetApiGenresQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/genres`` — Genre distribution for a trailing period"""
+        return self.request("GET", "/api/genres", params=params)
+
+    def get_api_insights_drift(
+        self, *, params: GetApiInsightsDriftQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/insights/drift`` — Taste drift series"""
+        return self.request("GET", "/api/insights/drift", params=params)
+
+    def get_api_insights_mood_journey(
+        self, *, params: GetApiInsightsMoodJourneyQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/insights/mood-journey`` — Month-by-month mood mix"""
+        return self.request("GET", "/api/insights/mood-journey", params=params)
+
+    def get_api_insights_session(
+        self, *, params: GetApiInsightsSessionQuery
+    ) -> httpx.Response:
+        """``GET /api/insights/session`` — One session's plays, in order"""
+        return self.request("GET", "/api/insights/session", params=params)
+
+    def get_api_insights_sessions(
+        self, *, params: GetApiInsightsSessionsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/insights/sessions`` — Listening sessions and their openers"""
+        return self.request("GET", "/api/insights/sessions", params=params)
+
+    def get_api_insights_vibe_search(
+        self, *, params: GetApiInsightsVibeSearchQuery
+    ) -> httpx.Response:
+        """``GET /api/insights/vibe-search`` — Search the semantic vibe space"""
+        return self.request("GET", "/api/insights/vibe-search", params=params)
+
+    def get_api_memory(
+        self, *, params: GetApiMemoryQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/memory`` — List Memories"""
+        return self.request("GET", "/api/memory", params=params)
+
+    def delete_api_memory_memory_id(self, memory_id: int) -> httpx.Response:
+        """``DELETE /api/memory/{memory_id}`` — Delete Memory"""
+        return self.request(
+            "DELETE", "/api/memory/{memory_id}", path_params={"memory_id": memory_id}
+        )
+
+    def patch_api_memory_memory_id(
+        self, memory_id: int, *, body: "MemoryUpdate"
+    ) -> httpx.Response:
+        """``PATCH /api/memory/{memory_id}`` — Update Memory"""
+        return self.request(
+            "PATCH",
+            "/api/memory/{memory_id}",
+            path_params={"memory_id": memory_id},
+            body=body,
+        )
+
+    def post_api_memory_memory_id_restore(self, memory_id: int) -> httpx.Response:
+        """``POST /api/memory/{memory_id}/restore`` — Restore Memory"""
+        return self.request(
+            "POST",
+            "/api/memory/{memory_id}/restore",
+            path_params={"memory_id": memory_id},
+        )
+
+    def post_api_memory_memory_id_retire(self, memory_id: int) -> httpx.Response:
+        """``POST /api/memory/{memory_id}/retire`` — Retire Memory"""
+        return self.request(
+            "POST",
+            "/api/memory/{memory_id}/retire",
+            path_params={"memory_id": memory_id},
+        )
+
+    def get_api_patterns_hourly(self) -> httpx.Response:
+        """``GET /api/patterns/hourly`` — Hourly listening patterns"""
+        return self.request("GET", "/api/patterns/hourly")
+
+    def get_api_platforms(self) -> httpx.Response:
+        """``GET /api/platforms`` — Platform usage breakdown"""
+        return self.request("GET", "/api/platforms")
+
+    def post_api_quiz_export(self, *, body: "QuizSubmitRequest") -> httpx.Response:
+        """``POST /api/quiz/export`` — Export quiz recommendations to Spotify"""
+        return self.request("POST", "/api/quiz/export", body=body)
+
+    def get_api_quiz_questions(self) -> httpx.Response:
+        """``GET /api/quiz/questions`` — Get 5 interactive vibe quiz scenario questions"""
+        return self.request("GET", "/api/quiz/questions")
+
+    def post_api_quiz_submit(self, *, body: "QuizSubmitRequest") -> httpx.Response:
+        """``POST /api/quiz/submit`` — Submit quiz choices & compute archetype"""
+        return self.request("POST", "/api/quiz/submit", body=body)
+
+    def post_api_recommend_dismiss(self, *, body: "DismissRequest") -> httpx.Response:
+        """``POST /api/recommend/dismiss`` — Don't show me again"""
+        return self.request("POST", "/api/recommend/dismiss", body=body)
+
+    def post_api_recommend_feedback(self, *, body: "FeedbackRequest") -> httpx.Response:
+        """``POST /api/recommend/feedback`` — Recommend Feedback"""
+        return self.request("POST", "/api/recommend/feedback", body=body)
+
+    def get_api_recommend_for_you(
+        self, *, params: GetApiRecommendForYouQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/recommend/for-you`` — Taste-ranked picks with explanations"""
+        return self.request("GET", "/api/recommend/for-you", params=params)
+
+    def get_api_recommend_loop_state(self) -> httpx.Response:
+        """``GET /api/recommend/loop-state`` — How feedback currently bends the ranking"""
+        return self.request("GET", "/api/recommend/loop-state")
+
+    def get_api_search(self, *, params: GetApiSearchQuery) -> httpx.Response:
+        """``GET /api/search`` — Search tracks, artists, albums and playlists"""
+        return self.request("GET", "/api/search", params=params)
+
+    def get_api_spotify_broker_status(
+        self, *, params: GetApiSpotifyBrokerStatusQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/broker-status`` — Report Appwrite Spotify broker status and A-11 scopes"""
+        return self.request("GET", "/api/spotify/broker-status", params=params)
+
+    def get_api_spotify_callback(
+        self, *, params: GetApiSpotifyCallbackQuery
+    ) -> httpx.Response:
+        """``GET /api/spotify/callback`` — Handle Spotify OAuth callback"""
+        return self.request("GET", "/api/spotify/callback", params=params)
+
+    def get_api_spotify_capabilities(self) -> httpx.Response:
+        """``GET /api/spotify/capabilities`` — Which affordances the measured scopes enable, and why not (A-11)"""
+        return self.request("GET", "/api/spotify/capabilities")
+
+    def get_api_spotify_connect(self) -> httpx.Response:
+        """``GET /api/spotify/connect`` — Connect Spotify via the Appwrite broker"""
+        return self.request("GET", "/api/spotify/connect")
+
+    def get_api_spotify_login(self) -> httpx.Response:
+        """``GET /api/spotify/login`` — Redirect to Spotify authorization URL"""
+        return self.request("GET", "/api/spotify/login")
+
+    def get_api_spotify_me(self) -> httpx.Response:
+        """``GET /api/spotify/me`` — Call Spotify /v1/me with the owner's token"""
+        return self.request("GET", "/api/spotify/me")
+
+    def post_api_spotify_playlists_export(
+        self, *, body: "ExportPlaylistRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/export`` — Export a curated playlist to Spotify account"""
+        return self.request("POST", "/api/spotify/playlists/export", body=body)
+
+    def get_api_spotify_playlists_sync_status(self) -> httpx.Response:
+        """``GET /api/spotify/playlists/sync-status`` — Get scheduled auto-sync status"""
+        return self.request("GET", "/api/spotify/playlists/sync-status")
+
+    def post_api_spotify_playlists_trigger_sync(
+        self, *, params: PostApiSpotifyPlaylistsTriggerSyncQuery | None = None
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/trigger-sync`` — Trigger immediate playlist auto-sync"""
+        return self.request(
+            "POST", "/api/spotify/playlists/trigger-sync", params=params
+        )
+
+    def get_api_spotify_refresh(self) -> httpx.Response:
+        """``GET /api/spotify/refresh`` — Refresh the Spotify access token"""
+        return self.request("GET", "/api/spotify/refresh")
+
+    def post_api_spotify_refresh(self) -> httpx.Response:
+        """``POST /api/spotify/refresh`` — Refresh the Spotify access token"""
+        return self.request("POST", "/api/spotify/refresh")
+
+    def get_api_spotify_scope_probe(
+        self, *, params: GetApiSpotifyScopeProbeQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/scope-probe`` — Probe the owner's token: refresh, /v1/me, granted scopes (A-11)"""
+        return self.request("GET", "/api/spotify/scope-probe", params=params)
+
+    def get_api_spotify_sync_status(self) -> httpx.Response:
+        """``GET /api/spotify/sync-status`` — Get Spotify sync status"""
+        return self.request("GET", "/api/spotify/sync-status")
+
+    def get_api_stats(
+        self, *, params: GetApiStatsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/stats`` — Aggregated listening stats for a date range"""
+        return self.request("GET", "/api/stats", params=params)
+
+    def get_api_summary(self) -> httpx.Response:
+        """``GET /api/summary`` — Dashboard summary — combined stats for the overview page"""
+        return self.request("GET", "/api/summary")
+
+    def post_api_system_cache_flush(self) -> httpx.Response:
+        """``POST /api/system/cache/flush`` — Flush analytical query cache"""
+        return self.request("POST", "/api/system/cache/flush")
+
+    def get_api_system_cost(
+        self, *, params: GetApiSystemCostQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/system/cost`` — The month's cost, the budget alerts and the spend brake"""
+        return self.request("GET", "/api/system/cost", params=params)
+
+    def get_api_system_learning(self) -> httpx.Response:
+        """``GET /api/system/learning`` — Get the continuous learning loop status"""
+        return self.request("GET", "/api/system/learning")
+
+    def post_api_system_learning_run_job(self, job: str) -> httpx.Response:
+        """``POST /api/system/learning/run/{job}`` — Run one learning job now"""
+        return self.request(
+            "POST", "/api/system/learning/run/{job}", path_params={"job": job}
+        )
+
+    def get_api_system_scheduler(self) -> httpx.Response:
+        """``GET /api/system/scheduler`` — Get background scheduler status"""
+        return self.request("GET", "/api/system/scheduler")
+
+    def get_api_system_status(self) -> httpx.Response:
+        """``GET /api/system/status`` — Get system telemetry & cache status"""
+        return self.request("GET", "/api/system/status")
+
+    def get_api_system_trace_correlation_id(
+        self, correlation_id: str
+    ) -> httpx.Response:
+        """``GET /api/system/trace/{correlation_id}`` — Every span recorded for one correlation id"""
+        return self.request(
+            "GET",
+            "/api/system/trace/{correlation_id}",
+            path_params={"correlation_id": correlation_id},
+        )
+
+    def get_api_system_traces(
+        self, *, params: GetApiSystemTracesQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/system/traces`` — Correlation ids of recent requests"""
+        return self.request("GET", "/api/system/traces", params=params)
+
+    def get_api_taste_candidates(
+        self, *, params: GetApiTasteCandidatesQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/taste/candidates`` — Tracks ranked against the taste profile"""
+        return self.request("GET", "/api/taste/candidates", params=params)
+
+    def post_api_taste_ingest(self) -> httpx.Response:
+        """``POST /api/taste/ingest`` — Run every ingest job that is due"""
+        return self.request("POST", "/api/taste/ingest")
+
+    def get_api_taste_profile(
+        self, *, params: GetApiTasteProfileQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/taste/profile`` — Current taste profile"""
+        return self.request("GET", "/api/taste/profile", params=params)
+
+    def post_api_taste_recompute(
+        self, *, params: PostApiTasteRecomputeQuery | None = None
+    ) -> httpx.Response:
+        """``POST /api/taste/recompute`` — Recompute the taste profile"""
+        return self.request("POST", "/api/taste/recompute", params=params)
+
+    def get_api_taste_runs(
+        self, *, params: GetApiTasteRunsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/taste/runs`` — Learning/ingest job audit trail"""
+        return self.request("GET", "/api/taste/runs", params=params)
+
+    def get_api_taste_snapshots(
+        self, *, params: GetApiTasteSnapshotsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/taste/snapshots`` — Per-period listening snapshots and drift"""
+        return self.request("GET", "/api/taste/snapshots", params=params)
+
+    def post_api_taste_snapshots_build(
+        self, *, params: PostApiTasteSnapshotsBuildQuery | None = None
+    ) -> httpx.Response:
+        """``POST /api/taste/snapshots/build`` — Backfill period snapshots"""
+        return self.request("POST", "/api/taste/snapshots/build", params=params)
+
+    def get_api_taste_sync_state(self) -> httpx.Response:
+        """``GET /api/taste/sync-state`` — Per-source ingest cursors"""
+        return self.request("GET", "/api/taste/sync-state")
+
+    def get_api_top_artists(
+        self, *, params: GetApiTopArtistsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/top-artists`` — Top artists for a trailing period"""
+        return self.request("GET", "/api/top-artists", params=params)
+
+    def get_api_top_tracks(
+        self, *, params: GetApiTopTracksQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/top-tracks`` — Top tracks for a trailing period"""
+        return self.request("GET", "/api/top-tracks", params=params)
+
+    def get_api_trends_daily(
+        self, *, params: GetApiTrendsDailyQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/trends/daily`` — Daily listening trend"""
+        return self.request("GET", "/api/trends/daily", params=params)
+
+    def get_api_ui_oembed(self, *, params: GetApiUiOembedQuery) -> httpx.Response:
+        """``GET /api/ui/oembed`` — Oembed Proxy"""
+        return self.request("GET", "/api/ui/oembed", params=params)
+
+    def get_api_ui_recommend_tracks(
+        self, *, params: GetApiUiRecommendTracksQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/ui/recommend/tracks`` — Seed Tracks"""
+        return self.request("GET", "/api/ui/recommend/tracks", params=params)
+
+    def get_api_visualizer_sample_tracks(
+        self, *, params: GetApiVisualizerSampleTracksQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/visualizer/sample-tracks`` — Fetch sample tracks for audio visualizer"""
+        return self.request("GET", "/api/visualizer/sample-tracks", params=params)
+
+    def get_api_visualizer_track_features_track_id(
+        self, track_id: int
+    ) -> httpx.Response:
+        """``GET /api/visualizer/track-features/{track_id}`` — Get audio features for visualizer"""
+        return self.request(
+            "GET",
+            "/api/visualizer/track-features/{track_id}",
+            path_params={"track_id": track_id},
+        )
+
+    def get_callback(self, *, params: GetCallbackQuery) -> httpx.Response:
+        """``GET /callback`` — Handle Spotify OAuth callback (root)"""
+        return self.request("GET", "/callback", params=params)
+
+    def get_login(self) -> httpx.Response:
+        """``GET /login`` — Redirect to Spotify authorization (root)"""
+        return self.request("GET", "/login")
+
+    def get_status(self) -> httpx.Response:
+        """``GET /status`` — Status"""
+        return self.request("GET", "/status")
+
+
+__all__ = [
+    "API_PATHS",
+    "DEFAULT_BASE_URL",
+    "OPERATIONS",
+    "ApiOperation",
+    "Client",
+    "AudioEnrichmentRequest",
+    "AudioEnrichmentResponse",
+    "BlendRequest",
+    "ChatQueryRequest",
+    "DailyTrend",
+    "DashboardSummary",
+    "DismissRequest",
+    "EnrichHistoryItem",
+    "EnrichStartRequest",
+    "EnrichStartResponse",
+    "EnrichStatusResponse",
+    "ExportPlaylistRequest",
+    "FeedbackRequest",
+    "FeedbackResponse",
+    "GenreDistribution",
+    "HTTPValidationError",
+    "HourlyPattern",
+    "ListeningStats",
+    "MemoryItem",
+    "MemoryListResponse",
+    "MemoryUpdate",
+    "OembedResponse",
+    "PeriodRange",
+    "PlatformUsageItem",
+    "QuizSubmitRequest",
+    "RecommendRequest",
+    "RecommendResponse",
+    "SearchResult",
+    "StoredTurn",
+    "SurfaceContext",
+    "ThreadResponse",
+    "TopArtistResponse",
+    "TopTrackResponse",
+    "TotalStats",
+    "TrackFeedback",
+    "ValidationError",
+    "GetApiChatHistoryQuery",
+    "GetApiChatSessionsQuery",
+    "GetApiChatThreadQuery",
+    "GetApiChatThreadsQuery",
+    "GetApiCulturalReferencesQuery",
+    "PostApiCulturalScrapeNowQuery",
+    "GetApiFeedbackRecentQuery",
+    "GetApiFeedbackSummaryQuery",
+    "GetApiGenresQuery",
+    "GetApiInsightsDriftQuery",
+    "GetApiInsightsMoodJourneyQuery",
+    "GetApiInsightsSessionQuery",
+    "GetApiInsightsSessionsQuery",
+    "GetApiInsightsVibeSearchQuery",
+    "GetApiMemoryQuery",
+    "GetApiRecommendForYouQuery",
+    "GetApiSearchQuery",
+    "GetApiSpotifyBrokerStatusQuery",
+    "GetApiSpotifyCallbackQuery",
+    "PostApiSpotifyPlaylistsTriggerSyncQuery",
+    "GetApiSpotifyScopeProbeQuery",
+    "GetApiStatsQuery",
+    "GetApiSystemCostQuery",
+    "GetApiSystemTracesQuery",
+    "GetApiTasteCandidatesQuery",
+    "GetApiTasteProfileQuery",
+    "PostApiTasteRecomputeQuery",
+    "GetApiTasteRunsQuery",
+    "GetApiTasteSnapshotsQuery",
+    "PostApiTasteSnapshotsBuildQuery",
+    "GetApiTopArtistsQuery",
+    "GetApiTopTracksQuery",
+    "GetApiTrendsDailyQuery",
+    "GetApiUiOembedQuery",
+    "GetApiUiRecommendTracksQuery",
+    "GetApiVisualizerSampleTracksQuery",
+    "GetCallbackQuery",
+]

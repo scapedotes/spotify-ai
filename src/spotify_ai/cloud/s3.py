@@ -138,6 +138,15 @@ class CloudStorageFacade(CloudStorageClient):
             "head_object is not implemented by CloudStorageFacade"
         )
 
+    def signed_download_url(self, key: str, ttl_minutes: int = 15) -> str:
+        """A time-limited credential-free URL for *key*.
+
+        Export buckets enforce public access prevention, so this — not a public
+        object — is how a file leaves the project: it works from any machine or
+        browser, needs no session or key, and expires by itself.
+        """
+        return self._service.signed_download_url(key, ttl_minutes=ttl_minutes)
+
     def list_exports(self) -> List[Dict[str, Any]]:
         """List all objects under the configured cloud storage prefix.
 
@@ -238,7 +247,9 @@ class CloudStorageFacade(CloudStorageClient):
         from spotify_ai.config import Settings
 
         _settings = Settings()
-        svc = AnalyticsService(session, data_anchor_date=_settings.data_anchor_date)
+        svc = AnalyticsService(
+            session, data_anchor_date=_settings.effective_data_anchor_date()
+        )
 
         summary: Dict[str, Any] = {
             "exported_at": ts,

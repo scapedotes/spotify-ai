@@ -1,4 +1,19 @@
-<div class="stats-bar">
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state.  Two states are *not* the obvious ones here:
+   the database being unreachable is an error (the numbers are not small, they
+   are unknown), and a profile that has recorded nothing at all is empty — five
+   zero cards read as data, which is exactly the "unexplained blank" B-4 is
+   about. #}
+{% set _state = surface_state(stats, db_offline) %}
+{% set _nothing_recorded = (
+    _state == "ready"
+    and stats.total_plays == 0
+    and stats.unique_tracks == 0
+) %}
+{% set _state = "empty" if _nothing_recorded else _state %}
+<div class="stats-bar" data-surface="stats-bar" data-surface-state="{{ _state }}">
+  <span id="stats-bar-loading" class="htmx-indicator loading-spinner"></span>
+  {% if _state == "ready" %}
   <div class="stat-card">
     <div class="stat-icon stat-icon-plays">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
@@ -44,4 +59,19 @@
       <span class="stat-label">Unique Tracks</span>
     </div>
   </div>
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Lifetime totals are unavailable while the database cannot be read.", surface="stats-bar", title="Unavailable") }}
+  {% else %}
+  {{ surface_state_block("empty", "No listening data recorded yet. Totals appear after the first sync.", surface="stats-bar", title="Nothing recorded yet") }}
+  {% endif %}
+{# I-10 · the refresh stamp stays *outside* the state branch: it is a fact about the
+   read, not about the numbers, and it is the only honest answer to "when was this
+   refreshed" in the empty and error states too. #}
+  <p class="stats-refresh" id="dashboard-refresh-stamp">
+    <span class="stats-refresh-label">Last refreshed</span>
+    <time id="dashboard-last-refresh" datetime="{{ refreshed_at }}">{{ refreshed_display }} UTC</time>
+    <span class="stats-refresh-sep" aria-hidden="true">·</span>
+    <span class="stats-refresh-label">data revision</span>
+    <span id="dashboard-data-generation">{{ data_generation }}</span>
+  </p>
 </div>

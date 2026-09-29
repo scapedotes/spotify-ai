@@ -8,29 +8,57 @@
 # ═══════════════════════════════════════════════════════════════════════
 stages: [lint, test]
 
+# ── When a pipeline is created ─────────────────────────────────────────
+# KI-013's rule is that the suite must never be invisible on a feature
+# branch, and every deliverable branch and every merge request still runs
+# all four gates below.  What is excluded is `wip/*`.
+#
+# Measured 2026-09-28, and this is why: **96 pipelines were created in one
+# day** (77 failed, 11 passed, 8 canceled) across ~30 refs, because the GitLab
+# mirror publishes every local branch and each of the ~25 `wip/<ID>` worktree
+# branches creates its own four-job pipeline.  At roughly six runner-minutes
+# each that is more than the namespace's entire monthly compute-minutes
+# allowance — the namespace ran out, every job began failing
+# `ci_quota_exceeded` before its first step, and from 20:00Z the gate that
+# matters went dark: the pipeline for the feature branch never ran at all, and
+# GitLab Duo's Code Review Flow opened a thread to say the same thing
+# (`code DCR4012`).  A quota cannot be spent back, so the burn has to stop
+# before it can be re-measured.
+#
+# A `wip/<ID>` branch is a child's private worktree.  It is cherry-picked into
+# the feature branch and deleted; nothing reads its pipeline, and its red jobs
+# are noise in a pipeline list a human has to scan.  The ref a human reads —
+# `feat/personalization-learning-loop` and MR !1 against it — is unaffected.
+#
+# The last two rules are GitLab's documented guard against running the same
+# commit twice: with an open merge request, the push gets a merge-request
+# pipeline and the branch pipeline is skipped (`$CI_OPEN_MERGE_REQUESTS` is
+# only set on branch pipelines).  One pipeline per push instead of two halves
+# the cost of the ref that runs most often.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH !~ /^wip\// && $CI_OPEN_MERGE_REQUESTS == null
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
 variables:
-  # ── Test-shape values ────────────────────────────────────────────────
-  # Job variables outrank project CI/CD variables, so the real SPOTIFY_* /
-  # APPWRITE_* / GCP_* credentials stored on this project never leak into a
-  # test run.  The suite talks to the Postgres service defined below through
-  # the AWS-shaped variables the app already understands (tests/conftest.py).
-  CLOUD_PROVIDER: aws
-  RDS_HOST: postgres
-  RDS_PORT: "5432"
-  RDS_USER: spotify_admin
-  RDS_PASSWORD: test_password
-  RDS_DB: spotify
-  SPOTIFY_CLIENT_ID: test_client_id
-  SPOTIFY_CLIENT_SECRET: test_client_secret
-  SPOTIFY_REDIRECT_URI: http://localhost:8765/api/spotify/callback
-  PROXY_ENDPOINT: http://localhost:4000/v1
-  PROXY_TOKEN: test_token
-  PROXY_MODEL: test-model
-  # ── Service container credentials ────────────────────────────────────
+  # ── Service container + checkout ─────────────────────────────────────
   POSTGRES_USER: spotify_admin
   POSTGRES_PASSWORD: test_password
   POSTGRES_DB: spotify
   UV_CACHE_DIR: .uv-cache
+  # ── The checkout the suite needs ─────────────────────────────────────
+  # The unit selection reads the repository's history: tests/test_changelog.py
+  # resolves every commit the changelog cites, and scripts/image_scan.py walks
+  # the history for secrets.  GitLab clones 50 commits by default, and measured
+  # on pipeline 2889074372 that shallow clone turned those gates red for a
+  # defect that was not in the code ("cited commits that do not exist", and the
+  # scan's `secrets` step failing).  The GitHub workflow sets `fetch-depth: 0`
+  # on its pytest job for the same reason; scripts/ci_gate_contract.py fails if
+  # either runner goes back to a shallow checkout.
+  GIT_DEPTH: "0"
 
 default:
   image: python:3.14-slim-bookworm
@@ -54,10 +82,15 @@ default:
     # imports and which drags the CUDA torch stack (several GB) into every job.
     - uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
 
-# ── Postgres (pgvector, same image as the GitHub service) ──────────────
+# ── Postgres (pgvector) ────────────────────────────────────────────────
+# Same major version and the same digest as docker-compose.yml's dev service,
+# and Postgres 17 is what the deployed Cloud SQL instance runs (17.11).  This
+# job used pg16 until GitLab Duo's review of MR !1 flagged the mismatch: CI on
+# a different major version than dev and prod can mask a pgvector or planner
+# difference that only appears where the product actually runs.
 .pg:
   services:
-    - name: pgvector/pgvector:pg16
+    - name: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
       alias: postgres
 
 # ── Lint ───────────────────────────────────────────────────────────────
@@ -79,10 +112,27 @@ pytest:
   stage: test
   timeout: 30m
   script:
+    # The test environment, pinned at runtime — see scripts/ci_test_env.sh for
+    # why a job-level `variables:` block cannot do this on GitLab (project
+    # variables outrank it) and for the pipeline that measured it.  Sourcing it
+    # also applies the repository's migrations to the empty service database.
+    - source scripts/ci_test_env.sh
     # tests/e2e has its own job: it needs a browser and a live server.
+    # The --cov-fail-under floor is the same number as the GitHub job's, which
+    # scripts/ci.sh also enforces locally.  Without it the two runners would
+    # publish coverage but gate on it differently, which is the divergence
+    # scripts/ci_gate_contract.py (item I-1) exists to catch.
+    # smoke/ is the *live* suite: AGENTS.md gives it its own command
+    # (`pytest smoke/ -m live`) because it asserts against the real, seeded
+    # database, which the service below can never be.  On GitHub the suite's
+    # own loopback guard makes those tests skip; on GitLab the service is
+    # reached by alias, so the guard cannot fire and the selection has to
+    # exclude the directory explicitly instead.  Both runners exclude it, which
+    # is what keeps scripts/ci_gate_contract.py's parity check honest.
     - >
-      uv run pytest -q --tb=short --ignore=tests/e2e
+      uv run pytest -q --tb=short --ignore=tests/e2e --ignore=smoke
       --cov=spotify_ai --cov-report=term-missing --cov-report=xml --cov-report=html
+      --cov-fail-under=65
   coverage: '/^TOTAL.+?(\d+\%)$/'
   artifacts:
     when: always
@@ -98,6 +148,7 @@ e2e:
   stage: test
   timeout: 30m
   script:
+    - source scripts/ci_test_env.sh
     - uv run playwright install --with-deps chromium
     # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a
     # reason) when no browser can be found, so this job is honest either way.

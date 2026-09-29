@@ -3,27 +3,33 @@
 Provides:
 - GET  /api/ui/oembed          — Spotify oEmbed proxy (album art)
 - POST /api/feedback/track     — record like/dislike/skip for a track
-- GET  /api/memory             — list stored RAG memories (paginated)
-- DELETE /api/memory/{id}       — delete a memory entry
+- GET  /api/memory             — list stored RAG memories (paginated, filterable)
+- PATCH/POST/DELETE /api/memory/{id} — edit, retire, restore or delete one entry
 - POST /api/recommend/feedback  — record recommendation feedback
 - GET  /api/ui/recommend/tracks — seed track suggestions
 """
 
 import logging
-from datetime import datetime
-from typing import Any, Literal
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import String, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from spotify_ai.db.models import ConversationMemory, Track
+from spotify_ai.ai.memory import lifecycle as memory_lifecycle
+from spotify_ai.ai.memory.provenance import MEMORY_SIGNAL
+from spotify_ai.db.models import AppFeedback, ConversationMemory, Track
 from spotify_ai.db.session import get_db
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["ui"])
+
+#: The per-type filter's vocabulary lives with the memory subsystem; re-exported
+#: here so callers of this route module keep the name they had (F-11).
+MEMORY_TYPES = memory_lifecycle.MEMORY_TYPES
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +45,7 @@ class TrackFeedback(BaseModel):
 
 
 class MemoryItem(BaseModel):
-    """A single RAG memory entry."""
+    """A single RAG memory entry, with the provenance the browser shows."""
 
     id: int
     content: str
@@ -47,6 +53,33 @@ class MemoryItem(BaseModel):
     created_at: datetime | None = None
     sentiment_score: float | None = None
     mood_tag: str | None = None
+    #: Which conversation the memory was extracted from — its provenance.
+    session_id: str | None = None
+    #: When recall last injected it: a memory that is never reused is visible.
+    last_recalled_at: datetime | None = None
+    #: Retired memories stay stored (the journal still counts them) but are never
+    #: recalled again until the owner restores them.
+    retired: bool = False
+    retired_at: datetime | None = None
+    #: How much the write-back trusted this memory when it stored it, from F-9's
+    #: provenance row (``app_feedback.weight``).  ``None`` means no provenance row:
+    #: a memory written before F-9, which is why the browser's confidence filter
+    #: treats unknown as *not* passing a threshold rather than as confident.
+    confidence: float | None = None
+
+
+class MemoryUpdate(BaseModel):
+    """Body for PATCH /api/memory/{id} — every owner-editable field is optional.
+
+    Only the fields the request actually sends are written (``exclude_unset``), so
+    clearing the mood is the explicit act of sending ``null``, not the accident of
+    leaving a control out.
+    """
+
+    content: str | None = Field(default=None, min_length=1, max_length=8000)
+    category: str | None = None
+    sentiment_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    mood_tag: str | None = Field(default=None, max_length=32)
 
 
 class MemoryListResponse(BaseModel):
@@ -54,6 +87,52 @@ class MemoryListResponse(BaseModel):
 
     memories: list[MemoryItem]
     total: int
+    #: How many of ``total`` are retired; the page states it beside the total.
+    retired: int = 0
+
+
+#: The date windows the browser offers: ``(value, label, length)``.  One structure,
+#: so the filter's arithmetic, the URL values and the labels cannot drift apart.
+PERIOD_WINDOWS: tuple[tuple[str, str, timedelta | None], ...] = (
+    ("all", "All time", None),
+    ("today", "Today", timedelta(days=1)),
+    ("7d", "7 days", timedelta(days=7)),
+    ("30d", "30 days", timedelta(days=30)),
+    ("365d", "A year", timedelta(days=365)),
+)
+
+#: The window lengths by value, for the one function that does arithmetic on them.
+_PERIOD_LENGTHS: dict[str, timedelta | None] = {
+    value: length for value, _, length in PERIOD_WINDOWS
+}
+
+#: The confidence thresholds the browser offers (F-10's "filter by confidence"):
+#: ``(value, label)``, with ``None`` meaning no threshold.  The values live beside
+#: the query parameter that enforces them, so the page and the API cannot disagree.
+CONFIDENCE_OPTIONS: tuple[tuple[float | None, str], ...] = (
+    (None, "Any"),
+    (0.5, "0.5+"),
+    (0.7, "0.7+"),
+    (0.9, "0.9+"),
+)
+
+
+def _period_cutoff(period: str | None, *, now: datetime) -> datetime | None:
+    """The instant a named window starts, or ``None`` for "all time".
+
+    An unknown window is refused rather than ignored: a filter that silently
+    widens to everything is indistinguishable from a broken one, and this endpoint
+    is reached by links the owner types and edits.
+    """
+    if period is None or period == "all":
+        return None
+    if period not in _PERIOD_LENGTHS:
+        allowed = ", ".join(sorted(_PERIOD_LENGTHS))
+        raise HTTPException(
+            status_code=400, detail=f"unknown period {period!r}; use one of: {allowed}"
+        )
+    window = _PERIOD_LENGTHS[period]
+    return now - window if window is not None else None
 
 
 class FeedbackResponse(BaseModel):
@@ -77,13 +156,6 @@ class OembedResponse(BaseModel):
     title: str | None = Field(None)
     author_name: str | None = Field(None)
     html: str | None = Field(None)
-
-
-# ---------------------------------------------------------------------------
-# In-memory feedback store (ephemeral; replace with DB in production)
-# ---------------------------------------------------------------------------
-
-_feedback_store: list[dict[str, Any]] = []
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +204,11 @@ async def oembed_proxy(
 async def track_feedback(
     body: TrackFeedback, db: AsyncSession = Depends(get_db)
 ) -> FeedbackResponse:
-    """Persist user feedback by updating historical_skip_ratio on the track."""
+    """Record a taste signal on a track and adjust its derived skip ratio.
+
+    The signal itself is durable (``app_feedback``); ``historical_skip_ratio`` is
+    kept as a cheap derived counter for the recommender's tolerance engine.
+    """
     action_delta: dict[str, float] = {"like": -0.05, "dislike": 0.15, "skip": 0.08}
     delta = action_delta[body.action]
 
@@ -145,22 +221,91 @@ async def track_feedback(
     new_ratio = max(0.0, min(1.0, current + delta))
     track.historical_skip_ratio = new_ratio
 
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    recorded = await FeedbackService.record(
+        db,
+        body.action,
+        track_id=track.id,
+        artist_id=track.artist_id,
+        source="ui",
+        context={"surface": "track_feedback", "skip_ratio_before": current},
+    )
+
     log.info(
-        "Feedback: %s on %s | skip_ratio %.3f -> %.3f",
+        "Feedback: %s on %s | skip_ratio %.3f -> %.3f | persisted=%s",
         body.action,
         body.track_uri,
         current,
         new_ratio,
+        recorded["ok"],
     )
     return FeedbackResponse(
-        ok=True,
-        message=f"{body.action} recorded — skip_ratio updated to {new_ratio:.3f}",
+        ok=bool(recorded["ok"]),
+        message=(
+            f"{body.action} recorded (weight {recorded['weight']:+.2f}) — "
+            f"skip_ratio updated to {new_ratio:.3f}"
+        ),
     )
 
 
 # ---------------------------------------------------------------------------
-# GET /api/memory
+# GET /api/memory — the page's data: provenance, the per-type filter, and how
+# many entries the owner has retired
 # ---------------------------------------------------------------------------
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    """A stored retirement stamp (an ISO-8601 string) as a datetime, or ``None``."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _memory_item(
+    row: ConversationMemory, retired: dict[int, str], confidence: float | None = None
+) -> MemoryItem:
+    """Project a row plus its retirement state and confidence into the API's shape."""
+    stamp = retired.get(row.id)
+    return MemoryItem(
+        id=row.id,
+        content=row.memory_text,
+        category=row.memory_type,
+        created_at=row.created_at,
+        sentiment_score=row.sentiment_score,
+        mood_tag=row.mood_tag,
+        session_id=row.session_id,
+        last_recalled_at=row.last_recalled_at,
+        retired=stamp is not None,
+        retired_at=_parse_iso(stamp),
+        confidence=confidence,
+    )
+
+
+def _confidence_column() -> Any:
+    """One memory's confidence, as a correlated scalar subquery.
+
+    F-9's provenance row *is* the ``app_feedback`` row whose ``signal`` is
+    ``remember`` and whose ``context->>'memory_id'`` is the memory's id, so
+    confidence is ``weight`` there.  Newest row wins, the same rule
+    :func:`spotify_ai.ai.memory.provenance.provenance_for` reads with, so the
+    browser and the API cannot disagree about which provenance row is current.
+    """
+    return (
+        select(AppFeedback.weight)
+        .where(
+            AppFeedback.signal == MEMORY_SIGNAL,
+            AppFeedback.context["memory_id"].astext
+            == func.cast(ConversationMemory.id, String),
+        )
+        .order_by(AppFeedback.id.desc())
+        .limit(1)
+        .scalar_subquery()
+        .label("confidence")
+    )
 
 
 @router.get("/memory", response_model=MemoryListResponse)
@@ -169,11 +314,50 @@ async def list_memories(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     search: str | None = Query(default=None),
+    # ``Annotated`` rather than ``= Query(...)``: this function is also called
+    # directly (the suite does), and a bare ``Query`` default would arrive as a
+    # truthy sentinel instead of ``None`` when a caller leaves it out.
+    memory_type: Annotated[
+        str | None, Query(description="One memory type; the per-type filter")
+    ] = None,
+    period: Annotated[
+        str | None,
+        Query(description="Date window: all (default), today, 7d, 30d, 365d"),
+    ] = None,
+    min_confidence: Annotated[
+        float | None,
+        Query(
+            ge=0.0,
+            le=1.0,
+            description="Keep only memories the write-back trusted at least this much",
+        ),
+    ] = None,
 ) -> MemoryListResponse:
-    """Return conversation_memory rows, newest first."""
-    base_q = select(ConversationMemory)
+    """Return conversation_memory rows, newest first, with retirement state.
+
+    ``memory_type`` is the browser's per-type filter, ``period`` its date filter and
+    ``min_confidence`` its confidence filter (F-10).  Every filter is applied to the
+    count as well as to the page, so the number beside the list is the number of
+    entries *that match* rather than of the whole store.
+
+    A confidence threshold is strict in one direction worth stating: a memory with
+    **no** provenance row reads as unknown confidence and does **not** pass a
+    threshold.  The filter's question is "show me the ones I can trust", and a
+    missing confidence is not trust — it is the absence of a judgement, which the
+    row's own ``confidence: null`` says plainly on the page.
+    """
+    cutoff = _period_cutoff(period, now=datetime.now(UTC))
+    confidence_col = _confidence_column()
+
+    base_q = select(ConversationMemory, confidence_col)
     if search:
         base_q = base_q.where(ConversationMemory.memory_text.ilike(f"%{search}%"))
+    if memory_type:
+        base_q = base_q.where(ConversationMemory.memory_type == memory_type)
+    if cutoff is not None:
+        base_q = base_q.where(ConversationMemory.created_at >= cutoff)
+    if min_confidence is not None:
+        base_q = base_q.where(confidence_col >= min_confidence)
 
     count_q = select(func.count()).select_from(base_q.subquery())
     total_result = await db.execute(count_q)
@@ -185,22 +369,83 @@ async def list_memories(
         .offset(offset)
     )
     result = await db.execute(stmt)
-    rows = result.scalars().all()
+    rows = result.all()
 
+    retired = await memory_lifecycle.read_retired(db)
     return MemoryListResponse(
         total=total,
-        memories=[
-            MemoryItem(
-                id=r.id,
-                content=r.memory_text,
-                category=r.memory_type,
-                created_at=r.created_at,
-                sentiment_score=r.sentiment_score,
-                mood_tag=r.mood_tag,
-            )
-            for r in rows
-        ],
+        retired=await memory_lifecycle.count_retired(db),
+        memories=[_memory_item(row[0], retired, row[1]) for row in rows],
     )
+
+
+# ---------------------------------------------------------------------------
+# PATCH /api/memory/{memory_id} — edit any owner-facing field
+# ---------------------------------------------------------------------------
+
+
+async def _load_memory(db: AsyncSession, memory_id: int) -> ConversationMemory:
+    """The row, or a 404 — every write below starts by proving it exists."""
+    row = (
+        await db.execute(
+            select(ConversationMemory).where(ConversationMemory.id == memory_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return row
+
+
+@router.patch("/memory/{memory_id}", response_model=MemoryItem)
+async def update_memory(
+    memory_id: int,
+    body: MemoryUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> MemoryItem:
+    """Edit a memory in place — the browser's "editable on a phone".
+
+    ``exclude_unset`` is load-bearing: without it a form that posts only the text
+    would blank the mood tag and reset the sentiment, which is data loss dressed
+    as a successful save.
+    """
+    row = await _load_memory(db, memory_id)
+    fields = body.model_dump(exclude_unset=True)
+    if "content" in fields and fields["content"] is not None:
+        row.memory_text = fields["content"]
+    if "category" in fields:
+        row.memory_type = fields["category"] or row.memory_type
+    if "sentiment_score" in fields:
+        row.sentiment_score = fields["sentiment_score"]
+    if "mood_tag" in fields:
+        row.mood_tag = fields["mood_tag"]
+    await db.flush()
+    retired = await memory_lifecycle.read_retired(db)
+    return _memory_item(row, retired)
+
+
+# ---------------------------------------------------------------------------
+# POST /api/memory/{memory_id}/retire|restore — reversible, and it stops recall
+# ---------------------------------------------------------------------------
+
+
+@router.post("/memory/{memory_id}/retire", response_model=MemoryItem)
+async def retire_memory(
+    memory_id: int, db: AsyncSession = Depends(get_db)
+) -> MemoryItem:
+    """Retire a memory: it stays stored and listed, and is never recalled again."""
+    row = await _load_memory(db, memory_id)
+    await memory_lifecycle.set_retired(db, memory_id, True)
+    return _memory_item(row, await memory_lifecycle.read_retired(db))
+
+
+@router.post("/memory/{memory_id}/restore", response_model=MemoryItem)
+async def restore_memory(
+    memory_id: int, db: AsyncSession = Depends(get_db)
+) -> MemoryItem:
+    """Restore a retired memory to the recall set."""
+    row = await _load_memory(db, memory_id)
+    await memory_lifecycle.set_retired(db, memory_id, False)
+    return _memory_item(row, await memory_lifecycle.read_retired(db))
 
 
 # ---------------------------------------------------------------------------
@@ -212,12 +457,18 @@ async def list_memories(
 async def delete_memory(
     memory_id: int, db: AsyncSession = Depends(get_db)
 ) -> FeedbackResponse:
-    """Remove a single memory from the pgvector store."""
+    """Remove a single memory from the pgvector store.
+
+    Deleting also drops the row from the retirement map, so a later row that
+    reuses the id is not born retired.
+    """
     result = await db.execute(
         delete(ConversationMemory).where(ConversationMemory.id == memory_id)
     )
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Memory not found")
+    if memory_lifecycle.is_retired(await memory_lifecycle.read_retired(db), memory_id):
+        await memory_lifecycle.set_retired(db, memory_id, False)
     return FeedbackResponse(ok=True, message=f"Memory {memory_id} deleted")
 
 
@@ -227,39 +478,74 @@ async def delete_memory(
 
 
 @router.post("/recommend/feedback")
-async def recommend_feedback(request: Request, body: FeedbackRequest) -> dict[str, Any]:
-    """Record user feedback (like/dislike) on a recommended track."""
-    entry: dict[str, Any] = {
-        "track_uri": body.track_uri,
-        "session_id": body.session_id,
-        "rating": body.rating,
-        "seed_track_uri": body.seed_track_uri,
-    }
-    _feedback_store.append(entry)
+async def recommend_feedback(
+    body: FeedbackRequest, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    """Record like/dislike on a recommended track as a durable taste signal."""
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    signal = "like" if body.rating else "dislike"
+    recorded = await FeedbackService.record(
+        db,
+        signal,
+        track_uri=body.track_uri,
+        source="recommend",
+        context={
+            "session_id": body.session_id,
+            "seed_track_uri": body.seed_track_uri,
+            "rating": body.rating,
+        },
+    )
     log.info(
-        "Feedback recorded: %s rating=%d (seed=%s)",
+        "Recommendation feedback: %s rating=%d (seed=%s) persisted=%s",
         body.track_uri,
         body.rating,
         body.seed_track_uri or "none",
+        recorded["ok"],
     )
 
-    likes = sum(
-        1
-        for f in _feedback_store
-        if f["track_uri"] == body.track_uri and f["rating"] == 1
-    )
-    dislikes = sum(
-        1
-        for f in _feedback_store
-        if f["track_uri"] == body.track_uri and f["rating"] == 0
-    )
+    summary = await FeedbackService.summary(db, days=90)
+    from spotify_ai.services.recommend_service import RecommendService
 
+    effect = await RecommendService.feedback_effect(
+        db, track_uri=body.track_uri, signal=signal
+    )
     return {
-        "status": "ok",
+        "status": "ok" if recorded["ok"] else "unmatched",
         "track_uri": body.track_uri,
-        "likes": likes,
-        "dislikes": dislikes,
+        "signal": signal,
+        "weight": recorded["weight"],
+        "likes": summary["per_signal"].get("like", 0),
+        "dislikes": summary["per_signal"].get("dislike", 0),
+        "effect": effect,
     }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/feedback/recent + /api/feedback/summary
+# ---------------------------------------------------------------------------
+
+
+@router.get("/feedback/recent", summary="Recent taste signals")
+async def recent_feedback(
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    """Return the newest stored taste signals."""
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    return await FeedbackService.recent(db, limit=limit)
+
+
+@router.get("/feedback/summary", summary="Taste-signal summary")
+async def feedback_summary(
+    db: AsyncSession = Depends(get_db),
+    days: int = Query(90, ge=1, le=3650),
+) -> dict[str, Any]:
+    """Aggregate signals over a window: counts plus strongest tracks and artists."""
+    from spotify_ai.services.feedback_service import FeedbackService
+
+    return await FeedbackService.summary(db, days=days)
 
 
 # ---------------------------------------------------------------------------

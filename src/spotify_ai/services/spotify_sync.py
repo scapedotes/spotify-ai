@@ -127,9 +127,17 @@ class SpotifySyncService:
     def ensure_valid_token(cls, db: Session) -> Optional[str]:
         """Checks latest SpotifyToken in DB.
 
-        If expired or expires within 60 seconds, auto-refreshes token using
-        _refresh_access_token and updates DB row. Returns access_token str or None.
+        The Appwrite broker (when configured) is asked first and its token is
+        mirrored into ``spotify_tokens``; otherwise the newest DB row is used,
+        refreshing in place when it is expired or expires within 60 seconds.
+        Returns access_token str or None.
         """
+        from spotify_ai.services.spotify_token_bridge import SpotifyTokenBridge
+
+        broker_token = SpotifyTokenBridge.ensure_valid_token(db)
+        if broker_token:
+            return broker_token
+
         token = cls.get_stored_token(db)
         if not token or not token.access_token:
             logger.warning("No stored Spotify token found in database")

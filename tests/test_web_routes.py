@@ -33,10 +33,6 @@ class TestWebRoutes:
         assert resp.status_code == 200
         assert "text/html" in resp.headers["content-type"]
 
-    @pytest.mark.xfail(
-        reason="recommend.html has Jinja2 syntax conflict with JS type annotations",
-        strict=False,
-    )
     def test_recommend_page(self, client: TestClient) -> None:
         """GET /recommend should return 200 HTML."""
         resp = client.get("/recommend")
@@ -100,34 +96,3 @@ class TestWebRoutes:
         """GET /explore/chart with invalid chart_type should return 422."""
         resp = client.get("/explore/chart?chart_type=invalid")
         assert resp.status_code == 422
-
-
-class TestSVGTrendLine:
-    """Verify _svg_trend_line helper function."""
-
-    def test_empty_trend_returns_empty_string(self) -> None:
-        from spotify_ai.web.routes import _svg_trend_line
-
-        assert _svg_trend_line([]) == ""
-
-    def test_single_point_returns_path(self) -> None:
-        from spotify_ai.web.routes import _svg_trend_line
-
-        result = _svg_trend_line([{"plays": 42}])
-        assert "M" in result
-        assert "L" in result or "Z" in result
-
-    def test_multiple_points_returns_path(self) -> None:
-        from spotify_ai.web.routes import _svg_trend_line
-
-        trend = [{"plays": 10}, {"plays": 20}, {"plays": 15}]
-        result = _svg_trend_line(trend)
-        assert "M" in result
-        assert "L" in result
-
-    def test_zero_values_returns_path(self) -> None:
-        from spotify_ai.web.routes import _svg_trend_line
-
-        trend = [{"plays": 0}, {"plays": 0}, {"plays": 0}]
-        result = _svg_trend_line(trend)
-        assert result != ""

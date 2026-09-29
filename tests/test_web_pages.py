@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from spotify_ai.analytics.provenance import build_daily_series
 from spotify_ai.analytics.schemas import (
     DailyTrend,
     DashboardSummary,
@@ -55,6 +56,15 @@ STREAK = ListeningStreak(
     streak_start=date(2010, 12, 7),
     streak_end=date(2010, 12, 9),
 )
+#: C-13 · the daily trend the page layer now asks for: the same three fixture rows
+#: laid over their window (which holds no further days), so the chart is the query.
+TREND_SERIES = build_daily_series(
+    [(row.date, row.plays, row.hours) for row in TREND],
+    window_start=TREND[0].date,
+    window_end=TREND[-1].date,
+    period_days=len(TREND),
+    period_label=f"{len(TREND)} days",
+)
 MONTH = MonthlyTrend(
     year_month="2010-12", month_start=date(2010, 12, 1), plays=1045, hours=42.0
 )
@@ -65,6 +75,13 @@ class StubService:
 
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
+        # Periods the page layer asked for, per method. A page that drops the
+        # user's period silently falls back to the service default; recording
+        # the arguments is the only way to see that from a rendered response.
+        self.periods: dict[str, list[int]] = {}
+
+    def _record(self, method: str, period_days: int) -> None:
+        self.periods.setdefault(method, []).append(period_days)
 
     def _maybe_fail(self) -> None:
         if self.fail:
@@ -99,14 +116,17 @@ class StubService:
 
     async def top_artists(self, *, period_days: int = 30, limit: int = 10) -> list[Any]:
         self._maybe_fail()
+        self._record("top_artists", period_days)
         return [TOP_ARTIST]
 
     async def top_tracks(self, *, period_days: int = 30, limit: int = 10) -> list[Any]:
         self._maybe_fail()
+        self._record("top_tracks", period_days)
         return [TOP_TRACK]
 
-    async def genre_distribution(self) -> list[Any]:
+    async def genre_distribution(self, *, period_days: int = 30) -> list[Any]:
         self._maybe_fail()
+        self._record("genre_distribution", period_days)
         return [GENRE]
 
     async def platform_breakdown(self) -> list[Any]:
@@ -121,9 +141,24 @@ class StubService:
         self._maybe_fail()
         return TREND
 
+    async def daily_trend_series(self, *, days: int = 30, **_: Any) -> Any:
+        """C-13 · what the daily-trend route and the explorer's line chart ask for."""
+        self._maybe_fail()
+        return TREND_SERIES
+
     async def streak(self, *, period_days: int = 365) -> ListeningStreak:
         self._maybe_fail()
         return STREAK
+
+    async def listening_clock(self) -> Any:
+        """C-7's clock widget; None is ``_safe``'s own fallback and renders empty."""
+        self._maybe_fail()
+        return None
+
+    async def tempo_breakdown(self, *, period_days: int = 30) -> Any:
+        """C-8's tempo widget; None is ``_safe``'s own fallback and renders empty."""
+        self._maybe_fail()
+        return None
 
 
 def build_client(
@@ -143,13 +178,14 @@ PAGES = [
     ("/chat", "Chat — Spotify AI Analytics"),
     ("/insights", "Insights — Spotify AI Analytics"),
     ("/recommend", "Recommendations — Spotify AI Analytics"),
-    ("/memory", "Memory Browser — Spotify AI Analytics"),
+    ("/memory", "Memory & Learning Journal — Spotify AI Analytics"),
     ("/explore", "Explore — Spotify AI Analytics"),
     ("/visualizer", "Audio Visualizer — Spotify AI Analytics"),
     ("/cultural", "Cultural Discovery & Charts — Spotify AI Analytics"),
     ("/compatibility", "Taste Compatibility & AI Blend — Spotify AI Analytics"),
     ("/quiz", "Vibe Quiz & Personality Profiler — Spotify AI Analytics"),
     ("/system-status", "System Observability & Health — Spotify AI Analytics"),
+    ("/jobs", "Job history — Spotify AI Analytics"),
 ]
 
 
@@ -215,6 +251,22 @@ class TestDashboardFragments:
         assert response.status_code == 200
         assert "eurodance" in response.text
 
+    def test_genres_forwards_the_requested_period(self) -> None:
+        """``?period=`` must reach the service, not fall back to its default.
+
+        The fragment used to call ``genre_distribution`` with no argument while
+        the URL carried the period, so ``?period=365`` rendered 30-day numbers
+        and a quiet month made one genre look dominant.
+        """
+        service = StubService()
+        build_client(service).get("/dashboard/genres?period=365")
+        assert service.periods["genre_distribution"] == [365]
+
+    def test_genres_defaults_to_thirty_days(self) -> None:
+        service = StubService()
+        build_client(service).get("/dashboard/genres")
+        assert service.periods["genre_distribution"] == [30]
+
     def test_daily_trend_chart(self, client: TestClient) -> None:
         body = client.get("/dashboard/daily-trend?days=30").text
         assert "plays/day" in body
@@ -223,6 +275,16 @@ class TestDashboardFragments:
 
 class TestExploreChart:
     """Each chart type resolves its own series from the service."""
+
+    def test_genre_panel_uses_the_page_period(self) -> None:
+        """The genre list must follow the page's period, not the default.
+
+        ``/explore`` defaults to a 365-day chart but asked the service for
+        30 days of genres, so the panel sat nearly empty next to a full chart.
+        """
+        service = StubService()
+        build_client(service).get("/explore?period=90")
+        assert service.periods["genre_distribution"] == [90]
 
     def test_bar_charts_top_tracks(self, client: TestClient) -> None:
         response = client.get("/explore/chart?chart_type=bar&period=365")
@@ -250,11 +312,18 @@ class TestExploreChart:
         assert response.status_code == 200
         assert "Roof Garden" in response.text
 
-    def test_period_is_bounded(self, client: TestClient) -> None:
-        assert (
-            client.get("/explore/chart?chart_type=bar&period=99999").status_code == 422
-        )
-        assert client.get("/explore/chart?chart_type=bar&period=0").status_code == 422
+    def test_an_out_of_range_period_falls_back_instead_of_erroring(
+        self, client: TestClient
+    ) -> None:
+        """C-1 replaced this contract: an unknown window resolves to the default and says so.
+
+        There used to be a per-endpoint ``Query`` bound, which answered 422. The surfaces now share
+        one table of five values, so a stale or hand-edited link renders a page with the default
+        window (``period_fell_back`` is set in the context) rather than an error page.
+        """
+        for bad in ("99999", "0", "banana"):
+            response = client.get(f"/explore/chart?chart_type=bar&period={bad}")
+            assert response.status_code == 200, bad
 
 
 class TestDegradedMode:

@@ -21,11 +21,16 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from spotify_ai.db.session import async_session_factory
+from spotify_ai.services.data_lifecycle import (
+    DATA_TABLES,
+    ErasureAuditUnavailable,
+    request_erasure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,36 +39,12 @@ router = APIRouter(prefix="/api/gdpr", tags=["gdpr"])
 # Tables included in data export / deletion (ordered by dependency).
 # User-facing analytics tables are included; internal metadata tables
 # (migration tracking, etc.) are excluded.
-_DATA_TABLES = [
-    "listening_history",
-    "tracks",
-    "artists",
-    "albums",
-    "track_features",
-    "enriched_tracks",
-    "lyrical_sentiment",
-    "cultural_relevance",
-    "semantic_vibe_vectors",
-    "track_stats",
-    "conversation_memory",
-    "conversation_history",
-    "enrichment_jobs",
-    "user_playlists",
-    "playlist_tracks",
-    "saved_tracks",
-    "saved_albums",
-    "followed_artists",
-    "spotify_tokens",
-    "cultural_references",
-    "scraper_cache",
-    "analytics_cache",
-    "curation_queue",
-    "user_profiles",
-    "album_completion_rate",
-    "historical_skip_ratio",
-    "feature_vectors",
-    "dynamic_tolerance",
-]
+#
+# H-9: the list itself, and the erasure that consumes it, now live in one module
+# (``spotify_ai.services.data_lifecycle``) so the export path here and the
+# erasure path cannot disagree about what "all the data" means.  The name stays
+# for the export loop below and for the tests that read it.
+_DATA_TABLES = list(DATA_TABLES)
 
 
 def _sanitise_table_name(table: str) -> str:
@@ -74,7 +55,9 @@ def _sanitise_table_name(table: str) -> str:
     iterates over a different collection in the future.
     """
     if table not in _DATA_TABLES:
-        raise ValueError(f"Table {table!r} is not in the approved GDPR data tables list")
+        raise ValueError(
+            f"Table {table!r} is not in the approved GDPR data tables list"
+        )
     return table
 
 
@@ -139,10 +122,13 @@ async def export_gdpr_data() -> JSONResponse:
 
 @router.delete("/data")
 async def delete_gdpr_data() -> JSONResponse:
-    """Delete all user data from the database.
+    """Erase all user data, and record the erasure before doing it.
 
-    Tables are truncated in reverse dependency order within a single
-    transaction.  Returns a count of tables affected.
+    The deletion itself is :func:`spotify_ai.services.data_lifecycle.request_erasure`:
+    the audit row is committed **before** any ``DELETE`` runs and is completed
+    with the per-table counts afterwards, so the response's ``audit_id`` names a
+    row that survives the data it describes.  When the audit table is missing the
+    endpoint refuses (503) rather than delete anything unproven.
 
     .. warning::
 
@@ -150,24 +136,18 @@ async def delete_gdpr_data() -> JSONResponse:
        tracks, playlists, preferences, and derived data will be
        permanently removed.
     """
-    deleted_count = 0
-    async with async_session_factory() as session:
-        async with session.begin():
-            for table in reversed(_DATA_TABLES):
-                if not await _table_exists(session, table):
-                    continue
-                try:
-                    await session.execute(
-                        text(f"DELETE FROM {_sanitise_table_name(table)}")
-                    )
-                    deleted_count += 1
-                except Exception as exc:
-                    logger.warning("GDPR deletion failed for table %s: %s", table, exc)
+    try:
+        report = await request_erasure(session_factory=async_session_factory)
+    except ErasureAuditUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return JSONResponse(
         content={
-            "deleted_at": datetime.now(UTC).isoformat(),
-            "tables_cleared": deleted_count,
+            "deleted_at": report.finished_at.isoformat(),
+            "audit_written_at": report.requested_at.isoformat(),
+            "audit_id": report.audit_id,
+            "tables_cleared": report.tables_cleared,
+            "rows_deleted": report.total_rows,
             "status": "all data deleted",
         }
     )

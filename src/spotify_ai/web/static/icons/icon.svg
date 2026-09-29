@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Spotify AI Analytics">
+  <!-- B-3 app icon — the same drawing as the PNG set in this directory, so the
+       manifest can declare sizes="any" alongside the rasters.  Colours are the
+       B-1 tokens: --color-surface #121212, --color-accent #1db954. -->
+  <rect width="512" height="512" fill="#121212"/>
+  <circle cx="256" cy="256" r="256" fill="#1db954"/>
+  <g fill="#121212">
+    <rect x="102" y="187" width="308" height="37" rx="18"/>
+    <rect x="133" y="239" width="246" height="37" rx="18"/>
+    <rect x="174" y="291" width="164" height="37" rx="18"/>
+  </g>
+</svg>

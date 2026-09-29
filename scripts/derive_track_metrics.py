@@ -84,9 +84,13 @@ def main() -> None:
 
     print(f"historical_skip_ratio set on {skipped:,} rows")
     print(f"album_completion_rate set on {completed:,} rows")
-    print(f"\ntracks {total:,}   with skip ratio {with_skip:,} ({played:,} played)   "
-          f"with album completion {with_completion:,}")
-    print(f"skip ratio  min {extremes[0]:.3f}  avg {extremes[1]:.3f}  max {extremes[2]:.3f}")
+    print(
+        f"\ntracks {total:,}   with skip ratio {with_skip:,} ({played:,} played)   "
+        f"with album completion {with_completion:,}"
+    )
+    print(
+        f"skip ratio  min {extremes[0]:.3f}  avg {extremes[1]:.3f}  max {extremes[2]:.3f}"
+    )
     print(f"avg album completion: {extremes[3]:.3f}")
     print("\nmost-skipped tracks (>=20 plays):")
     for name, artist, ratio, plays in top:

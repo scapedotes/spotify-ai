@@ -104,7 +104,14 @@ class TestDashboardPage:
         assert "Daily Listening Trend" in card_title.text_content()
 
     def test_period_selector_buttons(self, page: Page, server: None) -> None:
-        """Period selector buttons should be present on top artists card."""
+        """The Top Artists card offers the three windows it can actually serve.
+
+        This asserted ``1y`` and ``All`` as well, which the card has never had:
+        dashboard.html wires exactly three buttons, each to
+        ``/dashboard/top-artists?period=<days>``.  Assert the wiring and the
+        default, not just the labels — three buttons all fetching the same
+        period would satisfy a label-only check.
+        """
         page.goto(f"{BASE_URL}/", wait_until="domcontentloaded")
         degraded = page.locator(".degraded-banner")
         if degraded.is_visible():
@@ -112,12 +119,15 @@ class TestDashboardPage:
 
         card = page.locator("#top-artists-card")
         buttons = card.locator(".period-btn")
-        expect(buttons.first).to_be_visible()
-        button_texts = buttons.all_text_contents()
-        for label in ("7d", "30d", "90d", "1y", "All"):
-            assert any(label in t.strip() for t in button_texts), (
-                f"Missing period button: {label}"
-            )
+        expect(buttons).to_have_count(3)
+        assert [t.strip() for t in buttons.all_text_contents()] == ["7d", "30d", "90d"]
+        assert [b.get_attribute("hx-get") for b in buttons.all()] == [
+            "/dashboard/top-artists?period=7",
+            "/dashboard/top-artists?period=30",
+            "/dashboard/top-artists?period=90",
+        ]
+        # 30 days is the card's default, so it is the button shown as active.
+        assert "active" in (buttons.nth(1).get_attribute("class") or "")
 
     def test_genres_card(self, page: Page, server: None) -> None:
         """The genres card should have a heading."""

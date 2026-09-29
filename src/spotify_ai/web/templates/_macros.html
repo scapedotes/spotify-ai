@@ -1,0 +1,207 @@
+{# =========================================================================
+   B-6 · The dual-action row — one macro, every surface a track appears on
+   =========================================================================
+   ``track_actions(track, …)`` is the *single* renderer of a track's actions.
+   Roadmap B-6 names three, in this order:
+
+     primary    add to queue / play   (only while the playback scope is granted)
+     secondary  OPEN ON SPOTIFY       (the official ``open.spotify.com`` URL)
+     third      OPEN CONTEXT          (our own view for that track — the
+                                       explorer today, C-5's track page later)
+
+   The primary slot is gated by roadmap ``A-11``: until the owner's token
+   carries ``user-modify-playback-state`` the primary action renders as
+   *OPEN ON SPOTIFY* instead of a play/queue control, and **no play/queue
+   endpoint is emitted at all** (the dual action collapses onto the Spotify
+   action rather than printing the same link twice).  ``A-11`` is not done, so
+   the flag below is ``false``; ``tests/test_action_row.py`` pins both states.
+
+   The flag has one source of truth — ``QUEUE_PLAYBACK_SCOPE_GRANTED`` — and
+   three ways to reach a call, in order of precedence:
+
+     1. the ``queue_enabled`` argument on the call itself;
+     2. ``queue_playback_enabled`` in the render context;
+     3. ``app.state.queue_playback_enabled`` (how ``A-11`` will wire its scope
+        report into the app without touching this template).
+
+   Import it ``with context`` so the flag and ``request`` come along::
+
+     {% from "_macros.html" import track_actions with context %}
+     {{ track_actions(track) }}
+
+   A track carries its Spotify identity on the analytics responses the
+   server-rendered lists receive (``TopTrackResponse.spotify_id`` /
+   ``.spotify_uri``, KI-027).  The action's two addresses are built by
+   ``web/deep_links.py`` — never here — and every surface keeps this contract
+   (roadmap ``E-10``):
+
+     ``href``               the web URL.  Always the half a client with no
+                            script, or a device with no URI handler, lands on.
+     ``data-spotify-uri``   ``spotify:track:<id>``, handed to the native app
+                            first by ``static/js/deep-link.js``.
+
+   A track with no genuine id has neither half: the action becomes Spotify's
+   search URL for ``"<name> <artist>"`` and carries no URI, because a row whose
+   Spotify action goes nowhere would be worse than no row.
+
+   *Open context* (C-5).  The third action opens **our own view of the track**.
+   Where the track carries a ``track_id`` — the history rows and every list fed
+   by a query that selects one do — that view is the track's context page,
+   ``/track/<id>``: its features, its play history and the memories that name it.
+   Where there is no id to name a page with, the action falls back to the
+   explorer pre-filtered to the track (``/explore?track=…&artist=…``), which is
+   what it did before the context page existed.  A caller that wants a different
+   destination passes ``context_url`` — the action wins over both, because an
+   explicit instruction is more specific than a guess.
+   ========================================================================= #}
+
+{#: A-11's ``user-modify-playback-state`` re-consent.  ``false`` until the
+    scope is granted: the primary action is then OPEN ON SPOTIFY. #}
+{%- set QUEUE_PLAYBACK_SCOPE_GRANTED = false -%}
+
+{% macro track_actions(track, spotify_id=None, spotify_uri=None, context_url=None, context_label="Open context", queue_enabled=None) -%}
+{%- set _name = track.name if (track is not none and track.name is defined) else "" -%}
+{%- set _artist = track.artist_name if (track is not none and track.artist_name is defined) else "" -%}
+{%- set _id = spotify_id or (track.spotify_id if (track is not none and track.spotify_id is defined) else none) -%}
+{%- set _uri = spotify_uri
+    or (track.spotify_uri if (track is not none and track.spotify_uri is defined) else none)
+    or (track.uri if (track is not none and track.uri is defined) else none)
+    or (track.track_uri if (track is not none and track.track_uri is defined) else none) -%}
+{#- E-10 · both addresses of this action, built by web/deep_links.py: ``href``
+    is always the web URL (the half a client without script, or a device with no
+    URI handler, lands on) and ``data-spotify-uri`` is the URI scheme the native
+    app answers.  A track with no genuine id collapses to a search URL with no
+    URI at all.  ``spotify_link`` reads a bare id or a whole URI, so C-5's rows
+    and E-10's surfaces go through the one builder. -#}
+{%- set _link = spotify_link(track_id=_id, spotify_uri=_uri, name=_name, artist=_artist) -%}
+{#- C-5 · the third action's destination: our own context page when the row names a
+    track id, the explorer pre-filtered to the track otherwise.  An explicit
+    ``context_url`` beats both. -#}
+{%- set _context_href = context_url or ("/track/" ~ track.track_id if (track is not none and track.track_id is defined and track.track_id) else "/explore?track=" ~ (_name | urlencode) ~ "&artist=" ~ (_artist | urlencode)) -%}
+{%- if queue_enabled is not none -%}
+{%- set _queue_enabled = queue_enabled -%}
+{%- elif queue_playback_enabled is defined -%}
+{%- set _queue_enabled = queue_playback_enabled -%}
+{%- elif (request is defined and request) and request.app.state.queue_playback_enabled is defined -%}
+{%- set _queue_enabled = request.app.state.queue_playback_enabled -%}
+{%- else -%}
+{%- set _queue_enabled = QUEUE_PLAYBACK_SCOPE_GRANTED -%}
+{%- endif -%}
+{%- if _queue_enabled -%}
+{%- set _spotify_class = "ui-btn ui-btn-secondary ui-track-action-spotify" -%}
+{%- else -%}
+{%- set _spotify_class = "ui-btn ui-btn-primary ui-track-action-spotify" -%}
+{%- endif -%}
+<div class="ui-track-actions" data-track-actions role="group" aria-label="Track actions for {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}"
+     {#- F-1 · the context the chat layer needs when this row is swiped.  On the
+         row itself, not on a fourth action: the B-6 row is pinned at three
+         actions (tests/test_action_row.py), and a chat seed is not one of
+         them. -#}
+     data-track-seed-id="{{ _link.track_id or '' }}"
+     data-track-seed-name="{{ _name }}"
+     data-track-seed-artist="{{ _artist }}">
+  {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _link.track_id or '' }}">Add to queue</button>
+  {% endif %}<a class="{{ _spotify_class }}" data-track-action="spotify" href="{{ _link.web_url }}"{% if _link.uri %} data-spotify-uri="{{ _link.uri }}"{% endif %} target="_blank" rel="noopener">Open on Spotify</a>
+  <a class="ui-btn ui-btn-secondary ui-track-action-context" data-track-action="context" href="{{ _context_href }}">{{ context_label }}</a>
+  {#- F-1 · the chat force in the row: a swipe on the row opens the sheet
+      pre-seeded with this track, and this button is the same act for anyone
+      without a pointer.  It carries the track's name, artist and id, which is
+      what "pre-seeded with that track's context" means — the sheet posts a
+      question naming this track, in the owner's own thread. -#}
+  <button type="button" class="ui-btn ui-btn-ghost ui-track-ask" data-track-ask data-testid="track-ask"
+          data-track-id="{{ _link.track_id or '' }}" data-track-name="{{ _name }}" data-track-artist="{{ _artist }}"
+          aria-label="Ask the assistant about {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+  </button>
+</div>
+{%- endmacro -%}
+
+{# =========================================================================
+   B-4 · the four-state contract — one macro for the three non-data states
+   =========================================================================
+   ``surface_state(rows, db_offline)`` is the rule, stated once for the whole
+   template layer and imported by every data surface; ``web/surfaces.py`` states
+   the same rule in Python and ``tests/test_offline_states.py`` pins the two
+   together, so the template half cannot drift from the registry the offline
+   shell and the Python tests read.
+
+   ``role`` is not decoration: an error is an ``alert`` (the owner must hear it),
+   a status is a polite ``status``.  Import them ``with context`` like the action
+   row above::
+
+     {% from "_macros.html" import surface_state, surface_state_block with context %}
+     {% set _state = surface_state(tracks, db_offline) %}
+     {{ surface_state_block("empty", "No artist data available for this period.") }}
+
+   ``title`` is optional and exists so a surface can lead with the *claim*
+   ("No artists yet") and then the detail.  Neither branch states a colour or a
+   spacing value: the component classes carry that, which keeps the B-1
+   ad-hoc-CSS ratchet at its ceiling.
+   ========================================================================= #}
+
+{% macro surface_state(rows, db_offline=false) -%}
+{{- "error" if db_offline else ("empty" if not rows else "ready") -}}
+{%- endmacro -%}
+
+{% macro surface_state_block(state, message, surface="", title="") -%}
+<div class="ui-surface-state ui-surface-state--{{ state }}"
+     data-surface-state="{{ state }}"
+     {% if surface %}data-surface="{{ surface }}"{% endif %}
+     role="{{ 'alert' if state == 'error' else 'status' }}">
+  {% if title %}<span class="ui-surface-state-title">{{ title }}</span>{% endif %}
+  <p class="ui-surface-state-message">{{ message }}</p>
+</div>
+{%- endmacro -%}
+
+{# =========================================================================
+   C-13 · the chart honesty footer
+
+   Every chart states four facts about its own series, on the chart itself:
+   the **query** that produced the numbers, the **period** it was counted over,
+   its **row count**, and its **coverage** — the share of the denominator the
+   series actually holds, with the excluded remainder stated rather than folded
+   in.  Use ``with context`` like the other macros::
+
+     {% from "_macros.html" import chart_provenance with context %}
+     {{ chart_provenance("get_mood_map", rows=mood_map.mapped_tracks,
+                         period_days=mood_map.period_days,
+                         period_label=mood_map.period_label,
+                         covered=mood_map.mapped_tracks,
+                         total=mood_map.played_tracks,
+                         unit="played tracks", subject="audio features") }}
+
+   ``covered``/``total`` are optional.  Omit them for a series that is a complete
+   statement about its own rows (a leaderboard draws every row its query
+   returned) and the footer says so in words instead of inventing a fraction.
+
+   ``interpolated`` is here so the claim is explicit and machine-readable: it is
+   ``false`` on every chart in this repository, and a chart that ever drew a
+   synthesised point would have to say so on its own footer.  The percentage is
+   formatted exactly as :func:`spotify_ai.analytics.provenance.coverage_phrase`
+   formats it; ``tests/test_chart_honesty.py`` holds the two together.
+   ========================================================================= #}
+
+{% macro chart_provenance(query, rows=none, period_days=none, period_label=none,
+                          covered=none, total=none, unit="rows", subject="plays",
+                          verb="have", note="", interpolated=false) -%}
+<footer class="chart-provenance ui-text-secondary"
+        data-testid="chart-provenance"
+        data-chart-query="{{ query }}"
+        data-chart-interpolated="{{ 'true' if interpolated else 'false' }}"
+        {% if rows is not none %}data-chart-rows="{{ rows }}"{% endif %}
+        {% if period_days is not none %}data-chart-period-days="{{ period_days }}"{% endif %}
+        {% if period_label %}data-chart-period-label="{{ period_label }}"{% endif %}
+        {% if covered is not none and total is not none %}data-chart-covered="{{ covered }}" data-chart-total="{{ total }}"{% endif %}>
+  <span class="chart-provenance-fact">Source: <code class="chart-provenance-query">{{ query }}</code></span>
+  {% if period_label %}<span class="chart-provenance-fact">{{ period_label }}</span>{% endif %}
+  {% if rows is not none %}<span class="chart-provenance-fact">{{ rows }} rows</span>{% endif %}
+  {% if covered is not none and total is not none %}
+  {% set _percent = (covered / total * 100.0) if total else 0.0 %}
+  <span class="chart-provenance-fact" data-testid="chart-coverage">{{ '%.2f'|format(_percent) }} % of {{ '{:,}'.format(total) }} {{ unit }} {{ verb }} {{ subject }}</span>
+  {% elif note %}
+  <span class="chart-provenance-fact" data-testid="chart-coverage">{{ note }}</span>
+  {% else %}
+  <span class="chart-provenance-fact" data-testid="chart-coverage">coverage complete — every row the query returned is drawn</span>
+  {% endif %}
+</footer>
+{%- endmacro -%}

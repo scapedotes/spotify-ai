@@ -1,8 +1,8 @@
-
 from abc import ABC, abstractmethod
 from collections import deque
 import time
 import threading
+
 
 class KeyProvider(ABC):
     """Abstract base class for a key provider."""
@@ -27,22 +27,35 @@ class KeyProvider(ABC):
         """Temporarily penalizes a key, marking it as rate-limited."""
         pass
 
+
 class DummyKeyProvider(KeyProvider):
     """A dummy key provider for demonstration purposes."""
-    def __init__(self, name: str, keys: list[str], rate_limit_window: int = 60, rate_limit_threshold: int = 5):
+
+    def __init__(
+        self,
+        name: str,
+        keys: list[str],
+        rate_limit_window: int = 60,
+        rate_limit_threshold: int = 5,
+    ):
         self.name = name
         self.keys = deque(keys)
         self.key_usage = {key: [] for key in keys}  # Stores (timestamp, cost)
         self.rate_limited_keys = {}  # key: unblock_timestamp
         self.rate_limit_window = rate_limit_window
         self.rate_limit_threshold = rate_limit_threshold
-        self._lock = threading.Lock()
+        # Reentrant on purpose: get_key() consults is_key_rate_limited() and
+        # record_usage() penalises through penalize_key(), both of which take
+        # this same lock.  A plain Lock deadlocks the caller on the first call.
+        self._lock = threading.RLock()
 
     def get_key(self) -> str:
         with self._lock:
             initial_keys_len = len(self.keys)
             if initial_keys_len == 0:
-                raise NoAvailableKeysError(f"No keys available for provider {self.name}")
+                raise NoAvailableKeysError(
+                    f"No keys available for provider {self.name}"
+                )
 
             for _ in range(initial_keys_len):
                 key = self.keys[0]
@@ -50,7 +63,9 @@ class DummyKeyProvider(KeyProvider):
                     self.keys.rotate(-1)  # Rotate to try next key
                     continue
                 return key
-            raise NoAvailableKeysError(f"All keys for provider {self.name} are currently rate-limited.")
+            raise NoAvailableKeysError(
+                f"All keys for provider {self.name} are currently rate-limited."
+            )
 
     def record_usage(self, key: str, cost: float = 1.0):
         with self._lock:
@@ -63,9 +78,13 @@ class DummyKeyProvider(KeyProvider):
             current_usage_count = len(self.key_usage[key])
             if current_usage_count >= self.rate_limit_threshold:
                 self.penalize_key(key, duration=self.rate_limit_window)
-                print(f"Provider {self.name}: Key {key} hit rate limit, penalizing for {self.rate_limit_window}s.")
+                print(
+                    f"Provider {self.name}: Key {key} hit rate limit, penalizing for {self.rate_limit_window}s."
+                )
 
     def is_key_rate_limited(self, key: str) -> bool:
+        # Safe to call while already holding the lock: it is reentrant, and
+        # get_key() does exactly that.
         with self._lock:
             if key in self.rate_limited_keys:
                 unblock_time = self.rate_limited_keys[key]
@@ -81,18 +100,27 @@ class DummyKeyProvider(KeyProvider):
 
     def _clean_old_usage(self, key: str):
         current_time = time.time()
-        self.key_usage[key] = [(t, c) for t, c in self.key_usage[key] if current_time - t < self.rate_limit_window]
+        self.key_usage[key] = [
+            (t, c)
+            for t, c in self.key_usage[key]
+            if current_time - t < self.rate_limit_window
+        ]
+
 
 class NoAvailableKeysError(Exception):
     """Custom exception raised when no keys are available from any provider."""
+
     pass
+
 
 class KeyPool:
     """Manages a pool of keys from multiple providers, handling rotation and quotas."""
 
     def __init__(self, providers: list[KeyProvider]):
         if not providers:
-            raise ValueError("KeyPool must be initialized with at least one KeyProvider.")
+            raise ValueError(
+                "KeyPool must be initialized with at least one KeyProvider."
+            )
         self.providers = deque(providers)
         self._lock = threading.Lock()
 
@@ -111,9 +139,13 @@ class KeyPool:
                     return key, current_provider
                 except NoAvailableKeysError:
                     # This provider has no available keys, rotate and try next
-                    print(f"KeyPool: Provider {current_provider.name} has no available keys, trying next.")
+                    print(
+                        f"KeyPool: Provider {current_provider.name} has no available keys, trying next."
+                    )
                     self.providers.rotate(-1)
-            raise NoAvailableKeysError("No available keys from any provider in the pool.")
+            raise NoAvailableKeysError(
+                "No available keys from any provider in the pool."
+            )
 
     def record_usage(self, key: str, provider: KeyProvider, cost: float = 1.0):
         """Records usage for a given key with its provider."""
@@ -122,6 +154,7 @@ class KeyPool:
     def penalize_key(self, key: str, provider: KeyProvider, duration: int = 60):
         """Penalizes a specific key from a specific provider."""
         provider.penalize_key(key, duration)
+
 
 class WaveGateController:
     """
@@ -143,7 +176,9 @@ class WaveGateController:
         except NoAvailableKeysError:
             return False, None, None
 
-    def record_wave_completion(self, key: str, provider: KeyProvider, cost: float = 1.0):
+    def record_wave_completion(
+        self, key: str, provider: KeyProvider, cost: float = 1.0
+    ):
         """
         Records the completion of a wave, marking the key as used.
         """

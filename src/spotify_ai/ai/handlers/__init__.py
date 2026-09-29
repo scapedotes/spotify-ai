@@ -21,6 +21,7 @@ class Intent(StrEnum):
     AGENTIC_RECOMMEND = "agentic_recommend"
     DISCOVER = "discover"
     QUEUE_CURATE = "queue_curate"
+    TASTE = "taste"
     UNKNOWN = "unknown"
 
 

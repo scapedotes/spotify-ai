@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{#
+  E-3 · the artist discography, step one: which artist.
+
+  E-1 owns this door — the route, the label and the one-sentence explanation,
+  all read from ``spotify_ai.web.discovery`` so the card on the hub and this
+  screen keep saying the same thing.  E-3 owns the list behind it.
+
+  The candidate list is one statement over our own tables
+  (``queries.discography_artists``): the artists we hold at least one track for,
+  most-played first, with the catalogue size and the play count on the row.  It
+  is *not* a Spotify artist search — ``?q=`` is one ``ILIKE`` on
+  ``artists.name``, the page is an ordinary GET form, and nothing here needs
+  JavaScript or a network call.
+
+  The ordering rule and the catalogue-scope sentence are rendered here rather
+  than only on the detail screen: a reader has to know which order they are
+  choosing from before they choose, and the scope statement is the honest
+  framing for every list this surface shows.
+
+  The inline block is here for the same reason ``_search_field.html`` explains —
+  the component layer belongs to another item this wave — and every value is a
+  custom property from ``design-tokens.css``, so the literal census does not
+  move.
+#}
+{% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<style>
+  .discography-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-md); }
+  .discography-search { display: flex; align-items: flex-end; gap: var(--space-xs); margin-inline-start: auto; }
+  .discography-search-input { min-width: 0; }
+  .discography-artist-genres { display: flex; flex-wrap: wrap; gap: var(--space-3xs); }
+  .discography-metrics { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+  .discography-provenance {
+    margin: var(--space-lg) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+</style>
+
+<header class="page-header discography-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ entry.label }}</h1>
+    <p class="page-subtitle">{{ entry.summary }}</p>
+  </div>
+  <form class="discography-search" method="get" action="{{ entry.href }}">
+    <label class="ui-label" for="discography-q">Find an artist</label>
+    <input class="ui-input discography-search-input" id="discography-q" type="search"
+           name="q" value="{{ query or '' }}" placeholder="Artist name" autocomplete="off">
+    <button class="ui-btn ui-btn-primary" type="submit">Find</button>
+  </form>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The artists could not be read. Reload when the database is back.</p>
+  </div>
+</div>
+{% endif %}
+
+<section class="dashboard-section" id="discography-artists"
+         aria-labelledby="discography-artists-heading"
+         data-discography-picker="{{ query or '' }}">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="discography-artists-heading">Artists in our catalogue</h2>
+      <span class="ui-text-muted" data-discography-order>Ordered by {{ order_description }}</span>
+    </div>
+    <div class="card-body">
+      <p class="ui-text-muted" data-discography-scope>{{ coverage_scope }}</p>
+
+      {% if artists %}
+      <ol class="ranked-list" data-discography-artist-list>
+        {% for artist in artists %}
+        <li class="ranked-item" data-discography-artist
+            data-artist-id="{{ artist.artist_id }}">
+          <span class="rank-number" aria-hidden="true">{{ loop.index }}</span>
+          <div class="ranked-info">
+            <a class="ranked-name" href="{{ entry.href }}/{{ artist.artist_id }}"
+               data-discography-artist-link>{{ artist.name }}</a>
+            {% if artist.genres %}
+            <span class="ranked-sub discography-artist-genres">
+              {% for genre in artist.genres[:4] %}<span class="ui-badge">{{ genre }}</span>{% endfor %}
+            </span>
+            {% endif %}
+          </div>
+          <div class="ranked-metrics discography-metrics">
+            <span data-discography-artist-tracks>{{ artist.track_count }} tracks</span>
+            <span data-discography-artist-albums>{{ artist.album_count }} albums</span>
+            <span data-discography-artist-plays>{{ artist.plays }} plays</span>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="ui-empty" data-discography-no-artists>
+        <span class="ui-empty-title">
+          {% if query %}No artist's name matches “{{ query }}”{% else %}No artists to list{% endif %}
+        </span>
+        <span class="ui-text-muted">
+          {% if query %}Nothing in our catalogue carries that name in it — try a shorter
+          spelling, or clear the field to see the artists you play most.
+          {% elif db_offline %}Nothing is shown rather than a guess — reload when the database is back.
+          {% else %}Our catalogue holds no tracks at all, so no artist can have a discography here.{% endif %}
+        </span>
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<p class="discography-provenance" data-discography-item>
+  Roadmap item {{ entry.item }} · the list, its order and its gaps · <a href="{{ hub_path }}">Back to Discover</a>
+</p>
+{% endblock %}

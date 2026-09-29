@@ -27,15 +27,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The NLP stack the sentiment fallback actually imports.  `sentence-transformers`
+# used to sit here and is not imported anywhere in src/, tests/ or scripts/; it
+# drags the full CUDA torch stack (several GB) into every install that asks for
+# this extra, including CI.  Local embeddings come from the core `fastembed`
+# dependency (ONNX), so the heavy package is opt-in now.
 ai = [
     "boto3",
-    "sentence-transformers",
     "scikit-learn",
     "statsmodels",
     "pandas",
     "numpy",
     "vadersentiment>=3.3.2",
     "textblob>=0.17.1",
+]
+sentence-transformers = [
+    "sentence-transformers",
 ]
 
 # Cloud provider dependencies — install the ones you need with:
@@ -63,6 +70,7 @@ alibaba = [
 ]
 all = [
     "spotify-ai[ai]",
+    "spotify-ai[sentence-transformers]",
     "spotify-ai[aws]",
     "spotify-ai[oracle]",
     "spotify-ai[azure]",
@@ -85,6 +93,11 @@ target-version = "py314"
 where = ["src"]
 
 [tool.pytest.ini_options]
+# A per-test ceiling so a deadlock fails the run instead of hanging it.  The
+# suite once blocked forever on a non-reentrant lock in the key provider; CI
+# must report that as a failure, not as a run that never ends.
+timeout = 180
+timeout_method = "thread"
 markers = [
     "live: marks a live integration test that hits real external services (RDS, Genius, NewsAPI, etc.)",
     "e2e: marks end-to-end Playwright tests that require a running server and Chromium browser.",
@@ -96,7 +109,28 @@ dev = [
     "hypothesis>=6.136.0",
     "ruff>=0.15.21",
     "pytest-asyncio>=1.4.0",
+    "pytest-cov>=6.0.0",
     "httpx2>=0.28.1",
     "playwright>=1.49.0",
     "pytest-xdist>=3.6.1",
+    "pytest-timeout>=2.4.0",
+]
+
+# ── Coverage (I-3) ──────────────────────────────────────────────────────────
+# `pytest --cov=spotify_ai …` measures the package and nothing else.  The
+# *target* is not here: a floor belongs where the whole offline selection runs,
+# so `scripts/ci.sh` and the CI job pass `--cov-fail-under=…` themselves and a
+# developer measuring one module is never failed by a repo-wide threshold.
+[tool.coverage.run]
+source = ["spotify_ai"]
+
+[tool.coverage.report]
+# What gets published: the CI job writes this report to the run summary and
+# uploads coverage.xml/htmlcov as artifacts.
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
 ]

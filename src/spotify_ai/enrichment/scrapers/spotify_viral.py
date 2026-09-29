@@ -36,17 +36,26 @@ class SpotifyViralScraper(BaseScraper):
         session: AsyncSession,
         limit: int = 50,
     ) -> ScraperResult:
+        result = ScraperResult()
         try:
-            client = self._get_client()
+            client = await self._client()
             resp = await client.get(self.url)
             if resp.status_code != 200:
-                return await self._process_fallback(session, limit)
-            return await self._process_fallback(session, limit)
+                logger.warning(
+                    "Spotify Viral chart returned %s — nothing stored.",
+                    resp.status_code,
+                )
+                result.errors += 1
+                return result
+            logger.warning("Spotify Viral chart is not parseable — nothing stored.")
+            result.errors += 1
+            return result
         except Exception as exc:
-            logger.warning(
-                f"Spotify Viral scraper error ({exc}) — running fallback parser."
-            )
-            return await self._process_fallback(session, limit)
+            # Never write sample rows: a fabricated entry would be
+            # indistinguishable from a scraped one once it is in the table.
+            logger.warning("Spotify Viral scraper error (%s) — nothing stored.", exc)
+            result.errors += 1
+            return result
 
     async def _process_fallback(
         self, session: AsyncSession, limit: int

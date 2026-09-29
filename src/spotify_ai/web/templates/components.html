@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block title %}Components — Spotify AI Analytics{% endblock %}
+{% block theme %}{{ theme }}{% endblock %}
+
+{% block content %}
+<div class="ui-stack ui-stack-gap-lg" style="padding: var(--space-md);">
+
+  <header class="ui-stack ui-stack-gap-xs">
+    <h1 class="ui-card-title">Component set</h1>
+    <p class="ui-text-secondary" style="font-size: var(--font-size-xs);">
+      Token-driven vocabulary (B-1) — dark-first with a light override.
+      Current theme:
+      <span class="ui-badge ui-badge-accent">{{ theme }}</span>
+      <a class="ui-btn ui-btn-ghost" href="/demo/components?theme=dark">dark</a>
+      <a class="ui-btn ui-btn-ghost" href="/demo/components?theme=light">light</a>
+    </p>
+  </header>
+
+  <section class="ui-stack ui-stack-gap-sm" aria-label="Buttons">
+    <h2 class="ui-card-title">Buttons</h2>
+    <div class="ui-row ui-row-wrap">
+      <button class="ui-btn ui-btn-primary" type="button">Primary</button>
+      <button class="ui-btn ui-btn-secondary" type="button">Secondary</button>
+      <button class="ui-btn ui-btn-danger" type="button">Danger</button>
+      <button class="ui-btn ui-btn-ghost" type="button">Ghost</button>
+      <button class="ui-btn ui-btn-primary" type="button" disabled>Disabled</button>
+      <a class="ui-btn ui-btn-secondary" href="/demo/components?theme={{ theme }}">Anchor button</a>
+    </div>
+  </section>
+
+  <section class="ui-stack ui-stack-gap-sm" aria-label="Cards">
+    <h2 class="ui-card-title">Cards</h2>
+    <div class="ui-grid ui-grid-2 ui-grid-3">
+      <article class="ui-card">
+        <div class="ui-card-header">
+          <span class="ui-card-title">Plain card</span>
+          <span class="ui-badge">static</span>
+        </div>
+        <p class="ui-text-secondary">Body copy sits on --color-surface-card.</p>
+      </article>
+      <article class="ui-card ui-card-hoverable">
+        <div class="ui-card-header">
+          <span class="ui-card-title">Hoverable card</span>
+          <span class="ui-badge ui-badge-accent">hover</span>
+        </div>
+        <p class="ui-text-secondary">Raises and shadows on hover.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="ui-stack ui-stack-gap-sm ui-stack-gap-md" aria-label="Badges">
+    <h2 class="ui-card-title">Badges</h2>
+    <div class="ui-row ui-row-wrap">
+      <span class="ui-badge">default</span>
+      <span class="ui-badge ui-badge-accent">accent</span>
+      <span class="ui-badge ui-badge-danger">danger</span>
+      <span class="ui-badge ui-badge-warning">warning</span>
+    </div>
+  </section>
+
+  <section class="ui-stack ui-stack-gap-sm" aria-label="Form fields">
+    <h2 class="ui-card-title">Form fields</h2>
+    <form class="ui-stack ui-stack-gap-sm" action="/demo/components" method="get">
+      <div class="ui-field">
+        <label class="ui-label" for="gallery-input">Text input</label>
+        <input class="ui-input" id="gallery-input" name="theme" type="text"
+               placeholder="dark or light">
+      </div>
+      <div class="ui-field">
+        <label class="ui-label" for="gallery-select">Select</label>
+        <select class="ui-select" id="gallery-select" name="theme">
+          <option value="dark" {% if theme == 'dark' %}selected{% endif %}>dark</option>
+          <option value="light" {% if theme == 'light' %}selected{% endif %}>light</option>
+        </select>
+      </div>
+      <div class="ui-field">
+        <label class="ui-label" for="gallery-textarea">Textarea</label>
+        <textarea class="ui-textarea" id="gallery-textarea"
+                  placeholder="Notes…"></textarea>
+      </div>
+      <div class="ui-row ui-row-wrap">
+        <button class="ui-btn ui-btn-primary ui-btn-comfortable" type="submit">Submit</button>
+        <span class="ui-text-accent">48px target shown on the primary button</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="ui-stack ui-stack-gap-sm" aria-label="Feedback states">
+    <h2 class="ui-card-title">Feedback states</h2>
+    <div class="ui-empty" role="status">
+      <span class="ui-empty-title">Nothing here yet</span>
+      <span class="ui-text-muted">Empty-state copy from components.css.</span>
+      <div class="ui-row ui-row-wrap">
+        <div class="ui-skeleton" style="width: 96px; height: 16px;"></div>
+        <div class="ui-skeleton" style="width: 64px; height: 16px;"></div>
+      </div>
+    </div>
+  </section>
+
+</div>
+{% endblock %}

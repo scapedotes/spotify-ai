@@ -1,0 +1,44 @@
+{#
+  E-2 · Similar songs (IMG-11 results, IMG-12 mood list) — the rows.
+
+  One partial, two callers: ``similar.html`` renders it for a seed's ranked
+  list, and it is the surface B-4's four-state contract is registered against
+  (``web/surfaces.py``, ``similar-songs``).  Each row is the shared dual-action
+  row (B-6) plus the one thing IMG-11 does not have: the *why*.  That sentence
+  comes from ``services/similar_songs.explain`` with the row's own numbers, so
+  the row names its evidence instead of asserting a rank.
+
+  **No album art, no year.**  IMG-11's rows carry cover art and a release year;
+  this schema has an image URL on no table and no release date on ``albums``
+  (only Spotify URIs and a name).  The row therefore shows the ranking evidence
+  where the reference shows artwork, rather than a placeholder that looks like
+  data.
+#}
+{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _rows = similar.rows if similar else none %}
+{% set _state = surface_state(_rows, db_offline) %}
+{% for track in similar.rows %}
+<li class="ranked-item similar-row" data-similar-row="{{ track.track_id }}" data-similar-score="{{ '%.4f'|format(track.score) }}">
+  <div class="ranked-info">
+    <span class="ranked-name">{{ track.name }}</span>
+    <span class="ranked-sub">{{ track.artist_name }}</span>
+    <span class="ui-text-muted similar-why" data-similar-why>{{ track.why }}</span>
+    {{ track_actions(track) }}
+  </div>
+</li>
+{% endfor %}
+<li class="similar-more" id="similar-more" data-surface="similar-songs" data-surface-state="{{ _state }}">
+  {% if _rows %}
+  <p class="ui-text-muted">That is the whole list — every row's score, the terms it was ranked on and the mood it passed are on the row itself.</p>
+  {% else %}
+  <div class="ui-empty similar-empty">
+    {% if _state == "error" %}
+    {{ surface_state_block("error", "Similar songs are unavailable while the database cannot be read.", surface="similar-songs", title="Unavailable") }}
+    {% else %}
+    {{ surface_state_block("empty", similar.empty_reason if (similar and similar.empty_reason) else "No similar tracks to show for this seed.", surface="similar-songs", title="No similar tracks") }}
+    {% endif %}
+    <a class="ui-btn ui-btn-secondary" href="{{ surface_path | default('/discover/similar') }}">Back to the seed chooser</a>
+  </div>
+  {% endif %}
+</li>

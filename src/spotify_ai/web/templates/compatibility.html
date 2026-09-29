@@ -21,7 +21,7 @@
   <div class="card" style="padding: 20px;">
     <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
       <div style="flex: 1; min-width: 200px;">
-        <label style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 6px;">Profile User A</label>
+        <label for="select-user-a" style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 6px;">Profile User A</label>
         <select id="select-user-a" class="btn btn-secondary" style="width: 100%; text-align: left;" onchange="loadCompatibility()">
           <option value="1">Alex (Electronic & Synth)</option>
           <option value="2">Sam (Indie & Folk)</option>
@@ -29,10 +29,10 @@
         </select>
       </div>
 
-      <div style="font-size: 1.2rem; font-weight: bold; color: #8b5cf6; padding-top: 18px;">VS</div>
+      <div style="font-size: 1.2rem; font-weight: bold; color: var(--color-purple); padding-top: 18px;">VS</div>
 
       <div style="flex: 1; min-width: 200px;">
-        <label style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 6px;">Profile User B</label>
+        <label for="select-user-b" style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 6px;">Profile User B</label>
         <select id="select-user-b" class="btn btn-secondary" style="width: 100%; text-align: left;" onchange="loadCompatibility()">
           <option value="2" selected>Sam (Indie & Folk)</option>
           <option value="1">Alex (Electronic & Synth)</option>
@@ -44,14 +44,14 @@
 </section>
 
 <!-- Pairwise Compatibility Gauge & Breakdown -->
-<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px;">
+<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 20px;">
   <div class="card" style="text-align: center; border: 1px solid rgba(139, 92, 246, 0.3); background: rgba(139, 92, 246, 0.04);">
     <div class="card-header">
-      <h3 class="card-title" style="color: #a78bfa;">Pairwise Compatibility Index</h3>
+      <h3 class="card-title" style="color: var(--color-purple);">Pairwise Compatibility Index</h3>
     </div>
     <div class="card-body" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;">
-      <div id="compat-percentage" style="font-size: 3.5rem; font-weight: 800; color: #1db954; line-height: 1;">85.0%</div>
-      <div id="compat-label" class="badge" style="background: #8b5cf6; color: #fff; font-size: 1rem; margin-top: 12px; padding: 6px 16px;">Musical Soulmates</div>
+      <div id="compat-percentage" style="font-size: 3.5rem; font-weight: 800; color: var(--color-accent); line-height: 1;">85.0%</div>
+      <div id="compat-label" class="badge" style="background: var(--color-purple); color: var(--color-text-inverse); font-size: 1rem; margin-top: 12px; padding: 6px 16px;">Musical Soulmates</div>
     </div>
   </div>
 
@@ -66,7 +66,7 @@
           <strong id="val-artist-score">75%</strong>
         </div>
         <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
-          <div id="bar-artist" style="height: 100%; width: 75%; background: #1db954;"></div>
+          <div id="bar-artist" style="height: 100%; width: 75%; background: var(--color-accent);"></div>
         </div>
       </div>
 
@@ -76,7 +76,7 @@
           <strong id="val-audio-score">88%</strong>
         </div>
         <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
-          <div id="bar-audio" style="height: 100%; width: 88%; background: #38bdf8;"></div>
+          <div id="bar-audio" style="height: 100%; width: 88%; background: var(--color-info);"></div>
         </div>
       </div>
 
@@ -86,7 +86,7 @@
           <strong id="val-vibe-score">82%</strong>
         </div>
         <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
-          <div id="bar-vibe" style="height: 100%; width: 82%; background: #8b5cf6;"></div>
+          <div id="bar-vibe" style="height: 100%; width: 82%; background: var(--color-purple);"></div>
         </div>
       </div>
     </div>
@@ -171,7 +171,7 @@
           html += '    <span style="font-weight: 600; color: #fff;">' + (i+1) + '. ' + esc(t.name) + '</span>';
           html += '    <span style="color: var(--text-secondary); margin-left: 8px; font-size: 0.88rem;">' + esc(t.artist_name) + '</span>';
           html += '  </div>';
-          html += '  <span class="badge" style="background: rgba(139, 92, 246, 0.2); color: #a78bfa; font-size: 0.75rem;">From ' + esc(t.added_by) + '</span>';
+          html += '  <span class="badge" style="background: rgba(139, 92, 246, 0.2); color: var(--color-purple); font-size: 0.75rem;">From ' + esc(t.added_by) + '</span>';
           html += '</div>';
         });
         list.innerHTML = html;

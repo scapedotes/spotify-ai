@@ -163,6 +163,7 @@ class OracleGenAIClient(LLMClient):
                 CohereChatRequest,
                 CohereTool,
             )
+
             try:
                 # SDK >= ~2.13x renamed the parameter-definition model.
                 from oci.generative_ai_inference.models import (

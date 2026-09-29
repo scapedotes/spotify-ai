@@ -1,25 +1,49 @@
-<div class="card-body">
+{# The one dual-action row, rendered by the shared macro (B-6).  Bar length is
+   plays / max(plays) within the rendered set; one .ranked-bar per row, so the
+   rendered bar count is the query's row count (C-2). #}
+{# The window stated is the one the numbers came from: the stats home passes the
+   window its query named, and a fragment/one widget states the page's resolved period. #}
+{% set _window_days = window_days if window_days is defined else (period if period is defined else none) %}
+{% set _window_label = window_label if window_label is defined else (period_label if period_label is defined else none) %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
+{% set _state = surface_state(tracks, db_offline) %}
+<div class="card-body" data-surface="top-tracks" data-surface-state="{{ _state }}">
+  {% from "_macros.html" import track_actions with context %}
   <span id="top-tracks-loading" class="htmx-indicator loading-spinner"></span>
-  {% if tracks %}
-  <ol class="ranked-list">
+  {% if _state == "ready" %}
+  {% set peak = tracks | map(attribute="plays") | max %}
+  <ol class="ranked-list"
+      data-ranked-list="tracks"
+      {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}
+      {% if _window_label %}data-period-label="{{ _window_label }}"{% endif %}>
     {% for track in tracks %}
     <li class="ranked-item">
       <span class="rank-number">{{ loop.index }}</span>
       <div class="ranked-info">
         <span class="ranked-name">{{ track.name }}</span>
         <span class="ranked-sub">{{ track.artist_name }}</span>
+        {{ track_actions(track) }}
       </div>
       <div class="ranked-metrics">
         <span class="ranked-plays">{{ track.plays }} plays</span>
         <span class="ranked-hours">{{ track.hours }}h</span>
       </div>
       <div class="ranked-bar-wrapper">
-        <div class="ranked-bar" style="width: {{ (track.plays / tracks[0].plays * 100) if tracks else 0 }}%"></div>
+        <div class="ranked-bar" style="width: {{ ((track.plays / peak * 100) if peak else 0) | round(1) }}%"></div>
       </div>
     </li>
     {% endfor %}
   </ol>
+  {# C-13 · the chart states its own query, window, row count and coverage. #}
+  {{ chart_provenance("get_top_tracks",
+                      rows=tracks|length,
+                      period_days=_window_days,
+                      period_label=_window_label,
+                      note="the query's own top-N rows — every row it returned is drawn") }}
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Track data is unavailable while the database cannot be read.", surface="top-tracks", title="Unavailable") }}
   {% else %}
-  <p class="empty-state">No track data available for this period.</p>
+  {{ surface_state_block("empty", "No track data available for this period.", surface="top-tracks", title="No tracks yet") }}
   {% endif %}
 </div>

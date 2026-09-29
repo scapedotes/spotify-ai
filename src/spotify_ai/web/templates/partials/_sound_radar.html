@@ -1,0 +1,232 @@
+{#
+  C-9 · the recent-sound radar.
+
+  Mean `danceability, energy, speechiness, instrumentalness, valence,
+  acousticness` over the selected period, with the *previous* period ghosted
+  behind it.  The radar alone is a snapshot; the ghost is what makes it say
+  something — "energy is up, acousticness is down" is a shape only two periods
+  can state.
+
+  **Both series come from one query** (`get_sound_radar`), so the ghost spans
+  exactly the window before the one drawn in front of it: no gap, no overlap,
+  and no chance of the two halves describing different instants.
+
+  **The previous series is absent when there is no prior data — not zeroed.**
+  `sound_radar.previous_available` is False when the earlier window contributed
+  no usable feature row, and then this chart draws no ghost polygon and says so
+  in words.  Drawing six zeros instead would claim the earlier period was silent
+  on every axis, which is a different and false claim.
+
+  Every value is the query's own: the means are `AVG()` over the period's
+  feature-bearing tracks, the counts beside them are the same rows' counts, and
+  the period's remaining played tracks are stated as excluded rather than
+  folded in (the C-3 denominator rule — the gap itself is C-15's).
+
+  Geometry lives here, keyed by the axis column, with the six unit vectors of a
+  hexagon in draw order; `tests/test_sound_radar.py` pins this table's keys and
+  order to `queries.RADAR_AXES` so the chart cannot grow a spoke the SQL does
+  not average.
+
+  Every value below is a design token: this block adds no colour or spacing
+  literal, so the B-1 ad-hoc-CSS ratchet's ceiling is untouched.
+#}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · the surface's own state — see _top_artists.html.  A payload with no
+   axes is *empty*: with no feature-bearing track in the period there is no mean
+   to draw, and a polygon at zero would be an invented shape. #}
+{% set _state = surface_state(sound_radar and sound_radar.axes, db_offline) %}
+{% if _state == "ready" %}
+{# The six unit vectors of the hexagon, in the draw order RADAR_AXES fixes:
+   danceability at the top, then clockwise.  The third element is the axis
+   label's text-anchor. #}
+{% set geometry = {
+  "danceability": (0.0, -1.0, "middle"),
+  "energy": (0.866, -0.5, "start"),
+  "speechiness": (0.866, 0.5, "start"),
+  "instrumentalness": (0.0, 1.0, "middle"),
+  "valence": (-0.866, 0.5, "end"),
+  "acousticness": (-0.866, -0.5, "end"),
+} %}
+{% set radius = 34 %}
+<section class="dashboard-section"
+         id="sound-radar"
+         data-testid="sound-radar"
+         data-surface="sound-radar"
+         data-surface-state="{{ _state }}"
+         data-period-days="{{ sound_radar.period_days }}"
+         data-period-label="{{ sound_radar.period_label }}"
+         data-current-tracks="{{ sound_radar.current_tracks }}"
+         data-previous-tracks="{{ sound_radar.previous_tracks }}"
+         data-previous-available="{{ 'true' if sound_radar.previous_available else 'false' }}">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="m12 6 5 3v6l-5 3-5-3V9z"/></svg>
+        Recent-sound radar
+      </h2>
+      <span class="radar-window" data-testid="sound-radar-window">{{ sound_radar.period_label }}</span>
+    </div>
+    <div class="card-body">
+      <p class="page-subtitle radar-summary" data-testid="sound-radar-summary">
+        The mean of {{ '{:,}'.format(sound_radar.current_tracks) }} feature-bearing
+        tracks played in {{ sound_radar.period_label }} ({{ '{:,}'.format(sound_radar.current_plays) }} plays).
+        {% if sound_radar.excluded_tracks %}
+          {{ '{:,}'.format(sound_radar.excluded_tracks) }} of
+          {{ '{:,}'.format(sound_radar.played_tracks) }} played tracks have no usable
+          audio features: they have no shape and are excluded from the means rather
+          than averaged in at zero.
+        {% else %}
+          Every one of the {{ '{:,}'.format(sound_radar.played_tracks) }} played tracks
+          has usable audio features.
+        {% endif %}
+      </p>
+
+      <div class="radar-grid">
+        <div class="radar-plot">
+          <svg class="radar-svg"
+               viewBox="0 0 100 100"
+               preserveAspectRatio="xMidYMid meet"
+               role="img"
+               aria-label="Mean audio features for {{ sound_radar.period_label }}{% if sound_radar.previous_available %} with the previous period behind them{% else %} (no earlier period to compare with){% endif %}">
+            {# the rings and the six spokes #}
+            {% for ring in (8.5, 17, 25.5, 34) %}
+            <polygon class="radar-ring"
+                     points="{% for key, g in geometry.items() %}{{ '%.2f'|format(50 + ring * g[0]) }},{{ '%.2f'|format(50 + ring * g[1]) }} {% endfor %}"/>
+            {% endfor %}
+            {% for key, g in geometry.items() %}
+            <line class="radar-spoke" x1="50" y1="50"
+                  x2="{{ '%.2f'|format(50 + radius * g[0]) }}"
+                  y2="{{ '%.2f'|format(50 + radius * g[1]) }}"/>
+            {% endfor %}
+
+            {# the ghost first, so the period being asked about sits on top #}
+            {% if sound_radar.previous_available %}
+            <polygon class="radar-previous"
+                     data-testid="sound-radar-previous"
+                     data-previous-tracks="{{ sound_radar.previous_tracks }}"
+                     points="{% for a in sound_radar.axes %}{% set g = geometry[a.axis] %}{{ '%.2f'|format(50 + radius * a.previous * g[0]) }},{{ '%.2f'|format(50 + radius * a.previous * g[1]) }} {% endfor %}"/>
+            {% endif %}
+
+            <polygon class="radar-current"
+                     data-testid="sound-radar-current"
+                     data-current-tracks="{{ sound_radar.current_tracks }}"
+                     points="{% for a in sound_radar.axes %}{% set g = geometry[a.axis] %}{{ '%.2f'|format(50 + radius * a.current * g[0]) }},{{ '%.2f'|format(50 + radius * a.current * g[1]) }} {% endfor %}"/>
+
+            {% for a in sound_radar.axes %}
+            {% set g = geometry[a.axis] %}
+            <text class="radar-axis-label"
+                  data-radar-axis="{{ a.axis }}"
+                  x="{{ '%.2f'|format(50 + 42 * g[0]) }}"
+                  y="{{ '%.2f'|format(50 + 42 * g[1]) }}"
+                  text-anchor="{{ g[2] }}">{{ a.label }}</text>
+            {% endfor %}
+          </svg>
+          <p class="radar-legend" data-testid="sound-radar-legend">
+            <span class="radar-legend-current">This period ({{ sound_radar.period_label }})</span>
+            {% if sound_radar.previous_available %}
+            <span class="radar-legend-previous">Previous {{ sound_radar.period_days }} days ({{ '{:,}'.format(sound_radar.previous_tracks) }} tracks)</span>
+            {% endif %}
+          </p>
+        </div>
+
+        <div class="radar-values">
+          <table class="radar-table" data-testid="sound-radar-table">
+            <caption class="radar-table-caption">Mean feature values, 0 to 1</caption>
+            <thead>
+              <tr>
+                <th scope="col">Feature</th>
+                <th scope="col">This period</th>
+                <th scope="col">Previous {{ sound_radar.period_days }} days</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for a in sound_radar.axes %}
+              <tr data-radar-row="{{ a.axis }}">
+                <th scope="row">{{ a.label }}</th>
+                <td class="radar-value-current">{{ '%.2f'|format(a.current) }}</td>
+                <td class="radar-value-previous" data-previous-available="{{ 'true' if a.previous is not none else 'false' }}">{% if a.previous is not none %}{{ '%.2f'|format(a.previous) }}{% else %}—{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {# C-9's acceptance, in words: the chart states which case it is in. #}
+      <p class="radar-ghost-note" data-testid="sound-radar-ghost-note">
+        {% if sound_radar.previous_available %}
+          The ghost behind the radar is {{ sound_radar.period_label }}'s predecessor:
+          the {{ sound_radar.period_days }} days immediately before it
+          ({{ '{:,}'.format(sound_radar.previous_tracks) }} feature-bearing tracks).
+        {% else %}
+          No earlier {{ sound_radar.period_days }}-day window has any play to measure,
+          so the previous period is not drawn: it is absent, not zero.
+        {% endif %}
+      </p>
+    </div>
+  </div>
+</section>
+<style>
+  #sound-radar .radar-window { margin-left: auto; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+  #sound-radar .radar-summary { margin-bottom: var(--space-sm); }
+  #sound-radar .radar-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 40ch), 1fr));
+    gap: var(--space-md);
+    align-items: start;
+  }
+  #sound-radar .radar-plot { min-width: 0; }
+  #sound-radar .radar-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+    background: var(--color-surface-raised);
+    border-radius: var(--radius-md);
+  }
+  #sound-radar .radar-ring { fill: none; stroke: var(--border-color); stroke-width: 0.3; }
+  #sound-radar .radar-spoke { stroke: var(--border-color); stroke-width: 0.3; }
+  #sound-radar .radar-current { fill: var(--accent); fill-opacity: 0.28; stroke: var(--accent); stroke-width: 0.8; }
+  #sound-radar .radar-previous { fill: none; stroke: var(--color-text-muted); stroke-width: 0.6; stroke-dasharray: 1.6 1.2; }
+  #sound-radar .radar-axis-label { fill: var(--color-text-muted); font-size: var(--font-size-2xs); }
+  #sound-radar .radar-legend { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-2xs); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  #sound-radar .radar-legend-current,
+  #sound-radar .radar-legend-previous { display: inline-flex; align-items: center; gap: var(--space-3xs); }
+  #sound-radar .radar-legend-current::before,
+  #sound-radar .radar-legend-previous::before { content: ""; display: inline-block; width: var(--space-sm); height: var(--space-3xs); }
+  #sound-radar .radar-legend-current::before { background: var(--accent); }
+  #sound-radar .radar-legend-previous::before { background: var(--color-text-muted); }
+  #sound-radar .radar-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #sound-radar .radar-table th,
+  #sound-radar .radar-table td { padding: var(--space-3xs) var(--space-2xs); text-align: right; border-bottom: var(--space-3xs) solid var(--border-color); }
+  #sound-radar .radar-table thead th { color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+  #sound-radar .radar-table tbody th { text-align: left; font-weight: var(--font-weight-regular); color: var(--color-text); }
+  #sound-radar .radar-table-caption { caption-side: top; text-align: left; font-size: var(--font-size-xs); color: var(--color-text-muted); }
+  #sound-radar .radar-ghost-note { margin-top: var(--space-sm); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+</style>
+{% else %}
+<section class="dashboard-section"
+         id="sound-radar"
+         data-testid="sound-radar"
+         data-surface="sound-radar"
+         data-surface-state="{{ _state }}">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="m12 6 5 3v6l-5 3-5-3V9z"/></svg>
+        Recent-sound radar
+      </h2>
+    </div>
+    <div class="card-body">
+      {% if _state == "error" %}
+      {{ surface_state_block("error", "The recent-sound radar is unavailable while the database cannot be read.", surface="sound-radar", title="Unavailable") }}
+      {% else %}
+      {{ surface_state_block("empty", "No track played in this period has a usable audio-feature row, so there is no radar to draw.", surface="sound-radar", title="Nothing to plot yet") }}
+        {% if sound_radar and sound_radar.played_tracks %}
+        <p class="page-subtitle">{{ '{:,}'.format(sound_radar.played_tracks) }} tracks were played in {{ sound_radar.period_label }} and none of them has a complete audio-feature row (the gap C-15 owns).</p>
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}

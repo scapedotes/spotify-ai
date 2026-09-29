@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+
+{% block title %}Copy or export — {{ preview.source_name if preview else "Playlist" }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-8 · duplicate / transfer / export.
+
+   The acceptance line's own surface: *"a copy in-app is a new row set with a
+   provenance link to its source; export produces a real file validated by
+   parsing it back; exports land in the bucket from v2's P0-5, not /tmp"*.
+
+   **Preview-first.**  This page renders ``transfer.copy_preview`` — the source,
+   the name the copy would take and its exact row count — and writes nothing.
+   The only write is the POST below, which reads the source again, writes the new
+   playlist *and* its provenance row in one transaction, and redirects to it.
+
+   **Transfer to Spotify is D-9's, and this page says so rather than offering a
+   button nothing answers.**  ``preview.spotify_note`` is the measured scope
+   refusal when there is one (A-11); otherwise it points at D-9's own write-back
+   screen.  The export links are the path that works without any scope.
+
+   Everything is a plain form POST or a plain ``<a href>``, so the page works
+   with scripting off, exactly as the cover picker does. #}
+<style>
+  .transfer-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+</style>
+
+{% if missing %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% elif preview is none %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The playlist's rows could not be read, so nothing is offered rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% else %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="transfer-title">Copy or export {{ preview.source_name }}</h1>
+    <p class="page-subtitle ui-text-muted">A copy is a new playlist in this app, with a link back to the one it came from. An export is a real file, stored in the export bucket and handed to you from there.</p>
+  </div>
+  <div class="page-header-right">
+    <a class="ui-btn ui-btn-secondary" data-testid="transfer-playlist-link" href="/playlist/{{ playlist_id }}">Back to the playlist</a>
+    <a class="ui-btn ui-btn-ghost" data-testid="transfer-studio-link" href="/playlist/{{ playlist_id }}/studio">Editing block</a>
+  </div>
+</header>
+
+<section class="dashboard-section" aria-labelledby="transfer-copy-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="transfer-copy-heading">Make a copy in this app</h2>
+      <span class="ui-text-muted" data-testid="transfer-copy-rows">{{ "{:,}".format(preview.rows) }} row{{ "" if preview.rows == 1 else "s" }}</span>
+    </div>
+    <div class="card-body ui-stack ui-stack-gap-sm">
+      <ul class="ui-text-muted" data-testid="transfer-copy-statements">
+        {% for statement in preview.statements %}
+        <li>{{ statement }}</li>
+        {% endfor %}
+      </ul>
+
+      {% if provenance %}
+      <div class="ui-banner" role="note" data-testid="transfer-provenance">
+        This playlist is itself a copy: it was copied from playlist {{ provenance.source_playlist_id }} by <code>{{ provenance.op }}</code>, and holds {{ "{:,}".format(provenance.copied_rows) }} row{{ "" if provenance.copied_rows == 1 else "s" }}.
+      </div>
+      {% endif %}
+
+      {% if source and source.truncated %}
+      <div class="ui-banner ui-banner-warning" role="alert" data-testid="transfer-copy-truncated">
+        This playlist holds {{ "{:,}".format(source.rows_total) }} rows and only {{ "{:,}".format(source.rows_read) }} were read, so a copy is refused rather than written short — the copy's length has to equal the source's.
+      </div>
+      {% else %}
+      <form method="post" action="/playlist/{{ playlist_id }}/copy">
+        <div class="transfer-actions">
+          <button class="ui-btn ui-btn-primary" type="submit" data-testid="transfer-copy-confirm">Create “{{ preview.target_name }}”</button>
+        </div>
+      </form>
+      {% endif %}
+
+      {% if preview.sample %}
+      <details data-testid="transfer-copy-sample">
+        <summary class="ui-text-muted">The first {{ preview.sample | length }} row{{ "" if preview.sample | length == 1 else "s" }} of the copy</summary>
+        <ol data-testid="transfer-copy-sample-rows">
+          {% for row in preview.sample %}
+          <li data-testid="transfer-copy-sample-row" data-position="{{ row.position }}">{{ row.artist }} — {{ row.title }}</li>
+          {% endfor %}
+        </ol>
+      </details>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="transfer-spotify-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="transfer-spotify-heading">Transfer to Spotify</h2>
+      <span class="ui-text-muted" data-testid="transfer-spotify-state">{{ "offered" if preview.spotify_available else "not offered" }}</span>
+    </div>
+    <div class="card-body">
+      <p class="ui-text-muted" data-testid="transfer-spotify-note">{{ preview.spotify_note }}</p>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="transfer-export-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="transfer-export-heading">Export to a file</h2>
+      <span class="ui-text-muted">{{ formats | length }} formats</span>
+    </div>
+    <div class="card-body ui-stack ui-stack-gap-sm">
+      <p class="ui-text-muted">Each export is written to the export bucket under this playlist's own folder and served from there. It is parsed back before it is handed over, so the file says what it claims to say.</p>
+      <div class="transfer-actions" data-testid="transfer-export-links">
+        <a class="ui-btn ui-btn-secondary" data-testid="transfer-export-csv" href="/playlist/{{ playlist_id }}/export?format=csv">CSV</a>
+        <a class="ui-btn ui-btn-secondary" data-testid="transfer-export-m3u" href="/playlist/{{ playlist_id }}/export?format=m3u">M3U</a>
+        <a class="ui-btn ui-btn-secondary" data-testid="transfer-export-json" href="/playlist/{{ playlist_id }}/export?format=json">JSON</a>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

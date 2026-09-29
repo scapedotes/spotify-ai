@@ -1,0 +1,19 @@
+{
+  "comment": [
+    "Live-vs-rebuild differences the drift guard tolerates on purpose (KI-023).",
+    "Each entry must name the exact table, column and *fields*: the guard drops a",
+    "difference only when every field that differs is listed here, so an entry can",
+    "never mask a new change on the same column.  Add an entry only after deciding",
+    "(per difference) which side is correct; prefer fixing the schema over adding",
+    "an entry."
+  ],
+  "accepted": [
+    {
+      "kind": "column",
+      "table": "conversation_memory",
+      "column": "memory_vector",
+      "fields": ["ordinal_position"],
+      "reason": "Live's conversation_memory has two historical column-slot holes (ordinals 5 and 10): a column was dropped out of band before migration 008 re-added memory_vector, which therefore landed at ordinal 11. A from-scratch rebuild has only the one slot hole (ordinal 5, the original vector(256) that 008 drops), so memory_vector lands at ordinal 10. Column name, type (vector) and nullability are identical; only the ordinal position of a legacy slot differs. This is irreducible without recreating conversation_memory, which would destroy its populated memory_vector rows - so it is recorded, not converged."
+    }
+  ]
+}

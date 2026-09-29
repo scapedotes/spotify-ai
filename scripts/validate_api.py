@@ -1,7 +1,18 @@
 #!/usr/bin/env python3
 """Comprehensive API validation script for Spotify AI Analytics.
 
-Hits every endpoint and verifies correct HTTP status and response schema.
+Hits the app's endpoints and verifies correct HTTP status, content type and
+(where the endpoint answers JSON) a parseable body.
+
+Every path the app documents in its own OpenAPI document is called through the
+**generated typed client** (``spotify_ai.api_client``, built from
+``create_app().openapi()`` by ``scripts/generate_api_client.py`` and kept
+honest by ``tests/test_api_client.py``).  This script therefore holds no
+hand-built ``/api/...`` URL: the client owns the path strings, the query
+parameters are typed, and a route the app renames or drops fails here instead
+of silently probing a dead path.  ``/health`` and the HTML page routes are not
+in that document — no generated type exists for them — so they are requested
+directly through the client's transport (see :func:`_undocumented`).
 
 Usage::
 
@@ -11,12 +22,16 @@ Usage::
 Exit code 0 if all pass, 1 if any fail.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import sys
-from http.client import HTTPMessage, HTTPResponse
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from collections.abc import Callable
+
+import httpx
+
+from spotify_ai.api_client import API_PATHS, Client
 
 # ---------------------------------------------------------------------------
 # Test helpers
@@ -48,47 +63,25 @@ def _fail(label: str, message: str) -> None:
     print(f"  [{FAIL_EMOJI}] {label} — {message}")
 
 
-def _get_status(resp: HTTPResponse | HTTPError) -> int:
-    """Extract HTTP status code from a response or HTTPError."""
-    return resp.status
-
-
-def _get_header(resp: HTTPResponse | HTTPError, name: str, default: str = "") -> str:
-    """Extract a header value case-insensitively."""
-    headers: HTTPMessage = resp.headers
-    return headers.get(name, default)
-
-
-def _read_body(resp: HTTPResponse | HTTPError) -> str:
-    """Read and decode the response body."""
-    return resp.read().decode("utf-8", errors="replace")
-
-
-def _read_json(resp: HTTPResponse | HTTPError) -> object:
-    """Parse the response body as JSON."""
-    return json.loads(_read_body(resp))
-
-
-def _check_json(
-    resp: HTTPResponse | HTTPError, label: str, expected_status: int = 200
-) -> bool:
+def _check_json(resp: httpx.Response, label: str, expected_status: int = 200) -> bool:
     """Check status code and parseable JSON body."""
     global _total, _passed, _failed
     _total += 1
-    status = _get_status(resp)
+    status = resp.status_code
     if status != expected_status:
         _failed += 1
         print(f"  [{FAIL_EMOJI}] {label} -> {status} (expected {expected_status})")
         return False
-    ct = _get_header(resp, "content-type", "")
-    if "json" not in ct:
+    content_type = resp.headers.get("content-type", "")
+    if "json" not in content_type:
         _failed += 1
         print(
-            f"  [{FAIL_EMOJI}] {label} -> content-type is '{ct}', expected 'application/json'"
+            f"  [{FAIL_EMOJI}] {label} -> content-type is '{content_type}', "
+            "expected 'application/json'"
         )
         return False
     try:
-        _read_json(resp)
+        json.loads(resp.text)
     except json.JSONDecodeError, ValueError:
         _failed += 1
         print(f"  [{FAIL_EMOJI}] {label} -> body is not valid JSON")
@@ -98,22 +91,21 @@ def _check_json(
     return True
 
 
-def _check_html(
-    resp: HTTPResponse | HTTPError, label: str, expected_status: int = 200
-) -> bool:
+def _check_html(resp: httpx.Response, label: str, expected_status: int = 200) -> bool:
     """Check status code and HTML content-type."""
     global _total, _passed, _failed
     _total += 1
-    status = _get_status(resp)
+    status = resp.status_code
     if status != expected_status:
         _failed += 1
         print(f"  [{FAIL_EMOJI}] {label} -> {status} (expected {expected_status})")
         return False
-    ct = _get_header(resp, "content-type", "")
-    if "html" not in ct:
+    content_type = resp.headers.get("content-type", "")
+    if "html" not in content_type:
         _failed += 1
         print(
-            f"  [{FAIL_EMOJI}] {label} -> content-type is '{ct}', expected 'text/html'"
+            f"  [{FAIL_EMOJI}] {label} -> content-type is '{content_type}', "
+            "expected 'text/html'"
         )
         return False
     _passed += 1
@@ -121,23 +113,24 @@ def _check_html(
     return True
 
 
-def _check_sse(resp: HTTPResponse | HTTPError, label: str) -> bool:
+def _check_sse(resp: httpx.Response, label: str) -> bool:
     """Check SSE stream contains at least one 'done' event."""
     global _total, _passed, _failed
     _total += 1
-    status = _get_status(resp)
+    status = resp.status_code
     if status != 200:
         _failed += 1
         print(f"  [{FAIL_EMOJI}] {label} -> {status} (expected 200)")
         return False
-    ct = _get_header(resp, "content-type", "")
-    if "event-stream" not in ct:
+    content_type = resp.headers.get("content-type", "")
+    if "event-stream" not in content_type:
         _failed += 1
         print(
-            f"  [{FAIL_EMOJI}] {label} -> content-type is '{ct}', expected 'text/event-stream'"
+            f"  [{FAIL_EMOJI}] {label} -> content-type is '{content_type}', "
+            "expected 'text/event-stream'"
         )
         return False
-    body = _read_body(resp)
+    body = resp.text
     found_done = False
     for line in body.splitlines():
         line = line.strip()
@@ -155,38 +148,35 @@ def _check_sse(resp: HTTPResponse | HTTPError, label: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# HTTP helpers (using stdlib urllib)
+# HTTP helpers
 # ---------------------------------------------------------------------------
 
 
-def _http_get(url: str, timeout: int = 30) -> HTTPResponse | HTTPError | None:
-    """GET *url* and return the response.
-
-    Returns ``None`` on connection / DNS errors.
-    """
+def _attempt(label: str, call: Callable[[], httpx.Response]) -> httpx.Response | None:
+    """Run *call* and return its response, or ``None`` if the server is unreachable."""
     try:
-        return urlopen(url, timeout=timeout)  # noqa: S310
-    except HTTPError as exc:
-        return exc
-    except URLError:
+        return call()
+    except httpx.HTTPError as exc:
+        _skip(label, f"connection error: {exc}")
         return None
 
 
-def _http_post(
-    url: str, body: object, timeout: int = 30
-) -> HTTPResponse | HTTPError | None:
-    """POST *body* (JSON-serialisable) to *url* and return the response.
+def _undocumented(
+    client: Client, path: str, *, timeout: float | None = None
+) -> httpx.Response:
+    """GET a path the OpenAPI document does not describe.
 
-    Returns ``None`` on connection / DNS errors.
+    Registered with ``include_in_schema=False`` (``/health``) or mounted outside
+    the API (the HTML page routes), these paths have no generated client method.
+    A path the document *does* describe must go through its generated method —
+    routing one here raises rather than quietly bypassing the contract.
     """
-    data = json.dumps(body).encode("utf-8")
-    req = Request(url, data=data, headers={"Content-Type": "application/json"})
-    try:
-        return urlopen(req, timeout=timeout)  # noqa: S310
-    except HTTPError as exc:
-        return exc
-    except URLError:
-        return None
+    if path in API_PATHS:
+        raise AssertionError(
+            f"{path} is documented in the OpenAPI document — call its generated "
+            "client method instead of building the request by hand"
+        )
+    return client.http.request("GET", client.base_url + path, timeout=timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -194,175 +184,184 @@ def _http_post(
 # ---------------------------------------------------------------------------
 
 
-def validate(base_url: str) -> bool:
-    """Run all endpoint validations.  Returns True if all pass."""
+def validate(base_url: str, *, http_client: httpx.Client | None = None) -> bool:
+    """Run all endpoint validations.  Returns True if all pass.
+
+    *http_client* replaces the transport the generated client talks over (a
+    ``MockTransport`` in tests); the default creates and owns a real one.
+    """
     global _total, _passed, _failed, _skipped
     _total = _passed = _failed = _skipped = 0
 
-    # Probe server first
-    probe = _http_get(f"{base_url}/health", timeout=5)
-    if probe is None:
-        print(f"Server at {base_url} is not reachable.  All endpoints will be SKIPPED.")
-        _skip("all endpoints (server down)")
-        return False
+    client = Client(base_url, http_client=http_client, timeout=30.0)
+    try:
+        # Probe server first
+        probe = _attempt(
+            "GET /health", lambda: _undocumented(client, "/health", timeout=5.0)
+        )
+        if probe is None:
+            print(
+                f"Server at {base_url} is not reachable.  All endpoints will be SKIPPED."
+            )
+            _skip("all endpoints (server down)")
+            return False
 
-    print(f"Validating API at {base_url}\n")
+        print(f"Validating API at {base_url}\n")
 
-    def _try_get(label: str, path: str) -> HTTPResponse | HTTPError | None:
-        """GET helper that catches connection errors."""
-        result = _http_get(f"{base_url}{path}")
-        if result is None:
-            _skip(label, "connection refused")
-        return result
+        # ------------------------------------------------------------------
+        # Page routes (HTML) — not in the OpenAPI document
+        # ------------------------------------------------------------------
+        print("--- Page routes ---")
 
-    def _try_post(
-        label: str, path: str, json_body: object
-    ) -> HTTPResponse | HTTPError | None:
-        """POST helper that catches connection errors."""
-        result = _http_post(f"{base_url}{path}", json_body)
-        if result is None:
-            _skip(label, "connection refused")
-        return result
+        for label, path in (
+            ("GET /", "/"),
+            ("GET /chat", "/chat"),
+            ("GET /insights", "/insights"),
+            ("GET /recommend", "/recommend"),
+            ("GET /memory", "/memory"),
+        ):
+            r = _attempt(label, lambda p=path: _undocumented(client, p))
+            if r:
+                _check_html(r, label)
 
-    # ------------------------------------------------------------------
-    # Page routes (HTML)
-    # ------------------------------------------------------------------
-    print("--- Page routes ---")
-
-    r = _try_get("GET /", "/")
-    if r:
-        _check_html(r, "GET /")
-
-    r = _try_get("GET /chat", "/chat")
-    if r:
-        _check_html(r, "GET /chat")
-
-    r = _try_get("GET /insights", "/insights")
-    if r:
-        _check_html(r, "GET /insights")
-
-    r = _try_get("GET /recommend", "/recommend")
-    if r:
-        _check_html(r, "GET /recommend")
-
-    r = _try_get("GET /memory", "/memory")
-    if r:
-        _check_html(r, "GET /memory")
-
-    # ------------------------------------------------------------------
-    # Health (JSON, may be 200 or 503)
-    # ------------------------------------------------------------------
-    print("\n--- Health ---")
-    r = _try_get("GET /health", "/health")
-    if r:
-        status = _get_status(r)
-        if status in (200, 503):
-            ct = _get_header(r, "content-type", "")
-            if "json" not in ct:
-                _fail(
-                    "GET /health",
-                    f"content-type is '{ct}', expected 'application/json'",
-                )
-            else:
-                try:
-                    data = _read_json(r)
-                    if "db_available" not in data:
-                        _fail("GET /health", "response missing 'db_available' field")
-                    else:
-                        _total += 1
-                        _passed += 1
-                        print(
-                            f"  [{PASS_EMOJI}] GET /health -> {status} (db_available={data['db_available']})"
-                        )
-                except Exception:
-                    _fail("GET /health", "response is not valid JSON")
-        else:
-            _fail(f"GET /health -> {status} (expected 200 or 503)")
-
-    # ------------------------------------------------------------------
-    # Analytics API (JSON)
-    # ------------------------------------------------------------------
-    print("\n--- Analytics API ---")
-
-    r = _try_get("GET /api/top-artists?period=3650", "/api/top-artists?period=3650")
-    if r:
-        _check_json(r, "GET /api/top-artists?period=3650")
-
-    r = _try_get("GET /api/top-tracks?period=3650", "/api/top-tracks?period=3650")
-    if r:
-        _check_json(r, "GET /api/top-tracks?period=3650")
-
-    r = _try_get("GET /api/stats", "/api/stats")
-    if r:
-        _check_json(r, "GET /api/stats", expected_status=_get_status(r))
-
-    r = _try_get("GET /api/genres?period=3650", "/api/genres?period=3650")
-    if r:
-        _check_json(r, "GET /api/genres?period=3650")
-
-    r = _try_get("GET /api/platforms", "/api/platforms")
-    if r:
-        _check_json(r, "GET /api/platforms")
-
-    # ------------------------------------------------------------------
-    # Dashboard partials (HTML)
-    # ------------------------------------------------------------------
-    print("\n--- Dashboard partials ---")
-
-    for endpoint, path in [
-        ("GET /dashboard/top-artists?period=30", "/dashboard/top-artists?period=30"),
-        ("GET /dashboard/top-tracks?period=30", "/dashboard/top-tracks?period=30"),
-        ("GET /dashboard/genres?period=30", "/dashboard/genres?period=30"),
-        ("GET /dashboard/platforms", "/dashboard/platforms"),
-        ("GET /dashboard/stats-bar", "/dashboard/stats-bar"),
-        ("GET /dashboard/daily-trend?days=30", "/dashboard/daily-trend?days=30"),
-        ("GET /dashboard/hourly-heatmap", "/dashboard/hourly-heatmap"),
-    ]:
-        r = _try_get(endpoint, path)
+        # ------------------------------------------------------------------
+        # Health (JSON, may be 200 or 503) — not in the OpenAPI document
+        # ------------------------------------------------------------------
+        print("\n--- Health ---")
+        r = _attempt("GET /health", lambda: _undocumented(client, "/health"))
         if r:
-            _check_html(r, endpoint)
+            status = r.status_code
+            if status in (200, 503):
+                content_type = r.headers.get("content-type", "")
+                if "json" not in content_type:
+                    _fail(
+                        "GET /health",
+                        f"content-type is '{content_type}', expected 'application/json'",
+                    )
+                else:
+                    try:
+                        data = json.loads(r.text)
+                        if "db_available" not in data:
+                            _fail(
+                                "GET /health", "response missing 'db_available' field"
+                            )
+                        else:
+                            _total += 1
+                            _passed += 1
+                            print(
+                                f"  [{PASS_EMOJI}] GET /health -> {status} "
+                                f"(db_available={data['db_available']})"
+                            )
+                    except Exception:
+                        _fail("GET /health", "response is not valid JSON")
+            else:
+                _fail(
+                    "GET /health", f"unexpected status {status} (expected 200 or 503)"
+                )
 
-    # ------------------------------------------------------------------
-    # Chat API
-    # ------------------------------------------------------------------
-    print("\n--- Chat API ---")
+        # ------------------------------------------------------------------
+        # Analytics API (JSON) — generated client methods
+        # ------------------------------------------------------------------
+        print("\n--- Analytics API ---")
 
-    # SSE - POST /api/chat/query
-    r = _try_post(
-        "POST /api/chat/query",
-        "/api/chat/query",
-        json_body={"question": "Who is my top artist?", "show_sql": True},
-    )
-    if r:
-        status = _get_status(r)
-        if status == 503:
-            _skip("POST /api/chat/query", "AI services unavailable (503)")
-        elif status == 422:
-            _fail("POST /api/chat/query", f"validation error: {_read_body(r)[:200]}")
-        else:
-            _check_sse(r, "POST /api/chat/query")
+        r = _attempt(
+            "GET /api/top-artists?period=all",
+            lambda: client.get_api_top_artists(params={"period": "all"}),
+        )
+        if r:
+            _check_json(r, "GET /api/top-artists?period=all")
 
-    r = _try_get("GET /api/chat/history", "/api/chat/history?session_id=default")
-    if r:
-        _check_json(r, "GET /api/chat/history")
+        r = _attempt(
+            "GET /api/top-tracks?period=all",
+            lambda: client.get_api_top_tracks(params={"period": "all"}),
+        )
+        if r:
+            _check_json(r, "GET /api/top-tracks?period=all")
 
-    # ------------------------------------------------------------------
-    # UI API
-    # ------------------------------------------------------------------
-    print("\n--- UI API ---")
+        r = _attempt("GET /api/stats", lambda: client.get_api_stats())
+        if r:
+            _check_json(r, "GET /api/stats", expected_status=r.status_code)
 
-    r = _try_get("GET /api/memory", "/api/memory")
-    if r:
-        _check_json(r, "GET /api/memory", expected_status=_get_status(r))
+        r = _attempt(
+            "GET /api/genres?period=all",
+            lambda: client.get_api_genres(params={"period": "all"}),
+        )
+        if r:
+            _check_json(r, "GET /api/genres?period=all")
 
-    # ------------------------------------------------------------------
-    # Summary
-    # ------------------------------------------------------------------
-    print()
-    print(
-        f"Total: {_total}  |  Passed: {_passed}  |  Failed: {_failed}  |  Skipped: {_skipped}"
-    )
-    return _failed == 0
+        r = _attempt("GET /api/platforms", lambda: client.get_api_platforms())
+        if r:
+            _check_json(r, "GET /api/platforms")
+
+        # ------------------------------------------------------------------
+        # Dashboard partials (HTML) — not in the OpenAPI document
+        # ------------------------------------------------------------------
+        print("\n--- Dashboard partials ---")
+
+        for endpoint, path in [
+            (
+                "GET /dashboard/top-artists?period=30",
+                "/dashboard/top-artists?period=30",
+            ),
+            ("GET /dashboard/top-tracks?period=30", "/dashboard/top-tracks?period=30"),
+            ("GET /dashboard/genres?period=30", "/dashboard/genres?period=30"),
+            ("GET /dashboard/platforms", "/dashboard/platforms"),
+            ("GET /dashboard/stats-bar", "/dashboard/stats-bar"),
+            ("GET /dashboard/daily-trend?days=30", "/dashboard/daily-trend?days=30"),
+            ("GET /dashboard/hourly-heatmap", "/dashboard/hourly-heatmap"),
+        ]:
+            r = _attempt(endpoint, lambda p=path: _undocumented(client, p))
+            if r:
+                _check_html(r, endpoint)
+
+        # ------------------------------------------------------------------
+        # Chat API — generated client methods
+        # ------------------------------------------------------------------
+        print("\n--- Chat API ---")
+
+        # SSE - POST /api/chat/query
+        r = _attempt(
+            "POST /api/chat/query",
+            lambda: client.post_api_chat_query(
+                body={"question": "Who is my top artist?", "show_sql": True}
+            ),
+        )
+        if r:
+            status = r.status_code
+            if status == 503:
+                _skip("POST /api/chat/query", "AI services unavailable (503)")
+            elif status == 422:
+                _fail("POST /api/chat/query", f"validation error: {r.text[:200]}")
+            else:
+                _check_sse(r, "POST /api/chat/query")
+
+        r = _attempt(
+            "GET /api/chat/history",
+            lambda: client.get_api_chat_history(params={"session_id": "default"}),
+        )
+        if r:
+            _check_json(r, "GET /api/chat/history")
+
+        # ------------------------------------------------------------------
+        # UI API — generated client method
+        # ------------------------------------------------------------------
+        print("\n--- UI API ---")
+
+        r = _attempt("GET /api/memory", lambda: client.get_api_memory())
+        if r:
+            _check_json(r, "GET /api/memory", expected_status=r.status_code)
+
+        # ------------------------------------------------------------------
+        # Summary
+        # ------------------------------------------------------------------
+        print()
+        print(
+            f"Total: {_total}  |  Passed: {_passed}  |  Failed: {_failed}  |  "
+            f"Skipped: {_skipped}"
+        )
+        return _failed == 0
+    finally:
+        client.close()
 
 
 def main() -> None:

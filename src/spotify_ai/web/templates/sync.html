@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+
+{% block title %}{% if preview and preview.playlist_name %}Sync {{ preview.playlist_name }} — {% endif %}Bulk like &amp; follow sync — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-7 · *Bulk like / follow sync* — IMG-7's six *syncing tools*: Like all songs,
+   Unlike all songs, Remove liked songs, Remove unliked songs, Follow all artists,
+   Unfollow all artists.
+
+   **Nothing on this page has been written anywhere.**  Each operation is a
+   *preview*: the exact number of items it would affect, a sample of them, and
+   the sentence saying what it would do.  The count is the roadmap's own
+   acceptance line — "the preview states the exact number of items affected
+   before anything happens" — so it is rendered before any control is.
+
+   The dry run is the default and sends nothing, which is why it is always
+   offered.  The write itself is offered only while A-11's measurement says the
+   capability is *granted*, and it carries the exact count back as its
+   confirmation.  Every batch writes an audit row; a run that cannot write one is
+   recorded as partial rather than claimed clean. #}
+<style>
+  .sync-ops { display: flex; flex-direction: column; gap: var(--space-md); }
+  .sync-op { border: var(--hairline) solid var(--border-subtle); border-radius: var(--radius-sm); padding: var(--space-sm); }
+  .sync-op-head { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: baseline; }
+  .sync-op-title { font-weight: 600; }
+  .sync-facts { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xs); }
+  .sync-fact { display: flex; flex-direction: column; gap: var(--space-3xs); min-width: 0; }
+  .sync-fact-label { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .sync-fact-value { font-variant-numeric: tabular-nums; }
+  .sync-count { font-size: var(--font-size-lg); font-variant-numeric: tabular-nums; }
+  .sync-list { list-style: none; padding: 0; margin: 0; }
+  .sync-row { display: flex; gap: var(--space-sm); align-items: baseline; padding-block: var(--space-3xs); }
+  .sync-row-main { flex: 1; min-width: 0; }
+  .sync-row-meta { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+  .sync-statements { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-3xs); }
+  .sync-hidden { border-left: var(--hairline) solid var(--color-warning); padding-left: var(--space-sm); }
+  .sync-skipped { border-left: var(--hairline) solid var(--color-danger); padding-left: var(--space-sm); }
+  .sync-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); align-items: center; }
+  .sync-truncated { color: var(--color-warning); }
+  .sync-batches { list-style: none; padding: 0; margin: 0; }
+  .sync-batch { display: flex; gap: var(--space-sm); align-items: baseline; padding-block: var(--space-3xs); font-variant-numeric: tabular-nums; }
+</style>
+
+{% if sync_read_failed %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>These counts could not be computed. Nothing is shown rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% elif not preview %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% else %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="sync-title">Sync {{ preview.playlist_name }}</h1>
+    <p class="page-subtitle">
+      <span class="ui-text-muted">Six syncing tools, each with its exact count — nothing has been changed, here or on Spotify.</span>
+    </p>
+    <p class="ui-text-muted">
+      {{ preview.rows_read }} membership row(s) read{% if preview.rows_total != preview.rows_read %} of {{ preview.rows_total }}{% endif %};
+      the liked and followed state is our own mirror, as of the last ingest.
+    </p>
+  </div>
+  <div class="page-header-right">
+    <a class="ui-btn ui-btn-secondary" data-testid="sync-back" href="/playlist/{{ playlist_id }}">Back to the playlist</a>
+    <a class="ui-btn ui-btn-ghost" href="/library">Library</a>
+  </div>
+</header>
+
+{% if sync_result_note %}
+<div class="ui-card" role="status" data-testid="sync-result" data-result="{{ sync_result }}">
+  <div class="card-body">
+    <strong>{{ sync_result_note }}</strong>
+    {% if sync_result_op %}<p class="ui-text-muted">Operation: <code>{{ sync_result_op }}</code>{% if sync_applied is not none %} — {{ sync_applied }} item(s) applied.{% endif %}</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if run %}
+<section class="dashboard-section" aria-labelledby="sync-run-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="sync-run-heading">The last run</h2>
+      <span class="ui-text-muted" data-testid="sync-run-status" data-status="{{ run.status }}">{{ run.status }}{% if run.dry_run %} — dry run, nothing sent{% endif %}</span>
+    </div>
+    <div class="card-body">
+      <div class="sync-facts">
+        <div class="sync-fact">
+          <span class="sync-fact-label">planned</span>
+          <span class="sync-fact-value" data-testid="sync-run-planned">{{ run.planned }}</span>
+        </div>
+        <div class="sync-fact">
+          <span class="sync-fact-label">applied</span>
+          <span class="sync-fact-value" data-testid="sync-run-applied">{{ run.applied }}</span>
+        </div>
+        <div class="sync-fact">
+          <span class="sync-fact-label">batches</span>
+          <span class="sync-fact-value" data-testid="sync-run-batches">{{ run.batches | length }}</span>
+        </div>
+        <div class="sync-fact">
+          <span class="sync-fact-label">audited</span>
+          <span class="sync-fact-value" data-testid="sync-run-audited">{{ run.audited_batches }}</span>
+        </div>
+      </div>
+      {% if run.reason %}<p class="ui-text-muted" data-testid="sync-run-reason">{{ run.reason }}</p>{% endif %}
+      {% if run.calls %}
+      <p class="ui-text-muted">Requests this run would send, chunked to Spotify's ceiling:</p>
+      <ul class="sync-list" data-testid="sync-run-calls">
+        {% for call in run.calls %}<li class="sync-batch">{{ call }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if run.batches %}
+      <ul class="sync-batches" data-testid="sync-run-batch-rows">
+        {% for batch in run.batches %}
+        <li class="sync-batch" data-testid="sync-batch" data-status="{{ batch.status }}" data-audited="{{ 'true' if batch.audited else 'false' }}">
+          <span>#{{ batch.index }}</span>
+          <span>{{ batch.items }} item(s)</span>
+          <span>{{ batch.status }}</span>
+          <span>{{ batch.attempts }} attempt(s)</span>
+          <span>{{ "audited" if batch.audited else "no audit row" }}</span>
+          {% if batch.error %}<span class="sync-row-meta">{{ batch.error }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if preview.notes %}
+<section class="dashboard-section" aria-labelledby="sync-notes-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="sync-notes-heading">Before you read the numbers</h2>
+    </div>
+    <div class="card-body">
+      <ul class="sync-statements" data-testid="sync-notes">
+        {% for note in preview.notes %}<li class="ui-text-muted">{{ note }}</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="sync-ops-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="sync-ops-heading">The six syncing tools</h2>
+      <span class="ui-text-muted">counts first, controls after — a dry run is always offered and sends nothing</span>
+    </div>
+    <div class="card-body">
+      <div class="sync-ops" data-testid="sync-ops">
+        {% for entry in preview.ops %}
+        <article class="sync-op" data-testid="sync-op" data-op="{{ entry.op }}" data-target="{{ entry.target }}">
+          <div class="sync-op-head">
+            <span class="sync-op-title">{{ entry.text }}</span>
+            <span class="ui-badge">{{ entry.op }}</span>
+            <span class="ui-badge">{{ entry.target }}</span>
+          </div>
+
+          <div class="sync-facts">
+            <div class="sync-fact">
+              <span class="sync-fact-label">items affected</span>
+              <span class="sync-count" data-testid="sync-count-{{ entry.op }}">{{ entry.count }}</span>
+            </div>
+            <div class="sync-fact">
+              <span class="sync-fact-label">membership rows</span>
+              <span class="sync-fact-value" data-testid="sync-rows-{{ entry.op }}">{{ entry.rows_affected }}</span>
+            </div>
+            <div class="sync-fact">
+              <span class="sync-fact-label">already in that state</span>
+              <span class="sync-fact-value" data-testid="sync-already-{{ entry.op }}">{{ entry.already }}</span>
+            </div>
+            <div class="sync-fact">
+              <span class="sync-fact-label">requests</span>
+              <span class="sync-fact-value" data-testid="sync-batches-{{ entry.op }}">{{ entry.batches }} × {{ entry.batch_size }}</span>
+            </div>
+            <div class="sync-fact">
+              <span class="sync-fact-label">owner</span>
+              <span class="sync-fact-value">{{ entry.owner }}</span>
+            </div>
+          </div>
+
+          {% if not entry.exact %}
+          <p class="sync-truncated" data-testid="sync-floor-{{ entry.op }}">This count is a floor — the playlist read was truncated, so no write is offered.</p>
+          {% endif %}
+
+          {% if entry.capability_state != "granted" %}
+          <div class="sync-hidden" data-testid="sync-hidden-{{ entry.op }}" data-state="{{ entry.capability_state }}">
+            <p class="ui-text-muted">
+              The write is hidden: {{ entry.capability }} is
+              <strong>{{ entry.capability_state | replace("_", " ") }}</strong>{% if entry.capability_reason %} — {{ entry.capability_reason }}{% endif %}.
+            </p>
+          </div>
+          {% endif %}
+
+          {% if entry.items %}
+          <p class="ui-text-muted" data-testid="sync-sample-label-{{ entry.op }}">Showing {{ entry.sample_label }}:</p>
+          <ul class="sync-list" data-testid="sync-items-{{ entry.op }}">
+            {% for item in entry.items %}
+            <li class="sync-row" data-testid="sync-item">
+              <span class="sync-row-main">{{ item.label }}</span>
+              <span class="sync-row-meta">
+                {{ item.detail }}{% if item.occurrences > 1 %} · {{ item.occurrences }} rows{% endif %}
+                {% if item.positions %} · positions {{ item.positions | join(", ") }}{% endif %}
+              </span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="ui-text-muted" data-testid="sync-empty-{{ entry.op }}">Nothing to change — this operation would send no request at all.</p>
+          {% endif %}
+
+          {% if entry.skipped %}
+          <div class="sync-skipped" data-testid="sync-skipped-{{ entry.op }}">
+            <p class="ui-text-muted">{{ entry.skipped | length }} row(s) cannot take part and are listed, never dropped:</p>
+            <ul class="sync-list">
+              {% for row in entry.skipped %}<li class="sync-row"><span class="sync-row-main">{{ row.label }}</span><span class="sync-row-meta">{{ row.reason }}</span></li>{% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+
+          {% if entry.notes %}
+          <ul class="sync-statements">
+            {% for note in entry.notes %}<li class="ui-text-muted">{{ note }}</li>{% endfor %}
+          </ul>
+          {% endif %}
+
+          <div class="sync-actions">
+            <form method="post" action="/playlist/{{ playlist_id }}/sync/run" data-testid="sync-dry-form-{{ entry.op }}">
+              <input type="hidden" name="op" value="{{ entry.op }}">
+              <button class="ui-btn ui-btn-secondary" type="submit" name="dry_run" value="1" data-testid="sync-dry-{{ entry.op }}">Dry run</button>
+            </form>
+            {% if entry.executable and entry.exact and entry.count %}
+            <form method="post" action="/playlist/{{ playlist_id }}/sync/run" data-testid="sync-run-form-{{ entry.op }}">
+              <input type="hidden" name="op" value="{{ entry.op }}">
+              <input type="hidden" name="dry_run" value="0">
+              <input type="hidden" name="confirm" value="{{ entry.count }}">
+              <button class="ui-btn ui-btn-primary" type="submit" data-testid="sync-run-{{ entry.op }}">Apply {{ entry.count }} change(s)</button>
+            </form>
+            {% endif %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{% endif %}
+{% endblock %}

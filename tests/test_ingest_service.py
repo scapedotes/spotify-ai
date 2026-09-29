@@ -1,0 +1,229 @@
+"""Unit tests for the continuous Spotify ingest subsystem.
+
+Everything here runs offline: the Spotify client is faked and the ORM queries
+are compiled rather than executed.  The regression these tests exist for is the
+genre selector — it once counted rows in ``tracks`` (the size of the local
+library) while claiming to rank by play volume, which silently skipped 1,498
+artists the account actually listens to.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from spotify_ai.services.ingest_service import (
+    SOURCE_INTERVALS,
+    SpotifyIngestService,
+)
+
+
+def compiled(stmt: Any) -> str:
+    """Render *stmt* as the SQL Postgres would receive."""
+    return str(stmt.compile(dialect=postgresql.dialect()))
+
+
+class FakeResponse:
+    def __init__(self, payload: dict[str, Any], status_code: int = 200, headers=None):
+        self._payload = payload
+        self.status_code = status_code
+        self.headers = headers or {}
+        self.text = str(payload)
+
+    def json(self) -> dict[str, Any]:
+        return self._payload
+
+
+class FakeClient:
+    """Records the URLs it was asked for and replays canned responses."""
+
+    def __init__(self, responses: list[FakeResponse]):
+        self._responses = list(responses)
+        self.calls: list[tuple[str, dict[str, Any] | None]] = []
+
+    def get(self, url: str, headers=None, params=None) -> FakeResponse:
+        self.calls.append((url, params))
+        if not self._responses:
+            raise AssertionError(f"unexpected extra GET {url}")
+        return self._responses.pop(0)
+
+
+class TestGenreSelectionQuery:
+    """The pending-artist selector must rank by real plays."""
+
+    def test_counts_plays_from_listening_history(self):
+        sql = compiled(SpotifyIngestService._genre_pending_statement(5))
+        assert "listening_history" in sql, "play counts must come from plays"
+        assert "count(listening_history.id)" in sql
+        assert "JOIN listening_history" in sql
+
+    def test_does_not_count_library_rows(self):
+        """`count(*)` over tracks is the bug this guards against."""
+        sql = compiled(SpotifyIngestService._play_counts_subquery(5))
+        assert "count(*)" not in sql
+
+    def test_threshold_and_pending_filter(self):
+        sql = compiled(SpotifyIngestService._genre_pending_statement(5))
+        assert "HAVING count(listening_history.id) >= " in sql
+        assert "genre_synced_at IS NULL" in sql
+
+    def test_orders_by_play_volume_desc(self):
+        sql = compiled(SpotifyIngestService._genre_pending_statement(5))
+        assert "plays DESC" in sql
+
+    def test_min_plays_is_a_bound_parameter(self):
+        stmt = SpotifyIngestService._genre_pending_statement(25)
+        assert 25 in stmt.compile(dialect=postgresql.dialect()).params.values()
+
+    def test_limit_only_when_max_artists_given(self):
+        assert "LIMIT" not in compiled(
+            SpotifyIngestService._genre_pending_statement(5, 0)
+        )
+        assert "LIMIT" in compiled(
+            SpotifyIngestService._genre_pending_statement(5, 120)
+        )
+
+
+class TestSourceIntervals:
+    def test_interval_table_is_the_documented_one(self):
+        assert SOURCE_INTERVALS == {
+            "recently_played": 900,
+            "liked_songs": 1800,
+            "playlists": 21600,
+            "followed_artists": 21600,
+            "top_items": 86400,
+            "artist_genres": 21600,
+            # E-6's release rail, whose key and interval are the releases
+            # module's own constants (``releases.SOURCE_INTERVAL_SECONDS``).
+            "new_releases": 21600,
+        }
+
+    def test_every_category_names_a_run(self):
+        """A due source with no handler would fail on every tick, silently."""
+        assert set(SpotifyIngestService.source_handlers(None)) == set(SOURCE_INTERVALS)
+
+    def test_shortest_interval_is_the_recently_played_poll(self):
+        assert min(SOURCE_INTERVALS.values()) == 900
+
+
+class TestNoTokenPaths:
+    """A missing token must never reach the network."""
+
+    @pytest.fixture(autouse=True)
+    def _no_token(self, monkeypatch):
+        monkeypatch.setattr(
+            SpotifyIngestService, "token", classmethod(lambda cls, db: None)
+        )
+
+    @pytest.fixture(autouse=True)
+    def _no_http(self, monkeypatch):
+        import spotify_ai.services.ingest_service as mod
+
+        def boom(*args, **kwargs):  # pragma: no cover - only fires on regression
+            raise AssertionError("HTTP must not be attempted without a token")
+
+        monkeypatch.setattr(mod.httpx, "Client", boom)
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda db: SpotifyIngestService.sync_liked_songs(db, limit=5),
+            lambda db: SpotifyIngestService.sync_playlists(db),
+            lambda db: SpotifyIngestService.sync_followed_artists(db),
+            lambda db: SpotifyIngestService.sync_top_items(db),
+            lambda db: SpotifyIngestService.sync_artist_genres(db, max_artists=5),
+            lambda db: SpotifyIngestService.sync_recently_played(db, limit=5),
+        ],
+    )
+    def test_returns_no_token_without_raising(self, call):
+        assert call(None) == {"status": "no_token"}
+
+
+class TestGet:
+    def test_headers_shape(self):
+        headers = SpotifyIngestService._headers("tok")
+        assert headers["Authorization"] == "Bearer tok"
+        assert headers["Accept"] == "application/json"
+
+    def test_retries_once_after_429(self, monkeypatch):
+        slept: list[float] = []
+        monkeypatch.setattr(
+            "spotify_ai.services.ingest_service.time.sleep", slept.append
+        )
+        client: Any = FakeClient(
+            [
+                FakeResponse({}, status_code=429, headers={"Retry-After": "3"}),
+                FakeResponse({"ok": True}),
+            ]
+        )
+        assert SpotifyIngestService._get(client, "https://x/y", "tok") == {"ok": True}
+        assert slept == [3.0]
+        assert len(client.calls) == 2
+
+    def test_retry_after_is_capped(self, monkeypatch):
+        slept: list[float] = []
+        monkeypatch.setattr(
+            "spotify_ai.services.ingest_service.time.sleep", slept.append
+        )
+        client: Any = FakeClient(
+            [
+                FakeResponse({}, status_code=429, headers={"Retry-After": "600"}),
+                FakeResponse({"ok": True}),
+            ]
+        )
+        SpotifyIngestService._get(client, "https://x/y", "tok")
+        assert slept == [30.0]
+
+    def test_error_status_raises_with_context(self):
+        client: Any = FakeClient([FakeResponse({"error": "nope"}, status_code=403)])
+        with pytest.raises(RuntimeError) as excinfo:
+            SpotifyIngestService._get(client, "https://x/y", "tok")
+        assert "403" in str(excinfo.value)
+        assert "https://x/y" in str(excinfo.value)
+
+    def test_paging_follows_next_and_stops_at_max_items(self):
+        client: Any = FakeClient(
+            [
+                FakeResponse({"items": [1, 2], "next": "https://x/p2"}),
+                FakeResponse({"items": [3, 4], "next": "https://x/p3"}),
+            ]
+        )
+        items = SpotifyIngestService._paged(
+            client, "https://x/p1", "tok", None, max_items=3
+        )
+        assert items == [1, 2, 3]
+        assert len(client.calls) == 2
+
+    def test_paging_stops_when_next_is_null(self):
+        client: Any = FakeClient([FakeResponse({"items": [1], "next": None})])
+        assert SpotifyIngestService._paged(client, "https://x/p1", "tok", None) == [1]
+
+
+class TestDueSelection:
+    """`run_due` decides from `sync_state.last_run_at` alone."""
+
+    def _due(self, source: str, last_run_at: datetime | None, now: datetime) -> bool:
+        interval = SOURCE_INTERVALS[source]
+        if last_run_at is None:
+            return True
+        return (now - last_run_at) >= timedelta(seconds=interval)
+
+    def test_missing_row_is_due(self):
+        now = datetime.now(UTC)
+        assert self._due("liked_songs", None, now) is True
+
+    def test_inside_interval_is_not_due(self):
+        now = datetime.now(UTC)
+        assert self._due("liked_songs", now - timedelta(seconds=60), now) is False
+
+    def test_outside_interval_is_due(self):
+        now = datetime.now(UTC)
+        assert self._due("liked_songs", now - timedelta(seconds=1801), now) is True
+
+    def test_top_items_waits_a_day(self):
+        now = datetime.now(UTC)
+        assert self._due("top_items", now - timedelta(hours=23), now) is False
+        assert self._due("top_items", now - timedelta(hours=25), now) is True

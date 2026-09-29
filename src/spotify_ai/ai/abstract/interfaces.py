@@ -13,6 +13,13 @@ class ToolCall:
     name: str
     input: Dict[str, Any]
 
+    #: Provider round-trip payload.  Some providers (Gemini 3.x) reject a
+    #: replayed tool call unless the model's own part comes back byte-for-byte —
+    #: rebuilding it from ``name``/``input`` loses the signature they attach to
+    #: it.  Replay this dict verbatim when feeding the call into the next turn;
+    #: it is ``None`` for providers that do not need one.
+    signature: Dict[str, Any] | None = None
+
 
 @dataclass
 class LLMResponse:

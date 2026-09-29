@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{# B-6 · the one dual-action row, rendered by the shared macro #}
+{% from "_macros.html" import track_actions, chart_provenance with context %}
 
 {% block title %}Insights — Spotify AI Analytics{% endblock %}
 
@@ -6,9 +8,21 @@
 <header class="page-header">
   <div class="page-header-left">
     <h1 class="page-title">Insights</h1>
-    <p class="page-subtitle">Deep analysis of your listening patterns across all time</p>
+    <p class="page-subtitle">Deep analysis of your listening patterns — {{ period_label }}</p>
   </div>
+  <!-- E-9 · search lives in the library header (IMG-8); this is the Library tab's page. -->
+  {% include "partials/_search_field.html" %}
 </header>
+
+<!-- =================================================================== -->
+<!-- C-1 · the one period control. Every surface below reads the same     -->
+<!-- resolved window, so the choice in the URL is the window shown.       -->
+<!-- =================================================================== -->
+{% if periods is defined %}
+<div class="dashboard-section" data-testid="insights-period">
+  {% include "partials/_period_selector.html" %}
+</div>
+{% endif %}
 
 {% if db_offline %}
 <!-- Degraded-mode banner: database is unavailable -->
@@ -29,6 +43,23 @@
     {% include "partials/_stats_bar.html" %}
   {% endwith %}
 </section>
+
+<!-- =================================================================== -->
+<!-- Stats home (C-2): Top artists · Top songs · Top genres, one window  -->
+<!-- =================================================================== -->
+{% include "partials/_stats_home.html" %}
+
+<!-- =================================================================== -->
+<!-- Mood map (C-3): every feature-bearing track of the period,          -->
+<!-- energy × valence, with the four named quadrant counts               -->
+<!-- =================================================================== -->
+{% include "partials/_mood_map.html" %}
+
+<!-- =================================================================== -->
+<!-- Recent-sound radar (C-9): the period's mean audio-feature shape,     -->
+<!-- with the previous period ghosted behind it                           -->
+<!-- =================================================================== -->
+{% include "partials/_sound_radar.html" %}
 
 <!-- =================================================================== -->
 <!-- Monthly Trend — SVG bar chart                                       -->
@@ -219,8 +250,68 @@
         </div>
         {% endfor %}
       </div>
+      {# C-13 · the day with no skip rate renders no bar at all (a gap, not a zero),
+         and the footer says how many of the seven days are stated. #}
+      {{ chart_provenance("get_day_of_week_breakdown",
+                          rows=dow|selectattr('skip_rate', 'ne', none)|list|length,
+                          period_label="All time",
+                          covered=dow|selectattr('skip_rate', 'ne', none)|list|length,
+                          total=dow|length,
+                          unit="days of the week",
+                          subject="a skip rate") }}
       {% endif %}
     </div>
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<!-- Listening Clock (C-7): hour-of-day histogram + peak sentence        -->
+<!-- =================================================================== -->
+<section class="dashboard-section">
+  <div class="card" id="listening-clock-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Listening Clock
+      </h2>
+    </div>
+    {% include "partials/_listening_clock.html" %}
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<!-- Tempo Breakdown (C-8): BPM buckets with explicit denominator        -->
+<!-- =================================================================== -->
+<section class="dashboard-section">
+  <div class="card" id="tempo-breakdown-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Tempo Breakdown
+      </h2>
+      {% if tempo_breakdown and tempo_breakdown.period_label %}
+      <span class="card-subtitle">{{ tempo_breakdown.period_label }}</span>
+      {% endif %}
+    </div>
+    {% include "partials/_tempo_breakdown.html" %}
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<!-- Streak Calendar (C-14): a year heatmap + the current streak in words-->
+<!-- =================================================================== -->
+<section class="dashboard-section">
+  <div class="card" id="streak-calendar-card">
+    <div class="card-header">
+      <h2 class="card-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        Streak Calendar
+      </h2>
+      {% if streak_calendar and streak_calendar.days %}
+      <span class="card-subtitle">Last 12 months</span>
+      {% endif %}
+    </div>
+    {% include "partials/_streak_calendar.html" %}
   </div>
 </section>
 
@@ -327,6 +418,16 @@
         </li>
         {% endfor %}
       </ol>
+      {# C-13 · this card draws a private slice of the query's rows, and says so:
+         the coverage is the 15 rows rendered over the rows the query returned. #}
+      {{ chart_provenance("get_top_artists",
+                          rows=artists[:15]|length,
+                          period_days=3650,
+                          period_label="All time",
+                          covered=artists[:15]|length,
+                          total=artists|length,
+                          unit="rows the query returned",
+                          subject="a bar") }}
       {% else %}
       <p class="empty-state">No artist data available.</p>
       {% endif %}
@@ -352,6 +453,7 @@
           <div class="ranked-info">
             <span class="ranked-name">{{ track.name }}</span>
             <span class="ranked-sub">{{ track.artist_name }}</span>
+            {{ track_actions(track) }}
           </div>
           <div class="ranked-metrics">
             <span class="ranked-plays">{{ '{:,}'.format(track.plays) }}</span>
@@ -363,13 +465,233 @@
         </li>
         {% endfor %}
       </ol>
+      {# C-13 · the same slice rule as the artists card above. #}
+      {{ chart_provenance("get_top_tracks",
+                          rows=tracks[:15]|length,
+                          period_days=3650,
+                          period_label="All time",
+                          covered=tracks[:15]|length,
+                          total=tracks|length,
+                          unit="rows the query returned",
+                          subject="a bar") }}
       {% else %}
       <p class="empty-state">No track data available.</p>
       {% endif %}
     </div>
   </div>
 </section>
+<!-- =================================================================== -->
+<!-- Mood journey, sessions, drift and vibe search                       -->
+<!-- =================================================================== -->
+<style>
+  .ij-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
+  .ij-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; font-size: .78rem; }
+  .ij-month { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .ij-stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--bg-input); }
+  .ij-stack > span { display: block; height: 100%; }
+  .ij-mood-happy { background: #f6c445; }
+  .ij-mood-calm { background: #4aa3df; }
+  .ij-mood-intense { background: #e0562f; }
+  .ij-mood-melancholy { background: #6c5ce7; }
+  .ij-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: .72rem; color: var(--text-secondary); margin: 10px 0 14px; }
+  .ij-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .ij-legend .happy::before { background: #f6c445; }
+  .ij-legend .calm::before { background: #4aa3df; }
+  .ij-legend .intense::before { background: #e0562f; }
+  .ij-legend .melancholy::before { background: #6c5ce7; }
+  .ij-stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; }
+  .ij-stat:last-child { border-bottom: none; }
+  .ij-stat b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .ij-sessions-heading { margin: 12px 0 6px; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .ij-session-link { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; color: var(--text-secondary); text-decoration: none; }
+  .ij-session-link:last-child { border-bottom: none; }
+  .ij-session-link:hover { color: var(--accent); }
+  .ij-session-link b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .ij-vibe-results { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
+  .ij-vibe-results li { display: flex; justify-content: space-between; gap: 10px; font-size: .84rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; }
+  .ij-sim { color: var(--accent); font-variant-numeric: tabular-nums; }
+</style>
+<section class="dashboard-section">
+  <div class="ij-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Mood journey</h2>
+        <span class="badge" id="ij-mood-months">—</span>
+      </div>
+      <div class="card-body">
+        <div class="ij-legend">
+          <span class="happy">happy</span><span class="calm">calm</span><span class="intense">intense</span><span class="melancholy">melancholy</span>
+        </div>
+        <div id="ij-mood-journey"></div>
+        <p class="empty-state" id="ij-mood-empty" hidden>No feature-covered plays in this window.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Listening sessions</h2>
+        {# C-10 · the definition the numbers below were cut with, stated on the
+           card itself rather than only in a document. #}
+        <span class="badge" id="ij-sessions-gap" data-session-gap>—</span>
+      </div>
+      <div class="card-body">
+        <div id="ij-sessions"></div>
+        <div id="ij-sessions-longest"></div>
+        <p class="empty-state" id="ij-sessions-empty" hidden>No sessions in this window.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Vibe search</h2>
+      </div>
+      <div class="card-body">
+        <p class="page-subtitle" style="margin-bottom:10px">Describe a feeling, not a title — "rainy night drive", "sunrise optimism".</p>
+        <div style="display:flex; gap:8px">
+          <input type="text" class="search-input" id="ij-vibe-q" placeholder="rainy night drive" aria-label="Vibe search query" style="flex:1">
+          <button class="btn btn-primary" onclick="runVibeSearch()">Search</button>
+        </div>
+        <span class="loading-spinner" id="ij-vibe-loading" hidden></span>
+        <ul class="ij-vibe-results" id="ij-vibe-results"></ul>
+        <p class="empty-state" id="ij-vibe-empty" hidden>No matches yet.</p>
+      </div>
+    </div>
+  </div>
+</section>
 {% endif %}
 {% endblock %}
 
-{% block scripts %}{% endblock %}
+{% block scripts %}
+<!-- E-9 · the library header's search field drives this script. -->
+<script src="/static/js/search.js" defer></script>
+<script>
+(function () {
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function pct(value) { return Math.round((value || 0) * 100); }
+
+  function renderMoodJourney(payload) {
+    var host = document.getElementById("ij-mood-journey");
+    var empty = document.getElementById("ij-mood-empty");
+    var badge = document.getElementById("ij-mood-months");
+    var journey = (payload && payload.journey) || [];
+    badge.textContent = journey.length ? journey.length + " months" : "—";
+    if (!journey.length) { empty.hidden = false; host.innerHTML = ""; return; }
+    empty.hidden = true;
+    host.innerHTML = journey.map(function (m) {
+      var bars = ["happy", "calm", "intense", "melancholy"].map(function (mood) {
+        return "<span class='ij-mood-" + mood + "' style='width:" + pct(m[mood]) +
+          "%' title='" + mood + " " + pct(m[mood]) + "%'></span>";
+      }).join("");
+      return "<div class='ij-row' title='" + m.plays + " plays in " + m.month + "'>" +
+        "<span class='ij-month'>" + (m.month || "").slice(0, 7) + "</span>" +
+        "<span class='ij-stack'>" + bars + "</span></div>";
+    }).join("");
+  }
+
+  function sessionHref(session, payload) {
+    // The session's address is an opaque token for its start instant, and the
+    // definition that cut it travels with the link: another window or gap is
+    // another set of sessions.
+    return "/insights/session?session=" + encodeURIComponent(session.address) +
+      "&days=" + encodeURIComponent(payload.days || 90) +
+      "&gap_minutes=" + encodeURIComponent(payload.gap_minutes || 30);
+  }
+
+  function renderLongestSessions(payload) {
+    // C-10 · the longest sessions, each one a link into its own page: the numbers
+    // above say how I listen in aggregate, these open a sitting and list it.
+    var host = document.getElementById("ij-sessions-longest");
+    var rows = (payload && payload.longest_sessions) || [];
+    if (!rows.length) { host.innerHTML = ""; return; }
+    host.innerHTML = "<div class='ij-sessions-heading'>Longest sessions</div>" +
+      rows.map(function (s) {
+        var when = String(s.started_at || "");
+        return "<a class='ij-session-link' href='" + esc(sessionHref(s, payload)) + "'>" +
+          "<span>" + esc(when.slice(0, 10)) + " " + esc(when.slice(11, 16)) + "</span>" +
+          "<b>" + esc(s.minutes) + " min · " + esc(s.tracks) + " plays</b></a>";
+      }).join("");
+  }
+
+  function renderSessions(payload) {
+    var host = document.getElementById("ij-sessions");
+    var empty = document.getElementById("ij-sessions-empty");
+    var gap = document.getElementById("ij-sessions-gap");
+    if (gap) {
+      gap.textContent = payload && payload.gap_minutes ? payload.gap_minutes + " min gap" : "—";
+    }
+    renderLongestSessions(payload);
+    if (!payload || !payload.sessions) { empty.hidden = false; host.innerHTML = ""; return; }
+    empty.hidden = true;
+    var rows = [
+      ["Sessions", payload.sessions],
+      ["Average length", payload.avg_minutes + " min"],
+      ["Average tracks", payload.avg_tracks],
+      ["Total time", payload.total_hours + " h"],
+      ["Busiest start hour", payload.busiest_hour == null ? "—" : payload.busiest_hour + ":00"],
+      ["Longest", payload.longest ? payload.longest.minutes + " min (" + payload.longest.tracks + " tracks)" : "—"],
+    ];
+    host.innerHTML = rows.map(function (r) {
+      return "<div class='ij-stat'><span>" + r[0] + "</span><b>" + esc(r[1]) + "</b></div>";
+    }).join("") + (payload.openers && payload.openers.length
+      ? "<div class='ij-stat' style='border-top:1px solid var(--border-color);margin-top:6px'><span>Usual opener</span><b>" +
+        esc(payload.openers[0].track) + " (" + payload.openers[0].openings + "×)</b></div>"
+      : "");
+  }
+
+  window.runVibeSearch = function () {
+    var q = (document.getElementById("ij-vibe-q").value || "").trim();
+    var list = document.getElementById("ij-vibe-results");
+    var loading = document.getElementById("ij-vibe-loading");
+    var empty = document.getElementById("ij-vibe-empty");
+    if (q.length < 2) { empty.hidden = false; empty.textContent = "Type at least two characters."; return; }
+    loading.hidden = false;
+    empty.hidden = true;
+    fetch("/api/insights/vibe-search?q=" + encodeURIComponent(q) + "&limit=8")
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var items = data.items || [];
+        if (!items.length) {
+          list.innerHTML = "";
+          empty.hidden = false;
+          empty.textContent = data.detail || "No tracks match that vibe yet.";
+          return;
+        }
+        list.innerHTML = items.map(function (item) {
+          return "<li><span>" + esc(item.track) + " — <span style='color:var(--text-secondary)'>" +
+            esc(item.artist) + "</span></span><span class='ij-sim'>" + Math.round(item.similarity * 100) + "%</span></li>";
+        }).join("");
+      })
+      .catch(function (err) {
+        console.error("Vibe search failed:", err);
+        empty.hidden = false;
+        empty.textContent = "Vibe search failed.";
+      })
+      .finally(function () { loading.hidden = true; });
+  };
+
+  document.getElementById("ij-vibe-q").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") runVibeSearch();
+  });
+
+  function load() {
+    fetch("/api/insights/mood-journey?months=18")
+      .then(function (r) { return r.json(); })
+      .then(renderMoodJourney)
+      .catch(function (err) { console.error("Mood journey failed:", err); });
+    fetch("/api/insights/sessions?days=90")
+      .then(function (r) { return r.json(); })
+      .then(renderSessions)
+      .catch(function (err) { console.error("Sessions failed:", err); });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", load);
+  } else {
+    load();
+  }
+})();
+</script>
+{% endblock %}

@@ -219,12 +219,20 @@ class TestListMemories:
         mem1.created_at = None
         mem1.sentiment_score = None
         mem1.mood_tag = None
+        # F-11 added provenance and retirement to the response, so the row a fake
+        # session hands back has to carry them: a bare MagicMock would supply a
+        # mock object for ``session_id`` and fail the model's own validation.
+        mem1.session_id = "session-1"
+        mem1.last_recalled_at = None
 
         mock_scalars = MagicMock()
         mock_scalars.all.return_value = [mem1]
 
         mock_result = MagicMock()
-        mock_result.scalars.return_value = mock_scalars
+        # F-10 added the confidence column to the listing's select, so a row comes
+        # back as ``(ConversationMemory, confidence)`` rather than as the ORM object
+        # alone — the fake session has to answer in that shape.
+        mock_result.all.return_value = [(mem1, 0.8)]
         mock_result.scalar.return_value = 1
 
         mock_db = AsyncMock(spec=AsyncSession)
@@ -237,6 +245,7 @@ class TestListMemories:
             assert items.memories[0].id == 1
             assert items.memories[0].content == "User prefers upbeat music"
             assert items.memories[0].category == "preference"
+            assert items.memories[0].confidence == 0.8
 
         asyncio.run(_run())
 
@@ -311,3 +320,125 @@ class TestDeleteMemory:
             assert exc_info.value.status_code == 404
 
         asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# PATCH / POST retire|restore /api/memory/{id} — F-11's write side
+# ---------------------------------------------------------------------------
+
+
+def _memory_row(**overrides: object) -> MagicMock:
+    """A row as the routes read it — every column the projection touches."""
+    row = MagicMock()
+    row.id = 1
+    row.memory_text = "original text"
+    row.memory_type = "observation"
+    row.created_at = None
+    row.sentiment_score = 0.4
+    row.mood_tag = "neutral"
+    row.session_id = "session-1"
+    row.last_recalled_at = None
+    for key, value in overrides.items():
+        setattr(row, key, value)
+    return row
+
+
+def _result(value: object) -> MagicMock:
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = value
+    result.scalar.return_value = value
+    result.rowcount = 1
+    return result
+
+
+class TestMemoryEditing:
+    """Editing is partial by contract, and retiring is a flag, not a delete."""
+
+    def test_patch_writes_only_the_fields_it_was_sent(self) -> None:
+        import asyncio
+
+        from spotify_ai.api.ui_routes import MemoryUpdate, update_memory
+
+        row = _memory_row()
+        mock_db = AsyncMock(spec=AsyncSession)
+        mock_db.execute.side_effect = [_result(row), _result(None)]
+
+        item = asyncio.run(
+            update_memory(1, MemoryUpdate(content="edited on a phone"), db=mock_db)
+        )
+
+        assert row.memory_text == "edited on a phone"
+        # Untouched, not blanked: the model's ``exclude_unset`` is the reason.
+        assert row.mood_tag == "neutral"
+        assert row.sentiment_score == pytest.approx(0.4)
+        assert item.content == "edited on a phone"
+        assert item.retired is False
+
+    def test_patch_can_clear_the_mood_explicitly(self) -> None:
+        import asyncio
+
+        from spotify_ai.api.ui_routes import MemoryUpdate, update_memory
+
+        row = _memory_row()
+        mock_db = AsyncMock(spec=AsyncSession)
+        mock_db.execute.side_effect = [_result(row), _result(None)]
+
+        asyncio.run(update_memory(1, MemoryUpdate(mood_tag=None), db=mock_db))
+
+        # Sending the field as null is the explicit act of clearing it.
+        assert row.mood_tag is None
+
+    def test_retire_returns_the_entry_marked_retired(self) -> None:
+        import asyncio
+
+        from spotify_ai.api.ui_routes import retire_memory
+
+        row = _memory_row()
+        stamp = {"retired_at": {"1": "2026-09-28T00:00:00+00:00"}}
+        mock_db = AsyncMock(spec=AsyncSession)
+        # load, read the map, the upsert, read the map again
+        mock_db.execute.side_effect = [
+            _result(row),
+            _result(stamp),
+            _result(None),
+            _result(stamp),
+        ]
+
+        item = asyncio.run(retire_memory(1, db=mock_db))
+
+        assert item.retired is True
+        assert item.retired_at is not None
+
+    def test_restore_returns_the_entry_not_retired(self) -> None:
+        import asyncio
+
+        from spotify_ai.api.ui_routes import restore_memory
+
+        row = _memory_row()
+        mock_db = AsyncMock(spec=AsyncSession)
+        mock_db.execute.side_effect = [
+            _result(row),
+            _result({"retired_at": {"1": "2026-09-28T00:00:00+00:00"}}),
+            _result(None),
+            _result(None),
+        ]
+
+        item = asyncio.run(restore_memory(1, db=mock_db))
+
+        assert item.retired is False
+        assert item.retired_at is None
+
+    def test_unknown_memory_is_a_404_not_a_silent_write(self) -> None:
+        import asyncio
+
+        from fastapi import HTTPException
+
+        from spotify_ai.api.ui_routes import retire_memory
+
+        mock_db = AsyncMock(spec=AsyncSession)
+        mock_db.execute.side_effect = [_result(None)]
+
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(retire_memory(4242, db=mock_db))
+
+        assert exc_info.value.status_code == 404

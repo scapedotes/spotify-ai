@@ -13,6 +13,10 @@ wheels/
 .pytest_cache/
 .hypothesis/
 .ruff_cache/
+tests/e2e/artifacts/
+
+# Image-hygiene scan output (roadmap I-6): regenerated per run, never committed.
+.image-scan/
 
 # Logs
 logs
@@ -49,6 +53,8 @@ gha-creds-*.json
 # Large data files — never commit
 *.zip
 *.csv
+# …except the tiny committed dev fixture A-4 ships for scripts/dev_up.sh:
+!tests/fixtures/dev_fixture.csv
 /merged_full_spotify_extended.json
 data_to_import/
 screenshots/
@@ -66,3 +72,8 @@ screenshots/
 
 .taskmaster/reports/
 .taskmaster/logs/
+
+# Agentic campaign runtime state (plan snapshot + worklog live here; the plan
+# itself is rebuilt by ops/agentic/seed_plan.py)
+ops/agentic/state/
+ops/agentic/plan.json

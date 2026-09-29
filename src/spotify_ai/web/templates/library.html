@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{#
+  ============================================================================
+  D-1 · Library — the playlist grid (IMG-2 / IMG-8).
+
+  Three fixed columns at every width, because that *is* the phone layout the
+  images settle on: a cover, its name, and one line of metadata per card, all
+  reachable with a thumb.  Each card is a real <a> to the playlist it names when
+  the row carries a genuine ``spotify:playlist:<id>`` (that is what
+  ``LibraryPlaylist.spotify_url`` decides; a synthetic ``local:`` id links
+  nowhere rather than to a page that does not exist).  The in-app destination —
+  D-2's playlist detail — is a later item, and this link becomes it.
+
+  The grid is rendered server-side in the order the database produced, so the
+  page's contents are the request's contents: no client sort, no client filter,
+  and the same HTML without JavaScript.
+
+  The cover is an <img> with an empty alt and ``aria-hidden``: the caption beside
+  it already names the playlist, and a screen reader should hear the name once.
+
+  The inline block is here for the same reason ``_library_sheet.html`` explains —
+  the component layer belongs to another item this wave — and states no colour or
+  spacing literal of its own, so the census in ``tests/test_design_tokens.py``
+  does not move.
+  ============================================================================
+#}
+{% block title %}Library — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<style>
+  .library-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-md); }
+  .library-search { display: flex; align-items: center; gap: var(--space-xs); margin-inline-start: auto; }
+  .library-search-input { min-width: 0; }
+  .library-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-md);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .library-card { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
+  .library-card-cover {
+    display: block;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-input);
+  }
+  .library-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .library-card-name {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .library-card-name a { color: var(--color-text); text-decoration: none; }
+  .library-card-name a:hover { text-decoration: underline; }
+  .library-card-meta {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-secondary);
+  }
+  .library-card-ownership {
+    display: inline-block;
+    padding: 0 var(--space-2xs);
+    border-radius: var(--radius-sm);
+    background: var(--color-accent-dim);
+    color: var(--color-text);
+    font-size: var(--font-size-2xs);
+    text-transform: uppercase;
+  }
+  .library-empty { margin: var(--space-lg) 0; }
+</style>
+
+<header class="page-header library-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Library</h1>
+    <p class="page-subtitle" data-testid="library-subtitle">
+      {#- The count is the *matches* for the current search, from the same
+          statement that produced the cards, so the heading cannot disagree
+          with the grid under it. -#}
+      {{ '{:,}'.format(grid.counts.total) }} playlist{{ '' if grid.counts.total == 1 else 's' }}
+      {%- if grid.query %} matching &ldquo;{{ grid.query }}&rdquo;{% endif %}
+      {%- if filters_labels %} filtered by {{ filters_labels | join(', ') }}{% endif %}
+      &mdash; {{ sort_label }}, {{ filter_label }}
+    </p>
+  </div>
+  {#- Search: an ordinary GET form. Enter submits, the term lands in the URL, and
+      the current sort, filter and D-4 filters travel with it as hidden fields so
+      searching does not silently reset the sheet. -#}
+  <form class="library-search" method="get" action="/library" role="search">
+    <input class="search-input library-search-input" type="search" name="q"
+           value="{{ grid.query }}" placeholder="Search playlists"
+           aria-label="Search playlists by name" autocomplete="off"
+           autocapitalize="off" spellcheck="false" data-library-search>
+    <input type="hidden" name="sort" value="{{ grid.sort }}">
+    <input type="hidden" name="filter" value="{{ grid.filter }}">
+    {% for name, value in filters_params.items() %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <button class="ui-btn ui-btn-secondary" type="submit">Search</button>
+  </form>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The library could not be read, so no playlists are shown. The search box and the sort/filter sheet below still work; they will render playlists as soon as the database answers.</p>
+  </div>
+</div>
+{% endif %}
+
+{% include "partials/_library_sheet.html" %}
+{% include "partials/_track_filters.html" %}
+
+{% if grid.cards %}
+<ul class="library-grid" data-testid="library-grid">
+  {% for card in grid.cards %}
+  <li class="library-card" data-testid="library-card"
+      data-playlist-id="{{ card.id }}" data-ownership="{{ card.ownership }}">
+    {% if card.spotify_url %}
+    <a class="library-card-cover" href="{{ card.spotify_url }}" rel="noopener" target="_blank"
+       aria-hidden="true" tabindex="-1">
+      <img class="library-cover" src="{{ cover_path(card.id) }}" alt="" aria-hidden="true"
+           width="300" height="300" loading="lazy" decoding="async">
+    </a>
+    {% else %}
+    <div class="library-card-cover" aria-hidden="true">
+      <img class="library-cover" src="{{ cover_path(card.id) }}" alt="" aria-hidden="true"
+           width="300" height="300" loading="lazy" decoding="async">
+    </div>
+    {% endif %}
+    <p class="library-card-name" title="{{ card.name }}">
+      {# D-2 · the card's name opens the playlist *in the app* — the detail page
+         D-1 deferred to this item ("this link becomes it").  The cover tap keeps
+         going straight to Spotify and the meta line carries an explicit Spotify
+         link, so the external destination is not lost, only demoted. #}
+      <a href="/playlist/{{ card.id }}">{{ card.name }}</a>
+    </p>
+    <p class="library-card-meta">
+      <span class="library-card-ownership">{{ card.ownership }}</span>
+      <span data-testid="library-card-tracks">{{ '{:,}'.format(card.track_count) }} track{{ '' if card.track_count == 1 else 's' }}</span>
+      {%- set duration = card.total_duration_ms | library_duration %}
+      {%- if duration %}
+      <span data-testid="library-card-duration"> · {{ duration }}</span>
+      {%- endif %}
+      {%- if card.last_modified %}
+      <span data-testid="library-card-modified"> · modified {{ card.last_modified.isoformat() }}</span>
+      {%- endif %}
+      {%- if card.spotify_url %}
+      <a class="library-card-spotify" data-testid="library-card-spotify" href="{{ card.spotify_url }}" rel="noopener" target="_blank"> · Spotify</a>
+      {%- endif %}
+    </p>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty-state library-empty" data-testid="library-empty">
+  <h2>No playlists to show</h2>
+  <p>
+    {% if grid.query %}
+    Nothing in the library matches &ldquo;{{ grid.query }}&rdquo;{% if grid.filter != 'all' %} under the {{ filter_label }} filter{% endif %}{% if filters_labels %} with {{ filters_labels | join(', ') }} applied{% endif %}.
+    {% elif filters_labels %}
+    No playlist in the library holds a track matching {{ filters_labels | join(', ') }}{% if grid.filter != 'all' %} among the {{ filter_label | lower }} ones{% endif %}.
+    {% elif grid.filter != 'all' %}
+    No playlist in the library is {{ filter_label | lower }}.
+    {% else %}
+    The library has no playlists yet.
+    {% endif %}
+  </p>
+</div>
+{% endif %}
+{% endblock %}

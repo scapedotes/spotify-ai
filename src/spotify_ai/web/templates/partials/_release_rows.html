@@ -1,0 +1,62 @@
+{#
+  E-6 · Releases — the scored rows.
+
+  One partial, two callers: ``releases.html`` renders it as the list, and it is
+  the surface B-4's four-state contract is registered against
+  (``web/surfaces.py``, ``releases``).  Each row prints the release as Spotify
+  described it, the match score, and the row's own evidence
+  (``services/releases.explain``): the artist's rank in the affinity list with
+  its play count, the genre the genre term came from, and the terms the score is
+  made of.  A row that names its evidence is a row that can be argued with.
+
+  **No album art, no year-only dates.**  No table in this schema holds an image
+  URL, and Spotify's coarse dates are rendered exactly as it returned them
+  (``2026-09``), never padded into a day nobody stated — the padding exists only
+  for the window comparison.
+
+  The rows drawn here are the ones we do **not** already hold tracks from; the
+  ones we do are counted by the page above (``already_held_count``), because
+  "you already have this" is information, and a list that silently dropped them
+  would read as "nothing came out".
+#}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _rows = releases.rows if releases else [] %}
+{% set _state = surface_state(_rows, db_offline) %}
+{% for release in _rows %}
+<li class="ranked-item release-row" data-release-row="{{ release.album_id }}"
+    data-release-score="{{ '%.1f'|format(release.score) }}"
+    data-release-held="{{ 'true' if release.already_held else 'false' }}"
+    data-release-artist="{{ release.artist_id }}">
+  <div class="ranked-info">
+    <span class="ranked-name">{{ release.name }}</span>
+    <span class="ranked-sub">
+      {{ release.artist_name }} ·
+      {% if release.album_type %}{{ release.album_type }} ·{% endif %}
+      released {{ release.release_date }}
+      {%- if release.total_tracks %} · {{ release.total_tracks }} tracks{% endif %}
+    </span>
+    <span class="ui-badge ui-badge-accent" data-release-match
+          title="match score against your taste profile">{{ '%.1f'|format(release.score) }}/100</span>
+    <span class="ui-text-muted release-why" data-release-why>{{ release.why }}</span>
+    {% if release.spotify_url %}
+    <a class="ui-btn ui-btn-secondary" href="{{ release.spotify_url }}"
+       target="_blank" rel="noopener" data-release-spotify>Open on Spotify</a>
+    {% endif %}
+  </div>
+</li>
+{% endfor %}
+<li class="release-more" id="releases-more" data-surface="releases" data-surface-state="{{ _state }}">
+  {% if _rows %}
+  <p class="ui-text-muted">That is every new release this window holds, best match
+    first — the rows we already have tracks from are counted above, not listed.</p>
+  {% else %}
+  <div class="ui-empty release-empty">
+    {% if _state == "error" %}
+    {{ surface_state_block("error", "New releases are unavailable while the database cannot be read.", surface="releases", title="Unavailable") }}
+    {% else %}
+    {{ surface_state_block("empty", releases.empty_reason if (releases and releases.empty_reason) else "No new releases from the artists you follow right now.", surface="releases", title="No new releases") }}
+    {% endif %}
+    <a class="ui-btn ui-btn-secondary" href="/discover">Back to Discover</a>
+  </div>
+  {% endif %}
+</li>

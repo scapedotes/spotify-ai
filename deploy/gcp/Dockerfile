@@ -17,8 +17,14 @@
 
 # syntax=docker/dockerfile:1
 
+# Base images are pinned by digest as well as tag (roadmap I-6): a tag is a
+# moving reference, so a tag-only FROM builds a different image next month and
+# the scanned image would not be the deployed one.  Refresh a digest with
+# `docker buildx imagetools inspect <ref> --format '{{.Manifest.Digest}}'`;
+# `scripts/image_scan.py` scans exactly what is pinned here.
+
 # ── Stage 1: dependencies + the embedding model ──────────────────────────────
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim@sha256:7cf77f594be8042dab6daa9fe326f90962252268b4f120a7f5dccce4d947e6c1 AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -42,7 +48,7 @@ print('embedding model ready:', len(next(iter(m.embed(['warmup']))))); \
 "
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
-FROM python:3.14-slim-bookworm AS runtime
+FROM python:3.14-slim-bookworm@sha256:82bc3c539b8813ada9d68c63b40158fa002f7f33de9bf3312a3dfdc0620dff56 AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

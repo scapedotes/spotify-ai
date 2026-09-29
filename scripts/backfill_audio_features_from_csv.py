@@ -148,8 +148,7 @@ def read_source(path: Path, wanted: set[str]) -> tuple[dict[str, dict], int, int
             print(f"  ! no URI column in {path.name}; skipping", file=sys.stderr)
             return {}, 0, 0
         cols = {
-            key: _resolve(header, aliases)
-            for key, aliases in COLUMN_ALIASES.items()
+            key: _resolve(header, aliases) for key, aliases in COLUMN_ALIASES.items()
         }
 
         for row in reader:
@@ -157,8 +156,11 @@ def read_source(path: Path, wanted: set[str]) -> tuple[dict[str, dict], int, int
             uri = (row.get(uri_col) or "").strip()
             if uri not in wanted or uri in features:
                 continue
-            values = {name: _to_float(row.get(col)) if col else None
-                      for name, col in cols.items() if name in FLOAT_COLUMNS}
+            values = {
+                name: _to_float(row.get(col)) if col else None
+                for name, col in cols.items()
+                if name in FLOAT_COLUMNS
+            }
             if any(values.get(name) is None for name in FLOAT_COLUMNS):
                 continue  # incomplete row: the target columns are NOT NULL
             record: dict[str, Any] = dict(values)
@@ -174,7 +176,9 @@ def load_track_ids() -> dict[str, int]:
     """Map spotify:track: URI -> tracks.id for every track in the database."""
     with sync_engine.connect() as conn:
         rows = conn.execute(
-            text("SELECT spotify_uri, id FROM tracks WHERE spotify_uri LIKE 'spotify:track:%'")
+            text(
+                "SELECT spotify_uri, id FROM tracks WHERE spotify_uri LIKE 'spotify:track:%'"
+            )
         ).fetchall()
     return {uri: track_id for uri, track_id in rows}
 
@@ -196,7 +200,9 @@ def upsert(records: list[dict], batch_size: int) -> int:
     columns = ("track_id", *FLOAT_COLUMNS, *TEXT_COLUMNS)
     max_rows = 60_000 // len(columns)
     if batch_size > max_rows:
-        print(f"batch size {batch_size} exceeds the bind-parameter ceiling; using {max_rows}")
+        print(
+            f"batch size {batch_size} exceeds the bind-parameter ceiling; using {max_rows}"
+        )
         batch_size = max_rows
 
     table = cast(Table, TrackFeatures.__table__)
@@ -225,11 +231,15 @@ def main() -> None:
     """Run the backfill end to end."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--source", action="append", required=True,
+        "--source",
+        action="append",
+        required=True,
         help="CSV with audio features (repeatable; earlier files win)",
     )
     parser.add_argument("--batch-size", type=int, default=1000)
-    parser.add_argument("--dry-run", action="store_true", help="report only, write nothing")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="report only, write nothing"
+    )
     args = parser.parse_args()
 
     started = time.time()
@@ -253,7 +263,9 @@ def main() -> None:
         print("\nNothing to backfill.")
         return
 
-    records = [{"track_id": track_ids[uri], **record} for uri, record in collected.items()]
+    records = [
+        {"track_id": track_ids[uri], **record} for uri, record in collected.items()
+    ]
     print(f"\nwriting {len(records):,} feature rows ...")
     if args.dry_run:
         print("dry run: no rows written")
@@ -266,9 +278,7 @@ def main() -> None:
 
     with sync_engine.connect() as conn:
         total, with_vec = conn.execute(
-            text(
-                "SELECT count(*), count(feature_vector) FROM track_features"
-            )
+            text("SELECT count(*), count(feature_vector) FROM track_features")
         ).one()
         tracks = conn.execute(text("SELECT count(*) FROM tracks")).scalar_one()
 

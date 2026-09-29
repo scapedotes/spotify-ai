@@ -20,24 +20,24 @@
 <section class="dashboard-section">
   <div class="card" style="border: 1px solid rgba(139, 92, 246, 0.3); background: rgba(139, 92, 246, 0.04);">
     <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
-      <h2 class="card-title" style="color: #a78bfa; display: flex; align-items: center; gap: 8px;">
+      <h2 class="card-title" style="color: var(--color-purple); display: flex; align-items: center; gap: 8px;">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
         AI Taste & Trend Overlap Summary
       </h2>
-      <span class="badge" style="background: #8b5cf6; color: #fff; font-size: 0.9rem; padding: 6px 12px;">85% Cultural Alignment</span>
+      <span class="badge" style="background: var(--color-purple); color: var(--color-text-inverse); font-size: 0.9rem; padding: 6px 12px;">85% Cultural Alignment</span>
     </div>
     <div class="card-body">
       <div id="ai-insights-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px;">
         <div class="stat-card" style="padding: 16px;">
-          <h4 style="color: #a78bfa; margin-bottom: 6px;">Billboard Hot 100 Sync</h4>
+          <h4 style="color: var(--color-purple); margin-bottom: 6px;">Billboard Hot 100 Sync</h4>
           <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">High alignment with weekly chart toppers including The Weeknd, Taylor Swift, and Kendrick Lamar.</p>
         </div>
         <div class="stat-card" style="padding: 16px;">
-          <h4 style="color: #38bdf8; margin-bottom: 6px;">Pitchfork Best New Music</h4>
+          <h4 style="color: var(--color-info); margin-bottom: 6px;">Pitchfork Best New Music</h4>
           <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">Matches critical darlings like Charli xcx (BRAT 9.2) and Chappell Roan.</p>
         </div>
         <div class="stat-card" style="padding: 16px;">
-          <h4 style="color: #f43f5e; margin-bottom: 6px;">Spotify Viral 50 Pulse</h4>
+          <h4 style="color: var(--color-danger); margin-bottom: 6px;">Spotify Viral 50 Pulse</h4>
           <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">42% overlap with viral social media trends like Sabrina Carpenter and Hozier.</p>
         </div>
       </div>
@@ -58,7 +58,7 @@
       </div>
     </div>
     <div class="card-body">
-      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
+      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px;">
         <div style="text-align: center; padding: 40px; color: var(--text-secondary); grid-column: 1 / -1;">
           Loading cultural references...
         </div>
@@ -134,7 +134,7 @@
           html += '    <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0 0 12px 0;">' + esc(item.reference_text || '') + '</p>';
           html += '  </div>';
           if (item.source_url) {
-            html += '  <a href="' + escAttr(item.source_url) + '" target="_blank" style="font-size: 0.8rem; color: #1db954; text-decoration: none; display: flex; align-items: center; gap: 4px;">';
+            html += '  <a href="' + escAttr(item.source_url) + '" target="_blank" class="source-link" style="font-size: 0.8rem; color: var(--accent); text-decoration: none; display: flex; align-items: center; gap: 4px;">';
             html += '    View Source <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
             html += '  </a>';
           }

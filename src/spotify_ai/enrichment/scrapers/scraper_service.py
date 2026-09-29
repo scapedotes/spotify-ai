@@ -16,6 +16,7 @@ from spotify_ai.enrichment.scrapers.billboard import BillboardScraper
 from spotify_ai.enrichment.scrapers.pitchfork import PitchforkScraper
 from spotify_ai.enrichment.scrapers.pitchfork_bnm import PitchforkBNMScraper
 from spotify_ai.enrichment.scrapers.podcast_rss import PodcastRssScraper
+from spotify_ai.enrichment.scrapers.spotify_listeners import SpotifyListenersScraper
 from spotify_ai.enrichment.scrapers.spotify_viral import SpotifyViralScraper
 from spotify_ai.enrichment.scrapers.trap_radio import TrapRadioScraper
 
@@ -33,8 +34,13 @@ class ScraperService:
         self.settings = settings or Settings()
         self._http_client = http_client
 
-        # Build individual scrapers, sharing the HTTP client.
+        # Build individual scrapers, sharing the HTTP client.  The listener chart
+        # runs first (F-12): it is the source that actually matches this library
+        # at scale, so a bounded pass spends its budget there before the feeds.
         self.scrapers: list[Any] = [
+            SpotifyListenersScraper(
+                settings=self.settings, http_client=self._http_client
+            ),
             PitchforkScraper(settings=self.settings, http_client=self._http_client),
             PodcastRssScraper(settings=self.settings, http_client=self._http_client),
             TrapRadioScraper(settings=self.settings, http_client=self._http_client),

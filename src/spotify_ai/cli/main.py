@@ -16,6 +16,7 @@ Subcommands:
 
 import argparse
 import asyncio
+import json
 import sys
 import time
 from typing import Any
@@ -35,7 +36,9 @@ async def _run_analytics(coro: Any) -> Any:
 
     _settings = Settings()
     async with async_session_factory() as session:
-        svc = AnalyticsService(session, data_anchor_date=_settings.data_anchor_date)
+        svc = AnalyticsService(
+            session, data_anchor_date=_settings.effective_data_anchor_date()
+        )
         return await coro(svc)
 
 
@@ -120,8 +123,16 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("cloud", help="S3 export and backup")
     c_sub = c.add_subparsers(dest="subcommand", required=True)
 
-    c_sub.add_parser("export", help="Export listening history and analytics to S3")
-    c_sub.add_parser("list", help="List S3 exports")
+    c_export = c_sub.add_parser(
+        "export", help="Export listening history and analytics to cloud storage"
+    )
+    c_export.add_argument(
+        "--signed-url-ttl",
+        type=int,
+        default=15,
+        help="Minutes the printed download URL stays valid (default 15)",
+    )
+    c_sub.add_parser("list", help="List cloud storage exports")
 
     # -- data --
     d = sub.add_parser("data", help="Import and inspect streaming data")
@@ -166,12 +177,329 @@ def build_parser() -> argparse.ArgumentParser:
         help="API enrichment pipeline",
     )
 
+    # -- job -- one learning job, headless, for Cloud Run Jobs + Cloud Scheduler
+    j = sub.add_parser(
+        "job",
+        help="Run one background learning job and exit (used by Cloud Run Jobs)",
+    )
+    j.add_argument(
+        "name",
+        choices=[
+            "ingest",
+            "enrich",
+            "taste",
+            "snapshots",
+            "vibe-backfill",
+            "digest",
+            "discover",
+            "cost",
+            "memory-rebuild",
+            "archive",
+        ],
+        help="Which learning job to run once",
+    )
+
+    # -- second-genres -- the second genre source for played-but-genreless
+    # artists, with a provenance row per genre (roadmap F-13 / KI-011)
+    sg = sub.add_parser(
+        "second-genres",
+        help="Ask a second genre source about played artists Spotify gave no "
+        "genres for (F-13), and report where every genre came from",
+    )
+    sg.add_argument(
+        "--source",
+        default=None,
+        choices=["off", "musicbrainz", "lastfm", "discogs"],
+        help="Override SECOND_GENRE_SOURCE for this run",
+    )
+    sg.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Max artists this run (0 = the whole queue)",
+    )
+    sg.add_argument(
+        "--min-plays",
+        type=int,
+        default=None,
+        help="Only artists with at least this many plays (default: SECOND_GENRE_MIN_PLAYS)",
+    )
+    sg.add_argument(
+        "--status",
+        action="store_true",
+        help="Report the source, the queue and the provenance coverage; call nothing",
+    )
+    sg.add_argument(
+        "--backfill-provenance",
+        action="store_true",
+        help="Label every already-stored genre 'spotify' and print the coverage",
+    )
+    sg.add_argument("--json", action="store_true", help="Print the result as JSON")
+
+    # -- pool-plan -- the derived connection pool, stated (roadmap I-6)
+    pp = sub.add_parser(
+        "pool-plan",
+        help="Print the connection-pool sizing derived from Cloud Run's maxScale "
+        "and the database's max_connections",
+    )
+    pp.add_argument("--json", action="store_true", help="Print the numbers as JSON")
+
+    # -- cost -- the month's number, the alerts and the spend brake (H-8)
+    c = sub.add_parser(
+        "cost",
+        help="Show the month's cost, fire the budget alerts, report the brake (H-8)",
+    )
+    c.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare the month's spend to the budget and fire the alerts it has crossed",
+    )
+    c.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --check: say what would fire without recording it",
+    )
+    c.add_argument(
+        "--force",
+        action="store_true",
+        help="With --check: re-fire thresholds already recorded this month",
+    )
+    c.add_argument(
+        "--budget",
+        type=float,
+        default=None,
+        help="Monthly budget in USD (default: MONTHLY_BUDGET_USD, else 50)",
+    )
+    c.add_argument("--json", action="store_true", help="Print the report as JSON")
+
+    ms = sub.add_parser(
+        "memory-sweep",
+        help="Retire the memories decay has made stale and low-value (F-10)",
+    )
+    # The limit's default is the sweep's own constant, read in the handler: this
+    # module keeps every ai/ import lazy so `--help` works without them, and the
+    # number therefore has one home instead of one here and one there.
+    ms.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="How many memories one pass reads (default: the sweep's own bounded limit)",
+    )
+    ms.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Say what would be retired without retiring it",
+    )
+
     return parser
+
+
+def _handle_memory_sweep(args: argparse.Namespace) -> int:
+    """Retire the memories decay has made stale and low-value (roadmap F-10).
+
+    Prints what it retired, and the ids, so *"the sweep ran and found nothing"* and
+    *"the sweep never ran"* are distinguishable from the outside — which is the
+    failure mode this command exists to make visible rather than the one it guards.
+
+    Exit codes: 0 when the pass completed (whether or not it retired anything), 2
+    when the lifecycle ledger is not in the database (migration 022 not applied), so
+    a cron entry can tell "nothing to do" from "cannot do it yet".
+    """
+    from spotify_ai.ai.memory.lifecycle import SWEEP_LIMIT, sweep
+    from spotify_ai.db.session import async_session_factory
+
+    async def _run() -> list[int]:
+        async with async_session_factory() as session:
+            retired = await sweep(
+                session,
+                limit=args.limit or SWEEP_LIMIT,
+                dry_run=args.dry_run,
+            )
+            if not args.dry_run:
+                await session.commit()
+            return retired
+
+    try:
+        retired = asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 — reported, and the code says which
+        print(
+            f"memory-sweep could not run: {type(exc).__name__}: {exc}", file=sys.stderr
+        )
+        return 2
+
+    verb = "would retire" if args.dry_run else "retired"
+    print(f"memory-sweep: {verb} {len(retired)} memory(ies)")
+    if retired:
+        shown = ", ".join(str(memory_id) for memory_id in retired[:20])
+        print(f"  ids: {shown}{' …' if len(retired) > 20 else ''}")
+    return 0
+
+
+def _handle_pool_plan(args: argparse.Namespace) -> None:
+    """Print the derived connection-pool sizing (roadmap I-6).
+
+    The point of the derivation is that it can be *read*, so it is printed with
+    its arithmetic rather than as two bare numbers: given maxScale, the database's
+    ``max_connections`` and the reserve, anyone can check the result against the
+    database's own limit.  ``--json`` is for a deploy script that wants the pair.
+    """
+    from spotify_ai.config.settings import Settings
+
+    plan = Settings().pool_sizing()
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "max_instances": plan.max_instances,
+                    "max_connections": plan.max_connections,
+                    "reserve": plan.reserve,
+                    "per_instance": plan.per_instance,
+                    "pool_size": plan.pool_size,
+                    "max_overflow": plan.max_overflow,
+                    "worst_case": plan.worst_case,
+                    "fits": plan.fits,
+                }
+            )
+        )
+        return
+    print(plan.describe())
 
 
 # ---------------------------------------------------------------------------
 # Display helpers
 # ---------------------------------------------------------------------------
+
+
+def _handle_second_genres(args: argparse.Namespace) -> int:
+    """Second genre source for played-but-genreless artists (roadmap F-13).
+
+    Three modes, all read-only unless a drain is actually asked for:
+
+    * ``--status``               what the source is, how big the queue is, and
+                                 how much of the genre data has provenance;
+    * ``--backfill-provenance``  label every already-stored genre ``spotify``;
+    * (default)                  drain the queue, bounded by ``--limit``.
+
+    The drain is rate-limit aware and resumable, so a bounded run is a
+    checkpoint rather than a restart: run it again and it continues.
+    """
+    import json
+
+    from sqlalchemy.orm import Session
+
+    from spotify_ai.config.settings import Settings
+    from spotify_ai.db.session import sync_engine
+    from spotify_ai.enrichment.genre_sources import configured_source
+    from spotify_ai.services.genre_provenance_service import GenreProvenanceService
+
+    overrides: dict[str, Any] = {}
+    if args.source:
+        overrides["second_genre_source"] = args.source
+    settings = Settings(**overrides) if overrides else Settings()
+
+    # The provenance half (labelling genres that are already stored) needs no
+    # source and calls none, so it runs with ``off`` too; only an actual drain
+    # refuses without a configured source.
+    with Session(sync_engine) as db:
+        service = GenreProvenanceService(
+            db, configured_source(settings=settings), settings=settings
+        )
+        if args.backfill_provenance:
+            created = service.backfill_spotify_provenance()
+            payload = {
+                "backfilled": created,
+                "provenance": service.provenance_summary(),
+            }
+            print(
+                json.dumps(payload, indent=2)
+                if args.json
+                else _format_provenance(payload)
+            )
+            return 0
+
+        if args.status:
+            payload = service.status()
+            print(
+                json.dumps(payload, indent=2) if args.json else _format_status(payload)
+            )
+            return 0
+
+        if service.source is None:
+            print(
+                "no second genre source configured: set SECOND_GENRE_SOURCE="
+                "musicbrainz (key-less) or pass --source",
+                file=sys.stderr,
+            )
+            return 2
+
+        result = service.run(min_plays=args.min_plays, max_artists=args.limit)
+        payload = result.as_dict()
+        payload["provenance"] = service.provenance_summary()
+        payload["remaining"] = service.pending_count()
+
+    print(
+        json.dumps(payload, indent=2) if args.json else _format_second_genres(payload)
+    )
+    return 0
+
+
+def _format_second_genres(payload: dict[str, Any]) -> str:
+    """Human-readable summary of one secondary-genre run."""
+    lines = [
+        f"source:            {payload.get('source')}",
+        f"artists checked:   {payload.get('artists_checked')}",
+        f"artists filled:    {payload.get('artists_filled')}",
+        f"genres recorded:   {payload.get('genres_recorded')}",
+        f"lookups:           {payload.get('lookups')} (cache hits: {payload.get('cache_hits')})",
+        f"empty answers:     {payload.get('empties')}",
+        f"errors:            {payload.get('errors')}",
+        f"waited:            {payload.get('waited_seconds')}s (rate limit)",
+        f"still pending:     {payload.get('remaining')}",
+    ]
+    provenance = payload.get("provenance") or {}
+    lines.append(
+        "provenance:        {with_provenance}/{genre_rows} genre rows labelled, "
+        "{missing} missing".format(**provenance)
+        if provenance
+        else "provenance:        unknown"
+    )
+    return "\n".join(lines)
+
+
+def _format_status(payload: dict[str, Any]) -> str:
+    """Human-readable provenance/queue status."""
+    pending = payload.get("pending")
+    lines = [
+        f"second source:     {payload.get('source')} (available: {payload.get('available')})",
+        f"terms:             {payload.get('terms')}",
+        f"min interval:      {payload.get('min_interval_seconds')}s between calls",
+        f"genreless played:  {payload.get('genreless_played')}",
+        f"pending:           {pending if pending is not None else 'n/a (no source configured)'}",
+    ]
+    provenance = payload.get("provenance") or {}
+    lines.append(
+        "genre rows:        {genre_rows} ({with_provenance} labelled, {missing} missing)".format(
+            **provenance
+        )
+        if provenance
+        else "genre rows:        unknown"
+    )
+    if provenance.get("by_source"):
+        lines.append(f"by source:         {provenance['by_source']}")
+    return "\n".join(lines)
+
+
+def _format_provenance(payload: dict[str, Any]) -> str:
+    """Human-readable provenance backfill result."""
+    provenance = payload.get("provenance") or {}
+    return "\n".join(
+        [
+            f"rows inserted:     {payload.get('backfilled')}",
+            "genre rows:        {genre_rows} ({with_provenance} labelled, "
+            "{missing} missing)".format(**provenance),
+            f"by source:         {provenance.get('by_source')}",
+        ]
+    )
 
 
 def _print_table(rows: list[dict[str, Any]], headers: list[str]) -> None:
@@ -271,6 +599,126 @@ def _handle_recommend(args: argparse.Namespace) -> None:
         print()
 
 
+def _handle_job(args: argparse.Namespace) -> int:
+    """Run one learning job headlessly and return the process exit code.
+
+    This is the Cloud Run Jobs entrypoint for work that used to happen inside the
+    web process on an asyncio timer, where it only ran while an instance happened
+    to be alive (KI-004).  A failed job must be a failed *execution*, otherwise
+    the run history and any alert on it are worthless — hence the exit code
+    rather than a printed warning.
+    """
+    import json
+
+    from spotify_ai.services.learning_scheduler import LearningScheduler
+
+    scheduler = LearningScheduler()
+
+    async def _run() -> dict[str, Any]:
+        return await scheduler.run_job(args.name)
+
+    result = asyncio.run(_run())
+    print(json.dumps(result, indent=2, default=str))
+
+    status = (
+        str(result.get("status", "success")) if isinstance(result, dict) else "success"
+    )
+    #: ``skipped`` is a job the cost brake refused to start (roadmap H-8): the
+    #: guardrail working is not a failed execution, and exiting non-zero here
+    #: would fire the *failure* alert in place of the cost one.
+    if status not in {"success", "skipped"}:
+        print(f"job {args.name} reported status={status}", file=sys.stderr)
+        return 1
+    if status == "skipped":
+        print(
+            f"job {args.name} skipped: {result.get('reason', 'see report')}",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _handle_cost(args: argparse.Namespace) -> int:
+    """Print the month's cost; ``--check`` fires the 50/80/100 % alerts (H-8).
+
+    Read-only unless asked: a *report* must never write, and firing an alert is
+    the one thing this command does on purpose.  The budget comes from
+    ``--budget`` when given, otherwise from ``MONTHLY_BUDGET_USD`` — the same
+    number the scheduled ``spotify-ai job cost`` uses, so a manual run and the
+    cron cannot disagree about what "80 %" means.
+    """
+    import json
+
+    from spotify_ai.services.cost_guardrails import CostGuardrails
+
+    guardrails = CostGuardrails(budget_usd=args.budget)
+    if args.check:
+        report = guardrails.check(dry_run=args.dry_run, force=args.force)
+    else:
+        report = guardrails.report()
+
+    if args.json:
+        print(json.dumps(report, indent=2, default=str))
+        return 0
+
+    print(f"Cost — {report['label']}")
+    print(
+        f"  budget        ${report['budget_usd']:.2f}"
+        f"  (thresholds {'/'.join(str(t) for t in report['alerts']['thresholds'])} %)"
+    )
+    print(
+        f"  spent         ${report['spent_usd']:.2f}"
+        f"  ({report['percent']:.1f} % of budget;"
+        f" ${report['spent_low_usd']:.2f}–${report['spent_high_usd']:.2f} across the priced range)"
+    )
+    print(
+        f"  infrastructure ${report['infra']['usd']:.2f} at list price"
+        f" (${report['infra']['low_usd']:.2f}–${report['infra']['high_usd']:.2f})"
+    )
+    _print_table(
+        [
+            {
+                "resource": item["resource"],
+                "usd": f"${item['mid_usd']:.2f}",
+                "range": f"${item['low_usd']:.2f}–${item['high_usd']:.2f}",
+                "read": item["read_on"],
+            }
+            for item in report["infra"]["items"]
+        ],
+        ["resource", "usd", "range", "read"],
+    )
+    llm = report["llm"]
+    print(
+        f"  llm usage     ${llm['usd']:.4f} measured"
+        f" ({llm['costed_runs']} of {llm['runs']} run(s) carried a cost_usd)"
+    )
+    alerts = report["alerts"]
+    print(
+        f"  alerts        reached {alerts['reached'] or 'none'},"
+        f" fired {alerts['fired'] or 'none'},"
+        f" next {alerts['next'] if alerts['next'] is not None else 'none — budget spent'}"
+    )
+    if args.check:
+        fired = [item["threshold"] for item in report["fired"]]
+        print(
+            f"  this run      {'would fire ' if args.dry_run else 'fired '}"
+            f"{fired or 'nothing'}"
+            + (" (dry run, nothing recorded)" if args.dry_run else "")
+        )
+    brake = report["brake"]
+    print(
+        f"  brake         {'engaged' if brake['engaged'] else 'open'}"
+        f" at {brake['at_percent']} %"
+        + ("" if brake["enabled"] else " (disabled by COST_BRAKE_ENABLED=false)")
+        + f" — gates {', '.join(brake['jobs'])}"
+    )
+    print(f"  digest line   {report['digest_line']}")
+    print("  free tier")
+    for item in report["free_tier"]:
+        mark = "free " if item["free_tier"] else "billed"
+        print(f"    {mark} {item['resource']}: {item['ends']}")
+    return 0
+
+
 def _handle_cloud_export(args: argparse.Namespace) -> None:
     """Export listening history and analytics summary to S3."""
     from spotify_ai.db.session import get_connection_async
@@ -282,9 +730,20 @@ def _handle_cloud_export(args: argparse.Namespace) -> None:
             return await client.export_analytics_csv(session)
 
     result = asyncio.run(_do_export())
-    print("Exported to S3:")
+    print(f"Exported to {client._provider} storage:")
     for label, key in result.items():
-        print(f"  {label}: s3://{client._bucket}/{key}")
+        print(f"  {label}: {client._bucket}/{key}")
+
+    # A URL that works from anywhere without credentials, which is the point of
+    # putting exports in a bucket whose public access is prevented.  Providers
+    # that cannot sign say so instead of printing a URL that would not work.
+    try:
+        ttl = getattr(args, "signed_url_ttl", 15)
+        print(f"\nDownload (valid {ttl} minutes, no credentials needed):")
+        for label, key in result.items():
+            print(f"  {label}: {client.signed_download_url(key, ttl_minutes=ttl)}")
+    except NotImplementedError as exc:
+        print(f"\nNo download URL: {exc}")
 
 
 def _handle_cloud_list(args: argparse.Namespace) -> None:
@@ -521,6 +980,33 @@ def main(argv: list[str] | None = None) -> None:
         fn(args)
     elif args.command == "enrich":
         _enrich_handler()(args)
+    elif args.command == "second-genres":
+        # Same contract as ``cost``/``job``: the report is the whole output, so
+        # ``--json`` pipes into jq without a "Completed in" line in it.  The
+        # exit code is the contract (2 = no second source configured).
+        sys.exit(_handle_second_genres(args))
+    elif args.command == "cost":
+        # Same contract as ``job``: the report is the whole output, so ``--json``
+        # pipes into jq without a "Completed in" line landing in the JSON.
+        _handle_cost(args)
+        return
+    elif args.command == "job":
+        # No trailing "Completed in" line: the exit code is the whole contract,
+        # and the Cloud Run Jobs log should carry only the job's own JSON.
+        code = _handle_job(args)
+        if code != 0:
+            sys.exit(code)
+        return
+    elif args.command == "pool-plan":
+        _handle_pool_plan(args)
+        return
+    elif args.command == "memory-sweep":
+        # The exit code is the contract (2 = nothing could be judged), so no
+        # trailing "Completed in" line: a cron entry reads the code, not the prose.
+        code = _handle_memory_sweep(args)
+        if code != 0:
+            sys.exit(code)
+        return
     else:
         parser.print_help()
         sys.exit(1)

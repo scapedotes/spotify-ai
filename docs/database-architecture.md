@@ -1,13 +1,13 @@
 # Database Architecture
 
 > Complete schema reference for the Spotify AI Analytics database
-> Last updated: 2026-07-26
+> Last updated: 2026-09-27 (every counter re-measured against the live database)
 
 ---
 
 ## Overview
 
-PostgreSQL 17+ with pgvector 0.8.0 extension. The database has 22 tables organized into 7 logical groups:
+PostgreSQL 17+ with pgvector 0.8.0 extension. The database has 25 tables organized into 7 logical groups:
 
 | Group | Tables | Purpose |
 |-------|--------|---------|
@@ -81,7 +81,7 @@ PostgreSQL 17+ with pgvector 0.8.0 extension. The database has 22 tables organiz
 
 ## Music Catalog (3 tables, core entities)
 
-### `tracks` — 80,208 rows
+### `tracks` — 84,185 rows
 Every unique track encountered in the user's listening history, playlists, or saved library.
 
 | Column | Type | Description |
@@ -100,7 +100,7 @@ Every unique track encountered in the user's listening history, playlists, or sa
 
 **Constraints**: UNIQUE on `spotify_uri`. Foreign keys to `artists.id` and `albums.id` with ON DELETE SET NULL.
 
-### `artists` — 42,269 rows
+### `artists` — 19,646 rows
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -108,7 +108,7 @@ Every unique track encountered in the user's listening history, playlists, or sa
 | `spotify_uri` | `text` (UNIQUE) | e.g. `spotify:artist:3WrFJ7ztbogyGnTHbHJFl2` |
 | `name` | `text` | Artist name as on Spotify |
 
-### `albums` — 100,992 rows
+### `albums` — 44,570 rows
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -122,7 +122,7 @@ Every unique track encountered in the user's listening history, playlists, or sa
 
 ## Audio Features (2 tables)
 
-### `track_features` — 80,171 rows (99.95% coverage)
+### `track_features` — 79,560 rows (94.51% coverage)
 Spotify's audio feature analysis — one row per track with data.
 
 | Column | Type | Range | Description |
@@ -144,14 +144,15 @@ Spotify's audio feature analysis — one row per track with data.
 
 **37 tracks missing** — these are noise/skit/ambient tracks that Spotify's API does not provide features for (e.g., "Fart Sounds", "White Noise", "Sleep Rain").
 
-### `semantic_vibe_vectors` — 0 rows (not yet populated)
+### `semantic_vibe_vectors` — 408 rows (0.48 % of the 84,185-track catalogue; the
+played share is 0.75 % — see KI-009)
 Planned table for 128-dim LLM-generated vibe embeddings. Not yet in use.
 
 ---
 
 ## Listening History (1 table)
 
-### `listening_history` — 294,095 rows
+### `listening_history` — 271,618 rows
 Every individual stream event from 2009 to 2026. Populated from Spotify extended streaming history.
 
 | Column | Type | Description |
@@ -192,7 +193,7 @@ Every individual stream event from 2009 to 2026. Populated from Spotify extended
 
 ## Playlists (2 tables)
 
-### `user_playlists` — 1,775 rows
+### `user_playlists` — 1,739 rows
 All playlists imported from Spotify account data, Skiley exports, and manual curation.
 
 | Column | Type | Description |
@@ -225,7 +226,7 @@ All playlists imported from Spotify account data, Skiley exports, and manual cur
 | Similar-to playlists | 2 | Skiley similarity playlists |
 | Copied playlists | 6 | Duplicates with "copy of" prefix |
 
-### `playlist_tracks` — 653,494 rows
+### `playlist_tracks` — 636,229 rows
 Junction table linking playlists to tracks with positional ordering.
 
 | Column | Type | Description |
@@ -243,7 +244,7 @@ Junction table linking playlists to tracks with positional ordering.
 
 ## Saved Library (3 tables)
 
-### `saved_tracks` — 7,807 rows
+### `saved_tracks` — 7,928 rows
 User's liked/saved tracks (Spotify "Your Library" sync).
 
 | Column | Type | Description |
@@ -262,7 +263,7 @@ User's saved albums.
 | `album_id` | `integer` (FK, UNIQUE) | Saved album |
 | `added_at` | `timestamp` | When saved |
 
-### `followed_artists` — 93 rows
+### `followed_artists` — 143 rows
 Artists the user follows on Spotify.
 
 | Column | Type | Description |
@@ -275,7 +276,7 @@ Artists the user follows on Spotify.
 
 ## Analytics (4 tables — pre-computed)
 
-### `daily_listening` — 3,533 rows
+### `daily_listening` — 3,664 rows
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -294,7 +295,7 @@ Artists the user follows on Spotify.
 | `avg_play_ms` | `double precision` | Average listen duration |
 | `skip_rate` | `double precision` | Skip rate in this hour |
 
-### `platform_usage` — 294 rows
+### `platform_usage` — 303 rows
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -303,7 +304,7 @@ Artists the user follows on Spotify.
 | `hours` | `double precision` | Total hours |
 | `active_days` | `integer` | Days with at least one play |
 
-### `artist_affinity` — 12,041 rows
+### `artist_affinity` — 12,379 rows
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -318,7 +319,7 @@ Artists the user follows on Spotify.
 
 ## AI / Enrichment (3 tables)
 
-### `conversation_memory` — 0 rows
+### `conversation_memory` — 20 rows
 pgvector-powered persistent memory for AI chat. Stores extracted facts between conversations.
 
 | Column | Type | Description |
@@ -333,7 +334,7 @@ pgvector-powered persistent memory for AI chat. Stores extracted facts between c
 | `sentiment_score` | `double precision` | Memory sentiment |
 | `mood_tag` | `varchar` | Associated mood |
 
-### `cultural_references` — 0 rows
+### `cultural_references` — 1 row
 Scraped cultural context from Pitchfork, podcasts, etc.
 
 | Column | Type | Description |
@@ -346,8 +347,14 @@ Scraped cultural context from Pitchfork, podcasts, etc.
 | `extracted_at` | `timestamptz` | When scraped |
 | `active` | `boolean` | Whether still relevant |
 
-### `enrichment_jobs` — 0 rows
-Track enrichment pipeline job status.
+### `enrichment_jobs` — the enrichment pass ledger (0 rows until a pass runs)
+Written by every enrichment pass, from every trigger (roadmap **G-6**:
+``src/spotify_ai/enrichment/pass_ledger.py``).  Each row carries ``status``
+(``completed`` / ``partial`` / ``failed``) and, in ``result``, the pass's own
+accounting — ``rows_in``, ``rows_out``, ``cost_usd`` (with ``cost_source``),
+``duration_seconds`` and ``verdict`` — so an errored pass is readable without a
+log.  ``/jobs`` reads this table and ``learning_runs`` back.  The table is
+repurposed rather than dropped: KI-010 records that verdict.
 
 | Column | Type | Description |
 |--------|------|-------------|

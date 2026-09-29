@@ -1,18 +1,271 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+{#
+  B-7 · the theme, resolved *on the server*, before any paint.
+
+  Precedence, highest first:
+    1. ``?theme=``          — what the toggle's form just asked for.  It wins
+                              so a click is seen immediately, and it is the
+                              whole mechanism when JavaScript is off.
+    2. ``theme`` (context)  — the route's own page theme.  ``_render`` fills it
+                              from the owner's server-side record (the
+                              ``web_theme`` row in ``sync_state``), which is why
+                              the choice follows the owner to another device;
+                              the B-1 component gallery sets it directly.
+    3. the ``spotify_theme`` cookie — the choice this browser made last time.
+                              theme.js writes it; the server reads it here, so
+                              the very first byte of the next page already
+                              carries the right theme (no white flash).  It is
+                              also what still applies when the profile cannot
+                              be read at all.
+    4. ``auto``             — nothing has been chosen.  ``design-tokens.css``
+                              answers that with a prefers-color-scheme media
+                              query, so the operating system decides with no
+                              script involved.
+
+  A value that is not ``dark``/``light`` (a garbage cookie, a stale route
+  value, ``?theme=neon``) is ignored rather than rendered: an unknown theme
+  name must never reach the DOM, where it would match no palette at all.
+#}
+{% set theme_names = ("dark", "light") %}
+{% set theme_query = request.query_params.get("theme") %}
+{% set theme_route = theme if theme is defined else none %}
+{% set theme_stored = request.cookies.get("spotify_theme") %}
+{% set theme_resolved = theme_query if theme_query in theme_names
+  else theme_route if theme_route in theme_names
+  else theme_stored if theme_stored in theme_names
+  else "auto" %}
+{#
+  B-7 · the control itself.  Declared once, rendered in the sidebar footer
+  (desktop) and in the You section bar (a phone hides the sidebar, exactly as
+  it does for sign-out).  A plain POST form of two hidden fields — the theme it
+  asks for and the path to come back to: no script, no HTMX.  ``POST /theme``
+  writes the choice onto the owner's profile and redirects to that path with
+  ``?theme=``, so the next response already carries it and theme.js can still
+  remember it in the cookie.
+#}
+{% macro theme_toggle(form_class, current, action) %}
+{% set other = "dark" if current == "light" else "light" %}
+<form class="{{ form_class }}" method="post" action="/theme" data-testid="theme-toggle-form">
+  <input type="hidden" name="theme" value="{{ other }}">
+  <input type="hidden" name="next" value="{{ action }}">
+  <button class="ui-btn ui-btn-secondary" type="submit" data-testid="theme-toggle">
+    Switch to the {{ other }} theme
+  </button>
+</form>
+{% endmacro %}
+<html lang="en" data-theme="{% block theme %}{{ theme_resolved }}{% endblock %}">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="dark">
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+  >
+  {# B-7 · the UA colour scheme follows the resolved theme: an explicit choice
+       names one scheme, an unchosen theme supports both and lets the OS pick. #}
+  <meta name="color-scheme" content="{% if theme_resolved == 'light' %}light{% elif theme_resolved == 'dark' %}dark{% else %}dark light{% endif %}">
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
+       today) and the theme colour is read from the B-1 token sheet at the
+       bottom of <head> rather than repeated as a hex literal here: B-1's
+       ad-hoc-CSS ratchet counts colour literals in templates and sits at its
+       ceiling, so this file may not introduce one. -->
+  <meta name="theme-color" content="">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/design-tokens.css">
+  <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  {# B-7 · the only thing the toggle needs a script for: remembering, in the
+       ``spotify_theme`` cookie the server reads above, the choice the form
+       just made.  Without it the toggle still switches the theme for the page
+       it lands on. #}
+  <script src="/static/js/theme.js" defer></script>
+  {# B-4 · the visible connection state: the server renders it, this keeps it
+       true after the page has been delivered (navigator.onLine + the
+       online/offline events, and a stale mark on every data surface while the
+       radio is down).  Deferred, so it runs after the shell exists. #}
+  <script src="/static/js/connection.js" defer></script>
+  {# B-4 · the client half of the four-state contract: `loading` while a
+       fragment request is in flight, `error` when one fails.  Neither is
+       something a response that was never rendered can carry. #}
+  <script src="/static/js/surface-state.js" defer></script>
+  {# E-10 · every external Spotify action on the page carries the URI scheme as
+       ``data-spotify-uri`` beside its web ``href``; this is the one script that
+       hands the click to the app and falls back to the ``href`` when the device
+       has no handler for the scheme.  Deferred, and delegated on the document,
+       so it also covers rows an HTMX fragment or a script adds later. #}
+  <script src="/static/js/deep-link.js" defer></script>
+  {# F-1 · the chat is a layer, so its engine loads on every page, not only on
+       /chat.  ``chat.js`` binds to every ``[data-chat-surface]`` it finds —
+       the shell's sheet, or the page-shaped surface on /chat — and is inert
+       when there is none.  ``js/chat-sheet.js`` is the sheet's own chrome:
+       the trigger, the gesture, the scroll it restores. #}
+  <script src="/static/chat.js" defer></script>
+  <script src="/static/js/chat-sheet.js" defer></script>
+  <script>
+    /* B-3 · PWA glue.  Both halves stay conservative: the theme colour is
+       copied out of the B-1 token sheet (one source of truth, and no hex
+       literal in this template), and the worker is registered only where the
+       browser has one and the page is a secure context — no polyfill.  The
+       install affordance is the browser's own, driven by the manifest and by
+       this registration; we do not draw a button the browser has not offered
+       an event for. */
+    (function () {
+      var themeColour = getComputedStyle(document.documentElement)
+        .getPropertyValue('--color-surface')
+        .trim();
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta && themeColour) meta.setAttribute('content', themeColour);
+
+      if ('serviceWorker' in navigator && window.isSecureContext) {
+        /* KI-025 · one registration, at the root.  A worker's scope is the
+           directory of its script, so only a script at the root can be given
+           a navigation's URL; /static/sw.js could see assets and nothing
+           else.  register() is idempotent per script URL, so this is safe on
+           every load. */
+        navigator.serviceWorker.register('/sw.js').catch(function () {
+          /* an enhancement, never a requirement */
+        });
+        /* KI-025 · retire the pre-fix registration at /static/sw.js.  Its
+           scope (/static/) matches a stylesheet *more specifically* than the
+           root scope does, so a registration left behind would keep winning
+           those requests and could answer them from a stale shell cache. */
+        navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          registrations.forEach(function (registration) {
+            var worker = registration.active || registration.waiting
+              || registration.installing;
+            if (worker && worker.scriptURL.indexOf('/static/sw.js') !== -1) {
+              registration.unregister();
+            }
+          });
+        }).catch(function () {
+          /* an enhancement, never a requirement */
+        });
+      }
+    })();
+  </script>
   {% block head %}{% endblock %}
 </head>
 <body>
+  {#
+    B-8 · the skip link — the first focusable element in the document, so a
+    keyboard user reaches it before the sidebar's twelve links and can jump
+    straight to the `<main>` landmark.  It is off-screen until it holds focus
+    (`.skip-link` in components.css) and needs no script.
+  #}
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  {#
+    B-2 · Bottom tab navigation.
+
+    The five destinations and the pages each one owns are declared once, here,
+    and both the tab bar and the section switcher below read from this list.
+    ``paths`` is every path that belongs to a tab (a page can have an alias,
+    e.g. /dashboard, and still be Home); ``pages`` is what the switcher shows,
+    and a page's ``also`` lists the aliases that mark its chip.  The active tab
+    is decided by the server from request.url.path, so the
+    marking is part of the response: no script runs, and back/forward and deep
+    links work with JavaScript disabled.  tests/test_tab_nav.py asserts this
+    mapping against the router's own page list, so a page added without a home
+    fails the suite rather than disappearing from the navigation.
+
+    D-1 moved one of those homes: the Library tab lands on ``/library``, the
+    playlist grid, because the row calls that grid "the images' front door to
+    playlists" and IMG-8 puts the library's search in the grid's own header.
+    Insights keeps its place in the switcher below, so it stays one tap away.
+
+    E-1 moved the Discover tab's landing from ``/recommend`` to ``/discover``:
+    IMG-3/IMG-4 are a *discovery home*, and the five surfaces they name
+    (Similar songs, Artist discography, Explore genres, Discover unknown,
+    Releases) are each one tap from it.  The five surface paths are listed in
+    ``paths`` so the tab stays marked on them; they are reached *from* the hub
+    rather than from the bar, so they are not switcher entries - the same
+    treatment ``/track/<id>`` gets.
+  #}
+  {% set path = request.url.path %}
+  {% set tab_sections = [
+    {
+      "id": "home",
+      "label": "Home",
+      "href": "/",
+      "paths": ["/", "/dashboard", "/onboarding"],
+      "pages": [
+        {"href": "/", "label": "Dashboard", "also": ["/dashboard"]},
+        {"href": "/onboarding", "label": "Welcome"},
+      ],
+    },
+    {
+      "id": "library",
+      "label": "Library",
+      "href": "/library",
+      "paths": ["/library", "/insights", "/year-in-review", "/explore", "/visualizer", "/history", "/time-machine"],
+      "pages": [
+        {"href": "/library", "label": "Playlists"},
+        {"href": "/insights", "label": "Insights"},
+        {"href": "/year-in-review", "label": "Year in review"},
+        {"href": "/explore", "label": "Explore"},
+        {"href": "/visualizer", "label": "Visualizer"},
+        {"href": "/history", "label": "History"},
+        {"href": "/time-machine", "label": "Time machine"},
+      ],
+    },
+    {
+      "id": "discover",
+      "label": "Discover",
+      "href": "/discover",
+      "paths": [
+        "/discover",
+        "/discover/similar",
+        "/discover/discography",
+        "/discover/genres",
+        "/discover/unknown",
+        "/discover/releases",
+        "/recommend",
+        "/cultural",
+        "/quiz",
+      ],
+      "pages": [
+        {"href": "/discover", "label": "Discover"},
+        {"href": "/recommend", "label": "Recommendations"},
+        {"href": "/cultural", "label": "Cultural"},
+        {"href": "/quiz", "label": "Vibe quiz"},
+      ],
+    },
+    {
+      "id": "chat",
+      "label": "Chat",
+      "href": "/chat",
+      "paths": ["/chat"],
+      "pages": [{"href": "/chat", "label": "Chat"}],
+    },
+    {
+      "id": "you",
+      "label": "You",
+      "href": "/memory",
+      "paths": ["/memory", "/compatibility", "/system-status", "/digest", "/jobs"],
+      "pages": [
+        {"href": "/memory", "label": "Memory"},
+        {"href": "/compatibility", "label": "Blend"},
+        {"href": "/system-status", "label": "Status"},
+        {"href": "/digest", "label": "Digest"},
+        {"href": "/jobs", "label": "Jobs"},
+      ],
+    },
+  ] %}
+  {% set current = namespace(id="") %}
+  {% for section in tab_sections %}
+    {% if path in section.paths %}{% set current.id = section.id %}{% endif %}
+  {% endfor %}
   <div class="app-layout">
     <!-- Sidebar -->
-    <aside class="sidebar" role="navigation" aria-label="Main navigation">
+    {#
+      B-8 · this app's primary navigation, so it is a `<nav>` and not an
+      `<aside role="navigation">` (axe's `aria-allowed-role` rejects the
+      explicit role on `aside`); the inner `<nav class="sidebar-nav">` became a
+      plain `<div>` because a landmark inside a landmark of the same role adds
+      nothing.  The visible label stays "Main navigation".
+    #}
+    <nav class="sidebar" aria-label="Main navigation">
       <div class="sidebar-header">
         <svg class="sidebar-logo" viewBox="0 0 168 168" fill="none" aria-hidden="true">
           <circle cx="84" cy="84" r="84" fill="#1DB954"/>
@@ -22,7 +275,7 @@
         <span class="sidebar-title">Spotify AI</span>
       </div>
 
-      <nav class="sidebar-nav">
+      <div class="sidebar-nav">
         <a href="/" class="sidebar-link {% if request.url.path == '/' %}active{% endif %}" data-tooltip="Analytics dashboard">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
           <span>Dashboard</span>
@@ -34,6 +287,10 @@
         <a href="/insights" class="sidebar-link {% if request.url.path == '/insights' %}active{% endif %}" data-tooltip="Deep listening insights">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Insights</span>
+        </a>
+        <a href="/discover" class="sidebar-link {% if request.url.path == '/discover' %}active{% endif %}" data-tooltip="Discovery hub — five ways in">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Discover</span>
         </a>
         <a href="/recommend" class="sidebar-link {% if request.url.path == '/recommend' %}active{% endif %}" data-tooltip="Track recommendations">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -51,6 +308,10 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4"/></svg>
           <span>Visualizer</span>
         </a>
+        <a href="/history" class="sidebar-link {% if request.url.path == '/history' %}active{% endif %}" data-tooltip="Playback history — every play, newest first">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>History</span>
+        </a>
         <a href="/cultural" class="sidebar-link {% if request.url.path == '/cultural' %}active{% endif %}" data-tooltip="External Cultural Discovery">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
           <span>Cultural</span>
@@ -58,6 +319,14 @@
         <a href="/system-status" class="sidebar-link {% if request.url.path == '/system-status' %}active{% endif %}" data-tooltip="System Observability & Status">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
           <span>Status</span>
+        </a>
+        <a href="/digest" class="sidebar-link {% if request.url.path == '/digest' %}active{% endif %}" data-tooltip="The weekly digest (G-4)">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <span>Digest</span>
+        </a>
+        <a href="/jobs" class="sidebar-link {% if request.url.path == '/jobs' %}active{% endif %}" data-tooltip="Every job run, with its rows in/out, cost, duration and verdict (G-6)">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Jobs</span>
         </a>
         <a href="/compatibility" class="sidebar-link {% if request.url.path == '/compatibility' %}active{% endif %}" data-tooltip="Taste Compatibility & AI Blend">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -67,7 +336,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <span>Quiz</span>
         </a>
-      </nav>
+      </div>
 
 
 
@@ -75,15 +344,111 @@
 
 
       <div class="sidebar-footer">
+        <form class="sidebar-logout" method="post" action="/api/session/logout">
+          <button class="sidebar-link sidebar-logout-button" type="submit" data-tooltip="End this browser's session">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Sign out</span>
+          </button>
+        </form>
+        {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
         <span class="sidebar-version">v0.1.0</span>
       </div>
-    </aside>
+    </nav>
 
     <!-- Main content -->
-    <main class="main-content">
+    {# B-8 · ``tabindex="-1"`` is what lets the skip link put focus *inside*
+       the landmark rather than merely scrolling the page to it. #}
+    <main class="main-content" id="main-content" tabindex="-1">
+      {#
+        B-2 · the section switcher: the pages inside the tab you are on, one tap
+        away, so every page is at most "tab, then one link" from any other.
+        Rendered only when it can carry more than the page you are already on.
+      #}
+      {% set current_section = namespace(obj=none) %}
+      {% for section in tab_sections %}
+        {% if section.id == current.id %}{% set current_section.obj = section %}{% endif %}
+      {% endfor %}
+      {% if current_section.obj and (current_section.obj.pages | length > 1 or current_section.obj.id == 'you') %}
+      <div class="section-bar" data-section="{{ current_section.obj.id }}">
+        {% if current_section.obj.pages | length > 1 %}
+        <nav class="section-nav" aria-label="{{ current_section.obj.label }} pages">
+          {% for page in current_section.obj.pages %}
+          {% set is_here = path == page.href or path in page.get('also', []) %}
+          <a class="section-link{% if is_here %} is-current{% endif %}" href="{{ page.href }}"{% if is_here %} aria-current="page"{% endif %}>{{ page.label }}</a>
+          {% endfor %}
+        </nav>
+        {% endif %}
+        {% if current_section.obj.id == 'you' %}
+        {# The sidebar carries the sign-out on a desktop; it is hidden on a
+           phone, so the You section carries it too and a phone can still sign
+           out. #}
+        <form class="section-signout" method="post" action="/api/session/logout">
+          <button class="section-link" type="submit">Sign out</button>
+        </form>
+        {# B-7 · the phone's copy of the theme toggle, beside the phone's copy of
+           sign-out: the sidebar that carries it on a desktop is hidden here. #}
+        {{ theme_toggle("section-theme", theme_resolved, request.url.path) }}
+        {% endif %}
+      </div>
+      {% endif %}
+      {# B-4 · the connection state, named on every page.  It sits above the
+         ingest mark and the page's own content because it is a statement about
+         *all* of them: while it says offline, everything below is as old as the
+         moment the radio dropped. #}
+      {% include "partials/_connection_status.html" %}
+      {# G-7 · ingest staleness, on every surface that shows ingested data. The
+         mark is fetched from /ingest-health/banner rather than passed in by each
+         page route, so a page added later cannot forget it; the body is empty
+         when every category is fresh. Refreshed every 60s so a stall that starts
+         while the page is open still shows up. #}
+      <div id="ingest-health-banner"
+           hx-get="/ingest-health/banner"
+           hx-trigger="load, every 60s"
+           hx-swap="innerHTML"></div>
       {% block content %}{% endblock %}
     </main>
   </div>
+
+  {#
+    B-2 · the tab bar itself. Five plain links, no script: the server marks the
+    current destination (``is-current`` + ``aria-current``) from
+    request.url.path, so back/forward and a pasted deep link both work with
+    JavaScript disabled.  It is the phone's navigation (the sidebar is hidden
+    at the phone breakpoint and the bar is fixed to the bottom, clear of the
+    home indicator via env(safe-area-inset-bottom)); on a desktop viewport the
+    sidebar stays and the bar is not displayed.
+  #}
+  <nav class="tabbar" data-testid="tabbar" aria-label="Primary navigation">
+    <a class="tabbar-link{% if current.id == 'home' %} is-current{% endif %}" href="/" data-tab="home" data-href="/"{% if current.id == 'home' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      <span class="tabbar-label">Home</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'library' %} is-current{% endif %}" href="/library" data-tab="library" data-href="/library"{% if current.id == 'library' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      <span class="tabbar-label">Library</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'discover' %} is-current{% endif %}" href="/discover" data-tab="discover" data-href="/discover"{% if current.id == 'discover' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+      <span class="tabbar-label">Discover</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'chat' %} is-current{% endif %}" href="/chat" data-tab="chat" data-href="/chat"{% if current.id == 'chat' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span class="tabbar-label">Chat</span>
+    </a>
+    <a class="tabbar-link{% if current.id == 'you' %} is-current{% endif %}" href="/memory" data-tab="you" data-href="/memory"{% if current.id == 'you' %} aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span class="tabbar-label">You</span>
+    </a>
+  </nav>
+
+  {#
+    F-1 · the chat layer itself.  Rendered by the shell so it is on *every*
+    page; ``/chat`` sets ``chat_page_surface`` because that page already is a
+    chat surface and a second, hidden copy of the same composer would only
+    duplicate ids and labels.  Everything else about the layer — whose thread,
+    which endpoints — is in the partial.
+  #}
+  {% if not chat_page_surface %}{% include "partials/_chat_sheet.html" %}{% endif %}
 
   {% block scripts %}{% endblock %}
 </body>

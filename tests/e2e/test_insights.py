@@ -102,14 +102,39 @@ class TestInsightsPage:
         if degraded.is_visible():
             pytest.skip("DB unavailable — metrics not rendered")
 
-        metric_grid = page.locator(".insight-metrics-grid")
-        expect(metric_grid).to_be_visible()
-        count = metric_grid.locator(".insight-metric").count()
-        assert count >= 2, f"Expected at least 2 insight metrics, got {count}"
+        grids = page.locator(".insight-metrics-grid")
+        assert grids.count() >= 1, "no insight metric grid rendered"
+        for index in range(grids.count()):
+            grid = grids.nth(index)
+            expect(grid).to_be_visible()
+            count = grid.locator(".insight-metric").count()
+            assert count >= 2, f"grid {index}: expected >= 2 metrics, got {count}"
+
+        # The all-time tile is the one figure this page can always produce from
+        # the database, so pin *that* to a real number: a grid of "—"
+        # placeholders passed the old count-only assertion.
+        total = page.locator(
+            ".insight-metric",
+            has=page.locator(".insight-metric-label", has_text="Total Plays All-Time"),
+        )
+        expect(total).to_have_count(1)
+        value = total.locator(".insight-metric-value").inner_text().strip()
+        assert value != "—", "Total Plays All-Time rendered its empty placeholder"
+        assert int(value.replace(",", "")) > 0, (
+            f"implausible all-time play count: {value}"
+        )
 
     def test_subtitle_visible(self, page: Page, server: None) -> None:
-        """The page subtitle should be present."""
+        """The page subtitle should be present.
+
+        Two elements carry ``p.page-subtitle`` here (the page header and the
+        vibe-search section), so the old single-locator form failed in
+        Playwright strict mode against a correct page.  Check the whole set.
+        """
         page.goto(f"{BASE_URL}/insights", wait_until="domcontentloaded")
-        subtitle = page.locator("p.page-subtitle")
-        expect(subtitle).to_be_visible()
-        assert "Deep analysis" in subtitle.text_content()
+        subtitles = page.locator("p.page-subtitle")
+        expect(subtitles.first).to_be_visible()
+        texts = [t.strip() for t in subtitles.all_text_contents()]
+        assert texts, "no page subtitle rendered"
+        assert all(texts), f"an element with class page-subtitle is empty: {texts}"
+        assert "Deep analysis" in texts[0]

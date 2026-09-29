@@ -1,10 +1,29 @@
-"""Tests for the EnrichmentPipeline orchestrator."""
+"""Tests for the EnrichmentPipeline orchestrator.
+
+KI-024: every test that runs ``mode="all"`` injects a no-op producer for *every*
+pass.  ``mode="all"`` enables the vibe, scraper, audio and track-stats passes on
+top of lyrics/cultural, and the pipeline builds a **real** service when one is
+not injected (``pipeline.py``: ``vibe_vector_service or VibeVectorService(...)``).
+A mocked session answers every query, so an un-stubbed pass finds candidates and
+reaches the live LLM/scraper rail — a network call that can hang and take the
+whole suite's verdict with it.  With the producers below nothing reaches the
+network, and ``test_run_all_all_mode_constructs_no_real_producer`` fails loudly
+if that ever stops being true.
+"""
 
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+import spotify_ai.enrichment.pipeline as pipeline_module
+from spotify_ai.enrichment.audio_feature_service import AudioFeatureService
+from spotify_ai.enrichment.cultural_service import CulturalService
+from spotify_ai.enrichment.lyrics_service import LyricsService
 from spotify_ai.enrichment.pipeline import EnrichmentPipeline, EnrichmentResult
 from spotify_ai.enrichment.scrapers.base import ScraperResult
+from spotify_ai.enrichment.scrapers.scraper_service import ScraperService
+from spotify_ai.enrichment.track_stats_service import TrackStatsService
+from spotify_ai.enrichment.vibe_vector_service import VibeVectorService
 
 
 def _mock_row(data: dict) -> MagicMock:
@@ -12,6 +31,69 @@ def _mock_row(data: dict) -> MagicMock:
     row = MagicMock()
     row._asdict.return_value = data
     return row
+
+
+def _pending_tracks() -> list[MagicMock]:
+    """Two tracks that need lyrics/cultural enrichment."""
+    return [
+        _mock_row(
+            {
+                "id": 1,
+                "track_name": "Song A",
+                "artist_name": "Artist A",
+                "lyrical_sentiment_score": None,
+                "cultural_relevance_tags": None,
+                "last_external_sync": None,
+            }
+        ),
+        _mock_row(
+            {
+                "id": 2,
+                "track_name": "Song B",
+                "artist_name": "Artist B",
+                "lyrical_sentiment_score": None,
+                "cultural_relevance_tags": None,
+                "last_external_sync": None,
+            }
+        ),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Offline producer doubles (KI-024)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def noop_vibe_service() -> MagicMock:
+    """No-op vibe producer: fixed vector, no network."""
+    svc = MagicMock()
+    svc.enrich_track = AsyncMock(return_value=[0.1] * 12)
+    return svc
+
+
+@pytest.fixture
+def noop_scraper_service() -> MagicMock:
+    """No-op scraper: empty result, no network."""
+    svc = MagicMock()
+    svc.run_all = AsyncMock(return_value=ScraperResult())
+    return svc
+
+
+@pytest.fixture
+def noop_audio_service() -> MagicMock:
+    """No-op audio producer: reports nothing enriched, no network."""
+    svc = MagicMock()
+    svc.enrich_track = AsyncMock(return_value=None)
+    return svc
+
+
+@pytest.fixture
+def noop_track_stats_service() -> MagicMock:
+    """No-op stats backfill: zero rows touched."""
+    svc = MagicMock()
+    svc.backfill = AsyncMock(return_value=0)
+    return svc
 
 
 class TestEnrichmentPipeline:
@@ -37,7 +119,14 @@ class TestEnrichmentPipeline:
         return svc
 
     @pytest.mark.anyio
-    async def test_run_all_no_tracks(self, mock_session: MagicMock) -> None:
+    async def test_run_all_no_tracks(
+        self,
+        mock_session: MagicMock,
+        noop_vibe_service: MagicMock,
+        noop_scraper_service: MagicMock,
+        noop_audio_service: MagicMock,
+        noop_track_stats_service: MagicMock,
+    ) -> None:
         """No tracks needing enrichment -> zero counts."""
         result_mock = MagicMock()
         result_mock.fetchall.return_value = []
@@ -47,6 +136,10 @@ class TestEnrichmentPipeline:
         pipeline = EnrichmentPipeline(
             lyrics_service=MagicMock(),
             cultural_service=MagicMock(),
+            vibe_vector_service=noop_vibe_service,
+            scraper_service=noop_scraper_service,
+            audio_feature_service=noop_audio_service,
+            track_stats_service=noop_track_stats_service,
         )
         result = await pipeline.run_all(
             session=mock_session,
@@ -66,37 +159,24 @@ class TestEnrichmentPipeline:
         mock_session: MagicMock,
         mock_lyrics_service: MagicMock,
         mock_cultural_service: MagicMock,
+        noop_vibe_service: MagicMock,
+        noop_scraper_service: MagicMock,
+        noop_audio_service: MagicMock,
+        noop_track_stats_service: MagicMock,
     ) -> None:
-        """Tracks found -> both services called, DB updated."""
+        """Tracks found -> both services called, DB updated, all passes injected."""
         result_mock = MagicMock()
-        result_mock.fetchall.return_value = [
-            _mock_row(
-                {
-                    "id": 1,
-                    "track_name": "Song A",
-                    "artist_name": "Artist A",
-                    "lyrical_sentiment_score": None,
-                    "cultural_relevance_tags": None,
-                    "last_external_sync": None,
-                }
-            ),
-            _mock_row(
-                {
-                    "id": 2,
-                    "track_name": "Song B",
-                    "artist_name": "Artist B",
-                    "lyrical_sentiment_score": None,
-                    "cultural_relevance_tags": None,
-                    "last_external_sync": None,
-                }
-            ),
-        ]
+        result_mock.fetchall.return_value = _pending_tracks()
         mock_session.execute = AsyncMock(return_value=result_mock)
         mock_session.commit = AsyncMock()
 
         pipeline = EnrichmentPipeline(
             lyrics_service=mock_lyrics_service,
             cultural_service=mock_cultural_service,
+            vibe_vector_service=noop_vibe_service,
+            scraper_service=noop_scraper_service,
+            audio_feature_service=noop_audio_service,
+            track_stats_service=noop_track_stats_service,
         )
         result = await pipeline.run_all(
             session=mock_session,
@@ -116,6 +196,10 @@ class TestEnrichmentPipeline:
         self,
         mock_session: MagicMock,
         mock_cultural_service: MagicMock,
+        noop_vibe_service: MagicMock,
+        noop_scraper_service: MagicMock,
+        noop_audio_service: MagicMock,
+        noop_track_stats_service: MagicMock,
     ) -> None:
         """Service error for one track, success for another -> partial result."""
         lyrics_with_error = MagicMock()
@@ -126,34 +210,17 @@ class TestEnrichmentPipeline:
         ]
 
         result_mock = MagicMock()
-        result_mock.fetchall.return_value = [
-            _mock_row(
-                {
-                    "id": 1,
-                    "track_name": "Song A",
-                    "artist_name": "Artist A",
-                    "lyrical_sentiment_score": None,
-                    "cultural_relevance_tags": None,
-                    "last_external_sync": None,
-                }
-            ),
-            _mock_row(
-                {
-                    "id": 2,
-                    "track_name": "Song B",
-                    "artist_name": "Artist B",
-                    "lyrical_sentiment_score": None,
-                    "cultural_relevance_tags": None,
-                    "last_external_sync": None,
-                }
-            ),
-        ]
+        result_mock.fetchall.return_value = _pending_tracks()
         mock_session.execute = AsyncMock(return_value=result_mock)
         mock_session.commit = AsyncMock()
 
         pipeline = EnrichmentPipeline(
             lyrics_service=lyrics_with_error,
             cultural_service=mock_cultural_service,
+            vibe_vector_service=noop_vibe_service,
+            scraper_service=noop_scraper_service,
+            audio_feature_service=noop_audio_service,
+            track_stats_service=noop_track_stats_service,
         )
         result = await pipeline.run_all(
             session=mock_session,
@@ -165,6 +232,104 @@ class TestEnrichmentPipeline:
         assert result.lyrics_enriched == 1
         assert result.cultural_enriched == 2
         assert result.errors == 1  # one error from track 2 lyrics
+
+    @pytest.mark.anyio
+    async def test_run_all_all_mode_constructs_no_real_producer(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_session: MagicMock,
+        mock_lyrics_service: MagicMock,
+        mock_cultural_service: MagicMock,
+        noop_vibe_service: MagicMock,
+        noop_scraper_service: MagicMock,
+        noop_audio_service: MagicMock,
+        noop_track_stats_service: MagicMock,
+    ) -> None:
+        """Non-vacuity guard: ``mode="all"`` must build no real producer.
+
+        Every service class the pipeline falls back to is patched to raise on
+        construction.  If any pass stops using the injected double and reaches
+        for the live (network) service — the KI-024 hang — this test fails here
+        instead of hanging the suite.
+        """
+
+        def _boom(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError(
+                "EnrichmentPipeline constructed a real producer in mode='all'"
+            )
+
+        for cls in (
+            LyricsService,
+            CulturalService,
+            VibeVectorService,
+            TrackStatsService,
+            ScraperService,
+            AudioFeatureService,
+        ):
+            monkeypatch.setattr(pipeline_module, cls.__name__, _boom)
+
+        result_mock = MagicMock()
+        result_mock.fetchall.return_value = _pending_tracks()
+        mock_session.execute = AsyncMock(return_value=result_mock)
+        mock_session.commit = AsyncMock()
+
+        pipeline = EnrichmentPipeline(
+            lyrics_service=mock_lyrics_service,
+            cultural_service=mock_cultural_service,
+            vibe_vector_service=noop_vibe_service,
+            scraper_service=noop_scraper_service,
+            audio_feature_service=noop_audio_service,
+            track_stats_service=noop_track_stats_service,
+        )
+        result = await pipeline.run_all(session=mock_session, mode="all", limit=100)
+
+        assert result.tracks_processed == 2
+        assert result.errors == 0
+
+    @pytest.mark.anyio
+    async def test_run_all_all_mode_dispatches_vibe_pass(
+        self,
+        mock_session: MagicMock,
+        mock_lyrics_service: MagicMock,
+        mock_cultural_service: MagicMock,
+        noop_vibe_service: MagicMock,
+        noop_scraper_service: MagicMock,
+        noop_audio_service: MagicMock,
+        noop_track_stats_service: MagicMock,
+    ) -> None:
+        """Non-vacuity guard: the vibe pass still runs when a service IS supplied."""
+        result_mock = MagicMock()
+        result_mock.fetchall.return_value = _pending_tracks()
+        mock_session.execute = AsyncMock(return_value=result_mock)
+        mock_session.commit = AsyncMock()
+
+        pipeline = EnrichmentPipeline(
+            lyrics_service=mock_lyrics_service,
+            cultural_service=mock_cultural_service,
+            vibe_vector_service=noop_vibe_service,
+            scraper_service=noop_scraper_service,
+            audio_feature_service=noop_audio_service,
+            track_stats_service=noop_track_stats_service,
+        )
+        result = await pipeline.run_all(session=mock_session, mode="all", limit=100)
+
+        # The vibe pass saw both tracks and enriched both through the injected
+        # service (a real producer would have been called here instead).
+        assert result.vibe_tracks_seen == 2
+        assert result.vibe_enriched == 2
+        assert noop_vibe_service.enrich_track.await_count == 2
+        assert noop_vibe_service.enrich_track.await_args_list[0].kwargs == {
+            "track_id": 1,
+            "track_name": "Song A",
+            "artist_name": "Artist A",
+            "session": mock_session,
+        }
+
+        # ...and the other non-text passes were dispatched too, still offline.
+        noop_scraper_service.run_all.assert_awaited_once_with(
+            session=mock_session, limit=100
+        )
+        assert noop_audio_service.enrich_track.await_count == 2
 
 
 class TestEnrichmentPipelineScraperMode:
@@ -230,6 +395,9 @@ class TestEnrichmentPipelineScraperMode:
         self,
         mock_session: MagicMock,
         mock_scraper_service: MagicMock,
+        noop_vibe_service: MagicMock,
+        noop_audio_service: MagicMock,
+        noop_track_stats_service: MagicMock,
     ) -> None:
         """ "all" mode includes the scraper phase alongside other enrichment."""
         # No tracks needing enrichment, so only scraper runs.
@@ -240,7 +408,10 @@ class TestEnrichmentPipelineScraperMode:
         pipeline = EnrichmentPipeline(
             lyrics_service=MagicMock(),
             cultural_service=MagicMock(),
+            vibe_vector_service=noop_vibe_service,
             scraper_service=mock_scraper_service,
+            audio_feature_service=noop_audio_service,
+            track_stats_service=noop_track_stats_service,
         )
         result = await pipeline.run_all(session=mock_session, mode="all", limit=50)
 

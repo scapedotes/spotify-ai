@@ -1,0 +1,240 @@
+{#
+  ============================================================================
+  D-4 · the track-filter sheet — BPM range, genre, mood, popularity, release
+  decade and release year (IMG-9's "FILTERED BY …" block).
+
+  One partial, two surfaces: the library grid and the playlist detail include
+  *this* file, so a filter cannot mean one thing on a shelf and another on a
+  playlist.  The chips are built by ``track_filter_context`` (``web/pages.py``)
+  from ``analytics.filters.option_groups`` — a chip's ``href`` is the whole
+  filter state, with its own group's keys replaced and every other filter kept —
+  so tapping one *composes* with the filters already set rather than replacing
+  them, and the back button undoes exactly one choice.
+
+  Every chip is a plain ``<a href>``: no JavaScript, and the address bar is the
+  state (the same discipline as ``_library_sheet.html``).  Under them a GET form
+  takes the values a chip cannot express — the exact ends of a BPM range, a genre
+  the eight chips do not name, a release year — and it carries the surface's own
+  parameters (``sort``, ``filter``, ``q``) as hidden inputs so applying a filter
+  never silently drops the search.
+
+  **The release filters are rendered and stated as unavailable** while this
+  schema holds no release date on any track: following one sets ``?decade=1990``
+  or ``?year=1994`` (they *are* URL parameters) and the page then says what could
+  not be applied and why.  A control that pretended the filter does not exist
+  would hide an acceptance line; a chip that pretended it worked would be a lie
+  about the list on screen.  The flag that turns them on is
+  ``db/queries.RELEASE_DATE_COLUMN_AVAILABLE``, and it is the owner's DDL that
+  flips it.
+
+  The inline block is here for the reason the other partials give — the component
+  layer belongs to another item this wave — and it states no colour or spacing
+  literal, so the census in ``tests/test_design_tokens.py`` does not move.
+  ============================================================================
+#}
+<style>
+  .track-filters {
+    margin: var(--space-md) 0;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-card);
+  }
+  .track-filters-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-sm) var(--space-md);
+    cursor: pointer;
+    font-size: var(--font-size-sm);
+    list-style: none;
+  }
+  .track-filters-summary::-webkit-details-marker { display: none; }
+  .track-filters-summary::after {
+    content: "▾";
+    margin-inline-start: auto;
+    color: var(--color-text-secondary);
+  }
+  .track-filters[open] .track-filters-summary::after { content: "▴"; }
+  .track-filters-state { color: var(--color-text-secondary); }
+  .track-filters-body {
+    display: grid;
+    gap: var(--space-md);
+    padding: 0 var(--space-md) var(--space-md);
+  }
+  .track-filters-group { margin: 0; padding: 0; border: 0; }
+  .track-filters-legend {
+    padding: 0;
+    font-size: var(--font-size-xs);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+  .track-filters-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin: var(--space-xs) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .track-filters-option {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-input);
+    font-size: var(--font-size-sm);
+    color: var(--color-text);
+    text-decoration: none;
+  }
+  .track-filters-option[aria-current="true"] {
+    background: var(--color-accent-dim);
+    font-weight: var(--font-weight-semibold);
+  }
+  .track-filters-option[aria-disabled="true"] { color: var(--color-text-muted); }
+  .track-filters-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+  }
+  .track-filters-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+    font-size: var(--font-size-xs);
+    color: var(--color-text-secondary);
+  }
+  .track-filters-input { width: 100%; }
+  .track-filters-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-top: var(--space-sm);
+  }
+  .track-filters-clear { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+  .track-filters-note {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+  }
+</style>
+<details class="track-filters" data-testid="track-filters"
+         {%- if filters_active or track_filters.unavailable or track_filters.dropped or track_filters.range_swapped %} open{% endif %}>
+  <summary class="track-filters-summary">
+    <span>Filter tracks</span>
+    <span class="track-filters-state" data-testid="track-filters-state">{% if filters_labels %}{{ filters_labels | join(' · ') }}{% else %}No filters applied{% endif %}</span>
+  </summary>
+  <div class="track-filters-body">
+    {% for group in filters_groups %}
+    <fieldset class="track-filters-group" data-filter-group="{{ group.name }}"
+              {%- if group.unavailable %} data-filter-unavailable="true"{% endif %}>
+      <legend class="track-filters-legend">{{ group.legend }}</legend>
+      <ul class="track-filters-options">
+        {% for option in group.options %}
+        <li>
+          <a class="track-filters-option" href="{{ option.href }}"
+             data-filter-option="{{ group.name }}:{{ option.label }}"
+             {%- if option.active %} aria-current="true"{% endif %}
+             {%- if option.unavailable %} aria-disabled="true"{% endif %}>{{ option.label }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    {% endfor %}
+
+    {#- The free-value form: the values a chip cannot express, submitted to the
+        same surface with the surface's own state as hidden inputs. -#}
+    <form class="track-filters-form" method="get" action="{{ filters_action }}" aria-label="Track filter values">
+      {% for name, value in filters_hidden %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {% endfor %}
+      <div class="track-filters-fields">
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['bpm_min'] }}</span>
+          <input class="search-input track-filters-input" type="number" name="bpm_min" step="1" min="0" max="400"
+                 value="{{ filters_values.get('bpm_min', '') }}" data-filter-field="bpm_min">
+        </label>
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['bpm_max'] }}</span>
+          <input class="search-input track-filters-input" type="number" name="bpm_max" step="1" min="0" max="400"
+                 value="{{ filters_values.get('bpm_max', '') }}" data-filter-field="bpm_max">
+        </label>
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['genre'] }}</span>
+          <input class="search-input track-filters-input" type="text" name="genre"
+                 list="track-filter-genres" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 value="{{ filters_values.get('genre', '') }}" data-filter-field="genre">
+        </label>
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['mood'] }}</span>
+          <select class="search-input track-filters-input" name="mood" data-filter-field="mood">
+            <option value="">Any</option>
+            {% for option in (filters_groups | selectattr('name', 'equalto', 'mood') | first).options %}
+            {% if option.label != 'Any' %}
+            <option value="{{ option.params.get('mood', option.label) }}"
+                    {%- if filters_values.get('mood') == option.label %} selected{% endif %}>{{ option.label }}</option>
+            {% endif %}
+            {% endfor %}
+          </select>
+        </label>
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['popularity_min'] }}</span>
+          <input class="search-input track-filters-input" type="number" name="popularity_min" step="1" min="0" max="100"
+                 value="{{ filters_values.get('popularity_min', '') }}" data-filter-field="popularity_min">
+        </label>
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['year'] }}</span>
+          <input class="search-input track-filters-input" type="number" name="year" step="1" min="1900" max="2100"
+                 value="{{ filters_values.get('year', '') }}" data-filter-field="year">
+        </label>
+        <label class="track-filters-field">
+          <span>{{ filters_labels_by_param['decade'] }}</span>
+          <select class="search-input track-filters-input" name="decade" data-filter-field="decade">
+            <option value="">Any</option>
+            {% for option in (filters_groups | selectattr('name', 'equalto', 'released') | first).options %}
+            {% if option.label != 'Any' %}
+            <option value="{{ option.params.get('decade', '') }}"
+                    {%- if filters_values.get('decade') == option.params.get('decade') %} selected{% endif %}>{{ option.label }}</option>
+            {% endif %}
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="track-filters-actions">
+        <button class="ui-btn ui-btn-secondary" type="submit">Apply filters</button>
+        <a class="track-filters-clear" href="{{ filters_clear_href }}" data-testid="track-filters-clear">Clear filters</a>
+      </div>
+      {#- The genre chips' own vocabulary, reachable from the free-value field so a
+          hand-typed tag can be one the library actually carries. -#}
+      <datalist id="track-filter-genres">
+        {% for option in (filters_groups | selectattr('name', 'equalto', 'genre') | first).options %}
+        {% if option.label != 'Any' %}<option value="{{ option.params.get('genre', option.label) }}"></option>{% endif %}
+        {% endfor %}
+      </datalist>
+    </form>
+
+    {% if track_filters.range_swapped %}
+    <p class="track-filters-note" role="status" data-testid="track-filters-swapped">
+      The BPM range was given the wrong way round &mdash; the two ends were swapped, so this is the range it read.
+    </p>
+    {% endif %}
+    {% if track_filters.dropped %}
+    <p class="track-filters-note" role="status" data-testid="track-filters-fallback">
+      {% for name in track_filters.dropped %}{{ filters_labels_by_param.get(name, name) }} &ldquo;{{ track_filters.requested.get(name, '') }}&rdquo;{% if not loop.last %}, {% endif %}{% endfor %}
+      {% if track_filters.dropped | length == 1 %}is not a value this filter can use, so it was ignored.
+      {% else %}are not values these filters can use, so they were ignored.{% endif %}
+    </p>
+    {% endif %}
+    {% if track_filters.unavailable %}
+    <p class="track-filters-note" role="status" data-testid="track-filters-unavailable">
+      {% for name in track_filters.unavailable %}{{ filters_labels_by_param.get(name, name) }}
+      &ldquo;{{ track_filters.requested.get(name, '') }}&rdquo;{% if not loop.last %}, {% endif %}{% endfor %}
+      {% if track_filters.unavailable | length == 1 %}is a URL parameter this database cannot apply, so nothing was excluded on it.
+      {% else %}are URL parameters this database cannot apply, so nothing was excluded on either.{% endif %}
+      No table holds a release date (<code>tracks.release_date</code> does not exist), which is what a release
+      filter would read. The predicate is written and gated behind
+      <code>RELEASE_DATE_COLUMN_AVAILABLE</code>; adding the column is the owner's call, and the day it lands
+      these chips filter for real.
+    </p>
+    {% endif %}
+  </div>
+</details>

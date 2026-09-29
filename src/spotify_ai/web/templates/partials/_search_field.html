@@ -1,0 +1,106 @@
+{#
+  ============================================================================
+  E-9 · THE one search field — one input across four catalogues, ranked,
+  keyboard-navigable, in the library header (roadmap IMG-8 puts search there;
+  the Library tab's own page is /insights, so that is where it renders).
+
+  Division of labour.  This partial owns the *markup*: the field is rendered
+  server-side, labelled, and usable without JavaScript as a plain search box.
+  ``static/js/search.js`` (loaded by the page) owns the results: it fetches
+  ``/api/search``, renders the listbox and drives the arrow keys, so the arrow
+  keys move through hits while focus stays in the input (``aria-activedescendant``)
+  and the same hits are also reachable by Tab.
+
+  Ranking (``spotify_ai.db.queries.search_catalog``): an exact title match
+  outranks a title prefix, which outranks an anywhere-in-the-title substring;
+  then artist → track → album → playlist; then popularity; then name.  The
+  ``kind`` badge is what tells the four catalogues apart, because every hit is
+  one row of the same list.
+
+  Latency, stated rather than hidden.  The endpoint is one statement over four
+  name columns and **none of them is indexed** (measured 2026-09-28 on this
+  campaign's database: 490–990 ms server-side; the track-only query it replaced
+  already took 252 ms).  E-9's < 200 ms target therefore needs a ``pg_trgm``
+  index the owner applies — see the docstring in ``db/queries.py``.  Until then
+  the field debounces, aborts the request in flight when the user types on, and
+  says *Searching…* instead of pretending the answer is instant.
+
+  Styling reuses the existing ``.search-input`` / ``.search-results`` classes
+  (static/style.css) for the box and the dropdown, and adds only what is new —
+  the icon, the kind badge, the active-row highlight.  The extra rules sit here
+  because ``components.css`` is owned by another item this wave (the same reason
+  ``_period_selector.html`` carries its own block); they move to the component
+  layer when it is free.  Every value is a custom property from
+  ``design-tokens.css``, so the literal census sees no new literal.
+  ============================================================================
+#}
+<style>
+  .catalog-search { position: relative; flex: 1 1 auto; min-width: 0; }
+  .catalog-search-row { position: relative; display: flex; align-items: center; }
+  .catalog-search-icon {
+    position: absolute;
+    inset-inline-start: var(--space-md);
+    color: var(--text-secondary);
+    pointer-events: none;
+  }
+  .catalog-search-input { padding-inline-start: var(--space-2xl); }
+  .catalog-search-status {
+    margin: var(--space-2xs) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+  .catalog-search-status:empty { display: none; }
+  .search-results.catalog-search-results {
+    margin: 0;
+    padding: var(--space-2xs);
+    list-style: none;
+  }
+  .catalog-search-item { border-radius: var(--radius-sm); }
+  .catalog-search-item[aria-selected="true"] { background: var(--accent-dim); }
+  .catalog-search-link {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-xs) var(--space-sm);
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .catalog-search-kind {
+    flex: 0 0 auto;
+    font-size: var(--font-size-2xs);
+    font-weight: var(--font-weight-semibold);
+    text-transform: uppercase;
+  }
+  .catalog-search-text { display: flex; flex-direction: column; min-width: 0; }
+  .catalog-search-name { font-size: var(--font-size-sm); }
+  .catalog-search-subtitle {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+</style>
+<div class="catalog-search" data-catalog-search>
+  <div class="catalog-search-row">
+    <svg class="catalog-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="8"></circle>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+    </svg>
+    <input
+      id="catalog-search-input"
+      class="search-input catalog-search-input"
+      type="search"
+      name="q"
+      placeholder="Search tracks, artists, albums, playlists"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      role="combobox"
+      aria-expanded="false"
+      aria-controls="catalog-search-results"
+      aria-autocomplete="list"
+      aria-label="Search tracks, artists, albums and playlists"
+      data-search-input>
+  </div>
+  <p class="catalog-search-status" role="status" aria-live="polite" data-search-status></p>
+  <ul class="search-results catalog-search-results" id="catalog-search-results" role="listbox"
+      aria-label="Search results" data-search-results></ul>
+</div>

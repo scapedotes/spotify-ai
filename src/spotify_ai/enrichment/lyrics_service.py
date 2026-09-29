@@ -1,11 +1,22 @@
-"""Lyrics enrichment via Genius API with Claude LLM + fallback sentiment.
+"""Lyrics enrichment with LLM + fallback sentiment (lyrics from LRCLIB, F-4).
 
 Flow per track:
-  1. Search Genius API for the track
-  2. Scrape lyrics from the Genius lyrics page
-  3. Classify sentiment via LLMClient.invoke()
-  4. If LLM fails or is unparseable, chain VADER -> TextBlob -> 0.0
-  5. Return (sentiment_score, lyrics_text)
+  1. Fetch the lyric — **LRCLIB**, the key-less provider the lyrics pane uses
+     (roadmap F-4).  This module used to search the Genius API and scrape its
+     HTML, then fell back to ``lyrics.ovh``; both are gone, and with them the
+     ``GENIUS_API_KEY`` setting and the ``data-lyrics-container`` regex that
+     KI-* recorded as fragile.  One provider, one shape: the client's
+     ``User-Agent`` and its ``Retry-After`` handling are LRCLIB's terms and are
+     asserted in ``tests/test_lyrics_lrclib.py``.
+  2. Classify sentiment via LLMClient.invoke()
+  3. If the LLM fails or is unparseable, chain VADER -> TextBlob -> 0.0
+  4. Return (sentiment_score, lyrics_text)
+
+The enrichment pass is also one of the two writers of the pane's cache: given a
+session, the fetched lyric is written to ``lyrics.track_lyrics`` — provider and
+``fetched_at`` included — so a track enriched here renders in the pane without a
+second provider call.  Caching is optional because the CLI path may run without
+a session; it is never faked.
 """
 
 import logging
@@ -13,21 +24,20 @@ import re
 from typing import Any
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.config.settings import Settings
+from spotify_ai.db import lyrics_cache
 from spotify_ai.enrichment.sentiment_fallback import compute_sentiment_fallback
+from spotify_ai.lyrics.lrclib import STATUS_FOUND, LrclibClient, LrclibLookup
+from spotify_ai.lyrics.pane import parse_synced
 
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-
-_GENIUS_API_BASE = "https://api.genius.com"
-_GENIUS_SEARCH_URL = f"{_GENIUS_API_BASE}/search"
-_GENIUS_SONG_URL = f"{_GENIUS_API_BASE}/songs"
-_GENIUS_WEB_BASE = "https://genius.com"
 
 _SENTIMENT_SYSTEM_PROMPT = (
     "You are a lyric sentiment classifier. "
@@ -43,32 +53,30 @@ _SENTIMENT_SYSTEM_PROMPT = (
 
 
 class LyricsService:
-    """Fetch lyrics via Genius and classify sentiment via LLM."""
+    """Fetch lyrics from LRCLIB (key-less) and classify sentiment via LLM."""
 
     def __init__(
         self,
         settings: Settings | None = None,
         http_client: httpx.AsyncClient | None = None,
         llm: LLMClient | None = None,
+        client: LrclibClient | None = None,
     ) -> None:
         """Initialize the lyrics service.
 
         Args:
             settings: App settings (defaults to ``Settings()``).
-            http_client: Optional shared httpx client.
-            llm: Optional LLM client (defaults to ``LLMClient()``).
+            http_client: Optional shared httpx client, handed to the provider
+                client (which sets the required ``User-Agent`` on every request
+                itself, so an injected client cannot drop it).
+            llm: Optional LLM client (defaults to ``build_background_client()``).
+            client: Optional provider client (tests inject one).
         """
         self.settings = settings or Settings()
-        self._http_client = http_client
-        self._llm = llm or LLMClient()
-
-    # ── Internal: HTTP client ─────────────────────────────────────────────
-
-    async def _client(self) -> httpx.AsyncClient:
-        """Return a reusable ``httpx.AsyncClient``."""
-        if self._http_client is None or self._http_client.is_closed:
-            self._http_client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
-        return self._http_client
+        self._llm = llm or build_background_client()
+        self.client = client or LrclibClient(
+            settings=self.settings, http_client=http_client
+        )
 
     # ── Public API ────────────────────────────────────────────────────────
 
@@ -77,75 +85,53 @@ class LyricsService:
         track_id: int,
         track_name: str,
         artist_name: str,
+        *,
+        album_name: str | None = None,
+        duration_seconds: int | None = None,
+        session: AsyncSession | None = None,
     ) -> tuple[float | None, str | None]:
-        """Search Genius for *track_name* by *artist_name* and classify sentiment.
+        """Fetch this track's lyric from LRCLIB and classify its sentiment.
+
+        ``album_name``/``duration_seconds`` make the lookup an *exact signature*
+        (LRCLIB matches within ±2 s) instead of a name search; both are optional
+        because the caller may not have them.  ``session``, when given, is where
+        the answer is cached — a fetch this pass makes is a fetch the pane never
+        has to repeat.
 
         Returns:
-            ``(sentiment_score, lyrics_text)`` or ``(None, None)`` if no
-            lyrics were found.
+            ``(sentiment_score, lyrics_text)`` or ``(None, None)`` when the
+            provider has no lyric (or would not answer).
         """
-        song_id, lyrics_url = await self._search(track_name, artist_name)
-        if song_id is None:
-            logger.info("No Genius result for %s - %s", artist_name, track_name)
+        payload = await self.client.fetch(
+            LrclibLookup(
+                track_name=track_name,
+                artist_name=artist_name,
+                album_name=album_name,
+                duration_seconds=duration_seconds,
+            )
+        )
+        if session is not None:
+            await lyrics_cache.write_lyrics(session, track_id, payload)
+        if payload.status != STATUS_FOUND:
+            logger.info(
+                "No lyrics for %s - %s (LRCLIB said %s)",
+                artist_name,
+                track_name,
+                payload.status,
+            )
             return None, None
 
-        lyrics = await self._scrape_lyrics(lyrics_url)
+        lyrics = _lyrics_text(payload.plain_lyrics, payload.synced_lyrics)
         if not lyrics:
-            logger.info("Could not scrape lyrics for %s - %s", artist_name, track_name)
+            logger.info(
+                "LRCLIB answered for %s - %s with no words in it",
+                artist_name,
+                track_name,
+            )
             return None, None
 
         score = await self._classify_sentiment(lyrics)
         return score, lyrics
-
-    # ── Genius Search ────────────────────────────────────────────────────
-
-    async def _search(
-        self, track_name: str, artist_name: str
-    ) -> tuple[int | None, str | None]:
-        """Search Genius for the track and return ``(song_id, lyrics_page_url)``."""
-        client = await self._client()
-        headers = {"Authorization": f"Bearer {self.settings.genius_api_key}"}
-
-        try:
-            resp = await client.get(
-                _GENIUS_SEARCH_URL,
-                params={"q": f"{track_name} {artist_name}"},
-                headers=headers,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError:
-            logger.exception(
-                "Genius search failed for %s - %s", artist_name, track_name
-            )
-            return None, None
-
-        data: dict[str, Any] = resp.json()
-        hits = data.get("response", {}).get("hits", [])
-        if not hits:
-            return None, None
-
-        result = hits[0].get("result", {})
-        song_id: int | None = result.get("id")
-        url: str | None = result.get("url")
-        return song_id, url
-
-    # ── Scraping ──────────────────────────────────────────────────────────
-
-    async def _scrape_lyrics(self, url: str) -> str | None:
-        """Fetch the Genius lyrics page and extract lyrics text."""
-        if not url:
-            return None
-
-        client = await self._client()
-        try:
-            resp = await client.get(url, follow_redirects=True)
-            resp.raise_for_status()
-        except httpx.HTTPError:
-            logger.exception("Failed to scrape lyrics page: %s", url)
-            return None
-
-        lyrics = _extract_lyrics_from_html(resp.text)
-        return lyrics.strip() if lyrics else None
 
     # ── Sentiment Classification ─────────────────────────────────────────
 
@@ -184,34 +170,27 @@ class LyricsService:
 # Helpers
 # ---------------------------------------------------------------------------
 
-_LYRICS_CONTAINER_RE = re.compile(
-    r"<div[^>]*data-lyrics-container[^>]*true[^>]*>(.*?)</div>",
-    re.DOTALL | re.IGNORECASE,
-)
 
-_BR_TAG_RE = re.compile(r"<br\s*/?>", re.DOTALL | re.IGNORECASE)
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
+def _lyrics_text(plain: str | None, synced: str | None) -> str | None:
+    """The lyric as sentiment input: the plain text when there is one.
 
-
-def _extract_lyrics_from_html(html: str) -> str:
-    """Extract lyrics text from a Genius lyrics page HTML dump."""
-    containers = _LYRICS_CONTAINER_RE.findall(html)
-    if not containers:
-        return ""
-
-    parts: list[str] = []
-    for container in containers:
-        text = _BR_TAG_RE.sub("\n", container)
-        text = _HTML_TAG_RE.sub("", text)
-        text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-        text = text.replace("&quot;", '"').replace("&#x27;", "'")
-        parts.append(text.strip())
-
-    return "\n\n".join(parts)
+    LRCLIB returns both forms for most tracks; the plain text is what a
+    sentiment model should read, and the timed form is only used when that is
+    all there is — with its ``[mm:ss.xx]`` tags removed, because timestamps are
+    not words and would otherwise be scored as if they were.
+    """
+    if plain and plain.strip():
+        return plain.strip()
+    timed = parse_synced(synced)
+    if timed:
+        return "\n".join(line.text for line in timed if line.text).strip() or None
+    return None
 
 
-def _parse_float(text: str) -> float | None:
+def _parse_float(text: Any) -> float | None:
     """Extract the first float from *text*, or return None."""
+    if not isinstance(text, str):
+        return None
     text = text.strip()
     if not text:
         return None

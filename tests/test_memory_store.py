@@ -1,8 +1,18 @@
 """Tests for MemoryStore — conversation_memory CRUD with vector search."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
+from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.store import MemoryStore
+
+#: F-9 made provenance a required argument on every write.
+_PROVENANCE = MemoryProvenance(
+    source=MemorySource.CHAT,
+    observed_at=datetime(2026, 9, 28, 21, 15, tzinfo=UTC),
+    confidence=0.7,
+    rule="chat.turn_extraction",
+)
 
 
 class TestMemoryStore:
@@ -24,7 +34,9 @@ class TestMemoryStore:
         )
 
         async def run():
-            mem_id = await store.store_memory("s1", "preference", "User likes jazz")
+            mem_id = await store.store_memory(
+                "s1", "preference", "User likes jazz", provenance=_PROVENANCE
+            )
             assert mem_id == 42
             mock_embed.embed_text.assert_called_once()
 
@@ -278,7 +290,9 @@ class TestMemoryStore:
         )
 
         async def run():
-            await store.store_memory("s1", "observation", "something")
+            await store.store_memory(
+                "s1", "observation", "something", provenance=_PROVENANCE
+            )
             call_args = mock_session.__aenter__.return_value.execute.call_args
             # First call is store (second is the RETURNING fetch)
             assert call_args is not None
@@ -286,3 +300,83 @@ class TestMemoryStore:
         import asyncio
 
         asyncio.run(run())
+
+    # ── recall_hybrid (F-5) ─────────────────────────────────────────────────
+
+    def _hybrid_store(self, retriever, embed=None):
+        """A store whose session factory yields one mock session."""
+        mock_session = AsyncMock()
+        mock_session.__aenter__.return_value.execute = AsyncMock()
+        mock_session.__aenter__.return_value.commit = AsyncMock()
+        return MemoryStore(
+            embed_service=embed or MagicMock(),
+            session_factory=MagicMock(return_value=mock_session),
+            retriever=retriever,
+        )
+
+    def test_recall_hybrid_embeds_the_query_and_delegates(self):
+        mock_embed = MagicMock()
+        mock_embed.embed_text = AsyncMock(return_value=[0.5] * 768)
+        retriever = MagicMock()
+        retriever.recall = AsyncMock(
+            return_value=[{"id": 3, "memory_type": "preference", "memory_text": "x"}]
+        )
+        store = self._hybrid_store(retriever, mock_embed)
+
+        async def run():
+            rows = await store.recall_hybrid("s1", "jazz music", top_k=4)
+            assert [row["id"] for row in rows] == [3]
+            mock_embed.embed_text.assert_awaited_once_with("jazz music")
+            kwargs = retriever.recall.await_args.kwargs
+            assert kwargs["session_id"] == "s1"
+            assert kwargs["query_text"] == "jazz music"
+            assert kwargs["query_vector"] == [0.5] * 768
+            assert kwargs["top_k"] == 4
+
+        import asyncio
+
+        asyncio.run(run())
+
+    def test_recall_hybrid_stamps_last_recalled(self):
+        retriever = MagicMock()
+        retriever.recall = AsyncMock(return_value=[{"id": 7, "memory_text": "x"}])
+        store = self._hybrid_store(retriever)
+        session = store._session_factory.return_value.__aenter__.return_value
+
+        async def run():
+            await store.recall_hybrid("s1", "anything")
+            statements = [str(call.args[0]) for call in session.execute.await_args_list]
+            assert any("last_recalled_at" in sql for sql in statements)
+
+        import asyncio
+
+        asyncio.run(run())
+
+    def test_recall_hybrid_degrades_to_the_lexical_lane_when_the_embedder_is_down(self):
+        mock_embed = MagicMock()
+        mock_embed.embed_text = AsyncMock(side_effect=RuntimeError("model missing"))
+        retriever = MagicMock()
+        retriever.recall = AsyncMock(return_value=[])
+        store = self._hybrid_store(retriever, mock_embed)
+
+        async def run():
+            await store.recall_hybrid("s1", "jazz music")
+            # No embedding, but the recall still ran — the lexical lane needs
+            # no vector, so an embedder outage narrows recall, it does not end it.
+            assert retriever.recall.await_args.kwargs["query_vector"] is None
+
+        import asyncio
+
+        asyncio.run(run())
+
+    def test_the_default_retriever_is_the_shipped_one(self):
+        from spotify_ai.ai.memory.retrieval import (
+            LANE_WEIGHTS,
+            RRF_K,
+            HybridRetriever,
+        )
+
+        store = MemoryStore(embed_service=MagicMock(), session_factory=MagicMock())
+        assert isinstance(store._retriever, HybridRetriever)
+        assert store._retriever.lane_weights == LANE_WEIGHTS
+        assert store._retriever.rrf_k == RRF_K

@@ -158,8 +158,8 @@ class BaseScraper:
         await session.execute(
             text("""
                 INSERT INTO cultural_references
-                    (artist_name, source_type, source_url, reference_text)
-                VALUES (:artist_name, :source_type, :source_url, :reference_text)
+                    (artist_name, source_type, source_url, reference_text, active)
+                VALUES (:artist_name, :source_type, :source_url, :reference_text, TRUE)
             """),
             {
                 "artist_name": artist_name,

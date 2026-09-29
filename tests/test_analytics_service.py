@@ -19,6 +19,7 @@ from spotify_ai.analytics.schemas import (
     DailyTrend,
     DayOfWeekBreakdown,
     GenreDistribution,
+    HistoryExportRow,
     HourlyPattern,
     InsightsSummary,
     ListeningStats,
@@ -33,8 +34,8 @@ from spotify_ai.analytics.schemas import (
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.analytics.telemetry import global_telemetry
 
-# Re-exported from conftest for convenience within this module.
-from tests.conftest import make_mock_session, reset_analytics_state  # noqa: E402, F401
+# NOTE: the session builder is a plain helper, not a conftest fixture: these
+# tests call it directly with arguments, which pytest 9 rejects for fixtures.
 
 
 # =============================================================================
@@ -43,13 +44,23 @@ from tests.conftest import make_mock_session, reset_analytics_state  # noqa: E40
 
 
 def _reset() -> None:
-    """Reset global cache and telemetry.  Call in ``setup_method``."""
-    reset_analytics_state()
+    """Reset the service singleton and the query cache.  Call in ``setup_method``.
+
+    Clearing the cache matters as much as dropping the singleton: the cache is
+    process-wide, so without this a test that ran earlier serves its rows to a
+    later test and the later test's ``execute.call_count`` assertion sees zero
+    round trips.  (This used to call the ``reset_analytics_state`` fixture
+    directly, which pytest 9 rejects.)
+    """
+    AnalyticsService._instance = None
+    global_query_cache.clear()
+    # ``clear()`` drops the entries but keeps the hit/miss counters, and the
+    # cache-hit tests assert on exact counts, so zero them here too.
+    global_query_cache.hits = 0
+    global_query_cache.misses = 0
 
 
-def _make_fetchall_result(
-    columns: list[str], rows: list[tuple[Any, ...]]
-) -> MagicMock:
+def _make_fetchall_result(columns: list[str], rows: list[tuple[Any, ...]]) -> MagicMock:
     """Create a result mock suitable for ``_fetch_all``."""
     r = MagicMock()
     r.keys.return_value = columns
@@ -57,14 +68,28 @@ def _make_fetchall_result(
     return r
 
 
-def _make_fetchone_result(
-    columns: list[str], row: tuple[Any, ...] | None
-) -> MagicMock:
+def _make_fetchone_result(columns: list[str], row: tuple[Any, ...] | None) -> MagicMock:
     """Create a result mock suitable for ``_fetch_one``."""
     r = MagicMock()
     r.keys.return_value = columns
     r.one_or_none.return_value = row
     return r
+
+
+def make_mock_session(
+    columns: list[str], fetchall_rows: list[tuple[Any, ...]] | None = None
+):
+    """Build a MagicMock AsyncSession whose ``execute`` yields *fetchall_rows*.
+
+    Every query in these tests goes through ``AnalyticsService._fetch_all``, so
+    the result mock only needs ``keys()`` and ``fetchall()``; ``execute`` stays
+    an ``AsyncMock`` so ``session.execute.call_count`` records the round trips.
+    """
+    session = MagicMock(spec=AsyncSession)
+    session.execute = AsyncMock(
+        return_value=_make_fetchall_result(columns, fetchall_rows or [])
+    )
+    return session
 
 
 def _asyncio_run(coro):
@@ -352,9 +377,7 @@ class TestListeningStats:
         session.execute = AsyncMock(side_effect=[daily_result, unique_result])
 
         svc = AnalyticsService(session)
-        result = _asyncio_run(
-            svc.listening_stats(date(2026, 3, 15), date(2026, 3, 15))
-        )
+        result = _asyncio_run(svc.listening_stats(date(2026, 3, 15), date(2026, 3, 15)))
 
         assert result.period.from_date == date(2026, 3, 15)
         assert result.period.to_date == date(2026, 3, 15)
@@ -944,78 +967,120 @@ class TestStreak:
 
 
 # =============================================================================
-# search_tracks
+# search_catalog (E-9: tracks, artists, albums and playlists in one field)
 # =============================================================================
 
+#: The columns the search statement selects, in order.
+_SEARCH_COLUMNS = [
+    "kind",
+    "id",
+    "name",
+    "subtitle",
+    "duration_ms",
+    "display",
+    "spotify_uri",
+    "match_rank",
+]
 
-class TestSearchTracks:
+
+class TestSearchCatalog:
     def setup_method(self) -> None:
         _reset()
 
-    def test_returns_search_results(self) -> None:
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
+    def test_returns_every_kind_with_its_own_context(self) -> None:
         rows = [
-            (1, "Bohemian Rhapsody", "Queen", 354000, "Queen -- Bohemian Rhapsody"),
-            (2, "Imagine", "John Lennon", 183000, "John Lennon -- Imagine"),
+            (
+                "artist",
+                1,
+                "Queen",
+                "",
+                None,
+                "Queen",
+                "spotify:artist:1dfeR4HaWDbWqQkyWmB13v",
+                0,
+            ),
+            (
+                "track",
+                2,
+                "Bohemian Rhapsody",
+                "Queen",
+                354000,
+                "Queen -- Bohemian Rhapsody",
+                "spotify:track:7tFiyTwD0nx5a1eklYtX2J",
+                0,
+            ),
+            (
+                "album",
+                3,
+                "A Night at the Opera",
+                "",
+                None,
+                "A Night at the Opera",
+                "local:album:ebc92f294a1fa9c4",
+                1,
+            ),
         ]
-        session = make_mock_session(columns, fetchall_rows=rows)
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=rows)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("imagine"))
+        result = _asyncio_run(svc.search_catalog("queen"))
 
-        assert len(result) == 2
+        assert [row.kind for row in result] == ["artist", "track", "album"]
         assert isinstance(result[0], SearchResult)
-        assert result[0].id == 1
-        assert result[0].name == "Bohemian Rhapsody"
-        assert result[0].artist_name == "Queen"
-        assert result[0].duration_ms == 354000
-        assert result[0].display == "Queen -- Bohemian Rhapsody"
+        assert result[1].id == 2
+        assert result[1].name == "Bohemian Rhapsody"
+        assert result[1].artist_name == "Queen"
+        assert result[1].subtitle == "Queen"
+        assert result[1].duration_ms == 354000
+        assert result[1].display == "Queen -- Bohemian Rhapsody"
+        assert result[1].spotify_id == "7tFiyTwD0nx5a1eklYtX2J"
+        # A synthetic URI (KI-027) leaves the id empty so the surface falls back
+        # to Spotify's search URL instead of linking a page that does not exist.
+        assert result[0].artist_name == ""
+        assert result[2].spotify_id is None
 
     def test_empty_query_returns_empty_list(self) -> None:
-        session = make_mock_session(["id", "name", "artist_name", "duration_ms", "display"])
+        session = make_mock_session(_SEARCH_COLUMNS)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks(""))
+        result = _asyncio_run(svc.search_catalog(""))
         assert result == []
         session.execute.assert_not_called()
 
     def test_whitespace_query_returns_empty_list(self) -> None:
-        session = make_mock_session(["id", "name", "artist_name", "duration_ms", "display"])
+        session = make_mock_session(_SEARCH_COLUMNS)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("   \t  "))
+        result = _asyncio_run(svc.search_catalog("   \t  "))
         assert result == []
         session.execute.assert_not_called()
 
     def test_none_duration_ms_stays_none(self) -> None:
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
-        rows = [(1, "Track", "Artist", None, "Artist -- Track")]
-        session = make_mock_session(columns, fetchall_rows=rows)
+        rows = [("artist", 1, "Queen", "", None, "Queen", None, 0)]
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=rows)
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("track"))
+        result = _asyncio_run(svc.search_catalog("queen"))
 
         assert result[0].duration_ms is None
 
     def test_no_results(self) -> None:
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
-        session = make_mock_session(columns, fetchall_rows=[])
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=[])
         svc = AnalyticsService(session)
 
-        result = _asyncio_run(svc.search_tracks("zzz"))
+        result = _asyncio_run(svc.search_catalog("zzz"))
         assert result == []
 
     def test_search_not_cached(self) -> None:
-        """search_tracks() is NOT cached — repeated calls should hit DB."""
-        columns = ["id", "name", "artist_name", "duration_ms", "display"]
-        rows = [(1, "T", "A", 1000, "A -- T")]
-        session = make_mock_session(columns, fetchall_rows=rows)
+        """search_catalog() is NOT cached — repeated calls should hit DB."""
+        rows = [("track", 1, "T", "A", 1000, "A -- T", None, 0)]
+        session = make_mock_session(_SEARCH_COLUMNS, fetchall_rows=rows)
         svc = AnalyticsService(session)
 
-        _asyncio_run(svc.search_tracks("T"))
+        _asyncio_run(svc.search_catalog("T"))
         assert session.execute.call_count == 1
 
-        _asyncio_run(svc.search_tracks("T"))
+        _asyncio_run(svc.search_catalog("T"))
         assert session.execute.call_count == 2
 
 
@@ -1249,8 +1314,18 @@ class TestInsightsSummary:
         )
 
         results = [
-            total_plays, total_hours, unique_artists, unique_tracks, span, avg_daily,
-            monthly, dow, platform, skip_rate, artists, tracks,
+            total_plays,
+            total_hours,
+            unique_artists,
+            unique_tracks,
+            span,
+            avg_daily,
+            monthly,
+            dow,
+            platform,
+            skip_rate,
+            artists,
+            tracks,
         ]
         session = MagicMock(spec=AsyncSession)
         session.execute = AsyncMock(side_effect=results)
@@ -1340,10 +1415,18 @@ class TestDashboardSummary:
         )
 
         results = [
-            artists, tracks,
-            total_plays, total_hours, unique_artists, unique_tracks, span, avg_daily,
-            hourly, platform,
-            trend, skip_rate,
+            artists,
+            tracks,
+            total_plays,
+            total_hours,
+            unique_artists,
+            unique_tracks,
+            span,
+            avg_daily,
+            hourly,
+            platform,
+            trend,
+            skip_rate,
         ]
         session = MagicMock(spec=AsyncSession)
         session.execute = AsyncMock(side_effect=results)
@@ -1399,21 +1482,18 @@ class TestDashboardSummary:
         empty_hourly = _make_fetchall_result(
             ["hour", "plays", "avg_duration_seconds"], []
         )
-        empty_platform = _make_fetchall_result(
-            ["platform", "plays", "hours"], []
-        )
-        empty_trend = _make_fetchall_result(
-            ["date", "plays", "hours"], []
-        )
-        empty_skip = _make_fetchall_result(
-            ["date", "skip_rate"], []
-        )
+        empty_platform = _make_fetchall_result(["platform", "plays", "hours"], [])
+        empty_trend = _make_fetchall_result(["date", "plays", "hours"], [])
+        empty_skip = _make_fetchall_result(["date", "skip_rate"], [])
 
         results = [
-            empty_artists, empty_tracks,
+            empty_artists,
+            empty_tracks,
             *none_results,
-            empty_hourly, empty_platform,
-            empty_trend, empty_skip,
+            empty_hourly,
+            empty_platform,
+            empty_trend,
+            empty_skip,
         ]
         session.execute = AsyncMock(side_effect=results)
 
@@ -1485,3 +1565,63 @@ class TestDataAnchorCacheKey:
         svc = AnalyticsService(MagicMock(spec=AsyncSession))
         key = svc._cache_key("method", b=2, a=1)
         assert key == "method:a=1:b=2"
+
+
+# =============================================================================
+# export_history
+# =============================================================================
+
+
+class TestExportHistory:
+    """The CSV export reads rows through ``export_history``.
+
+    The route was written against this method before it existed, so ``/api/export``
+    answered 503 ("service degraded") for every download.  These tests pin the
+    row contract the route's ``csv.writer`` consumes.
+    """
+
+    def setup_method(self) -> None:
+        _reset()
+
+    def test_maps_rows_onto_history_export_rows(self) -> None:
+        columns = ["track_name", "artist_name", "platform", "played_at"]
+        played = datetime(2026, 9, 25, 14, 21, 42)
+        rows = [("Bulletproof Heart", "My Chemical Romance", "spotify", played)]
+        session = make_mock_session(columns, fetchall_rows=rows)
+        svc = AnalyticsService(session)
+
+        result = _asyncio_run(svc.export_history(period_days=365, limit=100))
+
+        assert len(result) == 1
+        assert isinstance(result[0], HistoryExportRow)
+        assert result[0].track_name == "Bulletproof Heart"
+        assert result[0].artist_name == "My Chemical Romance"
+        assert result[0].platform == "spotify"
+        assert result[0].played_at == played
+        # The route calls ``.isoformat()`` on this, so it must be a datetime.
+        assert result[0].played_at.isoformat().startswith("2026-09-25T14:21:42")
+
+    def test_empty_history_is_an_empty_list(self) -> None:
+        session = make_mock_session(
+            ["track_name", "artist_name", "platform", "played_at"]
+        )
+        svc = AnalyticsService(session)
+
+        assert _asyncio_run(svc.export_history()) == []
+
+    def test_passes_the_window_and_limit_to_the_query(self) -> None:
+        session = make_mock_session(
+            ["track_name", "artist_name", "platform", "played_at"]
+        )
+        svc = AnalyticsService(session)
+
+        _asyncio_run(svc.export_history(period_days=30, limit=7))
+
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "make_interval(days => :period_days)" in sql
+        assert "LIMIT :limit" in sql
+        # The query binds its own parameters, so the window travels inside the
+        # statement rather than as a params dict on ``execute``.
+        assert stmt._bindparams["period_days"].value == 30
+        assert stmt._bindparams["limit"].value == 7

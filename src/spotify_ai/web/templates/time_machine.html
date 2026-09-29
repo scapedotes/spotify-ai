@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+
+{% block title %}Time machine — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# C-11 · The dated view.  ``?on=`` is the day the view is centred on and
+   ``?window_days=`` is how far either side of it counts as "on/around that
+   date"; every year the history covers then gets a row for *its own* window —
+   the anchor's month and day in that year, ± window_days — which is what makes
+   the surface read as "this week in 2013" instead of "this one day in 2013".
+
+   Every number here is the window the row states, printed on the row: the
+   reader can check the claim rather than take the year's word for it.  The
+   plays render through the one track-row partial/macro the history page uses,
+   so an anniversary row and a history row cannot drift apart. #}
+{% from "_macros.html" import track_actions with context %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Time machine</h1>
+    <p class="page-subtitle">What you were playing this week, in every year of the history — and the tracks you have left behind</p>
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The listening history could not be read, so no year is shown. Nothing here is guessed — reload when the database is back.</p>
+  </div>
+</div>
+{% else %}
+
+<section class="dashboard-section">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title">Pick a day</h2>
+      <span class="ui-text-muted" data-time-machine-window>{{ machine.window_label }}</span>
+    </div>
+    <form class="ui-row" method="get" action="/time-machine">
+      <label class="ui-text-muted" for="time-machine-on">On or around</label>
+      <input id="time-machine-on" type="date" name="on" value="{{ machine.anchor.isoformat() }}">
+      <label class="ui-text-muted" for="time-machine-window-days">± days</label>
+      <input id="time-machine-window-days" type="number" name="window_days" min="0" max="{{ window_max }}" value="{{ machine.window_days }}">
+      <button type="submit" class="ui-btn ui-btn-secondary">Travel</button>
+    </form>
+    <p class="ui-text-secondary">
+      Showing <strong>{{ machine.window_label }}</strong>
+      in every year the history covers ({{ machine.years | length }} years,
+      {{ machine.years_with_plays }} of them with a play in that window).
+      {% if date_fell_back %}
+      The date in the link could not be read, so this is the newest day in the data.
+      {% endif %}
+    </p>
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="time-machine-years-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="time-machine-years-heading">This week in every year</h2>
+      <span class="ui-text-muted">{{ machine.years_with_plays }} of {{ machine.years | length }} years</span>
+    </div>
+    {% if machine.years %}
+    <ol class="ui-stack ui-stack-gap-sm">
+      {% for year in machine.years %}
+      <li class="ui-card" data-time-machine-year="{{ year.year }}"
+          data-window-start="{{ year.window_start.isoformat() }}"
+          data-window-end="{{ year.window_end.isoformat() }}">
+        <div class="ui-card-header">
+          <h3 class="ui-card-title">
+            {{ year.year }}
+            {% if year.years_ago == 0 %}· this year{% else %}· {{ year.years_ago }} year{{ '' if year.years_ago == 1 else 's' }} ago{% endif %}
+          </h3>
+          <span class="ui-text-muted" data-time-machine-year-window>
+            {{ year.window_start.isoformat() }} → {{ year.window_end.isoformat() }}
+            · {{ year.plays }} play{{ '' if year.plays == 1 else 's' }}
+            · {{ '%.1f'|format(year.hours) }} h
+            · {{ year.distinct_tracks }} track{{ '' if year.distinct_tracks == 1 else 's' }}
+          </span>
+        </div>
+        {% if year.matches %}
+        <ol class="ranked-list" data-time-machine-plays>
+          {% for play in year.matches %}
+          <li class="ranked-item" data-time-machine-play="{{ play.play_id }}">
+            <div class="ranked-info">
+              <span class="ranked-name">{{ play.name }}</span>
+              <span class="ranked-sub">{{ play.artist_name }}</span>
+              <span class="ui-text-muted">
+                <span title="{{ play.observed_at.isoformat() }}">{{ play.observed_at.isoformat(timespec='minutes') }}</span>
+                {% if play.genre %}<span class="ui-badge">{{ play.genre }}</span>{% endif %}
+              </span>
+            </div>
+            {{ track_actions(play) }}
+          </li>
+          {% endfor %}
+        </ol>
+        {% if year.plays > year.matches | length %}
+        <p class="ui-text-muted" data-time-machine-capped>
+          The newest {{ year.matches | length }} of {{ year.plays }} plays in this window.
+        </p>
+        {% endif %}
+        {% else %}
+        <p class="ui-text-muted" data-time-machine-empty>
+          Nothing was played in this window in {{ year.year }}.
+        </p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <div class="ui-empty">
+      <p class="ui-empty-title">No years to show</p>
+      <p class="ui-text-secondary">The history holds no play that could open a window — nothing has been imported yet.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="dashboard-section" aria-labelledby="time-machine-rediscovery-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="time-machine-rediscovery-heading">Rediscovery queue</h2>
+      <span class="ui-text-muted">Not played in {{ machine.rediscovery_years }}+ years — as of {{ machine.data_anchor.isoformat() }}, the newest play in the data</span>
+    </div>
+    {% if machine.rediscovery %}
+    <ol class="ranked-list" data-time-machine-rediscovery>
+      {% for track in machine.rediscovery %}
+      <li class="ranked-item" data-rediscovery-track="{{ track.track_id }}"
+          data-years-since="{{ track.years_since }}">
+        <div class="ranked-info">
+          <span class="ranked-name">{{ track.name }}</span>
+          <span class="ranked-sub">{{ track.artist_name }}</span>
+          <span class="ui-text-muted">
+            last played {{ track.last_played_label }}
+            ({{ track.last_played_at.date().isoformat() }})
+            · {{ track.total_plays }} play{{ '' if track.total_plays == 1 else 's' }} in all
+            {% if track.genre %}<span class="ui-badge">{{ track.genre }}</span>{% endif %}
+          </span>
+        </div>
+        {{ track_actions(track) }}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <div class="ui-empty">
+      <p class="ui-empty-title">Nothing left behind that long</p>
+      <p class="ui-text-secondary">Every track in the library has been played within the last {{ machine.rediscovery_years }} years of listening.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

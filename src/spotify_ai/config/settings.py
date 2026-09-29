@@ -5,11 +5,129 @@ env-file naming convention as the original ``RDS_*`` fields; new cloud-provider
 fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
 """
 
+import json
 from datetime import date
+from functools import lru_cache
 from typing import Any, Optional
 
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from spotify_ai.config.pool_sizing import (
+    DEFAULT_RESERVE,
+    PoolSizing,
+    derive_pool_sizing,
+)
+
+
+def dsn_for(settings: "Settings", *, async_driver: bool = False) -> str:
+    """The DSN ``db.session`` connects with for *settings*' provider.
+
+    This is the one description of a connection string in the codebase: both of
+    ``db.session``'s engines are built from it, and so is the anchor probe
+    (:func:`derived_data_anchor_date`), so the app's engines and the probe can
+    never disagree about where the data lives.
+
+    Raises:
+        ValueError: When *cloud_provider* is unrecognised — delegated to
+            :meth:`Settings.get_db_config`, which is the thing that knows which
+            providers exist.
+    """
+    provider = settings.cloud_provider.lower()
+    if provider == "aws":
+        return settings.rds_async_dsn if async_driver else settings.rds_dsn
+    cfg = settings.get_db_config()
+    if provider == "oracle":
+        driver = "oracle+oracledb_async" if async_driver else "oracle+oracledb"
+        return (
+            f"{driver}://{cfg['username']}:{cfg['password']}@{cfg['host']}:"
+            f"{cfg['port']}/{cfg.get('service_name', cfg['database'])}"
+        )
+    driver = "postgresql+asyncpg" if async_driver else "postgresql"
+    return (
+        f"{driver}://{cfg['username']}:{cfg['password']}"
+        f"@{cfg['host']}:{cfg['port']}/{cfg['database']}"
+    )
+
+
+def sync_dsn_for(settings: "Settings") -> Optional[str]:
+    """The sync DSN the anchor probe may use, or ``None`` when there is none.
+
+    Never raises and never hands back a half-built string: a provider
+    :meth:`Settings.get_db_config` does not accept, or an address without a host
+    or a database, yields ``None`` — the caller then leaves the queries' own
+    data-derived default in force instead of failing a request.
+    """
+    try:
+        cfg = settings.get_db_config()
+        dsn = dsn_for(settings)
+    except ValueError, KeyError:
+        return None
+    if not cfg.get("database") or not cfg.get("host"):
+        return None
+    return dsn
+
+
+def derived_data_anchor_date(dsn: Optional[str]) -> Optional[date]:
+    """The newest play in the database, as a ``date`` (roadmap A-7 / KI-006).
+
+    What "recent" means when ``DATA_ANCHOR_DATE`` is not configured: the same
+    value the trailing-window queries' own
+    ``(SELECT MAX(anchor_play.ts) FROM listening_history anchor_play)`` fallback
+    computes.  Any failure — unreachable database, empty table, unusable DSN —
+    yields ``None`` and the queries' own fallback stays in force, so this can
+    never silently produce an empty "this month".
+
+    The probe must never raise, and ``Settings()`` construction never reaches
+    it: :meth:`Settings.effective_data_anchor_date` calls it lazily, so the
+    test suite, the CLI and an offline machine all still construct ``Settings``
+    without a database.
+    """
+    if not dsn:
+        return None
+    from sqlalchemy import create_engine, text
+
+    # Bound the probe's connect attempt with the same single definition the
+    # app's engines use (KI-022): a blackholed host must not hang this either,
+    # or the first page that asks for the anchor never answers.  Imported here,
+    # not at module scope, because db.session imports this module.
+    from spotify_ai.db.session import _connect_args
+
+    engine: Any = None
+    try:
+        engine = create_engine(dsn, pool_pre_ping=True, connect_args=_connect_args(dsn))
+
+        with engine.connect() as conn:
+            value = conn.execute(
+                text(
+                    "SELECT CAST(MAX(anchor_play.ts) AS DATE) "
+                    "FROM listening_history anchor_play"
+                )
+            ).scalar()
+    except Exception:  # noqa: BLE001 — an unusable DSN must not break a request
+        return None
+    finally:
+        if engine is not None:
+            engine.dispose()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+@lru_cache(maxsize=16)
+def _derived_anchor_cached(dsn: Optional[str]) -> Optional[date]:
+    """``derived_data_anchor_date`` memoised per DSN — one probe per process.
+
+    Every page and endpoint asks for the anchor; the newest play cannot change
+    under a running process without new data arriving, and the probe is a single
+    indexed ``MAX(ts)``, so it runs once per distinct DSN.
+    """
+    return derived_data_anchor_date(dsn)
 
 
 class Settings(BaseSettings):
@@ -85,13 +203,89 @@ class Settings(BaseSettings):
     gcp_project_id: str = ""
     gcp_region: str = "us-central1"
 
-    # ── Connection pool sizing ──────────────────────────────────────────────
-    # Cloud SQL instances cap concurrent connections based on instance memory
-    # (shared-core tiers are small), and Cloud Run multiplies the pool by its
-    # instance count, so keep the default pool small and raise it per
-    # deployment instead of opening 50+ connections per engine.
-    db_pool_size: int = 5
-    db_max_overflow: int = 5
+    # ── Connection pool sizing (roadmap I-6, v2's E-5) ───────────────────────
+    # The pool is *derived* from the fleet size and the database's own cap, not
+    # chosen per deployment: Cloud Run multiplies the pool by an instance count
+    # the app does not control, so a pool that is fine on one instance exhausts
+    # the database at maxScale.  ``config.pool_sizing`` holds the arithmetic and
+    # ``settings.pool_sizing()`` states its result; the three lines below are the
+    # inputs it reads, and they mirror ``deploy/gcp/scale.env``.
+    #
+    # Defaults derive to DB_POOL_SIZE=20 / DB_MAX_OVERFLOW=10 with maxScale=3
+    # against ``max_connections=100``: 3 x 30 + 10 reserved = 100.  Setting any
+    # of the three inputs re-derives the pair, unless the pair is itself set
+    # explicitly — in which case the pair wins, and is still checked to fit.
+    cloud_run_max_instances: int = 3
+    db_max_connections: int = 100
+    db_connection_reserve: int = DEFAULT_RESERVE
+    db_pool_size: int = 20
+    db_max_overflow: int = 10
+
+    @model_validator(mode="after")
+    def _derive_pool_sizing(self) -> "Settings":
+        """Resolve the pool pair from the capacity inputs, then check it fits.
+
+        Setting any of the three capacity inputs re-derives the pair, because
+        those inputs *are* the deployment's shape.  An explicitly set
+        ``DB_POOL_SIZE`` / ``DB_MAX_OVERFLOW`` wins over the derivation — an
+        operator pinning a number is making a decision, not making a mistake —
+        but the result is still checked.
+
+        The check is the point of the item: the fleet's worst case (every
+        instance holding its pool *and* its whole overflow) plus the reserve must
+        stay at or under ``DB_MAX_CONNECTIONS``.  An oversubscribed pool is
+        invisible until Cloud Run scales out, and then it is the database
+        refusing connections to a request that used to work.
+        """
+        inputs = {
+            "cloud_run_max_instances",
+            "db_max_connections",
+            "db_connection_reserve",
+        }
+        stated = {"db_pool_size", "db_max_overflow"}
+        if self.model_fields_set & inputs and not self.model_fields_set & stated:
+            plan = derive_pool_sizing(
+                max_instances=self.cloud_run_max_instances,
+                max_connections=self.db_max_connections,
+                reserve=self.db_connection_reserve,
+            )
+            self.db_pool_size = plan.pool_size
+            self.db_max_overflow = plan.max_overflow
+
+        plan = self.pool_sizing()
+        if not plan.fits:
+            raise ValueError(
+                "connection pool over budget: raise DB_MAX_CONNECTIONS, lower "
+                "DB_POOL_SIZE/DB_MAX_OVERFLOW, lower DB_CONNECTION_RESERVE, or "
+                "lower the Cloud Run maxScale — the fleet plus the reserve must "
+                f"fit inside {self.db_max_connections} connections\n" + plan.describe()
+            )
+        return self
+
+    def pool_sizing(self) -> PoolSizing:
+        """The resolved connection-pool plan, with the arithmetic that produced it."""
+        return PoolSizing(
+            max_instances=self.cloud_run_max_instances,
+            max_connections=self.db_max_connections,
+            reserve=self.db_connection_reserve,
+            pool_size=self.db_pool_size,
+            max_overflow=self.db_max_overflow,
+        )
+
+    # ── Database connect timeout (KI-022) ───────────────────────────────────
+    # A host that blackholes packets (neither refuses nor answers) would
+    # otherwise block the connect attempt forever, so the app never answers —
+    # a hung database is indistinguishable from a slow page.  Every engine in
+    # ``db/session.py`` bounds its connect attempt with this many seconds, which
+    # turns the silence into the *same* honest "Database unavailable"
+    # degradation a refused connection already produces.  Small and tuneable:
+    # raise it per deployment if a slow network needs a longer handshake.
+    db_connect_timeout_seconds: int = 5
+
+    # ── Display timezone (C-7) ─────────────────────────────────────────────
+    # Timezone used for hour-of-day listening patterns and clock calculations.
+    # Default is UTC; can be set to any IANA timezone (e.g. "Europe/Stockholm").
+    display_timezone: str = "UTC"
 
     # ── LLM Provider Selection ──────────────────────────────────────────────
     # One of: proxy, bedrock, oracle_genai, alibaba_tongyi, azure_openai, google_vertexai
@@ -145,6 +339,48 @@ class Settings(BaseSettings):
     gcp_vertexai_project_id: str = ""
     gcp_vertexai_location: str = "us-central1"
     gcp_vertexai_model_id: str = "gemini-1.5-pro"
+
+    # ── LLM Provider: Google Gen AI SDK (Vertex AI, thinking models) ──────────
+    # ``google_genai`` uses the modern google-genai SDK and is the chat rail for
+    # Gemini 3.x thinking models.  Project/model come from the Vertex fields
+    # above; the location defaults to the global endpoint, which is what the
+    # 3.x models are served from.
+    gcp_genai_location: str = "global"
+
+    # ── Chat failover rail (any OpenAI-compatible endpoint) ──────────────────
+    # Used when the primary chat provider fails.  Point it at OpenCode Go or any
+    # other OpenAI-compatible gateway; leave the endpoint empty to disable.
+    llm_fallback_provider: str = "openai_compatible"
+    llm_fallback_endpoint: str = ""
+    llm_fallback_model: str = ""
+    llm_fallback_api_key: str = ""
+    # Extra request headers as JSON, e.g. {"x-opencode-session": "spotify-ai"}.
+    # OpenCode Go rejects requests without its session-affinity header.
+    llm_fallback_headers: str = ""
+
+    # ── Background / learning rail ───────────────────────────────────────────
+    # High-volume, non-interactive work (enrichment, vibe vectors, memory
+    # extraction, digests) runs here instead of the interactive chat model.  The
+    # default points at the LiteLLM proxy with its rotating Gemini key pool.
+    llm_background_provider: str = "openai_compatible"
+    llm_background_endpoint: str = "http://127.0.0.1:8000/v1/chat/completions"
+    llm_background_model: str = "gemini-flash-proxy"
+    llm_background_api_key: str = ""
+    llm_background_headers: str = ""
+    llm_background_timeout_seconds: int = 180
+
+    @staticmethod
+    def _parse_headers(raw: str) -> dict[str, str]:
+        """Parse a JSON object of extra request headers, ignoring bad input."""
+        if not raw or not raw.strip():
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        return {str(k): str(v) for k, v in parsed.items()}
 
     # ── Cloud Storage Provider ───────────────────────────────────────────────
     # Defaults to the same value as cloud_provider
@@ -209,19 +445,112 @@ class Settings(BaseSettings):
     # ── Data Options ─────────────────────────────────────────────────────────
     data_anchor_date: Optional[date] = None
 
+    # ── Session login (single owner, one long-lived signed cookie) ───────────
+    # ``SESSION_SECRET`` is the HMAC key that signs the session cookie.  Leaving
+    # it empty disables the gate entirely (the app behaves exactly as it did
+    # before this feature existed), which is what local dev and the test suite
+    # rely on.  Set it in every deployed environment.
+    #
+    # Two ways to end every session at once:
+    #   1. Bump ``SESSION_TOKEN_VERSION`` — cheap, deliberate, reversible.
+    #   2. Rotate ``SESSION_SECRET`` — the nuclear option: every issued cookie
+    #      AND every in-flight login dies, because the key that verified them is
+    #      gone.  Rotating it also means anyone mid-login has to start over.
+    session_secret: str = ""
+    #: The owner's login password.  A secret with no password means no login can
+    #: succeed — the gate fails closed and the log says so.
+    session_password: str = ""
+    #: Cookie lifetime in days.  Long by design and rolled forward on every
+    #: authenticated request: "a session that's long, without logging out".
+    session_ttl_days: int = 90
+    #: Carried inside the signed payload and compared on every request.
+    session_token_version: int = 1
+
+    # ── Listening sessions (roadmap C-10) ─────────────────────────────────────
+    #: A pause **longer than** this ends one listening session and starts the
+    #: next (gaps-and-islands over ``listening_history``: see
+    #: :data:`spotify_ai.db.queries.SESSION_ISLAND_CTES`).  The rule is strictly
+    #: greater, so a pause of *exactly* this many minutes stays inside the
+    #: session that is already running — the boundary
+    #: ``tests/test_listening_sessions.py`` pins, and the reason this is stated
+    #: in minutes rather than "about half an hour".
+    #:
+    #: 30 minutes is the documented default (``docs/sessions.md``).  This is the
+    #: *deployment's* threshold; one request can ask for another with
+    #: ``?gap_minutes=`` (5…240) on ``/api/insights/sessions``,
+    #: ``/api/insights/session`` and ``/insights/session``.
+    listening_session_gap_minutes: int = 30
+
     # ── API Security ─────────────────────────────────────────────────────────
     api_key: str = ""
     rate_limit_analytics: int = 60
     rate_limit_enrichment: int = 10
     rate_limit_chat: int = 30
+    #: Login attempts per minute per client — small on purpose: the password is
+    #: the only credential, so guessing must be expensive.
+    rate_limit_login: int = 5
+    #: Cloud Run (and any reverse proxy) replaces the socket peer with its own
+    #: address, so without this every real client shares one bucket.  Off by
+    #: default because a forwarded header is caller-supplied unless a trusted
+    #: proxy overwrites it — set true only where the platform terminates TLS.
+    rate_limit_trust_forwarded_headers: bool = False
+    #: Cap on live (category, client) buckets; least-recently-used are evicted.
+    rate_limit_max_buckets: int = 10_000
 
     # ── Enrichment: External API Keys ──────────────────────────────────────────
-    genius_api_key: str = ""
+    # ``GENIUS_API_KEY`` used to be read here.  F-4 replaced the Genius scraper
+    # (and its HTML regex) with LRCLIB, a genuinely key-less provider, so there
+    # is no lyrics key to configure any more — see the lyrics block below.
     newsapi_api_key: str = ""
+
+    # ── Lyrics pane (roadmap F-4) ──────────────────────────────────────────────
+    # LRCLIB needs no key and no registration; what its terms require of a
+    # client is a descriptive ``User-Agent`` ("your application's name, version,
+    # and a link to its homepage or project page") and honouring ``Retry-After``
+    # on a 429.  Both are implemented in :mod:`spotify_ai.lyrics.lrclib` and
+    # asserted by tests; the four settings below are the knob per install.
+    lyrics_provider_base_url: str = "https://lrclib.net"
+    lyrics_user_agent: str = (
+        "spotify-ai-analytics/1.0 (+https://github.com/hoffe/spotify-ai-analytics)"
+    )
+    #: The longest ``Retry-After`` this client will *sleep through*.  A longer
+    #: one is recorded on the cache row and stated by the pane instead — a route
+    #: serving a page must not hold a request for minutes on the provider's say.
+    lyrics_max_retry_after_seconds: int = 60
+    #: Spacing between two consecutive provider calls — the top of the 200-500 ms
+    #: the provider's docs ask for, so a batch pass cannot look like a flood.
+    lyrics_min_interval_seconds: float = 0.5
+    lyrics_request_timeout_seconds: float = 15.0
+
+    # ── Second genre source (roadmap F-13 / v2 P1-8) ───────────────────────────
+    # Spotify's artist endpoint is the first genre source and its ceiling is
+    # KI-011: 1,620 played artists whose Spotify genres came back empty.  The
+    # second source fills that gap and labels every genre it produces.
+    #
+    #   SECOND_GENRE_SOURCE=off          the documented default: no calls at all
+    #   SECOND_GENRE_SOURCE=musicbrainz  key-less; ≤1 request/second by its terms
+    #   SECOND_GENRE_SOURCE=lastfm       needs LASTFM_API_KEY
+    #   SECOND_GENRE_SOURCE=discogs      needs DISCOGS_TOKEN
+    second_genre_source: str = "off"
+    lastfm_api_key: str = ""
+    discogs_token: str = ""
+    #: MusicBrainz's terms require a descriptive User-Agent, not a credential.
+    musicbrainz_user_agent: str = "spotify-ai/1.0 ( personal analytics )"
+    #: Seconds between two calls to the second source (its published ceiling).
+    second_genre_min_interval_seconds: float = 1.0
+    #: How long a cached lookup — found *or* empty — is trusted before re-asking.
+    second_genre_cache_ttl_days: int = 30
+    #: Backoff before an artist whose lookup errored is retried.
+    second_genre_error_backoff_seconds: int = 3600
+    #: Only artists with at least this many plays are worth an external lookup.
+    second_genre_min_plays: int = 5
 
     # ── Enrichment: Pipeline Settings ──────────────────────────────────────────
     enrichment_batch_size: int = 10
     enrichment_batch_delay: float = 1.0
+    # LLM enrichment costs a call per track, so skip the one-play long tail and
+    # spend the budget on music the listener actually returns to.
+    enrichment_min_plays: int = 1
 
     # ── Background Scheduler (auto-run enrichment for new tracks) ──────────────
     enrichment_scheduler_enabled: bool = False
@@ -229,10 +558,81 @@ class Settings(BaseSettings):
     enrichment_scheduler_mode: str = "vibe"
     enrichment_scheduler_limit: int = 50
 
+    # ── Continuous learning loop ────────────────────────────────────────────
+    # The learning scheduler runs five independent jobs on their own timers:
+    # ingest (new plays/likes/library/genres), enrich (lyrics/vibe/audio),
+    # taste (recompute the taste model), snapshots (period rollups + drift).
+    learning_scheduler_enabled: bool = False
+    learning_tick_seconds: int = 300
+    learning_ingest_interval_seconds: int = 900
+    learning_enrich_interval_minutes: int = 360
+    learning_taste_interval_minutes: int = 1440
+    learning_snapshot_interval_minutes: int = 10080
+    taste_lookback_days: int = 730
+    taste_half_life_days: int = 180
+
+    # ── Weekly digest delivery (roadmap G-4) ────────────────────────────────
+    # The digest is *produced* and *read in the app* unconditionally; this block
+    # only decides the second half — the channel the owner reads.  Roadmap
+    # decision 3 ("Email, Telegram, or in-app only?") is still open, so the
+    # default is ``"none"``: the job records the digest and states, in the row
+    # itself, that the owner's channel is undecided.  It never pretends to have
+    # delivered something it did not send.
+    #
+    #   DIGEST_CHANNEL=none      produce + persist only (the documented default)
+    #   DIGEST_CHANNEL=telegram  POST to the Telegram Bot API (cheapest to wire)
+    #   DIGEST_CHANNEL=webhook   POST JSON to DIGEST_WEBHOOK_URL
+    digest_channel: str = "none"
+    digest_telegram_bot_token: str = ""
+    digest_telegram_chat_id: str = ""
+    digest_webhook_url: str = ""
+    #: Days the digest window covers, counted back from the newest play.
+    digest_window_days: int = 7
+    #: Seconds one delivery attempt may take before it is recorded as failed.
+    digest_delivery_timeout_seconds: float = 10.0
+
+    # ── Discover Daily (roadmap G-1) ────────────────────────────────────────
+    # Today's list is *produced* and *recorded* unconditionally; the daily
+    # schedule is declared in ``deploy/gcp/jobs.sh`` and the row it writes is
+    # what the app reads back.  These settings are the list's own numbers, so
+    # changing the shape of the daily list is one edit here rather than a
+    # constant buried in the job.
+    #: Days of recent listening the list is built from, counted back from the
+    #: newest play (KI-006: the dataset can lag the clock, so the window is
+    #: anchored on the data rather than on wall-clock "now").
+    discover_window_days: int = 14
+    #: How many tracks today's list holds (the job clamps it to its own bounds).
+    discover_list_length: int = 20
+    #: E-8's two controls for this list.  ``None`` means "let E-8 resolve it":
+    #: the stored taste profile's ``novelty_preference`` supplies the novelty
+    #: default — which is how that field finally gets used — and diversity falls
+    #: back to E-8's ``DEFAULT_DIVERSITY``.
+    discover_novelty: float | None = None
+    discover_diversity: float | None = None
+
+    # ── Cost guardrails (roadmap H-8) ───────────────────────────────────────
+    # The monthly budget the 50/80/100 % alerts measure against, and the point
+    # the spend brake closes at.  The app's floor is the Cloud SQL line
+    # (~$30-40/month at list price) and the trial credit is what has been
+    # paying it, so a budget of $50 makes the first alert fire in a *normal*
+    # month instead of only after a disaster.  Read-only: nothing here contacts
+    # a billing API — the numbers are list prices plus what ``learning_runs``
+    # recorded, and ``docs/deployment-status.md`` states both.
+    monthly_budget_usd: float = 50.0
+    #: Whether the scheduled LLM jobs refuse to start once the budget is spent.
+    #: Off is a deliberate choice somebody makes, not a silent default.
+    cost_brake_enabled: bool = True
+
     # ── Scraper / RSS Configuration ───────────────────────────────────────────────
-    scraper_pitchfork_feed_url: str = "https://pitchfork.com/rss/reviews/albums/"
+    # Pitchfork retired /rss/reviews/albums/ (404); the news feed is live.
+    scraper_pitchfork_feed_url: str = "https://pitchfork.com/feed/feed-news/rss"
     scraper_podcast_feed_urls: str = ""  # comma-separated RSS feed URLs
     scraper_trap_radio_url: str = ""
+    #: The one external source that matches this library at scale (roadmap F-12):
+    #: Spotify's monthly-listener artist chart as published in plain HTML by
+    #: kworb.net.  Every stored row carries the artist's own page URL as its
+    #: provenance, and a row is only stored for an artist the library holds.
+    scraper_spotify_listeners_url: str = "https://kworb.net/spotify/listeners.html"
     scraper_batch_size: int = 10
     scraper_days_lookback: int = 90
 
@@ -308,11 +708,54 @@ class Settings(BaseSettings):
             }
         raise ValueError(f"Unsupported cloud_provider: {provider!r}")
 
-    def get_llm_config(self) -> dict[str, Any]:
-        """Return the active LLM config for the current ``llm_provider``.
+    # ── Data anchor: what "recent" means (roadmap A-7 / KI-006) ─────────────
 
-        Returns a dict with provider name and provider-specific fields.
+    def effective_data_anchor_date(self) -> Optional[date]:
+        """The date every trailing window should be measured back from.
+
+        ``DATA_ANCHOR_DATE`` when it is set, otherwise the newest play in the
+        database.  ``None`` means "nothing to pin", and the trailing-window
+        queries' own ``COALESCE(:data_anchor, (SELECT MAX(anchor_play.ts) …))``
+        fallback then answers from the data — the property this item asks for
+        is that a relative window ("this month", "the last 30 days") is measured
+        against the dataset, never against the wall clock (KI-006).
+
+        Deliberately lazy: constructing ``Settings`` never opens a connection,
+        so an unreachable database degrades to the SQL fallback instead of
+        failing the boot, and the test suite stays offline.  Derivation is
+        memoised per DSN by :func:`_derived_anchor_cached`.
         """
+        if self.data_anchor_date is not None:
+            return self.data_anchor_date
+        return _derived_anchor_cached(sync_dsn_for(self))
+
+    def get_llm_config(self, rail: str = "chat") -> dict[str, Any]:
+        """Return the LLM config for a named rail.
+
+        Args:
+            rail: ``chat`` (interactive model), ``fallback`` (chat failover) or
+                ``background`` (learning/enrichment rail).
+
+        Returns:
+            A dict with provider name and provider-specific fields.
+        """
+        if rail == "fallback":
+            return {
+                "provider": self.llm_fallback_provider,
+                "endpoint": self.llm_fallback_endpoint,
+                "api_key": self.llm_fallback_api_key,
+                "model_id": self.llm_fallback_model,
+                "headers": self._parse_headers(self.llm_fallback_headers),
+            }
+        if rail == "background":
+            return {
+                "provider": self.llm_background_provider,
+                "endpoint": self.llm_background_endpoint,
+                "api_key": self.llm_background_api_key,
+                "model_id": self.llm_background_model,
+                "headers": self._parse_headers(self.llm_background_headers),
+            }
+
         provider = self.llm_provider
         if provider == "proxy":
             return {
@@ -351,7 +794,41 @@ class Settings(BaseSettings):
                 "location": self.gcp_vertexai_location,
                 "model_id": self.gcp_vertexai_model_id,
             }
+        if provider == "google_genai":
+            return {
+                "project_id": self.gcp_vertexai_project_id,
+                "location": self.gcp_genai_location or self.gcp_vertexai_location,
+                "model_id": self.gcp_vertexai_model_id,
+            }
+        if provider in ("openai_compatible", "litellm", "opencode_go", "openai"):
+            return {
+                "endpoint": self.llm_background_endpoint,
+                "api_key": self.llm_background_api_key,
+                "model_id": self.llm_background_model,
+            }
         raise ValueError(f"Unsupported llm_provider: {provider!r}")
+
+    def has_fallback_rail(self) -> bool:
+        """Return True when a chat failover endpoint is configured."""
+        return bool(self.llm_fallback_endpoint and self.llm_fallback_model)
+
+    def get_rail_config(self, rail: str) -> dict[str, Any]:
+        """Return the provider config for a rail, keyed for the client factory.
+
+        Unlike :meth:`get_llm_config`, this always returns the raw
+        ``endpoint``/``api_key``/``model_id`` triple so a caller can build a
+        client for any rail without depending on the primary provider.
+        """
+        config = self.get_llm_config(rail)
+        if rail == "chat":
+            config.setdefault(
+                "model_id", config.get("model") or config.get("deployment_name", "")
+            )
+            config.setdefault("endpoint", config.get("endpoint", ""))
+            config.setdefault(
+                "api_key", config.get("token") or config.get("api_key", "")
+            )
+        return config
 
     def get_storage_config(self) -> dict[str, Any]:
         """Return the active cloud storage config for the resolved provider."""

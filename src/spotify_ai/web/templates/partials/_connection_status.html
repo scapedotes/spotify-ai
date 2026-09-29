@@ -1,0 +1,36 @@
+{# =========================================================================
+   B-4 · the connection state, visible on every page
+   =========================================================================
+   Roadmap B-4 asks for "a visible connection state".  This is it: one element
+   in ``base.html``'s shell, on every page, that says whether the app is online
+   and — when it is not — that what is on screen is from before the connection
+   dropped rather than live.
+
+   The server renders it as ``online``, and that is honest: this HTML arrived
+   over the network, so at the moment it was rendered the app *was* reachable.
+   ``static/js/connection.js`` takes over from there, from ``navigator.onLine``
+   and the ``online``/``offline`` events, and it is the only thing that can
+   change the state afterwards — a page whose HTML was already delivered cannot
+   learn about a lost connection any other way.
+
+   ``aria-live="polite"`` because a connection that drops is worth announcing,
+   and ``polite`` because it must not interrupt what the owner is reading.
+   ``role="status"`` is the same claim in the accessibility tree.
+
+   The ``<noscript>`` line is not decoration either: with scripting off the
+   state cannot change, and an indicator that silently keeps claiming "live"
+   would be worse than one that says it cannot tell.
+   ========================================================================= #}
+<div id="connection-status"
+     class="ui-connection-status"
+     data-connection-status
+     data-connection-state="online"
+     role="status"
+     aria-live="polite">
+  <span class="ui-connection-dot" aria-hidden="true"></span>
+  <span class="ui-connection-label" data-connection-label>Connected &mdash; live data</span>
+  <span class="ui-connection-detail" data-connection-detail></span>
+  <noscript>
+    <span class="ui-connection-noscript">Without JavaScript this cannot report a dropped connection.</span>
+  </noscript>
+</div>

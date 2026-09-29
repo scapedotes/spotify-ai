@@ -21,8 +21,14 @@
   --bg-sidebar: #0d0d14;
   --bg-sidebar-hover: #1a1a2e;
   --text-primary: #eee;
-  --text-secondary: #888;
-  --text-muted: #555;
+  /* B-8 · the alias the shell reads; the value lives in design-tokens.css
+     (the dark ramp had to move for the period pills to clear AA on the
+     dark input tint). */
+  --text-secondary: var(--color-text-secondary);
+  /* B-7 contrast.  The dark muted grey used to be a much darker one, which left
+     the metadata style.css paints with it below WCAG AA.  It is kept here in
+     step with B-1's --color-text-muted, which now carries the same value. */
+  --text-muted: #878787;
   --accent: #1DB954;
   --accent-hover: #1ed760;
   --accent-dim: rgba(29, 185, 84, 0.15);
@@ -39,6 +45,10 @@
   --font-mono: "SF Mono", "Fira Code", "Fira Mono", "Roboto Mono", monospace;
   --transition: 150ms ease;
   --sidebar-width: 220px;
+  /* Narrow icon rail the sidebar collapses to at the 768px breakpoint.  The
+     shell's margin and the chat page's full-bleed negative margin both need
+     it, so it lives here as one value rather than three copies. */
+  --sidebar-rail: 60px;
 }
 
 /* ── Reset & Base ──────────────────────────────────────────────────────── */
@@ -181,7 +191,10 @@ button {
 
 .sidebar-link.active {
   background: var(--accent-dim);
-  color: var(--accent);
+  /* B-8 · `var(--accent)` measured 4.29 to 1 on this tint in the light theme
+     (axe color-contrast, serious, at the label's own size); the tint, the icon
+     keep carrying the state, the label takes the text-safe token. */
+  color: var(--nav-active-text);
 }
 
 .sidebar-link svg {
@@ -196,6 +209,26 @@ button {
 .sidebar-version {
   font-size: 0.75rem;
   color: var(--text-muted);
+}
+
+/* The sign-out control: a form button that has to look like the sibling
+   links, so it borrows .sidebar-link and only removes the button chrome. */
+.sidebar-logout {
+  margin-bottom: 8px;
+}
+
+.sidebar-logout-button {
+  width: 100%;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.sidebar-logout-button:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text-primary);
 }
 
 /* ── Main Content ──────────────────────────────────────────────────────── */
@@ -264,6 +297,24 @@ button {
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px;
   margin-bottom: 24px;
+}
+
+/* I-10 · the dashboard's own last-refresh stamp.  Sits inside the stats grid
+   (which is what makes it swap with the numbers it describes) and spans the
+   row so it reads as a caption, not a sixth stat.  Token values only, so the
+   ad-hoc-CSS ratchet in tests/test_design_tokens.py does not move. */
+.stats-refresh {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.stats-refresh-label {
+  text-transform: uppercase;
 }
 
 .stat-card {
@@ -445,7 +496,7 @@ button {
 
 .period-btn.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
 }
 
 .period-btn:focus-visible {
@@ -558,6 +609,49 @@ button {
   background: var(--accent);
   border-radius: 1px;
   transition: width 0.3s ease;
+}
+
+/* ── C-6 · the top-artists bar states its own count ────────────────────────
+   The thin hover line above is the shared indicator every ranked list uses.
+   The artists leaderboard's acceptance is stronger: the number *on* the bar has
+   to equal the number in the label, so this list's bar is always visible and
+   tall enough to carry its count, with a floor width so a one-play row still
+   shows a legible number.  Scoped to ``data-ranked-list="artists"`` so no other
+   list's geometry moves; every value is a token, so the ad-hoc-CSS census sees
+   no new literal. */
+[data-ranked-list="artists"] .ranked-bar-wrapper {
+  display: block;
+  position: relative;
+  height: var(--space-md);
+  background: var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+[data-ranked-list="artists"] .ranked-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: var(--space-3xl);
+  height: 100%;
+  border-radius: var(--radius-sm);
+}
+
+[data-ranked-list="artists"] .ranked-bar-count {
+  padding: 0 var(--space-2xs);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-inverse);
+  white-space: nowrap;
+}
+
+[data-ranked-list="artists"] .ranked-name {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+[data-ranked-list="artists"] .ranked-name:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 /* ── Genre Distribution ────────────────────────────────────────────────── */
@@ -992,7 +1086,7 @@ button {
   padding: 10px 24px;
   font-size: 0.95rem;
   font-weight: 700;
-  color: #fff;
+  color: var(--color-text-inverse);
   background: #1DB954;
   border-radius: 24px;
   transition: all var(--transition);
@@ -1004,7 +1098,7 @@ button {
   background: #1ed760;
   transform: translateY(-1px);
   box-shadow: 0 4px 20px rgba(29, 185, 84, 0.35);
-  color: #fff;
+  color: var(--color-text-inverse);
 }
 
 .btn-spotify svg {
@@ -1170,7 +1264,7 @@ button {
 
 .chat-msg.user .chat-msg-content {
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
   border-bottom-right-radius: 4px;
 }
 
@@ -1322,7 +1416,7 @@ button {
   padding: 3px 8px;
   font-size: 0.72rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--color-text-inverse);
   background: var(--accent);
   border-radius: 4px;
   white-space: nowrap;
@@ -1642,7 +1736,7 @@ button {
   height: 42px;
   border-radius: var(--radius);
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
   transition: all var(--transition);
   flex-shrink: 0;
 }
@@ -1819,7 +1913,7 @@ button {
   gap: 8px;
   padding: 10px 24px;
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
   font-weight: 600;
   font-size: 0.95rem;
   border-radius: 24px;
@@ -1851,7 +1945,7 @@ button {
 
 @media (max-width: 768px) {
   .sidebar {
-    width: 60px;
+    width: var(--sidebar-rail);
   }
 
   .sidebar-title,
@@ -1862,18 +1956,46 @@ button {
 
   .sidebar-header {
     justify-content: center;
-    padding: 16px 8px;
+    padding: var(--space-md) var(--space-xs);
   }
 
   .sidebar-link {
     justify-content: center;
-    padding: 12px;
+    padding: var(--space-sm);
+  }
+
+  /* The icon rail is only --sidebar-rail wide: keep the nav's own gutters
+     small enough that a link is still a full --tap-min hit area, and keep
+     the footer's sign-out button the same size as its siblings. */
+  .sidebar-nav,
+  .sidebar-footer {
+    padding-left: var(--space-2xs);
+    padding-right: var(--space-2xs);
   }
 
   .main-content {
-    margin-left: 60px;
-    padding: 20px 16px 32px;
-    max-width: calc(100vw - 60px);
+    margin-left: var(--sidebar-rail);
+    padding: var(--space-lg) var(--space-md) var(--space-xl);
+    max-width: calc(100vw - var(--sidebar-rail));
+    /* --space-xl is the floor; on a notched phone (viewport-fit=cover, set in
+       base.html) the home indicator's inset wins when it is larger. */
+    padding-bottom: max(var(--space-xl), env(safe-area-inset-bottom));
+  }
+
+  /* The chat page is full-bleed: it cancels the shell's own padding with
+     negative margins, so they have to follow this breakpoint's gutters
+     (--space-md, not the desktop 32px) or the column hangs past the right
+     edge of the viewport. */
+  .chat-layout {
+    margin: calc(-1 * var(--space-lg)) calc(-1 * var(--space-md)) 0;
+    height: calc(100vh - var(--space-2xl));
+  }
+
+  /* A page header whose title and action button cannot fit on one line must
+     wrap rather than push the button off the right edge. */
+  .page-header {
+    flex-wrap: wrap;
+    gap: var(--space-sm);
   }
 
   .stats-bar {
@@ -1890,6 +2012,8 @@ button {
 
   .chat-input-bar {
     padding: 10px 16px;
+    /* Keep the send button clear of the home indicator. */
+    padding-bottom: max(var(--space-sm), env(safe-area-inset-bottom));
   }
 
   .chat-error {
@@ -2294,7 +2418,7 @@ button {
 
 .btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -2349,7 +2473,7 @@ button {
   font-size: 0.72rem;
   font-weight: 700;
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
   border-radius: 10px;
   margin-left: 6px;
 }
@@ -2971,7 +3095,7 @@ button {
 
 .chart-type-btn.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--color-text-inverse);
 }
 
 .chart-type-btn svg {
@@ -3075,7 +3199,7 @@ span.flatpickr-weekday {
 .flatpickr-day.inRange {
   background: var(--accent) !important;
   border-color: var(--accent) !important;
-  color: #fff !important;
+  color: var(--color-text-inverse) !important;
 }
 
 .flatpickr-day:hover {
@@ -3107,6 +3231,11 @@ span.flatpickr-weekday {
 @media (max-width: 1024px) {
   .explore-layout {
     flex-direction: column;
+    /* The base rule's flex-start makes every card shrink-to-fit its widest
+       row (the chart's track list), so a narrow viewport got a 448px card in
+       a 298px column.  Stretching the column makes the cards fill the width
+       and the rows inside them ellipsize/wrap instead. */
+    align-items: stretch;
   }
 
   .explore-filters {
@@ -3148,5 +3277,345 @@ span.flatpickr-weekday {
 @media (max-width: 480px) {
   .explore-heatmap-grid {
     grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* ── Login (pre-auth) ─────────────────────────────────────────────────── */
+/* The one page outside the app shell: no sidebar, no HTMX, one field.  It is
+   served without a session, so its stylesheet must live at /static/ (exempt)
+   and it must not depend on any script. */
+
+.login-body {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 22rem;
+  padding: 2rem 1.75rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.login-logo {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 1rem;
+}
+
+.login-title {
+  font-size: 1.35rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.login-subtitle {
+  margin: 0.5rem 0 1.5rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.login-error {
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.85rem;
+  color: var(--danger);
+  background: rgba(231, 76, 60, 0.12);
+  border: 1px solid rgba(231, 76, 60, 0.35);
+  border-radius: var(--radius-sm);
+}
+
+.login-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.login-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6rem 0.75rem;
+  font-family: inherit;
+  font-size: 1rem;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.login-input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.login-submit {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 1rem;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--bg-sidebar);
+  cursor: pointer;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition);
+}
+
+.login-submit:hover {
+  background: var(--accent-hover);
+}
+
+/* =========================================================================
+   Mobile layout pass (B-5)
+   =========================================================================
+   The phone-first rules the A-12 device-profile journey is judged on.  Every
+   value comes from design-tokens.css (--tap-min, the spacing scale): nothing
+   here states a raw colour or spacing literal, so the B-1 ratchet's ceiling
+   still holds.  See tests/test_mobile_layout.py, which measures both at 380px.
+   ========================================================================= */
+
+@media (max-width: 768px) {
+  /* ── Tap targets: every control is at least --tap-min (44px) ─────────── */
+  button,
+  select,
+  textarea,
+  .btn,
+  .ui-btn,
+  .search-input,
+  .explore-select,
+  .explore-date-input,
+  .chat-input {
+    min-height: var(--tap-min);
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
+    min-height: var(--tap-min);
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .chat-send-btn,
+  .btn-icon,
+  .period-btn,
+  .chart-type-btn,
+  .suggestion-chip,
+  a.sidebar-link,
+  a.btn,
+  .source-link {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  /* ── Content that must reflow rather than be clipped ──────────────────
+     A <select> is as wide as its widest option, and a segmented control is
+     as wide as its buttons: both stay inside their column instead of hanging
+     past the card. */
+  select {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .segmented-control {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Platform strings in the insights breakdown are single unbreakable
+     tokens ("Partner sonos_ppc Sonos;…"); let them break instead of being
+     sliced off by the card's own overflow clip. */
+  .platform-name {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* The touch-target platform: a coarse pointer gets the same minimum even if
+   the viewport is desktop-wide (tablets, phone landscape). */
+@media (pointer: coarse) {
+  button,
+  select,
+  textarea,
+  .btn,
+  .ui-btn,
+  .search-input,
+  .explore-select,
+  .explore-date-input,
+  .chat-input {
+    min-height: var(--tap-min);
+  }
+
+  .chat-send-btn,
+  .btn-icon,
+  .period-btn,
+  .chart-type-btn,
+  .suggestion-chip,
+  a.sidebar-link,
+  a.btn,
+  .source-link {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+}
+
+/* =========================================================================
+   Bottom tab navigation (B-2)
+   =========================================================================
+   Home · Library · Discover · Chat · You as a fixed bottom bar.  Every value
+   below comes from design-tokens.css (--tap-comfortable, the spacing scale,
+   the surface/accent tokens): the block states no colour or spacing literal,
+   so the B-1 ad-hoc-CSS ratchet's ceiling still holds.
+
+   The bar is the phone's navigation.  Below the phone breakpoint the sidebar
+   is hidden and the bar takes over, fixed to the bottom edge and clear of the
+   home indicator via env(safe-area-inset-bottom); at and above it the sidebar
+   stays and the bar is not displayed.  The marking is server-side
+   (``is-current`` + ``aria-current`` in base.html), so it needs no script.
+
+   .section-bar is the second half of the information architecture: it names
+   the pages inside the tab you are on, so any page is at most "tap a tab, tap
+   a page" away.  See tests/test_tab_nav.py.
+   ========================================================================= */
+
+.tabbar {
+  display: none;
+}
+
+.section-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-lg);
+}
+
+.section-nav,
+.section-signout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.section-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: var(--space-2xs) var(--space-sm);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border-radius: var(--radius-full);
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.section-link:hover {
+  color: var(--text-primary);
+  background: var(--bg-card-hover);
+}
+
+.section-link.is-current,
+.section-link.is-current:hover {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+@media (max-width: 768px) {
+  /* The bar replaces the sidebar on a phone: the icon rail is gone, so the
+     bottom edge belongs to the navigation and nothing competes with it. */
+  .sidebar {
+    display: none;
+  }
+
+  .main-content {
+    margin-left: 0;
+    max-width: 100%;
+    /* Clear the bar — and the home indicator under it — so the last row of a
+       page is never behind the navigation. */
+    padding-bottom: calc(
+      var(--tap-comfortable) + var(--space-2xl) + env(safe-area-inset-bottom)
+    );
+  }
+
+  /* The chat column is a fixed-height flex box whose input bar sits at its
+     bottom: give the bar its room there too, or the input is covered. */
+  .chat-layout {
+    height: calc(
+      100vh - var(--space-2xl) - var(--tap-comfortable) -
+        env(safe-area-inset-bottom)
+    );
+  }
+
+  .toast {
+    bottom: calc(var(--tap-comfortable) + var(--space-lg));
+  }
+
+  .tabbar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    align-items: stretch;
+    background: var(--bg-sidebar);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* The bar's top edge.  Drawn rather than bordered so the rule states no
+     width literal: the thickness is the spacing scale's smallest step. */
+  .tabbar::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: var(--space-3xs);
+    background: var(--border-color);
+  }
+
+  .tabbar-link {
+    flex: 1 1 0;
+    min-width: var(--tap-min);
+    min-height: var(--tap-comfortable);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3xs);
+    padding: var(--space-xs) var(--space-2xs);
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-tight);
+  }
+
+  .tabbar-link:hover {
+    color: var(--text-primary);
+  }
+
+  .tabbar-link.is-current,
+  .tabbar-link.is-current:hover {
+    color: var(--accent);
   }
 }

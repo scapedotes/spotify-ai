@@ -12,7 +12,7 @@ from typing import Any, Dict, List
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.db.models import (
     UserProfile,
 )
@@ -62,7 +62,7 @@ class CompatibilityService:
     """Orchestrate pairwise taste compatibility scoring and joint AI blend playlist generation."""
 
     def __init__(self, llm_client: LLMClient | None = None) -> None:
-        self.llm_client = llm_client or LLMClient()
+        self.llm_client = llm_client or build_background_client()
 
     async def get_user_profiles(self, session: AsyncSession) -> List[Dict[str, Any]]:
         """Fetch available user profiles or return default profiles."""

@@ -398,6 +398,37 @@ class TestSSEStreamIntegration:
         assert resp.status_code == 200
         mock_services.memory_extractor.extract.assert_awaited_once()
 
+    def test_stream_survives_a_failing_memory_write_back(self, client, mock_services):
+        """F-9: extraction failures never break a chat turn.
+
+        A memory write-back that explodes on the background rail is decoration
+        lost, not a turn lost: the owner still gets the full answer, the done
+        event, and no error event.
+        """
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "data"},
+                    answer="Here are your top tracks.",
+                ),
+            )
+        )
+        mock_services.memory_extractor.extract = AsyncMock(
+            side_effect=RuntimeError("the memory store is unreachable")
+        )
+
+        resp = client.post("/api/chat/query", json={"question": "top genres"})
+
+        assert resp.status_code == 200
+        assert "Here are your top tracks." in resp.text
+        assert '"type": "done"' in resp.text
+        assert '"type": "error"' not in resp.text
+        mock_services.memory_extractor.extract.assert_awaited_once()
+
     def test_stream_recommend_endpoint(self, client):
         """POST /api/chat/recommend exists and returns 500 with no services."""
         resp = client.post(

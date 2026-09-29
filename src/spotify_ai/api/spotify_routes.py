@@ -7,7 +7,12 @@ Endpoints:
 - ``GET /api/spotify/refresh`` — Refresh the stored access token.
 - ``GET /api/spotify/me`` — Test endpoint calling Spotify ``/v1/me``.
 - ``GET /api/spotify/connect`` — Redirect to the Appwrite broker's login page.
-- ``GET /api/spotify/broker-status`` — Report whether the Appwrite broker is wired up.
+- ``GET /api/spotify/broker-status`` — Report whether the Appwrite broker is wired up,
+  with the granted/missing table for the eleven scopes A-11 requires.
+- ``GET /api/spotify/scope-probe`` — Live probe: refresh the owner's token when asked,
+  call ``/v1/me``, and report the granted scopes that came back.
+- ``GET /api/spotify/capabilities`` — Which affordances the measured scopes enable, and
+  the stated reason for each one that is hidden.
 
 Requires ``SPOTIFY_CLIENT_ID``, ``SPOTIFY_CLIENT_SECRET``, and
 ``SPOTIFY_REDIRECT_URI`` to be set in the environment for the built-in flow,
@@ -32,7 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import PkceState, SpotifyToken
 from spotify_ai.db.session import get_db
+from spotify_ai.services import spotify_scopes
 from spotify_ai.services.appwrite_broker import AppwriteSpotifyBroker
+from spotify_ai.services.spotify_scopes import OwnerToken
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +154,175 @@ def _compute_expires_at(expires_in: int | None) -> datetime | None:
 
 
 # ---------------------------------------------------------------------------
+# A-11 · the owner token, its scopes, and what a missing scope hides
+# ---------------------------------------------------------------------------
+
+#: Seconds a broker read is allowed to take.  The scope truth must never hold a
+#: render or a cold start: a broker that does not answer inside this budget is
+#: reported as *not measured*, and the scope-dependent affordances stay hidden.
+SCOPE_READ_TIMEOUT = spotify_scopes.READ_TIMEOUT
+
+
+async def _fetch_spotify_profile(access_token: str) -> httpx.Response:
+    """Call Spotify ``/v1/me`` with *access_token* and return the raw response.
+
+    Read-only, and the single call site for the profile: ``/me`` and the scope
+    probe both go through it, so a probe cannot assert something ``/me`` would
+    not have seen.
+    """
+    async with httpx.AsyncClient() as client:
+        return await client.get(
+            f"{SPOTIFY_API_BASE}/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+
+def _profile_or_502(response: httpx.Response) -> dict:
+    """The profile in *response*, or the 502 this endpoint has always raised."""
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Spotify API error ({response.status_code}): {response.text}",
+        )
+    payload = response.json()
+    return payload if isinstance(payload, dict) else {"profile": payload}
+
+
+async def _database_owner_token(db: AsyncSession) -> OwnerToken:
+    """The Postgres PKCE token, refreshed when expired — the local/dev fallback.
+
+    Carries no scope string, on purpose: the table has no scope column, so a
+    report built from this token is *not measured* rather than falsely complete.
+    """
+    stored = await _get_stored_token(db)
+    if stored is None or not stored.access_token:
+        return OwnerToken(token=None, scope=None, source=spotify_scopes.DATABASE_SOURCE)
+
+    refreshed = False
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if stored.expires_at and now >= stored.expires_at:
+        if not stored.refresh_token:
+            return OwnerToken(
+                token=None,
+                scope=None,
+                source=spotify_scopes.DATABASE_SOURCE,
+                error="the stored token is expired and carries no refresh token",
+            )
+        token_data = await _refresh_access_token(stored.refresh_token)
+        stored.access_token = token_data.get("access_token", stored.access_token)
+        stored.refresh_token = token_data.get("refresh_token", stored.refresh_token)
+        stored.expires_at = _compute_expires_at(token_data.get("expires_in"))
+        stored.token_type = token_data.get("token_type", stored.token_type)
+        await db.flush()
+        await db.commit()
+        refreshed = True
+
+    return OwnerToken(
+        token=stored.access_token,
+        scope=None,
+        source=spotify_scopes.DATABASE_SOURCE,
+        refreshed=refreshed,
+        expires_at=stored.expires_at.isoformat() if stored.expires_at else None,
+    )
+
+
+async def _owner_token(db: AsyncSession, *, force_refresh: bool = False) -> OwnerToken:
+    """The token to use: the Appwrite broker first, then the stored PKCE row.
+
+    The broker is the deployed path — it owns the Spotify client secret and the
+    token pair — and its token document is the only place the granted scopes are
+    recorded, which is why A-11's table is read from here.
+    """
+    owner = spotify_scopes.load_owner_token(
+        _settings, force_refresh=force_refresh, timeout=SCOPE_READ_TIMEOUT
+    )
+    if owner.token:
+        return owner
+
+    stored = await _database_owner_token(db)
+    if stored.token:
+        return OwnerToken(
+            token=stored.token,
+            scope=None,
+            source=stored.source,
+            refreshed=stored.refreshed,
+            expires_at=stored.expires_at,
+            error=owner.error,
+        )
+    return OwnerToken(
+        token=None,
+        scope=owner.scope,
+        source=owner.source or stored.source,
+        refreshed=owner.refreshed,
+        refresh_persisted=owner.refresh_persisted,
+        expires_at=owner.expires_at,
+        error=stored.error or owner.error,
+    )
+
+
+async def _scope_report(db: AsyncSession) -> spotify_scopes.ScopeReport:
+    """The current scope report — the broker's document, no live Spotify call."""
+    return spotify_scopes.token_report(await _owner_token(db))
+
+
+async def _run_scope_probe(
+    db: AsyncSession, *, refresh: bool = False
+) -> tuple[spotify_scopes.ProbeSummary, spotify_scopes.ScopeReport]:
+    """Probe the owner's token once; return the probe and the report it supports.
+
+    The probe is what makes the scope table a *machine check* instead of a
+    hand-written claim: it calls ``/v1/me`` with the token the deployed service
+    would use, refreshes once when asked to (or when Spotify rejects the stored
+    token), and reports the scopes that came back.  Read-only throughout.
+    """
+    probed_at = datetime.now(timezone.utc)
+    owner = await _owner_token(db, force_refresh=refresh)
+    token = owner.token
+    if not token:
+        probe = spotify_scopes.ProbeSummary(
+            ok=False,
+            source=owner.source,
+            refreshed=owner.refreshed,
+            refresh_persisted=owner.refresh_persisted,
+            error=owner.error
+            or "no Spotify token available (broker unconfigured, no stored token)",
+            probed_at=probed_at,
+        )
+        return probe, spotify_scopes.token_report(
+            owner, probe=probe, checked_at=probed_at
+        )
+
+    response = await _fetch_spotify_profile(token)
+    if response.status_code == 401 and not owner.refreshed and not refresh:
+        # The stored token was rejected: refresh once and retry.  This is the
+        # token-refresh path A-11's acceptance asks a test to assert.
+        retried = await _owner_token(db, force_refresh=True)
+        if retried.token:
+            owner = retried
+            token = retried.token
+            response = await _fetch_spotify_profile(token)
+
+    ok = response.status_code == 200
+    profile: dict = {}
+    if ok:
+        payload = response.json()
+        profile = payload if isinstance(payload, dict) else {}
+    probe = spotify_scopes.ProbeSummary(
+        ok=ok,
+        source=owner.source,
+        refreshed=owner.refreshed,
+        refresh_persisted=owner.refresh_persisted,
+        status_code=response.status_code,
+        display_name=profile.get("display_name"),
+        product=profile.get("product"),
+        scopes_seen=owner.scope,
+        error=None if ok else f"Spotify /v1/me answered {response.status_code}",
+        probed_at=probed_at,
+    )
+    return probe, spotify_scopes.token_report(owner, probe=probe, checked_at=probed_at)
+
+
+# ---------------------------------------------------------------------------
 # GET /api/spotify/connect — Appwrite-brokered Spotify connection
 # ---------------------------------------------------------------------------
 
@@ -166,31 +342,99 @@ async def spotify_connect() -> RedirectResponse:
     return RedirectResponse(url=broker.login_url, status_code=302)
 
 
-@router.get("/broker-status", summary="Report Appwrite Spotify broker status")
-async def spotify_broker_status() -> dict:
+@router.get(
+    "/broker-status", summary="Report Appwrite Spotify broker status and A-11 scopes"
+)
+async def spotify_broker_status(
+    probe: bool = Query(
+        False,
+        description="Also run the live /v1/me probe (A-11) and refresh the table",
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     """Report whether the Appwrite broker is configured and reachable.
 
-    Returns metadata only — never token values.
+    Returns metadata only — never token values.  A-11 adds the machine-checked
+    half: the granted/missing table for the eleven scopes later phases need,
+    which affordance each one enables, and the explicit degrade while one is
+    missing.  ``?probe=true`` runs the live ``/v1/me`` probe (the same one
+    ``/api/spotify/scope-probe`` runs) so one request refreshes the whole table.
     """
-    broker = AppwriteSpotifyBroker(_settings)
+    broker = AppwriteSpotifyBroker(_settings, timeout=SCOPE_READ_TIMEOUT)
     try:
-        if not broker.configured:
-            return {
-                "broker_configured": False,
-                "login_url": None,
-                "token_present": False,
-                "token_expires_at": None,
-            }
-        document = broker.fetch_token_document()
+        document = broker.fetch_token_document() if broker.configured else None
+        report = spotify_scopes.build_report(
+            document.get("scope") if document else None,
+            source=(
+                spotify_scopes.BROKER_SOURCE
+                if broker.configured
+                else spotify_scopes.NO_SOURCE
+            ),
+        )
+        if probe:
+            _, report = await _run_scope_probe(db)
         return {
-            "broker_configured": True,
-            "login_url": broker.login_url,
+            "broker_configured": broker.configured,
+            "login_url": broker.login_url if broker.configured else None,
             "token_present": bool(document and document.get("access_token")),
             "token_expires_at": document.get("expires_at") if document else None,
             "token_scopes": document.get("scope") if document else None,
+            "probe_endpoint": "/api/spotify/scope-probe",
+            "scope_report": report.as_dict(),
         }
     finally:
         broker.close()
+
+
+@router.get(
+    "/scope-probe",
+    summary="Probe the owner's token: refresh, /v1/me, granted scopes (A-11)",
+)
+async def spotify_scope_probe(
+    refresh: bool = Query(
+        False, description="Refresh the token first (the A-11 token-refresh path)"
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Probe the owner's Spotify token and report what it actually grants.
+
+    Read-only: reads the token the deployed service uses (the broker's, or the
+    stored PKCE row locally), refreshes it when asked or once when Spotify
+    rejects it, calls ``/v1/me``, and compares the token's scope string against
+    the eleven required scopes.  ``ok`` is false — with the status and the
+    reason — when the call did not succeed; the report is still returned, because
+    "not measured" is the answer a machine check must be able to read.
+    """
+    probe_summary, report = await _run_scope_probe(db, refresh=refresh)
+    return {
+        "probe": probe_summary.as_dict(),
+        "scope_report": report.as_dict(),
+    }
+
+
+@router.get(
+    "/capabilities",
+    summary="Which affordances the measured scopes enable, and why not (A-11)",
+)
+async def spotify_capabilities(db: AsyncSession = Depends(get_db)) -> dict:
+    """Which scope-dependent affordances are live, with the reason for the rest.
+
+    The surface every later item reads instead of guessing: ``enabled`` is true
+    only when the capability's scopes were *measured* and are present, every
+    hidden one carries the stated ``reason``, and ``degrade`` records what stays
+    hidden or blocked in the plan (``D-9`` write affordances, ``G-2``).
+    """
+    report = await _scope_report(db)
+    return {
+        "measured": report.measured,
+        "source": report.source,
+        "checked_at": report.checked_at.isoformat(),
+        "required_scopes": list(spotify_scopes.REQUIRED_SCOPES),
+        "granted_scopes": sorted(report.granted),
+        "missing_scopes": list(report.missing),
+        "capabilities": {state.key: state.as_dict() for state in report.capabilities()},
+        "degrade": report.degrade(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -345,50 +589,27 @@ async def spotify_refresh(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/me", summary="Call Spotify /v1/me with stored token")
+@router.get("/me", summary="Call Spotify /v1/me with the owner's token")
 async def spotify_me(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Fetch the current Spotify user profile via the Web API.
 
-    Uses the stored access token; auto-refreshes it if expired and a refresh
-    token is available.  Returns the raw JSON from ``/v1/me``.
+    Uses the token the deployed service uses — the Appwrite broker's, refreshed
+    when it is expiring — and falls back to the stored PKCE row for local
+    development.  Returns the raw JSON from ``/v1/me``, which carries the owner's
+    ``display_name``, plus ``source``: the token path that answered.
     """
-    stored = await _get_stored_token(db)
-    if stored is None:
-        raise HTTPException(
-            status_code=401,
-            detail="Not authenticated. Authenticate first via /api/spotify/login",
-        )
+    owner = await _owner_token(db)
+    if not owner.token:
+        detail = "Not authenticated. Authenticate first via /api/spotify/login"
+        if owner.error:
+            detail = f"{detail} ({owner.error})"
+        raise HTTPException(status_code=401, detail=detail)
 
-    # Auto-refresh if the token is expired and a refresh token exists.
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if stored.expires_at and now >= stored.expires_at:
-        if not stored.refresh_token:
-            raise HTTPException(
-                status_code=401,
-                detail="Token expired and no refresh token available. "
-                "Re-authenticate via /api/spotify/login",
-            )
-        token_data = await _refresh_access_token(stored.refresh_token)
-        stored.access_token = token_data.get("access_token", stored.access_token)
-        stored.refresh_token = token_data.get("refresh_token", stored.refresh_token)
-        stored.expires_at = _compute_expires_at(token_data.get("expires_in"))
-        stored.token_type = token_data.get("token_type", stored.token_type)
-        await db.flush()
-        await db.commit()
-
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(
-            f"{SPOTIFY_API_BASE}/me",
-            headers={"Authorization": f"Bearer {stored.access_token}"},
-        )
-        if resp.status_code != 200:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Spotify API error ({resp.status_code}): {resp.text}",
-            )
-        return resp.json()
+    profile = _profile_or_502(await _fetch_spotify_profile(owner.token))
+    profile["source"] = owner.source
+    return profile
 
 
 # ---------------------------------------------------------------------------
@@ -410,7 +631,24 @@ async def export_playlist_endpoint(
     req: ExportPlaylistRequest,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Export an AI-curated playlist directly to the user's connected Spotify account."""
+    """Export an AI-curated playlist directly to the user's connected Spotify account.
+
+    The write is gated by the measured scopes (A-11): when the owner's token is
+    *known* to lack ``playlist-modify-public`` / ``playlist-modify-private`` this
+    refuses with the stated reason instead of attempting a write Spotify would
+    reject — D-9's write affordances are hidden for the same reason.  When the
+    scopes have not been measured (no broker configured, e.g. a local PKCE
+    setup) the call proceeds as before: an absent measurement is not a refusal.
+    """
+    state = (await _scope_report(db)).capability("playlist_write")
+    if state.measured and not state.enabled:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Spotify write-back refused — {state.reason}. The local export "
+                "path (/api/export) is unaffected."
+            ),
+        )
 
     # Convert async session for sync service call if needed or use run_sync
     def _export_sync(session):

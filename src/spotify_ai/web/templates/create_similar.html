@@ -1,0 +1,155 @@
+{#
+  D-3 · Create similar — a new playlist from the taste model + the vibe vectors.
+
+  Two stages on one route, because "from a playlist (or one track)" is one flow:
+
+  * **no source** — the entry screen: the two ways in (E-2's seed chooser, and a
+    playlist's own page, which carries the link), so a hand-typed address is
+    answered rather than guessed at.
+  * **a source** — the *preview*: what the list was generated from and how much
+    of that source could be measured, the mood pre-filter, the proposed rows
+    with each row's own ``why``, the coverage B-10 has reached, the taste term's
+    weight and the profile it came from, and the creation control — which is
+    deliberately inert, because writing a playlist to Spotify is D-9's job.
+
+  Every number this page prints is the plan's own evidence or a live count; the
+  only constants it states are roadmap item names.
+#}
+{% extends "base.html" %}
+{% block title %}Create similar — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Create similar</h1>
+    <p class="page-subtitle">A new playlist generated from the taste model and the vibe vectors, with a reason per track — previewed before anything is created.</p>
+  </div>
+</header>
+
+{% if stage == "pick" %}
+<section class="ui-card" aria-labelledby="create-similar-pick-heading" data-testid="create-similar-picker">
+  <h2 class="ui-card-title" id="create-similar-pick-heading">Choose a source</h2>
+  <p class="ui-text-muted">
+    The item behind this screen is <strong>D-3</strong>: from a playlist or one track, generate a new
+    playlist from the taste model and the vibe vectors. Nothing is created here — the list below
+    the source is a preview, and D-9 owns the write to Spotify.
+  </p>
+  <div class="ui-stack ui-stack-gap-xs">
+    <a class="ui-btn ui-btn-secondary" data-testid="create-similar-from-track" href="{{ chooser_path }}">Start from one track</a>
+    <span class="ui-text-muted">E-2's seed chooser — its <em>Create playlist</em> button arrives here with the track and mood already chosen.</span>
+    <a class="ui-btn ui-btn-secondary" data-testid="create-similar-from-playlist" href="/library">Start from a playlist</a>
+    <span class="ui-text-muted">Every playlist's own page carries a <em>Create similar</em> link, so the source is the playlist you are looking at.</span>
+  </div>
+</section>
+{% endif %}
+
+{% if stage == "plan" %}
+{% if missing %}
+<section class="ui-card" data-testid="create-similar-missing" aria-labelledby="create-similar-missing-heading">
+  <h2 class="ui-card-title" id="create-similar-missing-heading">No such source</h2>
+  <p class="ui-text-muted">
+    {% if create_request.kind == "playlist" %}
+    The library holds no playlist with id <strong>{{ create_request.playlist_id }}</strong>.
+    {% else %}
+    The library holds no track with id <strong>{{ create_request.track_id }}</strong>.
+    {% endif %}
+    That is a different answer from “nothing similar exists” — check the id, or pick another source.
+  </p>
+  <a class="ui-btn ui-btn-secondary" href="{{ surface_path }}">Choose another source</a>
+</section>
+{% else %}
+{# The rows section renders even when there is no plan: a *read* that failed is
+   the surface's error state, and gating this block on ``plan`` would leave the
+   page with a header and no explanation at all — the defect B-4 exists to
+   remove.  A missing source is handled above, so the empty state here is always
+   about the *list*, never about the id. #}
+<section class="ui-card" aria-labelledby="create-similar-rows-heading">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="create-similar-rows-heading">{% if plan %}{{ plan.mood_label }} · proposed playlist{% else %}Proposed playlist{% endif %}</h2>
+    {% if plan and plan.rows %}
+    <span class="ui-text-muted" data-testid="create-similar-count">{{ plan.rows|length }} of {{ plan.limit }} rows · {{ plan.duration_label }}</span>
+    {% endif %}
+  </div>
+  <ol class="ranked-list" data-ranked-list="create-similar">
+    {% include "partials/_create_similar_rows.html" %}
+  </ol>
+  {% if plan and plan.rows %}
+  <p class="ui-text-muted" data-testid="create-similar-coverage">
+    Vibe vectors cover {{ plan.coverage.with_vectors }} of {{ plan.coverage.tracks }} tracks
+    ({{ plan.coverage.percentage }} %) — roadmap B-10's backfill raises that; a row with no vector is
+    ranked on the 12-d feature distance alone, and says so.
+  </p>
+  <p class="ui-text-muted" data-testid="create-similar-taste">
+    The taste term carries a weight of {{ plan.taste_weight }} and was read from
+    {% if plan.profile_version is not none %}taste profile version {{ plan.profile_version }}{% else %}no stored profile{% endif %}.
+    {% if plan.profile_note %}{{ plan.profile_note }}{% else %}It is added to the source's own similarity, so a row the model favours moves up by at most that much.{% endif %}
+  </p>
+  <div class="ui-stack ui-stack-gap-xs" data-testid="create-similar-create">
+    <button class="ui-btn ui-btn-primary" type="button" disabled aria-disabled="true"
+            data-create-similar-playlist>Create this playlist</button>
+    <span class="ui-text-muted" data-testid="create-similar-create-blocked">
+      Writing a playlist to Spotify is roadmap item <strong>D-9</strong>'s job, behind A-11's scope check.
+      This screen is the preview that must precede it — nothing has been created, in the app or on Spotify.
+    </span>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if plan %}
+<section class="ui-card" aria-labelledby="create-similar-source-heading" data-testid="create-similar-source">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="create-similar-source-heading">
+      {% if plan.source.kind == "playlist" %}From the playlist “{{ plan.source.name }}”{% else %}From {{ plan.source.name }}{% endif %}
+    </h2>
+    {% if plan.source.kind == "seed" and plan.source.spotify_uri %}
+    <a class="ui-btn ui-btn-ghost" href="/track/{{ plan.source.track_id }}">Open context</a>
+    {% endif %}
+  </div>
+  <p class="ui-text-muted" data-testid="create-similar-source-facts">
+    {% if plan.source.kind == "playlist" %}
+    {{ plan.source.track_count }} of this playlist's rows could be measured
+    ({{ plan.source.with_features }} with a 12-d feature vector, {{ plan.source.with_vibe }} with a 128-d vibe vector).
+    {% else %}
+    {{ plan.source.artist_name }} · the seed's own 12-d feature vector is the centroid every row was
+    measured against{% if plan.source.has_vibe %}, and its 128-d vibe vector widens the score{% else %}; it carries no 128-d vibe vector, so the vibe term does not apply to any row{% endif %}.
+    {% endif %}
+  </p>
+  {% if plan.source.truncated %}
+  <p class="ui-text-muted" data-testid="create-similar-truncation">
+    This playlist holds {{ plan.source.playlist_rows }} rows and the source read is capped at
+    {{ plan.source_track_limit }}, so the first {{ plan.source_track_limit }} rows in the playlist's own
+    order formed the centroid. The cap is stated rather than applied quietly.
+  </p>
+  {% endif %}
+  {% if plan.handed_note %}
+  <p class="ui-text-muted" data-testid="create-similar-handed">
+    E-2 handed over {{ plan.handed_tracks }} ranked track{{ '' if plan.handed_tracks == 1 else 's' }}.
+    {{ plan.handed_note }}
+  </p>
+  {% endif %}
+</section>
+
+<section class="ui-card" aria-labelledby="create-similar-mood-heading" data-testid="create-similar-moods">
+  <h2 class="ui-card-title" id="create-similar-mood-heading">Mood pre-filter</h2>
+  <ul class="ui-stack ui-stack-gap-xs">
+    {% for option in moods %}
+    <li>
+      <a class="ui-row ui-row-wrap" data-mood="{{ option.slug }}"
+         href="{{ surface_path }}?{{ source_query }}&amp;mood={{ option.slug }}"
+         {% if option.slug == mood.slug %}aria-current="true"{% endif %}>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="{{ option.icon }}"/></svg>
+        <span class="ui-text-secondary">{{ option.label }}</span>
+        {% if option.slug == mood.slug %}<span class="ui-badge ui-badge-accent" data-mood-selected>selected</span>{% endif %}
+        <span class="ui-text-muted">{{ option.summary }}</span>
+        <span class="ui-text-muted" data-mood-predicate>{{ option.predicate_label }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -1,34 +1,154 @@
 name: tests
 
+# Every branch and every pull request.  This fired only on master/main before,
+# so a 1,219-test suite had never been checked by CI for a feature branch
+# (KI-013): the branch's own formatting, lint and test failures were invisible.
 on:
   push:
-    branches: [master, main]
   pull_request:
-    branches: [master, main]
   merge_group:
+  workflow_dispatch:
+
+concurrency:
+  # A newer push supersedes an older run of the same ref instead of queueing
+  # behind it.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The suite talks to the Postgres service below through the AWS-shaped
+  # variables the app already understands (see tests/conftest.py).  These are
+  # the same pins scripts/ci_test_env.sh applies at runtime on GitLab, kept
+  # here because a GitHub Actions `run:` step is a fresh shell and an export
+  # cannot carry across steps.
+  CLOUD_PROVIDER: aws
+  RDS_HOST: localhost
+  RDS_USER: spotify_admin
+  RDS_PASSWORD: test_password
+  RDS_DB: spotify
+  RDS_PORT: "5432"
+  SPOTIFY_CLIENT_ID: test_client_id
+  SPOTIFY_CLIENT_SECRET: test_client_secret
+  SPOTIFY_REDIRECT_URI: http://localhost:8765/api/spotify/callback
+  PROXY_ENDPOINT: http://localhost:4000/v1
+  PROXY_TOKEN: test_token
+  PROXY_MODEL: test-model
+  # The API-key middleware is off under the suite (tests/conftest.py pins this
+  # too); pinned here so a repository or environment variable cannot turn it on.
+  API_KEY: ""
 
 jobs:
   ruff-format:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       - run: uv run ruff format --check
 
   ruff-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       - run: uv run ruff check
 
   pytest:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+        env:
+          POSTGRES_USER: spotify_admin
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: spotify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      # The unit selection reads the repository's history — test_changelog.py
+      # resolves every commit the changelog cites and scripts/image_scan.py walks
+      # the history for secrets — so a shallow checkout turns those gates red for
+      # a defect that is not in the code.  The GitLab job sets GIT_DEPTH: "0" for
+      # the same reason, and scripts/ci_gate_contract.py fails if either drifts.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v3
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+      # The service database starts empty and the selection's DB-backed tests
+      # assert against the *schema*.  Building it — extension plus ORM base
+      # tables, then the SQL migrations, in that order — is the same pair of
+      # steps the GitLab job gets, because both runners take it from the one
+      # script that owns it.  GitLab Duo's review of MR !1 flagged the earlier
+      # inline copy as a drift risk, and it was right: the ordering rule lives
+      # in scripts/ci_test_env.sh's comment, not in two places.
+      - run: CI_TEST_DB_HOST=localhost source scripts/ci_test_env.sh
+      # tests/e2e has its own job: it needs a browser and a live server.
+      # I-3 added the coverage floor: it is a floor, not a target, and sits under
+      # the last recorded repo-wide reading (71 %, docs/PROGRESS.md — carried, not
+      # re-measured).  The money path's own reading is published in README.md,
+      # "Coverage and the offline suite's budget (I-3)".  scripts/ci.sh enforces
+      # the same number — and the offline suite's 5-minute budget — locally via
+      # scripts/offline_suite_budget.py, which is the only place the selection is
+      # written down.
+      # smoke/ is the live suite with its own command (AGENTS.md); it asserts
+      # against the real, seeded database, so it is not part of this gate on
+      # either runner — see scripts/ci_test_env.sh for why the two runners
+      # cannot leave it to its own loopback guard.
+      - run: >-
+          uv run pytest -q --tb=short --ignore=tests/e2e --ignore=smoke
+          --cov=spotify_ai --cov-report=term-missing --cov-report=xml
+          --cov-report=html --cov-fail-under=65
+      - name: Publish coverage to the run summary
+        if: always()
+        run: |
+          {
+            echo '## Coverage'
+            echo
+            uv run coverage report --format=markdown || echo '_coverage data unavailable_'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            coverage.xml
+            htmlcov/
+          retention-days: 14
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
         env:
           POSTGRES_USER: spotify_admin
           POSTGRES_PASSWORD: test_password
@@ -43,18 +163,64 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
-      - run: uv sync
-      - run: uv run pytest -v --tb=short
-        env:
-          CLOUD_PROVIDER: aws
-          RDS_HOST: localhost
-          RDS_USER: spotify_admin
-          RDS_PASSWORD: test_password
-          RDS_DB: spotify
-          RDS_PORT: "5432"
-          SPOTIFY_CLIENT_ID: test_client_id
-          SPOTIFY_CLIENT_SECRET: test_client_secret
-          SPOTIFY_REDIRECT_URI: http://localhost:8765/api/spotify/callback
-          PROXY_ENDPOINT: http://localhost:4000/v1
-          PROXY_TOKEN: test_token
-          PROXY_MODEL: test-model
+      # Not a bare `uv sync`: the suite covers every cloud provider adapter and
+      # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
+      # import their SDKs (KI-013).  Not `--all-extras` either: that includes
+      # the sentence-transformers extra, which nothing in src/, tests/ or
+      # scripts/ imports and which drags the CUDA torch stack (several GB) into
+      # every job.
+      - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+      - name: Install Chromium for Playwright
+        run: uv run playwright install --with-deps chromium
+      # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a
+      # reason) when no browser can be found, so this job is honest either way.
+      - run: uv run pytest -q --tb=short tests/e2e
+
+  image-hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # image_scan.py treats a step it cannot run as a failure when $CI is set:
+      # a scan that silently skips is the failure mode this job exists to stop.
+      CI: "true"
+    steps:
+      # fetch-depth: 0 is load-bearing.  The scan's `history` step dumps
+      # `git log -p --all` and looks for credentials in it; the default shallow
+      # checkout would reduce that to the last commit and pass while saying
+      # nothing about the history the leaked-secret task is about.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Trivy is pinned by version on purpose (the scan is a security control
+      # and should not move under the repository's feet); v0.73.0 is the release
+      # the item was verified with.  Its vulnerability database is downloaded on
+      # first use.
+      - name: Install Trivy (pinned)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b "$HOME/.local/bin" v0.73.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Roadmap I-6: pinned base images, no secrets in the build context or in
+      # git history, the Dockerfile misconfiguration checks, and a vulnerability
+      # scan of the pinned base images.  The scripts are stdlib-only, so this job
+      # needs no project environment — it runs before any sync could fail.
+      - name: Image-hygiene scan
+        run: python3 scripts/image_scan.py
+      - name: Publish the scan summary to the run summary
+        if: always()
+        run: |
+          if [ -f .image-scan/summary.json ]; then
+            {
+              echo '## Image hygiene'
+              echo
+              echo '```json'
+              cat .image-scan/summary.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-scan
+          path: .image-scan/
+          retention-days: 14

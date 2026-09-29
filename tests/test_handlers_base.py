@@ -23,6 +23,7 @@ class TestIntent:
             "agentic_recommend",
             "discover",
             "queue_curate",
+            "taste",
             "unknown",
         }
         assert values == expected

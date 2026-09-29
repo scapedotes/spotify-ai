@@ -1,27 +1,43 @@
-version: "3.9"
-
+# Both images are pinned by digest as well as tag (roadmap I-6): a tag is a
+# moving reference, so a tag-only `image:` pulls a different release — and a
+# different set of CVEs — than the one this commit was tested against.
 services:
+  # ── A-4: the local dev database, so `scripts/dev_up.sh` has something to start ──
+  # DEV_DB_PORT defaults to 5433 — NOT 5432, so nothing here can ever touch a real
+  # database (or a cloud-SQL proxy) that occupies the default port.  The
+  # pgvector/pgvector image runs initdb as POSTGRES_USER, so `devuser` is the
+  # bootstrap superuser who owns the vector extension (no separate postgres role
+  # exists in this image — see the probe log in docs / the item's progress entry).
+  db:
+    image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+    container_name: spotify-ai-dev-db
+    environment:
+      POSTGRES_DB: spotify
+      POSTGRES_USER: devuser
+      POSTGRES_PASSWORD: devpassword
+    ports:
+      - "127.0.0.1:${DEV_DB_PORT:-5433}:5432"
+    volumes:
+      - devdb_data:/var/lib/postgresql/data
+    # Hard RAM cap (2026-09-29): the host is 16 GB again and the whole Docker stack is now
+    # budgeted per service, so the dev DB declares its share instead of taking the VM's.
+    # Postgres is single-user here; 512 MB is ample and swap covers a bulk-load spike.
+    mem_limit: 512m
+    memswap_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devuser -d spotify"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     container_name: spotify-ai-redis
     ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
+      - "127.0.0.1:6379:6379"
     restart: unless-stopped
-
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: spotify-ai-app
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    depends_on:
-      - redis
-    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 384m
 
 volumes:
-  redis_data:
+  devdb_data:

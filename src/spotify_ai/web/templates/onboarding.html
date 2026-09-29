@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+
+{% block title %}Welcome — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{#
+  B-9 — the first-run screen.
+
+  Everything here is read live when the page renders (the history span and the
+  memory count from the tables, the play count and genres from
+  AnalyticsService) and the dismissal written by the form is stored server-side
+  by POST /onboarding/dismiss, so the screen never returns once it is dismissed.
+
+  Styling: this page states no raw colour or spacing value. It composes the
+  B-1 component vocabulary (components.css) and the design tokens
+  (design-tokens.css) directly; the few inline declarations reference custom
+  properties only. Nothing here needs a value the token set does not already
+  carry.
+#}
+<section class="ui-stack ui-stack-gap-lg" data-testid="onboarding">
+
+  <header class="page-header">
+    <div class="page-header-left">
+      <h1 class="page-title">What this app knows about you</h1>
+      <p class="page-subtitle">
+        Read live from your own library just now — nothing on this screen is
+        hard-coded. It is shown once: dismissing it is stored on the server, so
+        it will not come back here, on your phone, or after a redeploy.
+      </p>
+    </div>
+  </header>
+
+  <div class="ui-grid ui-grid-2">
+
+    <div class="ui-card" data-testid="onboarding-span">
+      <p class="ui-label">Listening history</p>
+      <p class="ui-card-title" style="font-size:var(--font-size-xl);">
+        {% if first_play and last_play %}
+          {{ first_play.strftime("%d %b %Y") }} → {{ last_play.strftime("%d %b %Y") }}
+        {% else %}
+          not available yet
+        {% endif %}
+      </p>
+      <p class="ui-text-muted ui-label">
+        {% if first_play and last_play %}
+          {{ (genre_window_days / 365) | round(1) }} years between your first and
+          last play on record
+        {% else %}
+          the history table could not be read
+        {% endif %}
+      </p>
+    </div>
+
+    <div class="ui-card" data-testid="onboarding-plays">
+      <p class="ui-label">Plays all time</p>
+      <p class="ui-card-title" style="font-size:var(--font-size-xl);">
+        {{ "{:,}".format(total_plays) }}
+      </p>
+      <p class="ui-text-muted ui-label">
+        {{ "{:,}".format(total_hours) }} hours of listening across the whole history
+      </p>
+    </div>
+
+    <div class="ui-card" data-testid="onboarding-memory">
+      <p class="ui-label">Stored memories</p>
+      <p class="ui-card-title" style="font-size:var(--font-size-xl);">
+        {% if memory_count is not none %}{{ "{:,}".format(memory_count) }}{% else %}not available{% endif %}
+      </p>
+      <p class="ui-text-muted ui-label">
+        things the app has learned about you from previous conversations —
+        they are yours to read and delete
+      </p>
+    </div>
+
+    <div class="ui-card" data-testid="onboarding-taste">
+      <p class="ui-label">Taste model</p>
+      <p class="ui-card-title" style="font-size:var(--font-size-xl);">
+        {% if taste_version %}version {{ taste_version }}{% else %}not learned yet{% endif %}
+      </p>
+      <p class="ui-text-muted ui-label">
+        {% if taste_version %}
+          confidence {{ taste_confidence }}{% if taste_computed_at %}, last rebuilt {{ taste_computed_at.strftime("%d %b %Y") }}{% endif %}
+        {% else %}
+          the learning loop has not produced a taste profile yet
+        {% endif %}
+      </p>
+    </div>
+
+  </div>
+
+  <div class="ui-card" data-testid="onboarding-genres">
+    <div class="ui-card-header">
+      <p class="ui-card-title">Top genres</p>
+      <span class="ui-badge ui-badge-accent">over your full history</span>
+    </div>
+    {% if top_genres %}
+      <div class="ui-row ui-row-wrap">
+        {% for genre in top_genres %}
+          <span class="ui-badge">
+            {{ genre.genre }} · {{ "{:,}".format(genre.plays) }} plays · {{ genre.percentage }}%
+          </span>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="ui-text-muted ui-label">
+        no genre tags yet — the artist genre sync has not covered your plays
+      </p>
+    {% endif %}
+  </div>
+
+  <div class="ui-row ui-row-wrap">
+    <a class="ui-btn ui-btn-secondary" href="/memory">Browse your memories</a>
+    <form method="post" action="/onboarding/dismiss">
+      <button class="ui-btn ui-btn-primary" type="submit" data-testid="onboarding-dismiss">
+        Got it — take me to the dashboard
+      </button>
+    </form>
+  </div>
+
+</section>
+{% endblock %}

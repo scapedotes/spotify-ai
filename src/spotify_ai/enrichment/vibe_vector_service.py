@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.config.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -42,9 +42,9 @@ _SYSTEM_PROMPT = (
 
 _UPSERT_SQL = text("""
     INSERT INTO semantic_vibe_vectors (track_id, semantic_vibe_vector)
-    VALUES (:track_id, :vector::vector(128))
+    VALUES (:track_id, CAST(:vector AS vector(128)))
     ON CONFLICT (track_id) DO UPDATE
-    SET semantic_vibe_vector = :vector::vector(128),
+    SET semantic_vibe_vector = CAST(:vector AS vector(128)),
         vibe_generated_at = NOW()
 """)
 
@@ -74,7 +74,7 @@ class VibeVectorService:
             llm: Optional LLM client (defaults to ``LLMClient()``).
         """
         self.settings = settings or Settings()
-        self._llm = llm or LLMClient()
+        self._llm = llm or build_background_client()
 
     # ------------------------------------------------------------------
     # Public API

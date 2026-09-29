@@ -14,7 +14,7 @@ from spotify_ai.enrichment.scrapers.base import BaseScraper, ScraperResult
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PITCHFORK_BNM_URL = "https://pitchfork.com/rss/best/"
+DEFAULT_PITCHFORK_BNM_URL = "https://pitchfork.com/feed/feed-news/rss"
 
 
 class PitchforkBNMScraper(BaseScraper):
@@ -39,10 +39,14 @@ class PitchforkBNMScraper(BaseScraper):
     ) -> ScraperResult:
         result = ScraperResult()
         try:
-            client = self._get_client()
+            client = await self._client()
             resp = await client.get(self.feed_url)
             if resp.status_code != 200:
-                return await self._process_fallback(session, limit)
+                logger.warning(
+                    "Pitchfork BNM feed returned %s — nothing stored.", resp.status_code
+                )
+                result.errors += 1
+                return result
 
             root = ET.fromstring(resp.text)
             items = root.findall(".//item")
@@ -75,8 +79,11 @@ class PitchforkBNMScraper(BaseScraper):
                     result.references_stored += 1
 
         except Exception as exc:
-            logger.warning(f"Pitchfork BNM error ({exc}) — running fallback parser.")
-            return await self._process_fallback(session, limit)
+            # Never write sample rows: a fabricated entry would be
+            # indistinguishable from a scraped one once it is in the table.
+            logger.warning("Pitchfork BNM error (%s) — nothing stored.", exc)
+            result.errors += 1
+            return result
 
         return result
 

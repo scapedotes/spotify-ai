@@ -2,53 +2,138 @@
 
 Endpoints:
 - `GET /api/system/status` — Return full telemetry metrics & cache health status.
+- `GET /api/system/cost` — The month's cost, the budget alerts and the spend brake.
 - `POST /api/system/cache/flush` — Manually flush the analytical query cache.
 - `GET /api/system/scheduler` — Background enrichment scheduler status.
 """
 
+import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.api.streaming import stream_connections
+from spotify_ai.caching import cache_inventory, data_generation, invalidate_all
+from spotify_ai.db.session import sync_session_factory
+from spotify_ai.services.cost_guardrails import CostGuardrails
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
 
 @router.get("/status", summary="Get system telemetry & cache status")
 async def get_system_status(request: Request) -> dict[str, Any]:
-    """Return real-time system metrics including LLM costs, DB latency, SSE streams, and cache hit ratios."""
+    """Return real-time system metrics including LLM costs, DB latency, SSE streams, and cache hit ratios.
+
+    ``streams`` is the roadmap-I-12 connection accounting for the streamed chat
+    path: ``active`` must return to zero after a client aborts (that is the leak
+    check), ``total_aborted`` counts detected mid-stream disconnects, and
+    ``recent`` lists how the last few streams ended.
+
+    ``cache`` is the analytics cache's health plus the I-10 registry: every
+    cache with its TTL and its invalidation path, and the data generation — how
+    many times a write has invalidated the derived caches in this process.  A
+    dashboard that stamps the generation next to its totals can be checked
+    against this number.
+    """
     telemetry_summary = global_telemetry.get_summary()
-    cache_summary = global_query_cache.get_stats()
+    cache_summary = {
+        **global_query_cache.get_stats(),
+        "generation": data_generation(),
+        "inventory": cache_inventory(),
+    }
     scheduler_status = (
         request.app.state.scheduler.status()
-        if hasattr(request.app.state, "scheduler") and request.app.state.scheduler is not None
+        if hasattr(request.app.state, "scheduler")
+        and request.app.state.scheduler is not None
         else {"enabled": False, "running": False}
     )
 
     return {
         "status": "ok",
         "telemetry": telemetry_summary,
+        "streams": stream_connections.snapshot(),
         "cache": cache_summary,
         "scheduler": scheduler_status,
     }
 
 
+@router.get("/cost", summary="The month's cost, the budget alerts and the spend brake")
+async def get_cost_report(
+    budget: float | None = Query(
+        None, gt=0, description="Monthly budget in USD (default: MONTHLY_BUDGET_USD)"
+    ),
+) -> dict[str, Any]:
+    """Return the cost guardrails report (roadmap H-8).
+
+    Read-only: the numbers are the list prices stated in
+    ``docs/deployment-status.md`` plus ``learning_runs.details->>'cost_usd'``,
+    the month's measured LLM spend.  Firing an alert is deliberately *not* this
+    endpoint's job — a ``GET`` that writes is a scrape away from a false alarm;
+    the scheduled ``spotify-ai job cost`` fires them, and the CLI does it on
+    purpose.
+    """
+
+    def _run() -> dict[str, Any]:
+        with sync_session_factory() as db:
+            return CostGuardrails(budget_usd=budget).report(db)
+
+    return {"status": "ok", **await asyncio.to_thread(_run)}
+
+
 @router.post("/cache/flush", summary="Flush analytical query cache")
 async def flush_query_cache() -> dict[str, Any]:
-    """Flush all stored query entries from the in-memory query cache."""
-    cleared_count = global_query_cache.clear()
+    """Flush every cache the registry can clear from here (I-10).
+
+    Goes through ``spotify_ai.caching.invalidate_all`` so the button and the
+    registry cannot disagree about what "flush the cache" means — before I-10
+    this endpoint cleared the analytics query cache and silently left the
+    tolerance cache and the data anchor serving pre-import values.  The response
+    keeps its original shape (``cleared_entries`` is the total) and now names
+    what each cache released.
+    """
+    result = invalidate_all("api.system.cache.flush")
+    cleared = result["cleared"]
     return {
         "status": "success",
-        "message": f"Successfully flushed {cleared_count} active entries from query cache.",
-        "cleared_entries": cleared_count,
+        "message": (
+            f"Successfully flushed {len(cleared)} caches "
+            f"({sum(cleared.values())} entries)."
+        ),
+        "cleared_entries": sum(cleared.values()),
+        "cleared_by_cache": cleared,
+        "generation": result["generation"],
     }
 
 
 @router.get("/scheduler", summary="Get background scheduler status")
 async def get_scheduler_status(request: Request) -> dict[str, Any]:
     """Return the background enrichment scheduler's current status."""
-    if hasattr(request.app.state, "scheduler") and request.app.state.scheduler is not None:
+    if (
+        hasattr(request.app.state, "scheduler")
+        and request.app.state.scheduler is not None
+    ):
         return request.app.state.scheduler.status()
     return {"enabled": False, "running": False}
+
+
+@router.get("/learning", summary="Get the continuous learning loop status")
+async def get_learning_status(request: Request) -> dict[str, Any]:
+    """Return per-job state for the ingest/enrich/taste/snapshot loop."""
+    scheduler = getattr(request.app.state, "learning_scheduler", None)
+    if scheduler is None:
+        return {"enabled": False, "running": False, "jobs": {}}
+    return scheduler.status()
+
+
+@router.post("/learning/run/{job}", summary="Run one learning job now")
+async def run_learning_job(job: str, request: Request) -> dict[str, Any]:
+    """Trigger a single learning job immediately (ingest/enrich/taste/snapshots)."""
+    scheduler = getattr(request.app.state, "learning_scheduler", None)
+    if scheduler is None:
+        raise HTTPException(status_code=503, detail="Learning scheduler is not running")
+    try:
+        return await scheduler.run_job(job)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

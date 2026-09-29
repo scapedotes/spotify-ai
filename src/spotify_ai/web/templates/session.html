@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+
+{% block title %}Listening session — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# C-10 · One listening session: the plays of a sitting, in the order they were
+   heard.  The summary card on /insights counts sessions; this page is where a
+   count becomes checkable, and where "what gets repeated inside one" is shown.
+
+   The definition the sessions were cut with — a pause longer than
+   ``gap_minutes`` inside the last ``days`` — is stated in the header, because a
+   session's length and its membership are a function of both.  A link with a
+   gap other than the deployment's own renders here with *that* gap, so the page
+   never claims a definition it did not use.
+
+   The payload carries ISO instants (they are the JSON API's contract, and one
+   of them is the session's address); the page slices the clock time out of them
+   and puts the whole instant in the row's ``title``. #}
+{% from "_macros.html" import track_actions with context %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Listening session</h1>
+    {% if session %}
+    <p class="page-subtitle" data-session-when>
+      {# ISO strings, sliced: ``2026-07-08T22:30:01+00:00`` → date and clock. #}
+      {{ session.started_at[:10] }}
+      {{ session.started_at[11:16] }} – {{ session.ended_at[11:16] }}
+      <span class="ui-text-muted">UTC</span>
+      <span class="ui-badge" data-session-minutes>{{ session.minutes }} min</span>
+      <span class="ui-badge" data-session-plays>{{ session.plays }} plays</span>
+      {% if session.distinct_tracks != session.plays %}
+      <span class="ui-badge" data-session-distinct>{{ session.distinct_tracks }} distinct tracks</span>
+      {% endif %}
+    </p>
+    {% else %}
+    <p class="page-subtitle">Nothing to show.</p>
+    {% endif %}
+  </div>
+</header>
+
+{% if not session %}
+<div class="degraded-banner" role="alert" data-session-state="{{ 'error' if session_read_failed else 'missing' }}">
+  <div>
+    <strong>{% if session_read_failed %}Database unavailable{% else %}No such session{% endif %}</strong>
+    <p>
+      {% if session_read_failed %}This session could not be read. Reload when the database is back.
+      {% else %}No session starts at that address in the last {{ days }} days with a
+      {{ gap_minutes }}-minute gap. A session is addressed by the instant its first play
+      happened, so this usually means the window moved past it — or that the address was
+      not one this app handed out.
+      {% endif %}
+    </p>
+  </div>
+</div>
+<p><a class="ui-btn ui-btn-secondary" href="/insights">Back to insights</a></p>
+{% else %}
+
+<section class="dashboard-section" id="session-definition" aria-labelledby="session-definition-heading">
+  <div class="ui-card" data-session-gap="{{ gap_minutes }}" data-session-days="{{ days }}"
+       data-session-start="{{ session.started_at }}" data-session-end="{{ session.ended_at }}">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="session-definition-heading">How this session was cut</h2>
+    </div>
+    <div class="card-body">
+      <p class="page-subtitle" data-session-definition>
+        A listening session is a run of plays with no pause longer than
+        <strong>{{ gap_minutes }} minutes</strong> in it — a pause of exactly
+        {{ gap_minutes }} minutes stays inside the session, and a longer one starts the
+        next. These sessions were cut from the plays of the last <strong>{{ days }} days</strong>.
+      </p>
+      <p class="ui-text-muted">
+        The threshold is the deployment's own
+        (<code>LISTENING_SESSION_GAP_MINUTES</code>) unless this link asked for another with
+        <code>?gap_minutes=</code>. A different threshold cuts different sessions — this page
+        describes the one it used, and nothing else.
+      </p>
+      <a class="ui-btn ui-btn-secondary" href="/insights">All sessions</a>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="session-plays" aria-labelledby="session-plays-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="session-plays-heading">Tracks, in the order they were played</h2>
+      <span class="ui-text-muted">{{ session.tracks_listed }} plays listed</span>
+    </div>
+    <div class="card-body">
+      <ol class="ranked-list history-stream" id="session-play-list" data-session-play-list>
+        {% for play in session.tracks %}
+        <li class="ranked-item history-row" data-session-play data-play-id="{{ play.play_id }}">
+          <div class="ranked-info">
+            <span class="ranked-name">{{ play.name }}</span>
+            <span class="ranked-sub">{{ play.artist_name }}</span>
+            <span class="history-meta">
+              <span class="badge history-time" data-play-time
+                    title="{{ play.played_at }}">{{ play.played_at[11:16] }}</span>
+              {% if play.plays_in_session > 1 %}
+              <span class="ui-badge ui-badge-warning" data-play-repeats>×{{ play.plays_in_session }} in this session</span>
+              {% endif %}
+              {% if play.skipped %}<span class="ui-badge ui-badge-warning">skipped</span>{% endif %}
+              <span class="ui-text-muted">{{ play.ms_played // 1000 }}s played</span>
+            </span>
+            {{ track_actions(play, context_url="/track/" ~ play.track_id, context_label="Open context") }}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if session.tracks_listed < session.plays %}
+      <p class="ui-text-muted" data-session-truncated>
+        This session holds {{ session.plays }} plays; the first {{ session.tracks_listed }} are listed.
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="session-repeats" aria-labelledby="session-repeats-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="session-repeats-heading">Repeated inside this session</h2>
+    </div>
+    <div class="card-body">
+      {% if session.repeats %}
+      <ul class="ranked-list" data-session-repeats>
+        {% for repeat in session.repeats %}
+        <li class="ranked-item" data-session-repeat data-track-id="{{ repeat.track_id }}">
+          <div class="ranked-info">
+            <span class="ranked-name">{{ repeat.name }}</span>
+            <span class="ranked-sub">{{ repeat.artist_name }}</span>
+          </div>
+          <span class="ranked-metrics">{{ repeat.plays }}×</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="ui-empty" data-session-repeats-missing>
+        <span class="ui-empty-title">Nothing was played twice</span>
+        <span class="ui-text-muted">Every track in this sitting was heard once.</span>
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% endif %}
+{% endblock %}

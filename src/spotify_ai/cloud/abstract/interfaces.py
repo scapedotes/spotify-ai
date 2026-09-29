@@ -43,6 +43,16 @@ class CloudStorageClient(ABC):
         """Check if the cloud storage connection is healthy."""
         pass
 
+    def signed_download_url(self, key: str, ttl_minutes: int = 15) -> str:
+        """A time-limited URL that downloads *key* without credentials.
+
+        Not every provider can sign, so this is deliberately not abstract: a
+        provider that cannot answers with ``NotImplementedError`` naming itself
+        instead of pretending to have a URL.
+        """
+        msg = f"{type(self).__name__} cannot sign download URLs"
+        raise NotImplementedError(msg)
+
 
 class CloudStorageConfig(ABC):
     """Abstract base class for cloud storage configuration across providers."""

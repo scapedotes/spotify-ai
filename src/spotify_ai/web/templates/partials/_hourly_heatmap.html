@@ -1,5 +1,8 @@
-<div class="card-body">
-  {% if patterns %}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% set _state = surface_state(patterns, db_offline) %}
+<div class="card-body" data-surface="hourly-heatmap" data-surface-state="{{ _state }}">
+  {% if _state == "ready" %}
   {% set max_plays = patterns|map(attribute='plays')|max %}
   <div class="heatmap-grid">
     {% for h in range(24) %}
@@ -14,7 +17,18 @@
       </div>
     {% endfor %}
   </div>
+  {# C-13 · an hour the view has no row for is a measured zero across all history,
+     not a gap: the domain is the 24 hours of the day and every one is plotted. #}
+  {{ chart_provenance("get_hourly_patterns",
+                      rows=patterns|length,
+                      period_label="all time",
+                      covered=patterns|length,
+                      total=24,
+                      unit="hours of the day",
+                      subject="plays") }}
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Hourly data is unavailable while the database cannot be read.", surface="hourly-heatmap", title="Unavailable") }}
   {% else %}
-  <p class="empty-state">No hourly data available.</p>
+  {{ surface_state_block("empty", "No hourly data available.", surface="hourly-heatmap") }}
   {% endif %}
 </div>

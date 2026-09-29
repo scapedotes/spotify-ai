@@ -168,8 +168,10 @@ class _FakeAsyncStream:
 
 def _make_async_stream(*items):
     """Return a coroutine that resolves to a _FakeAsyncStream of *items."""
+
     async def _coro(*args, **kwargs):
         return _FakeAsyncStream(items)
+
     return _coro
 
 
@@ -208,6 +210,7 @@ class TestFactory:
             },
         )
         from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockConfig
+
         assert isinstance(cfg, AWSBedrockConfig)
 
     def test_create_config_oracle(self):
@@ -219,6 +222,7 @@ class TestFactory:
             },
         )
         from spotify_ai.ai.abstract.oracle_genai import OracleGenAIConfig
+
         assert isinstance(cfg, OracleGenAIConfig)
 
     def test_create_config_alibaba(self):
@@ -230,6 +234,7 @@ class TestFactory:
             },
         )
         from spotify_ai.ai.abstract.alibaba_tongyi import AlibabaTongyiConfig
+
         assert isinstance(cfg, AlibabaTongyiConfig)
 
     def test_create_config_azure(self):
@@ -242,6 +247,7 @@ class TestFactory:
             },
         )
         from spotify_ai.ai.abstract.azure_openai import AzureOpenAIConfig
+
         assert isinstance(cfg, AzureOpenAIConfig)
 
     def test_create_config_google(self):
@@ -254,6 +260,7 @@ class TestFactory:
             },
         )
         from spotify_ai.ai.abstract.google_vertexai import GoogleVertexAIConfig
+
         assert isinstance(cfg, GoogleVertexAIConfig)
 
     def test_create_client_returns_llm_client(self):
@@ -305,7 +312,9 @@ class TestFactory:
 
     def test_normalize_unknown_passthrough(self):
         """Unknown provider names pass through unchanged."""
-        assert LLMClientFactory._normalize_provider("custom_provider") == "custom_provider"
+        assert (
+            LLMClientFactory._normalize_provider("custom_provider") == "custom_provider"
+        )
 
 
 class TestUniversalLLMService:
@@ -329,9 +338,7 @@ class TestUniversalLLMService:
         mock_client.invoke_with_tools = AsyncMock(
             return_value=LLMResponse(
                 text="Using tool",
-                tool_calls=[
-                    ToolCall(id="1", name="test_tool", input={"arg": "val"})
-                ],
+                tool_calls=[ToolCall(id="1", name="test_tool", input={"arg": "val"})],
             )
         )
 
@@ -434,7 +441,21 @@ class TestToolCall:
     def test_asdict_roundtrip(self):
         tc = ToolCall(id="abc", name="search", input={"query": "hello"})
         d = asdict(tc)
-        assert d == {"id": "abc", "name": "search", "input": {"query": "hello"}}
+        assert d == {
+            "id": "abc",
+            "name": "search",
+            "input": {"query": "hello"},
+            "signature": None,
+        }
+
+    def test_signature_defaults_to_none(self):
+        """Only providers that attach a round-trip payload set it."""
+        assert ToolCall(id="1", name="fn", input={}).signature is None
+        signature = {"function_call": {"name": "fn", "args": {}}}
+        assert (
+            ToolCall(id="1", name="fn", input={}, signature=signature).signature
+            == signature
+        )
 
 
 class TestLLMResponseContract:
@@ -476,6 +497,7 @@ class TestAWSBedrockConfigContract:
 
     def test_get_config_roundtrip(self):
         from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockConfig
+
         cfg = AWSBedrockConfig(
             model_id="claude-v2",
             region="us-west-2",
@@ -490,12 +512,14 @@ class TestAWSBedrockConfigContract:
 
     def test_get_config_defaults(self):
         from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockConfig
+
         cfg = AWSBedrockConfig(model_id="m1")
         d = cfg.get_config()
         assert d["region"] == "us-east-1"
 
     def test_factory_create_config_populates_all_fields(self, aws_config_dict):
         from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockConfig
+
         cfg = LLMClientFactory.create_config("aws", aws_config_dict)
         assert isinstance(cfg, AWSBedrockConfig)
         d = cfg.get_config()
@@ -510,6 +534,7 @@ class TestOracleGenAIConfigContract:
 
     def test_get_config_roundtrip(self):
         from spotify_ai.ai.abstract.oracle_genai import OracleGenAIConfig
+
         cfg = OracleGenAIConfig(
             endpoint="https://example.com",
             compartment_id="ocid1..xxx",
@@ -522,12 +547,14 @@ class TestOracleGenAIConfigContract:
 
     def test_get_config_defaults(self):
         from spotify_ai.ai.abstract.oracle_genai import OracleGenAIConfig
+
         cfg = OracleGenAIConfig(endpoint="https://e.com", compartment_id="ocid1..x")
         d = cfg.get_config()
         assert d["model_id"] == "cohere.command-r-plus"
 
     def test_factory_create_config_populates_all_fields(self, oracle_config_dict):
         from spotify_ai.ai.abstract.oracle_genai import OracleGenAIConfig
+
         cfg = LLMClientFactory.create_config("oracle", oracle_config_dict)
         assert isinstance(cfg, OracleGenAIConfig)
         d = cfg.get_config()
@@ -540,6 +567,7 @@ class TestAlibabaTongyiConfigContract:
 
     def test_get_config_roundtrip(self):
         from spotify_ai.ai.abstract.alibaba_tongyi import AlibabaTongyiConfig
+
         cfg = AlibabaTongyiConfig(
             api_key="sk-abc",
             endpoint="https://custom.example.com",
@@ -552,6 +580,7 @@ class TestAlibabaTongyiConfigContract:
 
     def test_factory_create_config_populates_all_fields(self, alibaba_config_dict):
         from spotify_ai.ai.abstract.alibaba_tongyi import AlibabaTongyiConfig
+
         cfg = LLMClientFactory.create_config("alibaba", alibaba_config_dict)
         assert isinstance(cfg, AlibabaTongyiConfig)
         d = cfg.get_config()
@@ -563,6 +592,7 @@ class TestAzureOpenAIConfigContract:
 
     def test_get_config_roundtrip(self):
         from spotify_ai.ai.abstract.azure_openai import AzureOpenAIConfig
+
         cfg = AzureOpenAIConfig(
             endpoint="https://x.openai.azure.com",
             api_key="key-xyz",
@@ -577,6 +607,7 @@ class TestAzureOpenAIConfigContract:
 
     def test_get_config_defaults(self):
         from spotify_ai.ai.abstract.azure_openai import AzureOpenAIConfig
+
         cfg = AzureOpenAIConfig(
             endpoint="https://e.com", api_key="k", deployment_name="d"
         )
@@ -585,6 +616,7 @@ class TestAzureOpenAIConfigContract:
 
     def test_factory_create_config_populates_all_fields(self, azure_config_dict):
         from spotify_ai.ai.abstract.azure_openai import AzureOpenAIConfig
+
         cfg = LLMClientFactory.create_config("azure", azure_config_dict)
         assert isinstance(cfg, AzureOpenAIConfig)
         d = cfg.get_config()
@@ -597,6 +629,7 @@ class TestGoogleVertexAIConfigContract:
 
     def test_get_config_roundtrip(self):
         from spotify_ai.ai.abstract.google_vertexai import GoogleVertexAIConfig
+
         cfg = GoogleVertexAIConfig(
             project_id="proj-123",
             location="europe-west4",
@@ -609,6 +642,7 @@ class TestGoogleVertexAIConfigContract:
 
     def test_get_config_defaults(self):
         from spotify_ai.ai.abstract.google_vertexai import GoogleVertexAIConfig
+
         cfg = GoogleVertexAIConfig(project_id="p")
         d = cfg.get_config()
         assert d["location"] == "us-central1"
@@ -616,6 +650,7 @@ class TestGoogleVertexAIConfigContract:
 
     def test_factory_create_config_populates_all_fields(self, google_config_dict):
         from spotify_ai.ai.abstract.google_vertexai import GoogleVertexAIConfig
+
         cfg = LLMClientFactory.create_config("google", google_config_dict)
         assert isinstance(cfg, GoogleVertexAIConfig)
         d = cfg.get_config()
@@ -680,6 +715,7 @@ class TestAWSBedrockContract:
 
     def test_factory_create_client_returns_aws_client(self, client):
         from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockClient
+
         assert isinstance(client, AWSBedrockClient)
         assert isinstance(client, LLMClient)
 
@@ -691,6 +727,7 @@ class TestAWSBedrockContract:
         """Verify defaults when config dict is empty."""
         with patch("boto3.client"):
             from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockClient
+
             client = AWSBedrockClient({})
             assert client._region == "us-east-1"
             assert client._claude_model_id == "anthropic.claude-sonnet-5-v2:0"
@@ -707,9 +744,7 @@ class TestAWSBedrockContract:
     @pytest.mark.asyncio
     async def test_invoke_passes_temperature_and_top_p(self, client, sample_messages):
         """verify kwargs are forwarded to inference_config"""
-        result = await client.invoke(
-            "sys", sample_messages, temperature=0.3, top_p=0.9
-        )
+        result = await client.invoke("sys", sample_messages, temperature=0.3, top_p=0.9)
         assert isinstance(result, str)
         call_args = self._mock_bedrock.converse.call_args
         ic = call_args[1]["inferenceConfig"]
@@ -875,6 +910,7 @@ class TestOracleGenAIImplementation:
         """Oracle client should init without requiring real SDK when mocked."""
         with patch.dict("sys.modules", {"oci": MagicMock()}):
             import spotify_ai.ai.abstract.oracle_genai as oracle_genai
+
             importlib.reload(oracle_genai)
             client = LLMClientFactory.create_client(
                 "oracle",
@@ -912,9 +948,13 @@ class TestOracleGenAIContract:
         mock_chat_resp.data = mock_chat_data
         mock_inference_client.chat.return_value = mock_chat_resp
 
-        with patch("oci.config.from_file", return_value={}), \
-             patch("oci.generative_ai_inference.GenerativeAiInferenceClient",
-                   return_value=mock_inference_client):
+        with (
+            patch("oci.config.from_file", return_value={}),
+            patch(
+                "oci.generative_ai_inference.GenerativeAiInferenceClient",
+                return_value=mock_inference_client,
+            ),
+        ):
             self._mock_inference = mock_inference_client
             yield
 
@@ -938,8 +978,10 @@ class TestOracleGenAIContract:
 
     def test_constructor_aliases_create_client(self):
         """create_client via oracle_genai alias should work."""
-        with patch("oci.config.from_file", return_value={}), \
-             patch("oci.generative_ai_inference.GenerativeAiInferenceClient"):
+        with (
+            patch("oci.config.from_file", return_value={}),
+            patch("oci.generative_ai_inference.GenerativeAiInferenceClient"),
+        ):
             client = LLMClientFactory.create_client(
                 "oracle_genai",
                 {
@@ -974,9 +1016,7 @@ class TestOracleGenAIContract:
 
     @pytest.mark.asyncio
     async def test_invoke_passes_kwargs(self, client, sample_messages):
-        result = await client.invoke(
-            "sys", sample_messages, temperature=0.1, top_p=0.5
-        )
+        result = await client.invoke("sys", sample_messages, temperature=0.1, top_p=0.5)
         assert isinstance(result, str)
 
     # --- invoke_with_tools contract ---
@@ -1108,10 +1148,12 @@ class TestOracleGenAIContract:
             },
         ):
             importlib.reload(oracle_mod)
-            client = oracle_mod.OracleGenAIClient({
-                "endpoint": "https://e.com",
-                "compartment_id": "ocid",
-            })
+            client = oracle_mod.OracleGenAIClient(
+                {
+                    "endpoint": "https://e.com",
+                    "compartment_id": "ocid",
+                }
+            )
             try:
                 await client.invoke_with_tools(
                     "sys",
@@ -1155,6 +1197,7 @@ class TestAlibabaTongyiContract:
 
     def test_factory_create_client_returns_alibaba_client(self, client):
         from spotify_ai.ai.abstract.alibaba_tongyi import AlibabaTongyiClient
+
         assert isinstance(client, AlibabaTongyiClient)
         assert isinstance(client, LLMClient)
 
@@ -1196,6 +1239,7 @@ class TestAlibabaTongyiContract:
         error_response.message = "Invalid request"
 
         import dashscope
+
         with patch.object(dashscope.Generation, "call", return_value=error_response):
             try:
                 await client.invoke("sys", [{"role": "user", "content": "hi"}])
@@ -1211,6 +1255,7 @@ class TestAlibabaTongyiContract:
         error_response.message = None
 
         import dashscope
+
         with patch.object(dashscope.Generation, "call", return_value=error_response):
             try:
                 await client.invoke("sys", [{"role": "user", "content": "hi"}])
@@ -1248,6 +1293,7 @@ class TestAlibabaTongyiContract:
         tool_response.output.tool_calls = [tc_attr]
 
         import dashscope
+
         with patch.object(dashscope.Generation, "call", return_value=tool_response):
             result = await client.invoke_with_tools(
                 "sys",
@@ -1265,6 +1311,7 @@ class TestAlibabaTongyiContract:
         error_response.message = "Unauthorized"
 
         import dashscope
+
         with patch.object(dashscope.Generation, "call", return_value=error_response):
             try:
                 await client.invoke_with_tools(
@@ -1293,6 +1340,7 @@ class TestAlibabaTongyiContract:
 
         import dashscope
         import json
+
         with patch.object(dashscope.Generation, "call", return_value=bad_json_response):
             try:
                 await client.invoke_with_tools(
@@ -1316,7 +1364,10 @@ class TestAlibabaTongyiContract:
         mock_chunk2.output = MagicMock(text="world")
 
         import dashscope
-        with patch.object(dashscope.Generation, "call", return_value=[mock_chunk1, mock_chunk2]):
+
+        with patch.object(
+            dashscope.Generation, "call", return_value=[mock_chunk1, mock_chunk2]
+        ):
             gen = client.stream("sys", sample_messages)
             chunks = await _collect_stream(gen)
             assert chunks == ["Hello ", "world"]
@@ -1330,6 +1381,7 @@ class TestAlibabaTongyiContract:
         error_chunk.output.text = None
 
         import dashscope
+
         with patch.object(dashscope.Generation, "call", return_value=[error_chunk]):
             try:
                 gen = client.stream("sys", sample_messages)
@@ -1352,6 +1404,7 @@ class TestAlibabaTongyiContract:
         error_resp.status_code = 503
 
         import dashscope
+
         with patch.object(dashscope.Generation, "call", return_value=error_resp):
             result = await client.health_check()
             assert result is False
@@ -1359,7 +1412,10 @@ class TestAlibabaTongyiContract:
     @pytest.mark.asyncio
     async def test_health_check_returns_false_on_exception(self, client):
         import dashscope
-        with patch.object(dashscope.Generation, "call", side_effect=RuntimeError("down")):
+
+        with patch.object(
+            dashscope.Generation, "call", side_effect=RuntimeError("down")
+        ):
             result = await client.health_check()
             assert result is False
 
@@ -1421,9 +1477,7 @@ class TestAzureOpenAIContract:
         # Default: non-streaming completion. Stream tests override `create`
         # with `_make_async_stream(...)` directly, so no side_effect list here —
         # isolated invoke() calls would otherwise pop the stream item first.
-        mock_instance.chat.completions.create = AsyncMock(
-            return_value=mock_completion
-        )
+        mock_instance.chat.completions.create = AsyncMock(return_value=mock_completion)
         mock_async_azure_cls.return_value = mock_instance
         mock_openai.AsyncAzureOpenAI = mock_async_azure_cls
         return mock_openai
@@ -1463,6 +1517,7 @@ class TestAzureOpenAIContract:
 
     def test_factory_create_client_returns_azure_client(self, client):
         from spotify_ai.ai.abstract.azure_openai import AzureOpenAIClient
+
         assert isinstance(client, AzureOpenAIClient)
         assert isinstance(client, LLMClient)
 
@@ -1476,6 +1531,7 @@ class TestAzureOpenAIContract:
         with patch.dict("sys.modules", {"openai": mock_openai}):
             import spotify_ai.ai.abstract.azure_openai as azure_mod
             import spotify_ai.ai.abstract.factory as factory_mod
+
             importlib.reload(azure_mod)
             importlib.reload(factory_mod)
             client = LLMClientFactory.create_client(
@@ -1608,7 +1664,9 @@ class TestAzureOpenAIContract:
 
         text_chunk = self._make_delta_chunk("Only text")
 
-        client._client.chat.completions.create = _make_async_stream(empty_chunk, text_chunk)
+        client._client.chat.completions.create = _make_async_stream(
+            empty_chunk, text_chunk
+        )
 
         gen = client.stream("sys", sample_messages)
         chunks = await _collect_stream(gen)
@@ -1657,9 +1715,9 @@ class TestAzureOpenAIContract:
         with patch.dict("sys.modules", {"openai": None}):
             importlib.reload(azure_mod)
             try:
-                azure_mod.AzureOpenAIClient({
-                    "endpoint": "e", "api_key": "k", "deployment_name": "d"
-                })
+                azure_mod.AzureOpenAIClient(
+                    {"endpoint": "e", "api_key": "k", "deployment_name": "d"}
+                )
                 assert False, "Expected RuntimeError"
             except RuntimeError as exc:
                 assert "openai" in str(exc).lower()
@@ -1684,11 +1742,15 @@ class TestGoogleVertexAIContract:
         mock_response.candidates = []
         mock_model.generate_content.return_value = mock_response
 
-        with patch("vertexai.init"), \
-             patch("vertexai.generative_models.GenerativeModel", return_value=mock_model), \
-             patch("vertexai.generative_models.GenerationConfig", MagicMock()), \
-             patch("vertexai.generative_models.FunctionDeclaration", MagicMock()), \
-             patch("vertexai.generative_models.Tool", MagicMock()):
+        with (
+            patch("vertexai.init"),
+            patch(
+                "vertexai.generative_models.GenerativeModel", return_value=mock_model
+            ),
+            patch("vertexai.generative_models.GenerationConfig", MagicMock()),
+            patch("vertexai.generative_models.FunctionDeclaration", MagicMock()),
+            patch("vertexai.generative_models.Tool", MagicMock()),
+        ):
             self._mock_model = mock_model
             self._mock_response = mock_response
             yield
@@ -1701,6 +1763,7 @@ class TestGoogleVertexAIContract:
 
     def test_factory_create_client_returns_google_client(self, client):
         from spotify_ai.ai.abstract.google_vertexai import GoogleVertexAIClient
+
         assert isinstance(client, GoogleVertexAIClient)
         assert isinstance(client, LLMClient)
 
@@ -1711,8 +1774,10 @@ class TestGoogleVertexAIContract:
 
     def test_constructor_aliases_create_client(self):
         """create_client via google_vertexai alias should work."""
-        with patch("vertexai.init"), \
-             patch("vertexai.generative_models.GenerativeModel"):
+        with (
+            patch("vertexai.init"),
+            patch("vertexai.generative_models.GenerativeModel"),
+        ):
             client = LLMClientFactory.create_client(
                 "google_vertexai",
                 {
@@ -1741,9 +1806,7 @@ class TestGoogleVertexAIContract:
 
     @pytest.mark.asyncio
     async def test_invoke_passes_kwargs(self, client, sample_messages):
-        result = await client.invoke(
-            "sys", sample_messages, temperature=0.1, top_p=0.5
-        )
+        result = await client.invoke("sys", sample_messages, temperature=0.1, top_p=0.5)
         assert isinstance(result, str)
 
     # --- invoke_with_tools contract ---
@@ -1971,6 +2034,7 @@ class TestLLMClientIntegration:
 
         with patch.dict("sys.modules", {"oci": mock_oci}):
             import spotify_ai.ai.abstract.oracle_genai as og
+
             importlib.reload(og)
 
             from spotify_ai.ai.client import LLMClient

@@ -65,9 +65,13 @@ def _unwrap_document(payload: dict[str, Any]) -> dict[str, Any]:
 class AppwriteSpotifyBroker:
     """Client for the Appwrite Spotify OAuth broker."""
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(self, settings: Settings | None = None, timeout: float = 15.0) -> None:
         self._settings = settings or Settings()
         self._client: httpx.Client | None = None
+        #: Seconds before an Appwrite/broker call gives up.  A-11's startup probe
+        #: passes a small budget: a cold start must not wait on a broker that is
+        #: slow to answer, because the app can serve with the scopes hidden.
+        self._timeout = timeout
 
     # ── Configuration ────────────────────────────────────────────────────
 
@@ -115,7 +119,7 @@ class AppwriteSpotifyBroker:
 
     def _http(self) -> httpx.Client:
         if self._client is None:
-            self._client = httpx.Client(timeout=15.0)
+            self._client = httpx.Client(timeout=self._timeout)
         return self._client
 
     def close(self) -> None:

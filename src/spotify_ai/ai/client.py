@@ -30,6 +30,7 @@ from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.abstract.service import UniversalLLMService
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.config.settings import Settings
+from spotify_ai.observability.instruments import llm_span
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class LLMClient:
         self,
         settings: Settings | None = None,
         http_client: httpx.AsyncClient | None = None,
+        rail: str = "chat",
     ) -> None:
         """Initialise the client.
 
@@ -62,13 +64,31 @@ class LLMClient:
             settings: Application settings (defaults to ``Settings()``).
             http_client: Optional shared httpx client.  A new one is created
                 when ``None``.
+            rail: Which LLM rail this client speaks on — ``chat`` for the
+                interactive model, ``fallback`` for the chat failover endpoint,
+                ``background`` for the learning/enrichment rail.
         """
         self.settings = settings or Settings()
+        self.rail = rail
         self._http_client = http_client
         self._aws_bedrock_client: AWSBedrockClient | None = None
         self._universal_service: UniversalLLMService | None = None
         self._active_provider: str = ""  # populated during invoke for transparency
         self._active_model: str = ""
+
+    # ── Internal: rail resolution ───────────────────────────────────────────
+
+    @property
+    def _rail_provider(self) -> str:
+        """Return the provider name for this client's rail."""
+        if self.rail == "chat":
+            return self.settings.llm_provider
+        return str(self.settings.get_llm_config(self.rail).get("provider", ""))
+
+    @property
+    def _rail_config(self) -> dict[str, Any]:
+        """Return the provider config dict for this client's rail."""
+        return self.settings.get_llm_config(self.rail)
 
     # ── Internal: transport helpers ─────────────────────────────────────────
 
@@ -91,12 +111,10 @@ class LLMClient:
         return self._aws_bedrock_client
 
     def _ensure_universal_service(self) -> UniversalLLMService:
-        """Lazy-init a UniversalLLMService for non-proxy/bedrock providers."""
+        """Lazy-init a UniversalLLMService for the client's rail provider."""
         if self._universal_service is None:
-            llm_config = self.settings.get_llm_config()
-            self._universal_service = UniversalLLMService(
-                self.settings.llm_provider, llm_config
-            )
+            provider = self._rail_provider
+            self._universal_service = UniversalLLMService(provider, self._rail_config)
         return self._universal_service
 
     # ── Connectivity check ──────────────────────────────────────────────────
@@ -207,9 +225,28 @@ class LLMClient:
             The text from all text content blocks, joined with newlines.
             If no text block is present, falls back to thinking content.
         """
-        kwargs.setdefault("thinking", {"type": "disabled"})
+        # I-13: one span, one counter, one histogram per LLM call, on whatever
+        # rail the call actually took — including a call a failover produced,
+        # which is its own (nested) span on its own rail.
+        with llm_span(self, operation="invoke") as handle:
+            text = await self._invoke_inner(
+                system_prompt, messages, max_tokens, **kwargs
+            )
+            handle.set_attribute("response_chars", len(text))
+            return text
 
-        if self.settings.llm_provider == "proxy":
+    async def _invoke_inner(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int = 4096,
+        **kwargs: Any,
+    ) -> str:
+        """The provider dispatch behind :meth:`invoke` (I-13 instruments it)."""
+        kwargs.setdefault("thinking", {"type": "disabled"})
+        provider = self._rail_provider
+
+        if self.rail == "chat" and provider == "proxy":
             self._active_provider = "proxy"
             self._active_model = self.settings.proxy_model
             logger.info(
@@ -222,18 +259,19 @@ class LLMClient:
                 )
                 return _extract_text(data.get("content", []))
             except (httpx.HTTPError, httpx.TimeoutException, ConnectionError) as exc:
-                logger.warning(
-                    "Proxy failed (%s: %s), falling back to Bedrock Claude…",
-                    type(exc).__name__,
-                    exc,
-                )
+                logger.warning("Proxy failed (%s: %s)", type(exc).__name__, exc)
+                if self.settings.has_fallback_rail():
+                    return await self._invoke_fallback_rail(
+                        system_prompt, messages, max_tokens, **kwargs
+                    )
+                logger.warning("Falling back to Bedrock Claude…")
                 return await self._fallback_bedrock_claude(
                     system_prompt,
                     messages,
                     max_tokens,
                     **kwargs,
                 )
-        elif self.settings.llm_provider == "bedrock":
+        elif self.rail == "chat" and provider == "bedrock":
             return await self._fallback_bedrock_claude(
                 system_prompt,
                 messages,
@@ -241,17 +279,32 @@ class LLMClient:
                 **kwargs,
             )
 
-        # Universal provider (oracle_genai, alibaba_tongyi, azure_openai, google_vertexai)
-        self._active_provider = self.settings.llm_provider
-        llm_config = self.settings.get_llm_config()
+        # Universal provider (google_genai, google_vertexai, openai_compatible, …)
+        self._active_provider = provider
+        llm_config = self._rail_config
         self._active_model = llm_config.get(
             "model_id",
-            llm_config.get("deployment_name", self.settings.llm_provider),
+            llm_config.get("deployment_name", provider),
         )
         logger.info("LLM invoke via universal provider: %s", self._active_provider)
         svc = self._ensure_universal_service()
         t0 = time.monotonic()
-        text_response = await svc.invoke(system_prompt, messages, max_tokens, **kwargs)
+        try:
+            text_response = await svc.invoke(
+                system_prompt, messages, max_tokens, **kwargs
+            )
+        except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
+            if self.rail == "chat" and self.settings.has_fallback_rail():
+                logger.warning(
+                    "Primary chat rail %s failed (%s: %s) — using failover rail.",
+                    self._active_provider,
+                    type(exc).__name__,
+                    exc,
+                )
+                return await self._invoke_fallback_rail(
+                    system_prompt, messages, max_tokens, **kwargs
+                )
+            raise
         latency_ms = (time.monotonic() - t0) * 1000
         estimated_tokens = max(1, len(text_response) // 4)
         global_telemetry.record_llm_call(
@@ -261,6 +314,25 @@ class LLMClient:
             model=self._active_model,
         )
         return text_response
+
+    async def _invoke_fallback_rail(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int,
+        **kwargs: Any,
+    ) -> str:
+        """Invoke the configured chat failover rail and report it as active."""
+        fallback = type(self)(self.settings, rail="fallback")
+        fallback._active_provider = self.settings.llm_fallback_provider
+        fallback._active_model = self.settings.llm_fallback_model
+        logger.info(
+            "LLM invoke via failover rail: %s", self.settings.llm_fallback_model
+        )
+        text = await fallback.invoke(system_prompt, messages, max_tokens, **kwargs)
+        self._active_provider = fallback._active_provider
+        self._active_model = fallback._active_model
+        return text
 
     async def _fallback_bedrock_claude(
         self,
@@ -349,8 +421,9 @@ class LLMClient:
                 proxy provider supports tool use in this implementation).
         """
         kwargs.setdefault("thinking", {"type": "disabled"})
+        provider = self._rail_provider
 
-        if self.settings.llm_provider == "proxy":
+        if self.rail == "chat" and provider == "proxy":
             return await self._invoke_proxy_tools(
                 system_prompt,
                 messages,
@@ -358,20 +431,41 @@ class LLMClient:
                 max_tokens,
                 **kwargs,
             )
-        if self.settings.llm_provider == "bedrock":
+        if self.rail == "chat" and provider == "bedrock":
             raise NotImplementedError(
                 "Tool use is not implemented for Bedrock provider",
             )
-        # Universal provider (oracle_genai, azure_openai, etc.)
-        self._active_provider = self.settings.llm_provider
+        # Universal provider (google_genai, azure_openai, openai_compatible, …)
+        self._active_provider = provider
         svc = self._ensure_universal_service()
-        response = await svc.invoke_with_tools(
-            system_prompt, messages, tools, max_tokens, **kwargs
-        )
+        try:
+            response = await svc.invoke_with_tools(
+                system_prompt, messages, tools, max_tokens, **kwargs
+            )
+        except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
+            if self.rail != "chat" or not self.settings.has_fallback_rail():
+                raise
+            logger.warning(
+                "Primary chat rail %s failed on tool call (%s: %s) — using failover rail.",
+                self._active_provider,
+                type(exc).__name__,
+                exc,
+            )
+            fallback = type(self)(self.settings, rail="fallback")
+            response = await fallback.invoke_with_tools(
+                system_prompt, messages, tools, max_tokens, **kwargs
+            )
+            self._active_provider = self.settings.llm_fallback_provider
+            self._active_model = self.settings.llm_fallback_model
         return LLMResponse(
             text=response.text,
             tool_calls=[
-                ToolCall(id=tc.id, name=tc.name, input=tc.input)
+                ToolCall(
+                    id=tc.id,
+                    name=tc.name,
+                    input=tc.input,
+                    signature=tc.signature,
+                )
                 for tc in (response.tool_calls or [])
             ],
             stop_reason=response.stop_reason,
@@ -401,7 +495,28 @@ class LLMClient:
         Yields:
             Text string chunks as produced by the model.
         """
-        if self.settings.llm_provider == "bedrock":
+        # I-13: the span closes when the stream ends — or, if the caller stops
+        # consuming, with status "cancelled", which is what a client walking away
+        # from a chat turn looks like from here (roadmap I-12).
+        with llm_span(self, operation="stream") as handle:
+            chunks = 0
+            async for chunk in self._stream_inner(
+                system_prompt, messages, max_tokens, **kwargs
+            ):
+                chunks += 1
+                yield chunk
+            handle.set_attribute("chunks", chunks)
+
+    async def _stream_inner(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int = 4096,
+        **kwargs: Any,
+    ) -> AsyncGenerator[str]:
+        """The provider dispatch behind :meth:`stream` (I-13 instruments it)."""
+        provider = self._rail_provider
+        if self.rail == "chat" and provider == "bedrock":
             # Non-streaming fallback via Bedrock Converse — yield the complete
             # response as a single chunk since the Bedrock SDK does not provide
             # a streaming path through this client today.
@@ -415,15 +530,42 @@ class LLMClient:
             yield text
             return
 
-        if self.settings.llm_provider not in ("proxy",):
+        if not (self.rail == "chat" and provider == "proxy"):
             svc = self._ensure_universal_service()
+            rail_config = self._rail_config
+            self._active_provider = provider
+            self._active_model = rail_config.get(
+                "model_id", rail_config.get("deployment_name", provider)
+            )
             t0 = time.monotonic()
             collected_chunks: list[str] = []
-            async for chunk in svc.stream(
-                system_prompt, messages, max_tokens, **kwargs
-            ):
-                collected_chunks.append(chunk)
-                yield chunk
+            try:
+                async for chunk in svc.stream(
+                    system_prompt, messages, max_tokens, **kwargs
+                ):
+                    collected_chunks.append(chunk)
+                    yield chunk
+            except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
+                if (
+                    self.rail != "chat"
+                    or collected_chunks
+                    or not self.settings.has_fallback_rail()
+                ):
+                    raise
+                logger.warning(
+                    "Primary chat rail %s failed mid-stream (%s: %s) — using failover rail.",
+                    self._active_provider,
+                    type(exc).__name__,
+                    exc,
+                )
+                fallback = type(self)(self.settings, rail="fallback")
+                self._active_provider = self.settings.llm_fallback_provider
+                self._active_model = self.settings.llm_fallback_model
+                async for chunk in fallback.stream(
+                    system_prompt, messages, max_tokens, **kwargs
+                ):
+                    collected_chunks.append(chunk)
+                    yield chunk
             latency_ms = (time.monotonic() - t0) * 1000
             full_text = "".join(collected_chunks)
             estimated_tokens = max(1, len(full_text) // 4)
@@ -642,6 +784,22 @@ class LLMClient:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def build_background_client(settings: Settings | None = None) -> LLMClient:
+    """Return an LLM client bound to the background/learning rail.
+
+    Background work (enrichment, vibe vectors, memory extraction, digests) runs
+    on its own rail — by default the LiteLLM proxy with its rotating Gemini key
+    pool — so it never competes with the interactive chat model.
+
+    Args:
+        settings: Application settings (defaults to ``Settings()``).
+
+    Returns:
+        An :class:`LLMClient` whose provider is ``LLM_BACKGROUND_PROVIDER``.
+    """
+    return LLMClient(settings, rail="background")
 
 
 def _extract_text(content_blocks: list[dict[str, Any]]) -> str:

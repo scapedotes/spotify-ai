@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{#
+  E-3 · one artist's whole discography, in order, marked, and stated.
+
+  Every row comes from one statement (``queries.discography_tracks``) over our
+  own ``tracks``/``albums`` tables: the artist's tracks, each with the album it
+  came from and the three marks — **Owned** (in one of the account's own
+  playlists, D-1's classification), **Liked** (``saved_tracks``) and **Played**
+  (``listening_history``) — so nothing on this page is inferred at render time.
+
+  The album grouping the page draws is the ``ORDER BY``'s own grouping: the
+  statement orders the whole row set by the active rule (see
+  ``spotify_ai.db.queries``), and the groups are read off consecutive rows, which
+  is why the heading appears when ``loop.changed(album_id)`` and never by
+  re-sorting here.  The positions are the list's positions, counted across the
+  albums, so a row's number is where it sits in the discography and not where it
+  sits on its album.
+
+  The coverage card is the criterion *"coverage gaps are stated, not hidden"* in
+  the product: the exhaustive counts, then the marks (counted over the rows
+  shown), then a sentence per gap — the ordering rule and why it is that one, an
+  album we hold no track from, a capped list, a track no Spotify playlist could
+  take, and the features we do not have.  Each sentence comes from
+  ``spotify_ai.web.discography``, which reads the ordering rule off the SQL, so
+  no sentence here can describe an order the statement did not apply.
+
+  The playlist card is a *preview*: the ordered list a playlist would take, its
+  count and length, and the gate that says who builds it (D-3 in-app, D-9 to
+  Spotify, both preview-first).  Nothing on this page writes anything.
+#}
+{% from "_macros.html" import track_actions with context %}
+{% block title %}{{ discography.name if discography else "Artist discography" }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<style>
+  .discography-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-md); }
+  .discography-back { margin-inline-start: auto; }
+  .discography-genres { display: flex; flex-wrap: wrap; gap: var(--space-3xs); }
+  .discography-coverage { display: grid; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
+  .discography-gap {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+  }
+  .discography-gap[data-discography-gap-kind="ordering"] { color: var(--text-muted); }
+  .discography-album {
+    margin: var(--space-lg) 0 var(--space-xs);
+    padding: 0;
+    list-style: none;
+  }
+  .discography-album-meta { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: baseline; }
+  .discography-album-list { margin: 0; padding: 0; list-style: none; }
+  .discography-marks { display: flex; flex-wrap: wrap; gap: var(--space-3xs); }
+  .discography-provenance {
+    margin: var(--space-lg) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+</style>
+
+{% if not discography %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>{% if db_offline %}Database unavailable{% elif read_failed %}The discography could not be read{% else %}No such artist{% endif %}</strong>
+    <p>
+      {% if read_failed %}The read failed, so nothing is drawn rather than a guess — a database that
+      did not answer is not proof that the artist is gone. Reload when it is back.
+      {% elif db_offline %}The discography could not be read. Reload when the database is back.
+      {% else %}Nothing in the catalogue carries this artist id, so there is no discography to order.{% endif %}
+    </p>
+    <a class="ui-btn ui-btn-secondary" href="{{ entry.href }}" data-discography-back
+       hx-boost="false">Another artist</a>
+  </div>
+</div>
+{% else %}
+
+<header class="page-header discography-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ discography.name }}</h1>
+    <p class="page-subtitle">
+      {{ entry.label }} ·
+      {% if discography.genres %}
+      <span class="discography-genres">
+        {% for genre in discography.genres[:6] %}<span class="ui-badge" data-artist-genre>{{ genre }}</span>{% endfor %}
+      </span>
+      {% else %}
+      <span class="ui-text-muted" data-artist-genres-missing>No genre tags synced for this artist.</span>
+      {% endif %}
+      {% if discography.spotify_url %}
+      <a class="ui-text-muted" data-discography-spotify
+         href="{{ discography.spotify_url }}" target="_blank" rel="noopener">Open on Spotify</a>
+      {% endif %}
+    </p>
+  </div>
+  <a class="ui-btn ui-btn-secondary discography-back" href="{{ entry.href }}"
+     data-discography-back>Another artist</a>
+</header>
+
+<section class="dashboard-section" id="discography-coverage"
+         aria-labelledby="discography-coverage-heading"
+         data-discography-artist-id="{{ discography.artist_id }}">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="discography-coverage-heading">What we hold, and what we do not</h2>
+      <span class="ui-text-muted" data-discography-holdings>{{ discography.coverage.tracks }} tracks · {{ discography.coverage.albums }} albums</span>
+    </div>
+    <div class="card-body">
+      <ul class="discography-coverage ranked-list">
+        <li class="ranked-item">
+          <span class="ranked-name">Tracks in our catalogue</span>
+          <span class="ranked-metrics" data-discography-held-tracks>{{ discography.coverage.tracks }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Albums we have tracks from</span>
+          <span class="ranked-metrics" data-discography-held-albums>{{ discography.coverage.albums }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Catalogue length</span>
+          <span class="ranked-metrics" data-discography-held-duration>{{ discography.coverage.duration_ms | library_duration }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Plays here, all time</span>
+          <span class="ranked-metrics" data-discography-held-plays>{{ discography.coverage.plays }}</span>
+        </li>
+        <li class="ranked-item" data-discography-first-played>
+          <span class="ranked-name">First played</span>
+          <span class="ranked-metrics">{{ discography.first_played_at.strftime("%Y-%m-%d") if discography.first_played_at else "never" }}</span>
+        </li>
+        <li class="ranked-item" data-discography-last-played>
+          <span class="ranked-name">Last played</span>
+          <span class="ranked-metrics">{{ discography.last_played_at.strftime("%Y-%m-%d") if discography.last_played_at else "never" }}</span>
+        </li>
+      </ul>
+
+      <ol class="ranked-list" data-discography-marks-summary>
+        {% for key, label, definition in marks %}
+        <li class="ranked-item">
+          <span class="ranked-name">{{ label }}</span>
+          <span class="ranked-sub">{{ definition }}</span>
+          <span class="ranked-metrics" data-discography-mark-count="{{ key }}">
+            {% if key == "owned" %}{{ discography.coverage.owned }}
+            {% elif key == "liked" %}{{ discography.coverage.liked }}
+            {% else %}{{ discography.coverage.played }}{% endif %}
+            of {{ discography.coverage.listed_tracks }} listed
+          </span>
+        </li>
+        {% endfor %}
+      </ol>
+
+      <p class="discography-gap" data-discography-gap-kind="ordering" data-discography-order>
+        Ordered by {{ order_description }}.
+      </p>
+      {% if fallback_reason %}
+      <p class="discography-gap" data-discography-order-fallback>{{ fallback_reason }}</p>
+      {% endif %}
+      {% if catalogue_gap %}
+      <p class="discography-gap" data-discography-gap-kind="catalogue">{{ catalogue_gap }}</p>
+      {% endif %}
+      {% if truncation_gap %}
+      <p class="discography-gap" data-discography-gap-kind="truncated">{{ truncation_gap }}</p>
+      {% endif %}
+      {% if spotify_gap %}
+      <p class="discography-gap" data-discography-gap-kind="spotify">{{ spotify_gap }}</p>
+      {% endif %}
+      {% if features_gap %}
+      <p class="discography-gap" data-discography-gap-kind="features">{{ features_gap }}</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% if discography.coverage.tracks == 0 %}
+<section class="dashboard-section" id="discography-empty" aria-labelledby="discography-empty-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="discography-empty-heading">No tracks to order</h2>
+    </div>
+    <div class="card-body">
+      <p class="ui-empty" data-discography-empty>
+        <span class="ui-empty-title">We hold no track by this artist</span>
+        <span class="ui-text-muted">{{ catalogue_gap }}</span>
+      </p>
+    </div>
+  </div>
+</section>
+{% else %}
+
+<section class="dashboard-section" id="discography-tracks" aria-labelledby="discography-tracks-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="discography-tracks-heading">Discography</h2>
+      <span class="ui-text-muted" data-discography-listed>{{ discography.coverage.listed_tracks }} of {{ discography.coverage.tracks }} tracks</span>
+    </div>
+    <div class="card-body">
+      {% set position = namespace(n=0) %}
+      {% for album in discography.albums %}
+      <div class="discography-album" data-discography-album="{{ album.album_id if album.album_id is not none else 'none' }}">
+        <h3 class="ui-card-title" data-discography-album-name="{{ album.name or '' }}">{{ album.name or album_less_heading }}</h3>
+        <p class="ui-text-muted discography-album-meta">
+          <span data-discography-album-tracks>{{ album.track_count }} tracks</span>
+          <span data-discography-album-duration>{{ album.total_duration_ms | library_duration }}</span>
+          {% if album.saved %}<span class="ui-badge ui-badge-accent" data-discography-album-saved>Saved album</span>{% endif %}
+          {% if album.spotify_url %}<a href="{{ album.spotify_url }}" target="_blank" rel="noopener" data-discography-album-spotify>Open on Spotify</a>{% endif %}
+        </p>
+        <ol class="ranked-list discography-album-list" data-discography-album-list>
+          {% for row in album.rows %}
+          {% set position.n = position.n + 1 %}
+          <li class="ranked-item discography-track" data-discography-track
+              data-track-id="{{ row.track_id }}"
+              data-discography-position="{{ position.n }}"
+              data-owned="{{ 'true' if row.owned else 'false' }}"
+              data-liked="{{ 'true' if row.liked else 'false' }}"
+              data-played="{{ 'true' if row.played else 'false' }}">
+            <span class="rank-number" aria-hidden="true">{{ position.n }}</span>
+            <div class="ranked-info">
+              <span class="ranked-name">{{ row.name }}</span>
+              <span class="ranked-sub">{{ row.artist_name }}{% if row.duration_ms %} · <span data-discography-track-duration title="{{ row.duration_ms }} ms">{{ row.duration_ms | track_duration }}</span>{% endif %}</span>
+              <span class="discography-marks">
+                {% if row.owned %}<span class="ui-badge" data-discography-mark="owned" title="{{ mark_definitions.owned }}">{{ mark_labels.owned }}</span>{% endif %}
+                {% if row.liked %}<span class="ui-badge ui-badge-accent" data-discography-mark="liked" title="{{ mark_definitions.liked }}">{{ mark_labels.liked }}</span>{% endif %}
+                {% if row.played %}<span class="ui-badge" data-discography-mark="played" title="{{ mark_definitions.played }}">{{ row.plays }} plays</span>
+                {% else %}<span class="ui-text-muted" data-discography-mark="unplayed">never played here</span>{% endif %}
+              </span>
+            </div>
+            {{ track_actions(row) }}
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section" id="discography-playlist" aria-labelledby="discography-playlist-heading"
+         data-discography-playlist>
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="discography-playlist-heading">The playlist this would build</h2>
+      <span class="ui-text-muted" data-discography-playlist-name>{{ playlist_name }}</span>
+    </div>
+    <div class="card-body">
+      <ol class="ranked-list" data-discography-playlist-summary>
+        <li class="ranked-item">
+          <span class="ranked-name">Tracks a Spotify playlist would take</span>
+          <span class="ranked-metrics" data-discography-playlist-tracks>{{ discography.playlist.entries | length }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">Length</span>
+          <span class="ranked-metrics" data-discography-playlist-duration>{{ discography.playlist.total_duration_ms | library_duration }}</span>
+        </li>
+        <li class="ranked-item">
+          <span class="ranked-name">In the list's order</span>
+          <span class="ranked-metrics" data-discography-playlist-order>ordered by {{ order_description }}</span>
+        </li>
+      </ol>
+      {% if discography.playlist.omitted %}
+      <p class="discography-gap" data-discography-playlist-omitted>
+        {{ discography.playlist.omitted | length }} track{{ "" if discography.playlist.omitted | length == 1 else "s" }} in the list carry no real Spotify id and no playlist could take them:
+        {{ discography.playlist.omitted[:8] | join(", ") }}{% if discography.playlist.omitted | length > 8 %}, and {{ discography.playlist.omitted | length - 8 }} more{% endif %}.
+      </p>
+      {% endif %}
+      {% if truncation_gap %}
+      <p class="discography-gap" data-discography-playlist-truncated>{{ truncation_gap }}</p>
+      {% endif %}
+      <p class="discography-gap" data-discography-playlist-gate>{{ playlist_gate }}</p>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<p class="discography-provenance" data-discography-item>
+  Roadmap item {{ entry.item }} · <a href="{{ entry.href }}">Artist discography</a> ·
+  <a href="{{ hub_path }}">Back to Discover</a>
+</p>
+{% endif %}
+{% endblock %}

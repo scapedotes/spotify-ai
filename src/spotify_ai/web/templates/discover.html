@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{#
+  E-1 · the discovery hub (IMG-3 / IMG-4).
+
+  One screen, five named entry points, each a card that states in one sentence
+  what it opens.  Every card is a single <a>, so a surface is one tap away —
+  there is no card that opens a menu first.
+
+  Nothing here needs a prior selection: the five rows come from
+  ``spotify_ai.web.discovery.ENTRY_POINTS`` and the page carries no data of its
+  own, so it renders on a first visit with nothing chosen.  That is the
+  roadmap's third acceptance criterion, and it is why this template has no
+  query-string state and no ``db_offline`` branch.
+
+  Styling is the component layer's (``ui-grid``/``ui-card``); the only rule this
+  item adds is ``.discovery-card``, which makes the anchor fill the card so the
+  whole tile is the tap target.
+#}
+{% block title %}{{ hub_title }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ hub_title }}</h1>
+    <p class="page-subtitle">{{ hub_subtitle }}</p>
+  </div>
+</header>
+
+<div class="ui-grid ui-grid-2 ui-grid-3">
+  {% for entry in entry_points %}
+  <a class="ui-card ui-card-hoverable discovery-card" href="{{ entry.href }}">
+    <svg class="discovery-card-icon" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+         stroke-linejoin="round" aria-hidden="true"><path d="{{ entry.icon }}"/></svg>
+    <span class="ui-card-title">{{ entry.label }}</span>
+    <span class="discovery-card-summary">{{ entry.summary }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

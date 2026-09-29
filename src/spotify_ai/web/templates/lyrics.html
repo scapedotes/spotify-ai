@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{# F-4 · the lyrics pane as its own page: `/track/<id>/lyrics`.
+
+   The card itself is one include (`partials/_lyrics_pane.html`) so the track
+   page's fragment and this page cannot drift apart.  What is here and nowhere
+   else: the heading the page needs (the track's own name and artist), the
+   translate outcome — which is *not* a row, so it has to be said on the
+   response to the press that produced it — and the 404 the catalogue owes a
+   track it does not have.
+#}
+
+{% block title %}Lyrics{% if track %} — {{ track.track_name }}{% endif %} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Lyrics</h1>
+    {% if track %}
+      <p class="page-subtitle">
+        {{ track.track_name }} — {{ track.artist_name }}{% if track.album_name %} &middot; {{ track.album_name }}{% endif %}
+      </p>
+    {% elif not db_offline %}
+      <p class="page-subtitle" data-lyrics-missing-track="1">
+        No track with id {{ track_id }} is in the catalogue, so there are no lyrics to show.
+      </p>
+    {% else %}
+      <p class="page-subtitle" data-lyrics-db-offline="1">
+        The database could not be read, so we cannot say whether this track has lyrics.
+      </p>
+    {% endif %}
+  </div>
+  <div class="page-header-right">
+    {% if track %}
+      <a class="btn btn-secondary" href="/track/{{ track_id }}">Back to the track</a>
+    {% endif %}
+  </div>
+</header>
+
+{% if fetched %}
+  <p class="ui-text-muted" data-lyrics-fetched="{{ fetched }}">
+    The lookup finished with status <strong>{{ fetched }}</strong>; the cache row below is what
+    it wrote.
+  </p>
+{% endif %}
+
+{% if translate_error %}
+  <p class="ui-text-muted" data-lyrics-translate-error="1">{{ translate_error }}</p>
+{% elif translate_outcome is defined and translate_outcome %}
+  {% if translate_outcome.ok %}
+    <p class="ui-text-muted" data-lyrics-translated="{{ translate_outcome.lang }}">
+      Translated {{ translate_outcome.line_count }} line(s) into
+      {{ translate_outcome.lang }} with {{ translate_outcome.provider }}, and cached it.
+    </p>
+  {% else %}
+    <p class="ui-text-muted" data-lyrics-translate-refused="1">
+      The translation was not stored: {{ translate_outcome.reason }}
+    </p>
+  {% endif %}
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="lyrics-heading">
+  {% include "partials/_lyrics_pane.html" %}
+</section>
+{% endblock %}

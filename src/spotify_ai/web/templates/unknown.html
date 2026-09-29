@@ -1,0 +1,173 @@
+{#
+  E-5 · Discover unknown — the surface E-1's *Discover unknown* card opens.
+
+  Two stages (E-3's shape, because this surface is artist-centric too):
+
+  * **no artist picked** — the picker: the artists we hold material for, most
+    played first, each row stating how many of its tracks have never been played,
+    so a tap does not discover an empty screen;
+  * **an artist picked** — that artist's never-played tracks, ranked by the 12-d
+    feature cosine to the play-weighted centroid of what the owner has already
+    played.
+
+  The ranking is *feature similarity to what the owner likes*, not popularity:
+  every row here has zero plays of its own, so ordering by plays would rank
+  nothing.  That rule, the exclusion rule, each row's ``why``, the taste evidence
+  and the three empty reasons all come from ``services/unknown`` — this page
+  states them, it does not invent them.
+
+  The inline block is here for the same reason ``discography.html`` explains —
+  the component layer belongs to another item this wave — and every value is a
+  custom property from ``design-tokens.css``, so the literal census does not
+  move.
+#}
+{% extends "base.html" %}
+{% from "_macros.html" import surface_state_block with context %}
+{% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<style>
+  .unknown-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-md); }
+  .unknown-search { display: flex; align-items: flex-end; gap: var(--space-xs); margin-inline-start: auto; }
+  .unknown-search-input { min-width: 0; }
+  .unknown-artist-genres { display: flex; flex-wrap: wrap; gap: var(--space-3xs); }
+  .unknown-metrics { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+  .unknown-provenance {
+    margin: var(--space-lg) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+</style>
+
+<header class="page-header unknown-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ entry.label }}</h1>
+    <p class="page-subtitle">{{ entry.summary }}</p>
+  </div>
+  <form class="unknown-search" method="get" action="{{ surface_path }}">
+    <label class="ui-label" for="unknown-q">Find an artist</label>
+    <input class="ui-input unknown-search-input" id="unknown-q" type="search"
+           name="q" value="{{ query or '' }}" placeholder="Artist name" autocomplete="off">
+    <button class="ui-btn ui-btn-primary" type="submit">Find</button>
+  </form>
+</header>
+
+{% if stage == "pick" %}
+<section class="ui-card" id="unknown-artists" aria-labelledby="unknown-artists-heading"
+         data-testid="unknown-picker" data-unknown-picker="{{ query or '' }}">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="unknown-artists-heading">Artists with tracks you have never played</h2>
+    <span class="ui-text-muted" data-unknown-order>Ordered by {{ order_description }}</span>
+  </div>
+  <div class="card-body">
+    <p class="ui-text-muted" data-unknown-scope>{{ exclusion_rule }}</p>
+
+    {% if db_offline %}
+    <div class="ui-empty unknown-picker-empty">
+      {{ surface_state_block("error", "The artists could not be read while the database is unavailable.", surface="unknown-tracks", title="Unavailable") }}
+    </div>
+    {% elif not rows %}
+    <div class="ui-empty unknown-picker-empty">
+      {{ surface_state_block("empty", ("No artist in this catalogue matches “" ~ query ~ "”." if query else "No artist in this catalogue has tracks we can list."), surface="unknown-tracks", title="No artist") }}
+    </div>
+    {% else %}
+    <ol class="ranked-list" data-unknown-artist-list>
+      {% for row in rows %}
+      <li class="ranked-item" data-unknown-artist data-artist-id="{{ row.artist.artist_id }}"
+          data-artist-unplayed="{{ row.artist.unplayed }}" data-artist-plays="{{ row.artist.plays }}">
+        <span class="rank-number" aria-hidden="true">{{ loop.index }}</span>
+        <div class="ranked-info">
+          <a class="ranked-name" href="{{ row.href }}" data-unknown-artist-link>{{ row.artist.name }}</a>
+          {% if row.artist.genres %}
+          <span class="ranked-sub unknown-artist-genres">
+            {% for genre in row.artist.genres[:4] %}<span class="ui-badge">{{ genre }}</span>{% endfor %}
+          </span>
+          {% endif %}
+          <span class="ui-text-muted" data-unknown-share>{{ row.line }}</span>
+        </div>
+        <div class="ranked-metrics unknown-metrics">
+          <span class="ui-text-muted">{{ row.artist.tracks }} tracks</span>
+          <span class="ui-text-muted">{{ row.artist.albums }} albums</span>
+          <span class="ui-text-muted">{{ row.artist.plays }} plays</span>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="ui-text-muted" data-unknown-picker-note>
+      The artists we hold at least one track for, most played first. Each row says
+      how many of its tracks have never been played here, so you can see whether a
+      tap opens anything before you make it.
+    </p>
+    {% endif %}
+  </div>
+</section>
+
+<p class="unknown-provenance">
+  Discover unknown is roadmap item <strong>{{ entry.item }}</strong> · {{ ranking_rule }} ·
+  <a href="{{ hub_path | default('/discover') }}">Back to Discover</a>
+</p>
+{% else %}
+
+<section class="dashboard-section" id="unknown-artist" aria-labelledby="unknown-artist-heading"
+         data-testid="unknown-result" data-unknown-artist-id="{{ artist_id }}">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="unknown-artist-heading">
+        {% if tracks %}{{ tracks.artist_name }}{% else %}Artist {{ artist_id }}{% endif %}
+      </h2>
+      <a class="ui-btn ui-btn-secondary" href="{{ surface_path }}" data-change-artist>Pick another artist</a>
+    </div>
+    <div class="card-body">
+      {% if not_found %}
+      <div class="ui-empty unknown-missing">
+        {{ surface_state_block("empty", "We hold no artist with id " ~ artist_id ~ " in this catalogue, so there is no catalogue to search for unknown tracks in.", surface="unknown-tracks", title="No such artist") }}
+      </div>
+      {% elif tracks %}
+      {% if tracks.genres %}
+      <span class="unknown-artist-genres">
+        {% for genre in tracks.genres[:6] %}<span class="ui-badge">{{ genre }}</span>{% endfor %}
+      </span>
+      {% endif %}
+      <div class="unknown-metrics" data-unknown-counts>
+        <span class="ui-text-muted" data-unknown-catalogue>{{ tracks.catalogue_tracks }} tracks held</span>
+        <span class="ui-text-muted" data-unknown-played>{{ tracks.played_tracks }} played</span>
+        <span class="ui-text-muted" data-unknown-unplayed>{{ tracks.unplayed_tracks }} never played</span>
+        <span class="ui-text-muted" data-unknown-rankable>{{ tracks.unplayed_with_features }} rankable</span>
+        <span class="ui-text-muted" data-unknown-plays>{{ tracks.plays }} plays</span>
+      </div>
+      <p class="ui-text-muted" data-unknown-exclusion>{{ exclusion_rule }}</p>
+      <p class="ui-text-muted" data-unknown-taste>{{ taste_line }}</p>
+      {% if ranking_line %}<p class="ui-text-muted" data-unknown-ranking>{{ ranking_line }}</p>{% endif %}
+      {% else %}
+      <p class="ui-text-muted" data-unknown-unavailable>
+        The list could not be read. Reload when the database is back.
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% if not not_found %}
+<section class="dashboard-section" id="unknown-list" aria-labelledby="unknown-list-heading"
+         data-unknown-list="{{ artist_id }}">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="unknown-list-heading">Never played, closest to your taste first</h2>
+      <span class="ui-text-muted" data-unknown-limit>Showing up to {{ limit }}</span>
+    </div>
+    <div class="card-body">
+      <ol class="ranked-list" data-unknown-rows>
+        {% include "partials/_unknown_rows.html" %}
+      </ol>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<p class="unknown-provenance">
+  Discover unknown is roadmap item <strong>{{ entry.item }}</strong> · {{ ranking_rule }}
+  {% if tracks and tracks.query %}· read from <code>{{ tracks.query }}</code>{% endif %} ·
+  <a href="{{ surface_path }}">Pick another artist</a>
+</p>
+{% endif %}
+{% endblock %}

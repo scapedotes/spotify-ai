@@ -20,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from spotify_ai.api.security import AuthRateLimitMiddleware
+from spotify_ai.api.session import SessionAuthMiddleware
+from spotify_ai.api.session import router as session_router
 from spotify_ai.ai.routes import router as chat_router
 from spotify_ai.api.analytics_routes import router as analytics_router
 from spotify_ai.api.compatibility_routes import router as compatibility_router
@@ -27,18 +29,25 @@ from spotify_ai.api.cultural_routes import router as cultural_router
 
 from spotify_ai.api.enrich_routes import router as enrich_router
 from spotify_ai.api.gdpr_routes import router as gdpr_router
+from spotify_ai.api.insight_routes import router as insight_router
 from spotify_ai.api.quiz_routes import router as quiz_router
+from spotify_ai.api.recommend_routes import router as recommend_router
 
 
 from spotify_ai.api.spotify_routes import root_router as spotify_root_router
 from spotify_ai.api.spotify_routes import router as spotify_router
 from spotify_ai.api.system_routes import router as system_router
+from spotify_ai.api.taste_routes import router as taste_router
 from spotify_ai.api.ui_routes import router as ui_router
 from spotify_ai.api.visualizer_routes import router as visualizer_router
 
 from spotify_ai.db.session import async_engine
+from spotify_ai.web.ingest_health_routes import router as ingest_health_router
+from spotify_ai.web.lyrics_routes import router as lyrics_router
 from spotify_ai.web.pages import router as pages_router
+from spotify_ai.web.player_routes import router as player_router
 from spotify_ai.web.routes import router as web_router
+from spotify_ai.web.setlist_routes import router as setlist_router
 
 
 @asynccontextmanager
@@ -51,6 +60,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Startup: verify database connectivity — non-fatal, app runs in degraded mode if DB is down.
     app.state.db_available = False
     try:
+        # Drop the pool before probing.  This lifespan runs on a fresh event loop
+        # for every app the process builds (tests build many), while the engine is
+        # module-level: a pooled connection opened in a previous loop raises
+        # "attached to a different loop" when it is reused, and the app would come
+        # up degraded — rendering the degraded banner on every page — for a
+        # database that is perfectly reachable.  Disposing first makes the probe
+        # open this loop's own connection.  In production the pool is empty at
+        # boot, so this is a no-op.
+        await async_engine.dispose()
         async with async_engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         app.state.db_available = True
@@ -79,9 +97,55 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("Background scheduler failed to start (%s).", exc)
         app.state.scheduler = None
 
+    # Start the continuous learning loop (ingest / enrich / taste / snapshots).
+    try:
+        from spotify_ai.services.learning_scheduler import LearningScheduler
+
+        app.state.learning_scheduler = LearningScheduler()
+        await app.state.learning_scheduler.start()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Learning scheduler failed to start (%s).", exc)
+        app.state.learning_scheduler = None
+
+    # A-11: what the owner's Spotify token actually grants, read once at startup
+    # from the broker (the path the deployed service uses) with a small budget.
+    # Every scope-dependent affordance is hidden unless its scope is *measured*
+    # granted, so a broker that is slow, unreachable or not yet re-consented
+    # degrades to the hidden state the templates already ship — never to a
+    # control that would fail on use.  services/spotify_scopes.py owns the set.
+    try:
+        from spotify_ai.config.settings import Settings as _ScopeSettings
+        from spotify_ai.services import spotify_scopes
+
+        _scope_settings = getattr(app.state, "session_settings", None) or (
+            _ScopeSettings()
+        )
+        report = spotify_scopes.broker_scope_report(
+            _scope_settings, timeout=spotify_scopes.READ_TIMEOUT
+        )
+        app.state.spotify_scope_report = report.as_dict()
+        app.state.queue_playback_enabled = report.grants("transport")
+        logger.info(
+            "Spotify scopes: %d of %d required granted (source=%s, measured=%s).",
+            len(report.granted),
+            len(spotify_scopes.REQUIRED_SCOPES),
+            report.source,
+            report.measured,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Spotify scope check failed (%s) — scope-dependent affordances stay hidden.",
+            exc,
+        )
+        app.state.spotify_scope_report = None
+        app.state.queue_playback_enabled = False
+
     yield
 
-    # Shutdown: stop scheduler, then dispose of the connection pool.
+    # Shutdown: stop schedulers, then dispose of the connection pool.
+    learning_scheduler = getattr(app.state, "learning_scheduler", None)
+    if learning_scheduler is not None:
+        await learning_scheduler.stop()
     if app.state.scheduler is not None:
         await app.state.scheduler.stop()
     await async_engine.dispose()
@@ -130,12 +194,93 @@ def create_app() -> FastAPI:
     from spotify_ai.config.settings import Settings as _Settings
 
     _settings = _Settings()
+    # A-8: a production (or explicitly strict) environment must refuse to boot
+    # when a rail, an endpoint, the data anchor, the storage provider or the
+    # database config is broken — naming the variable, before any route exists
+    # to render the fault as an answer.  A no-op in development and in tests.
+    from spotify_ai.config.validation import validate_startup_config
+
+    validate_startup_config(_settings)
+    # The login/logout routes read the same Settings instance the middleware
+    # was built with, so one environment is described in one place.
+    app.state.session_settings = _settings
     app.add_middleware(AuthRateLimitMiddleware, settings=_settings)
+    # Added after the API-key middleware so it is the outermost layer: a
+    # request with no session is turned away before it can spend a rate-limit
+    # budget or reach a route.  Sessions are the human access path (A-1);
+    # with SESSION_SECRET unset this is a pass-through.  See api/session.py.
+    app.add_middleware(SessionAuthMiddleware, settings=_settings)
+
+    # I-5: one place where an error becomes an answer.  Correlation ids are
+    # minted (or honoured from the caller) for every request, stamped on the
+    # response and written next to the traceback; ConfigError, validation
+    # failures and everything unforeseen render as typed, user-safe bodies.
+    # Added last so it is the outermost layer and sees every response, including
+    # the ones the exception handlers produce.
+    from spotify_ai.api.errors import (
+        add_correlation_middleware,
+        install_correlation_logging,
+        register_error_handlers,
+    )
+
+    install_correlation_logging()
+    register_error_handlers(app)
+    add_correlation_middleware(app)
+
+    # I-13: structured logs, a scrapeable /metrics and a per-request trace.
+    # Logging is configured before the app serves anything (LOG_FORMAT=json
+    # selects JSON lines; the text default is left exactly as it was), and the
+    # observability middleware is added *after* the correlation layer so it is
+    # the outermost one — it counts every request, including the ones the
+    # session gate turns away, and reads the correlation id off the response
+    # header I-5 stamps rather than minting a second one of its own.
+    from spotify_ai.observability import (
+        add_request_observability,
+        configure_structured_logging,
+    )
+    from spotify_ai.observability.routes import router as observability_router
+
+    configure_structured_logging()
+    add_request_observability(app)
 
     # ── Static files ──────────────────────────────────────────────────────
     _static_dir = Path(__file__).resolve().parent.parent / "web" / "static"
     if _static_dir.is_dir():
         app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+
+    # ── KI-025 · the service worker, served from the root ────────────────
+    # A worker's scope defaults to the directory its script is fetched from, so
+    # the mount above could only ever give it "/static/" — and every path that
+    # matters (network-first HTML, the cached fallback, the offline notice) is
+    # a *navigation* outside that scope, so it stayed dormant in production.
+    # The same file, served at the root, declares scope "/" and the navigation
+    # paths are live.  Service-Worker-Allowed states that scope explicitly
+    # rather than leaving it to be inferred from the URL; Cache-Control
+    # no-cache is what makes a version bump ship: the browser revalidates
+    # sw.js on every visit instead of trusting a cached copy, and a changed
+    # body (CACHE_VERSION) installs the new worker, whose activate retires the
+    # older cache.  No route is added to web/pages.py for this.
+    _sw_file = _static_dir / "sw.js"
+    if _sw_file.is_file():
+
+        @app.get("/sw.js", include_in_schema=False)
+        async def service_worker() -> Response:
+            """The service worker, at the root so its scope covers navigation.
+
+            Serving the same file from the URL root gives the worker the
+            scope ``/`` — the whole origin — without widening its cache policy:
+            it still stores allow-listed ``/static/`` assets only, never HTML
+            and never ``/api/``.  It is a plain static file, not a rendered
+            page: no template, no session, nothing user-specific.
+            """
+            return Response(
+                content=_sw_file.read_text(encoding="utf-8"),
+                media_type="text/javascript",
+                headers={
+                    "Service-Worker-Allowed": "/",
+                    "Cache-Control": "no-cache",
+                },
+            )
 
     # ── Routers ──────────────────────────────────────────────────────────
     app.include_router(analytics_router)
@@ -145,15 +290,36 @@ def create_app() -> FastAPI:
 
     app.include_router(enrich_router)
     app.include_router(gdpr_router)
+    app.include_router(insight_router)
     app.include_router(quiz_router)
+    app.include_router(recommend_router)
 
     app.include_router(web_router)
     # Server-rendered pages (Jinja2 + HTMX) — mounted before the root-level
     # Spotify OAuth routes so the dashboard owns "/".
     app.include_router(pages_router)
+    # G-3 · the Setlist Creator's own router — kept out of ``pages_router``
+    # because ``tests/test_tab_nav.py`` asserts that router's page list against
+    # the shell's tab mapping, and a one-off tool is neither a tab nor one of
+    # E-1's five discovery cards.
+    app.include_router(setlist_router)
+    app.include_router(ingest_health_router)
+    # F-4: the lyrics pane — GET /track/<id>/lyrics (and its fragment and its two
+    # actions).  Its own module, like the ingest-health surfaces above.
+    app.include_router(lyrics_router)
+    # F-3: the now-playing strip — GET /dashboard/now-playing (the fragment the
+    # dashboard polls) and POST /dashboard/now-playing/<control>.  Its own
+    # module: it owns the strip and the transport, and ``pages.py`` knows only
+    # the card.
+    app.include_router(player_router)
+    app.include_router(session_router)
     app.include_router(spotify_router)
     app.include_router(spotify_root_router)
+    # I-13: GET /metrics (Prometheus text), GET /api/system/traces and
+    # GET /api/system/trace/{correlation_id} — the observability router.
+    app.include_router(observability_router)
     app.include_router(system_router)
+    app.include_router(taste_router)
     app.include_router(ui_router)
     app.include_router(visualizer_router)
 

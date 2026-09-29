@@ -43,7 +43,7 @@
 </section>
 
 <!-- Detailed Breakdown Tables -->
-<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px;">
+<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px;">
   <div class="card">
     <div class="card-header">
       <h3 class="card-title">LLM & DB Latency Performance</h3>
@@ -52,15 +52,15 @@
       <div style="display: flex; flex-direction: column; gap: 12px;">
         <div style="display: flex; justify-content: space-between; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px;">
           <span>Avg LLM Invocation Latency</span>
-          <strong id="val-llm-latency" style="color: #38bdf8;">0.0 ms</strong>
+          <strong id="val-llm-latency" style="color: var(--color-info);">0.0 ms</strong>
         </div>
         <div style="display: flex; justify-content: space-between; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px;">
           <span>Avg Database Query Latency</span>
-          <strong id="val-db-latency" style="color: #1db954;">0.0 ms</strong>
+          <strong id="val-db-latency" style="color: var(--color-accent);">0.0 ms</strong>
         </div>
         <div style="display: flex; justify-content: space-between; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px;">
           <span>Slow DB Queries (>200ms)</span>
-          <strong id="val-db-slow" style="color: #f43f5e;">0</strong>
+          <strong id="val-db-slow" style="color: var(--color-danger);">0</strong>
         </div>
       </div>
     </div>
@@ -71,10 +71,25 @@
       <h3 class="card-title">Recent System Events Log</h3>
     </div>
     <div class="card-body">
-      <div id="events-log" style="font-family: monospace; font-size: 0.85rem; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;">
+      {# B-8 · a scrollable region must be reachable without a pointer: without
+         `tabindex` axe reports `scrollable-region-focusable` (serious). #}
+      <div id="events-log" tabindex="0" aria-label="Recent events" style="font-family: monospace; font-size: 0.85rem; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;">
         <span style="color: var(--text-secondary);">No system events recorded yet.</span>
       </div>
     </div>
+  </div>
+</section>
+
+<!-- G-7 · ingest health: the last success and the interval of every ingest
+     category, and the manual run beside them. Loaded as a fragment so the read
+     and the action stay in one module; refreshed every 60s so the table catches
+     up with a run whose button press already returned. -->
+<section class="dashboard-section" id="ingest-health-panel"
+         hx-get="/ingest-health/table"
+         hx-trigger="load, every 60s"
+         hx-swap="innerHTML">
+  <div class="card">
+    <div class="card-body ui-text-muted">Loading ingest health…</div>
   </div>
 </section>
 
@@ -113,7 +128,7 @@
         } else {
           var html = "";
           events.slice().reverse().forEach(function(ev) {
-            html += '<div><span style="color: #8b5cf6;">[' + esc(ev.timestamp) + ']</span> ' + esc(ev.event) + '</div>';
+            html += '<div><span style="color: var(--color-purple);">[' + esc(ev.timestamp) + ']</span> ' + esc(ev.event) + '</div>';
           });
           eventsContainer.innerHTML = html;
         }

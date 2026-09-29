@@ -1,0 +1,76 @@
+{#
+  C-8 · Tempo breakdown: 4 BPM buckets (Slow < 90, Medium 90-120, Upbeat 120-150, Fast > 150)
+  with counts and explicit denominator.
+
+  Bucket counts sum strictly to mapped_tracks (the period's feature-bearing tracks).
+  Excluded tracks (no tempo or tempo <= 0) are shown in the summary footnote.
+#}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
+{# B-4 · the surface's own state — see _top_artists.html.  A breakdown that has
+   no buckets is empty; the database being unreachable is an error.  Both roots
+   carry the contract so the state does not depend on which branch rendered. #}
+{% set _state = surface_state(tempo_breakdown and tempo_breakdown.buckets, db_offline) %}
+{% if _state == "ready" %}
+{% set peak_tracks = tempo_breakdown.buckets | map(attribute="track_count") | max %}
+<div class="tempo-breakdown-card"
+     id="tempo-breakdown"
+     data-testid="tempo-breakdown"
+     data-surface="tempo-breakdown"
+     data-surface-state="{{ _state }}"
+     data-period-days="{{ tempo_breakdown.period_days }}"
+     data-period-label="{{ tempo_breakdown.period_label }}"
+     data-mapped-tracks="{{ tempo_breakdown.mapped_tracks }}"
+     data-played-tracks="{{ tempo_breakdown.played_tracks }}"
+     data-excluded-tracks="{{ tempo_breakdown.excluded_tracks }}">
+  <div class="card-body">
+    <div class="tempo-bucket-list">
+      {% for b in tempo_breakdown.buckets %}
+      {% set pct_bar = ((b.track_count / peak_tracks * 100) if peak_tracks else 0) | round(1) %}
+      <div class="tempo-bucket-item" data-tempo-bucket="{{ b.bucket }}">
+        <div class="tempo-bucket-header">
+          <span class="tempo-bucket-label">{{ b.label }}</span>
+          <span class="tempo-bucket-stats">
+            <strong>{{ '{:,}'.format(b.track_count) }}</strong> tracks
+            <span class="tempo-bucket-plays">({{ '{:,}'.format(b.play_count) }} plays · {{ b.percentage }}%)</span>
+          </span>
+        </div>
+        <div class="genre-bar-track">
+          <div class="genre-bar-fill" style="width: {{ pct_bar }}%"></div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="tempo-summary-footnote" data-testid="tempo-summary">
+      <span>
+        <strong>{{ '{:,}'.format(tempo_breakdown.mapped_tracks) }}</strong> of
+        <strong>{{ '{:,}'.format(tempo_breakdown.played_tracks) }}</strong> played tracks analyzed.
+        {% if tempo_breakdown.excluded_tracks > 0 %}
+        {{ '{:,}'.format(tempo_breakdown.excluded_tracks) }} tracks lack tempo data and are excluded from bucket counts.
+        {% else %}
+        All played tracks have tempo features.
+        {% endif %}
+      </span>
+    </div>
+    {# C-13 · the bars are proportional to mapped_tracks, so the footer names the
+       denominator: the period's played tracks, and the ones the bucket counts
+       cannot include. #}
+    {{ chart_provenance("get_tempo_breakdown",
+                        rows=tempo_breakdown.mapped_tracks,
+                        period_days=tempo_breakdown.period_days,
+                        period_label=tempo_breakdown.period_label,
+                        covered=tempo_breakdown.mapped_tracks,
+                        total=tempo_breakdown.played_tracks,
+                        unit="played tracks",
+                        subject="tempo features") }}
+  </div>
+</div>
+{% else %}
+<div class="card-body" data-surface="tempo-breakdown" data-surface-state="{{ _state }}">
+  {% if _state == "error" %}
+  {{ surface_state_block("error", "Tempo data is unavailable while the database cannot be read.", surface="tempo-breakdown", title="Unavailable") }}
+  {% else %}
+  {{ surface_state_block("empty", "No tempo data available for this period.", surface="tempo-breakdown") }}
+  {% endif %}
+</div>
+{% endif %}

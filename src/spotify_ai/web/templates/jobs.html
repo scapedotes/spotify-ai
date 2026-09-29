@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+
+{% block title %}Job history — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{#
+  G-6 · Every job pass, with its own accounting.  The page reads two real
+  tables and never the scheduler's in-memory state:
+
+    * learning_runs     — ingest, taste, snapshots, the weekly digest, the
+                          vibe backfill (rows in/out in the columns, cost and
+                          duration in `details`);
+    * enrichment_jobs   — every enrichment pass, from every trigger (the pass
+                          ledger writes it; see enrichment/pass_ledger.py).
+
+  Nothing here is computed from a log or typed in by hand: each figure is a
+  column or a key the job wrote about itself, and a figure a row does not carry
+  renders as an em dash instead of a zero.
+#}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Job history</h1>
+    <p class="page-subtitle">The last runs of every job — rows in, rows out, cost, duration, and the verdict each one earned</p>
+  </div>
+  <div class="page-header-right">
+    {% if history and history.runs %}
+    <span class="ui-badge {% if history.failures %}ui-badge-danger{% else %}ui-badge-accent{% endif %}">
+      {{ history.window }} run{{ '' if history.window == 1 else 's' }} in the window
+    </span>
+    {% endif %}
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The runs are rows in the database, so none can be read right now. Nothing is shown rather than a guess — reload when it is back.</p>
+  </div>
+</div>
+{% elif history is none %}
+<div class="ui-banner ui-banner-warning" role="alert">
+  <div>
+    <strong>The job ledger could not be read</strong>
+    <p>The query failed, so this page is telling you that instead of showing an empty ledger — “we could not read it” and “there has been nothing” are different answers. The scheduler's last tick and the live connection count are on <a href="/system-status">Status</a>.</p>
+  </div>
+</div>
+{% elif not history.runs %}
+<div class="ui-empty">
+  <p class="ui-empty-title">No job run has been recorded yet</p>
+  <p class="ui-text-secondary">
+    Runs appear here as they happen: the learning loop writes one row per pass into
+    <code>learning_runs</code>, and the enrichment pipeline writes one per pass into
+    <code>enrichment_jobs</code>. Run one now with <code>spotify-ai job ingest</code>
+    or <code>spotify-ai enrich</code>, or wait for the scheduled run.
+  </p>
+</div>
+{% else %}
+
+{% if history.latest_failure %}
+{# The acceptance criterion, said plainly: an errored run is visible here,
+   with the reason, so nobody has to read a log to find it. #}
+<div class="ui-banner ui-banner-warning" role="alert">
+  <div>
+    <strong>
+      {{ history.failures | length }} failed run{{ '' if history.failures | length == 1 else 's' }} in the window
+    </strong>
+    <p>
+      Newest: <strong>{{ history.latest_failure.label }}</strong>
+      ({{ history.latest_failure.job }}, {{ history.latest_failure.when() }}) —
+      <span>{{ history.latest_failure.error or history.latest_failure.detail or 'no error text was recorded' }}</span>
+    </p>
+  </div>
+</div>
+{% endif %}
+
+<section class="dashboard-section">
+  <div class="ui-grid ui-grid-3">
+    <div class="ui-card">
+      <span class="ui-text-muted">Runs in the window</span>
+      <div class="stat-value">{{ history.window }}</div>
+      <span class="stat-detail">last {{ history.limit }} shown below</span>
+    </div>
+    <div class="ui-card">
+      <span class="ui-text-muted">Jobs seen</span>
+      <div class="stat-value">{{ history.jobs_seen }}</div>
+      <span class="stat-detail">one verdict each below</span>
+    </div>
+    <div class="ui-card">
+      <span class="ui-text-muted">Cost of the runs shown</span>
+      <div class="stat-value">
+        {% if history.total_cost_usd is not none %}${{ '%.4f' | format(history.total_cost_usd) }}{% else %}—{% endif %}
+      </div>
+      <span class="stat-detail">
+        {% if history.total_cost_usd is not none %}sum of the rows that recorded one{% else %}no row here recorded a cost{% endif %}
+      </span>
+    </div>
+  </div>
+</section>
+
+{# ── The last run of every job, and the verdict it earned ─────────────────── #}
+<section class="dashboard-section" aria-labelledby="per-job-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="per-job-heading">Last run of every job</h2>
+      <span class="ui-text-muted">from <code>learning_runs</code> and <code>enrichment_jobs</code></span>
+    </div>
+    <div class="card-body">
+      <ul class="ui-stack ui-stack-gap-sm">
+        {% for run in history.per_job %}
+        <li class="ui-row-wrap" data-job="{{ run.job }}">
+          <div>
+            <strong>{{ run.label }}</strong>
+            <span class="ui-text-muted"> · <code>{{ run.job }}</code></span>
+            <div class="ui-facts">
+              {{ run.started_text }} ({{ run.when() }}) ·
+              rows in {{ run.rows_in_text }} · rows out {{ run.rows_out_text }} ·
+              cost {{ run.cost_text }} · {{ run.duration_text }}
+            </div>
+            {% if run.error %}
+            <p class="ui-text-secondary"><strong>error:</strong> {{ run.error }}</p>
+            {% endif %}
+          </div>
+          <span class="{{ run.badge_class }}">{{ run.verdict_text }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+
+{# ── The last runs, with deltas against the previous run of the same job ──── #}
+<section class="dashboard-section" aria-labelledby="runs-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="runs-heading">The last {{ history.runs | length }} run{{ '' if history.runs | length == 1 else 's' }}</h2>
+      <span class="ui-text-muted">deltas are against the previous run of the same job</span>
+    </div>
+    <div class="card-body">
+      <ul class="ui-stack ui-stack-gap-sm" id="job-runs">
+        {% for run in history.runs %}
+        <li class="ui-row-wrap" data-job="{{ run.job }}" data-source="{{ run.source }}" data-verdict="{{ run.verdict_text }}">
+          <div>
+            <strong>{{ run.label }}</strong>
+            <span class="ui-text-muted"> · <code>{{ run.job }}</code> · <code>{{ run.source }}</code> · {{ run.started_text }} ({{ run.when() }})</span>
+            <div class="ui-facts">
+              rows in {{ run.rows_in_text }} ·
+              rows out {{ run.rows_out_text }}{% if run.rows_out_delta is not none %} ({{ run.rows_out_delta_text }} vs previous){% endif %} ·
+              cost {{ run.cost_text }}{% if run.cost_delta is not none %} ({{ run.cost_delta_text }}){% endif %} ·
+              {{ run.duration_text }}{% if run.duration_delta is not none %} ({{ run.duration_delta_text }}){% endif %}
+            </div>
+            {% if run.error %}
+            <p class="ui-text-secondary"><strong>error:</strong> {{ run.error }}</p>
+            {% elif run.detail %}
+            <p class="ui-text-secondary">{{ run.detail }}</p>
+            {% endif %}
+          </div>
+          <span class="{{ run.badge_class }}">{{ run.verdict_text }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="dashboard-section">
+  <div class="ui-card">
+    <div class="card-body">
+      <p class="ui-text-muted">
+        Read from the two ledgers the app writes, over the last {{ window }} rows of each — never from the
+        scheduler's in-memory state, which is gone at scale-to-zero. A failed run records its own error text here,
+        so it is visible without opening the logs. An em dash means the row carries no such figure (a duration of
+        zero would be a claim, not a reading); cost is the LLM meter the process kept while the run went, and
+        <code>cost_source</code> on the row says so. Live scheduler state is on
+        <a href="/system-status">Status</a>.
+      </p>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

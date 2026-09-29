@@ -1,20 +1,44 @@
-<div class="card-body">
+{# Every row the query returned is rendered — there is no private slice here, so
+   the rendered bar count equals the query's row count (C-2).  Bar length is
+   plays / max(plays) within this rendered set, and the play count is shown
+   beside the percentage. #}
+{# The window stated is the one the numbers came from: the stats home passes the
+   window its query named, and a fragment/one widget states the page's resolved period. #}
+{% set _window_days = window_days if window_days is defined else (period if period is defined else none) %}
+{% set _window_label = window_label if window_label is defined else (period_label if period_label is defined else none) %}
+{# B-4 · the surface's own state — see _top_artists.html. #}
+{% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
+{% set _state = surface_state(genres, db_offline) %}
+<div class="card-body" data-surface="genres" data-surface-state="{{ _state }}">
   <span id="genres-loading" class="htmx-indicator loading-spinner"></span>
-  {% if genres %}
-  <div class="genre-list">
-    {% for genre in genres[:10] %}
+  {% if _state == "ready" %}
+  {% set peak = genres | map(attribute="plays") | max %}
+  <div class="genre-list"
+       data-ranked-list="genres"
+       {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}
+      {% if _window_label %}data-period-label="{{ _window_label }}"{% endif %}>
+    {% for genre in genres %}
     <div class="genre-item" title="{{ genre.genre }}: {{ genre.plays }} plays ({{ genre.percentage }}%)">
       <div class="genre-label">
         <span class="genre-name">{{ genre.genre }}</span>
+        <span class="genre-plays">{{ genre.plays }} plays</span>
         <span class="genre-pct">{{ genre.percentage }}%</span>
       </div>
       <div class="genre-bar-track">
-        <div class="genre-bar-fill" style="width: {{ genre.percentage }}%"></div>
+        <div class="genre-bar-fill" style="width: {{ ((genre.plays / peak * 100) if peak else 0) | round(1) }}%"></div>
       </div>
     </div>
     {% endfor %}
   </div>
+  {# C-13 · the chart states its own query, window, row count and coverage. #}
+  {{ chart_provenance("get_genre_distribution",
+                      rows=genres|length,
+                      period_days=_window_days,
+                      period_label=_window_label,
+                      note="every genre row the query returned is drawn; each percentage is of the period's total plays") }}
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", "Genre data is unavailable while the database cannot be read.", surface="genres", title="Unavailable") }}
   {% else %}
-  <p class="empty-state">No genre data available.</p>
+  {{ surface_state_block("empty", "No genre data available.", surface="genres", title="No genres yet") }}
   {% endif %}
 </div>
