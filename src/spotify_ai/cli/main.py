@@ -192,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
             "vibe-backfill",
             "digest",
             "discover",
+            "drift-notify",
             "cost",
             "memory-rebuild",
             "archive",

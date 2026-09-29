@@ -36,6 +36,7 @@ JOBS=(
     "vibe-backfill:15 * * * *:embed played tracks still missing a vibe vector (roadmap B-10)"
     "digest:0 7 * * 1:the weekly digest to the owner's channel (roadmap G-4)"
     "discover:0 6 * * *:build today's Discover Daily list from recent listening (roadmap G-1)"
+    "drift-notify:0 8 * * 1:tell the owner when their listening drift passes the threshold, unless muted (roadmap G-5)"
     "archive:0 5 * * 1:catch each weekly/rolling playlist before Spotify rotates it (roadmap G-2)"
     "cost:0 6 * * *:check the month's spend and fire the 50/80/100 % budget alerts (roadmap H-8)"
 )
