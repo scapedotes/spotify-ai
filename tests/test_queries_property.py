@@ -2291,6 +2291,10 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # meaningful no-argument call.
         "mood_dj_pool",
         "mood_dj_skipped_artists",
+        # G-3's catalogue read: the three normalised lists a paste produces are
+        # the whole subject of the statement, and a paste of nothing is not a
+        # query this file can build.
+        "setlist_catalogue_candidates",
     }
 )
 
@@ -2861,6 +2865,92 @@ class TestMoodDjBuilders:
     def test_the_skipped_read_is_pure_for_any_ids(self, track_ids: list[int]) -> None:
         first = str(queries.mood_dj_skipped_artists(track_ids))
         assert str(queries.mood_dj_skipped_artists(track_ids)) == first
+
+
+class TestSetlistCatalogueCandidates:
+    """G-3's one statement per paste: three bound lists, equality and prefix only.
+
+    The statement returns the *superset* of rows a paste could match and decides
+    nothing itself — the matching rule lives in ``services.setlist_creator``.  What
+    is property-tested here is exactly what would be silently wrong if it drifted:
+    the three lists are bound by name, nothing fuzzier than ``LIKE 'prefix%'`` is
+    ever emitted, and a pasted ``_``/``%``/``\\`` means the character.
+    """
+
+    def test_it_builds_a_textclause(self) -> None:
+        stmt = queries.setlist_catalogue_candidates(["a"], ["b"], ["c"])
+        assert isinstance(stmt, TextClause)
+
+    def test_the_three_lists_are_bound_by_name(self) -> None:
+        stmt = queries.setlist_catalogue_candidates(
+            artist_keys=["the beatles"],
+            title_keys=["hey jude"],
+            title_prefixes=["hey jude"],
+        )
+        assert stmt._bindparams["artist_keys"].value == ["the beatles"]
+        assert stmt._bindparams["title_keys"].value == ["hey jude"]
+        assert stmt._bindparams["title_prefixes"].value == ["hey jude%"]
+
+    def test_the_match_is_equality_or_prefix_and_never_similarity(self) -> None:
+        sql = re.sub(
+            r"\s+", " ", str(queries.setlist_catalogue_candidates([], [], []))
+        )
+        assert "lower(btrim(a.name)) = ANY(:artist_keys)" in sql
+        assert "lower(btrim(t.name)) = ANY(:title_keys)" in sql
+        assert "lower(btrim(t.name)) LIKE ANY(:title_prefixes)" in sql
+        # The wildcard lives in the *bound value*, never in the SQL: a literal %
+        # in the statement would be a wildcard nothing escapes.
+        assert "%" not in sql
+
+    def test_it_reads_the_catalogue_and_orders_deterministically(self) -> None:
+        sql = re.sub(
+            r"\s+", " ", str(queries.setlist_catalogue_candidates(["a"], ["b"], ["c"]))
+        )
+        assert "FROM tracks AS t" in sql
+        assert "JOIN artists AS a ON a.id = t.artist_id" in sql
+        assert "ORDER BY t.id ASC" in sql
+
+    def test_a_pasted_wildcard_means_the_character(self) -> None:
+        stmt = queries.setlist_catalogue_candidates([], [], ["a_b", "50%", "x\\y"])
+        assert stmt._bindparams["title_prefixes"].value == [
+            "a\\_b%",
+            "50\\%%",
+            "x\\\\y%",
+        ]
+
+    def test_an_empty_list_is_a_legitimate_argument(self) -> None:
+        stmt = queries.setlist_catalogue_candidates([], [], [])
+        assert stmt._bindparams["artist_keys"].value == []
+        assert stmt._bindparams["title_keys"].value == []
+        assert stmt._bindparams["title_prefixes"].value == []
+
+    def test_an_empty_prefix_is_dropped_rather_than_matching_the_catalogue(self) -> None:
+        stmt = queries.setlist_catalogue_candidates([], [], ["", "abc"])
+        assert stmt._bindparams["title_prefixes"].value == ["abc%"]
+
+    @given(
+        artist_keys=lists(text(min_size=1, max_size=20), max_size=8),
+        title_keys=lists(text(min_size=1, max_size=60), max_size=8),
+        title_prefixes=lists(text(min_size=1, max_size=60), max_size=8),
+    )
+    @settings(max_examples=50)
+    def test_it_is_pure_for_any_paste(
+        self,
+        artist_keys: list[str],
+        title_keys: list[str],
+        title_prefixes: list[str],
+    ) -> None:
+        first = str(
+            queries.setlist_catalogue_candidates(artist_keys, title_keys, title_prefixes)
+        )
+        assert (
+            str(
+                queries.setlist_catalogue_candidates(
+                    artist_keys, title_keys, title_prefixes
+                )
+            )
+            == first
+        )
 
 
 class TestEveryBuilderIsPropertyTested:
