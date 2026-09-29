@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 82 paths · 85 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 83 paths · 86 operations
 """
 
 from dataclasses import dataclass
@@ -70,6 +70,13 @@ class DashboardSummary(TypedDict):
     top_artists: Required[list["TopArtistResponse"]]
     top_tracks: Required[list["TopTrackResponse"]]
     total_stats: Required["TotalStats"]
+
+
+class DismissRequest(TypedDict):
+    """Body for POST /api/recommend/dismiss — "don't show me again"."""
+
+    session_id: NotRequired[str]
+    track_uri: Required[str]
 
 
 class EnrichHistoryItem(TypedDict):
@@ -442,9 +449,12 @@ class GetApiMemoryQuery(TypedDict):
 class GetApiRecommendForYouQuery(TypedDict):
     """Query parameters for ``GET /api/recommend/for-you``."""
 
+    diversity: NotRequired[float | None]
     exclude_recent_days: NotRequired[int]
     limit: NotRequired[int]
     narrate: NotRequired[bool]
+    novelty: NotRequired[float | None]
+    session_id: NotRequired[str]
 
 
 class GetApiSearchQuery(TypedDict):
@@ -929,6 +939,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "POST",
+        "/api/recommend/dismiss",
+        "post_api_recommend_dismiss",
+        "recommend",
+        "Don't show me again",
+        "dismiss_api_recommend_dismiss_post",
+    ),
+    ApiOperation(
+        "POST",
         "/api/recommend/feedback",
         "post_api_recommend_feedback",
         "ui",
@@ -1322,6 +1340,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/quiz/export": ("post",),
     "/api/quiz/questions": ("get",),
     "/api/quiz/submit": ("post",),
+    "/api/recommend/dismiss": ("post",),
     "/api/recommend/feedback": ("post",),
     "/api/recommend/for-you": ("get",),
     "/api/recommend/loop-state": ("get",),
@@ -1670,6 +1689,10 @@ class Client:
         """``POST /api/quiz/submit`` — Submit quiz choices & compute archetype"""
         return self.request("POST", "/api/quiz/submit", body=body)
 
+    def post_api_recommend_dismiss(self, *, body: "DismissRequest") -> httpx.Response:
+        """``POST /api/recommend/dismiss`` — Don't show me again"""
+        return self.request("POST", "/api/recommend/dismiss", body=body)
+
     def post_api_recommend_feedback(self, *, body: "FeedbackRequest") -> httpx.Response:
         """``POST /api/recommend/feedback`` — Recommend Feedback"""
         return self.request("POST", "/api/recommend/feedback", body=body)
@@ -1919,6 +1942,7 @@ __all__ = [
     "ChatQueryRequest",
     "DailyTrend",
     "DashboardSummary",
+    "DismissRequest",
     "EnrichHistoryItem",
     "EnrichStartRequest",
     "EnrichStartResponse",
