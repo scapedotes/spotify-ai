@@ -1551,3 +1551,125 @@ def _create_lyrics_schema(target: Any, connection: Any, **kwargs: Any) -> None:
     never told to create.
     """
     connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {LYRICS_SCHEMA}"))
+
+
+# ---------------------------------------------------------------------------
+# The erasure audit log (roadmap H-9)
+# ---------------------------------------------------------------------------
+#
+# An erasure request must leave a row that *proves* the deletion happened.  The
+# audit row is written before any ``DELETE`` runs and must survive it, so this
+# table is deliberately absent from every list of tables the erasure empties.
+#
+# It lives in its own ``lifecycle`` schema for the reason 014's, 015's, 016's and
+# 017's live in ``genre``, ``covers``, ``studio`` and ``lyrics``: the schema hash
+# and the drift guard cover ``public`` only, so a new audit table cannot look
+# like schema drift to them.  The migration (``021_data_lifecycle.sql``) creates
+# the same schema, table and check constraint, and the ``before_create`` hook
+# below creates the schema, so ``Base.metadata.create_all`` — the bootstrap and
+# the drift guard's rebuild half — and a migrated database still agree.
+
+LIFECYCLE_SCHEMA = "lifecycle"
+
+#: The three states an erasure audit row can hold.  ``started`` is written first
+#: and committed before any deletion; ``completed``/``failed`` are the outcome.
+#: ``tests/test_data_lifecycle.py`` asserts this stays in step with
+#: :data:`spotify_ai.services.data_lifecycle`'s use of the same words.
+ERASURE_AUDIT_STATUSES: tuple[str, ...] = ("started", "completed", "failed")
+
+#: The named states, so no caller retypes the vocabulary as a literal.
+ERASURE_STARTED = "started"
+ERASURE_COMPLETED = "completed"
+ERASURE_FAILED = "failed"
+
+#: The check constraint's shape, shared verbatim with the migration.
+ERASURE_AUDIT_STATUS_SHAPE = (
+    "status IN (" + ", ".join(f"'{s}'" for s in ERASURE_AUDIT_STATUSES) + ")"
+)
+
+
+class DataErasureLog(Base):
+    """One erasure request: written before the deletion, kept after it.
+
+    ``requested_at`` is the moment the audit row was written (before any
+    ``DELETE``); ``finished_at`` is when the deletion ended.  ``rows_deleted``
+    and ``detail`` record what was removed, per table, which is what makes the
+    row a *proof* rather than a note that something was asked for.  Nothing the
+    erasure touches may ever list this table.
+    """
+
+    __tablename__ = "data_erasure_log"
+    __table_args__ = (
+        CheckConstraint(ERASURE_AUDIT_STATUS_SHAPE, name="ck_data_erasure_status"),
+        {"schema": LIFECYCLE_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True, doc="Audit row id"
+    )
+    scope: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="all",
+        server_default="all",
+        doc="What the request covered: 'all' for the GDPR delete-all path",
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=ERASURE_STARTED,
+        server_default=ERASURE_STARTED,
+        doc="started | completed | failed",
+    )
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        doc="When the audit row was written — before any deletion ran",
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="When the deletion ended (null while it is still the only write)",
+    )
+    tables_cleared: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+        doc="How many tables the erasure actually emptied",
+    )
+    rows_deleted: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+        doc="How many rows the erasure removed, summed across tables",
+    )
+    detail: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        doc="Per-table row counts, keyed by table name",
+    )
+    error: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="The failure, when status is 'failed'"
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<DataErasureLog id={self.id} scope={self.scope!r} "
+            f"status={self.status!r} rows={self.rows_deleted}>"
+        )
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _create_lifecycle_schema(target: Any, connection: Any, **kwargs: Any) -> None:
+    """Create the ``lifecycle`` schema before ``create_all`` targets its table.
+
+    Without this a from-scratch rebuild (``Base.metadata.create_all``) fails on
+    the first ``lifecycle.*`` table, which would make the drift guard's rebuild
+    half the only path that cannot be built.
+    """
+    connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {LIFECYCLE_SCHEMA}"))

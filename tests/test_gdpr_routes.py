@@ -5,7 +5,30 @@ database is required.
 """
 
 import pytest
+from datetime import UTC, datetime
+
 from fastapi.testclient import TestClient
+
+from spotify_ai.services.data_lifecycle import ErasureReport
+
+
+def _report() -> ErasureReport:
+    """A completed erasure, as the service hands it to the route."""
+    at = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
+    return ErasureReport(
+        audit_id=11,
+        scope="all",
+        status="completed",
+        tables_cleared=3,
+        rows_deleted={"a": 2, "b": 1, "c": 0},
+        requested_at=at,
+        finished_at=at,
+    )
+
+
+async def _fake_erasure(**kwargs):
+    """Stands in for ``request_erasure`` so the route test never touches a database."""
+    return _report()
 
 
 @pytest.fixture
@@ -62,8 +85,11 @@ class TestGDPREndpoints:
         resp = client.get("/api/gdpr/data")
         assert resp.status_code == 200
 
-    def test_gdpr_data_delete_route_exists(self, client):
+    def test_gdpr_data_delete_route_exists(self, client, monkeypatch):
         """DELETE /api/gdpr/data returns 200."""
+        import spotify_ai.api.gdpr_routes as gdpr_module
+
+        monkeypatch.setattr(gdpr_module, "request_erasure", _fake_erasure)
         resp = client.delete("/api/gdpr/data")
         assert resp.status_code == 200
 
@@ -108,40 +134,39 @@ class TestGDPREndpoints:
         assert isinstance(data["data"], dict)
 
     def test_gdpr_delete_success_shape(self, client, monkeypatch):
-        """When DB is available, deletion returns expected JSON structure."""
-
-        class MockResult:
-            def scalar(self):
-                return True
-
-        class MockSession:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def execute(self, stmt, *args, **kwargs):
-                return MockResult()
-
-            def begin(self):
-                return self
-
-        class MockSessionFactory:
-            def __call__(self):
-                return MockSession()
+        """The response carries the audit row and the counts that prove it."""
 
         import spotify_ai.api.gdpr_routes as gdpr_module
 
-        monkeypatch.setattr(gdpr_module, "async_session_factory", MockSessionFactory())
+        monkeypatch.setattr(gdpr_module, "request_erasure", _fake_erasure)
 
         resp = client.delete("/api/gdpr/data")
         assert resp.status_code == 200
         data = resp.json()
         assert "deleted_at" in data
-        assert "tables_cleared" in data
-        assert "status" in data
+        assert data["tables_cleared"] == 3
+        assert data["rows_deleted"] == 3
+        assert data["audit_id"] == 11
+        assert data["audit_written_at"].startswith("2026-09-29")
         assert data["status"] == "all data deleted"
+
+    def test_gdpr_delete_refuses_when_the_audit_table_is_missing(
+        self, client, monkeypatch
+    ):
+        """No audit row, no deletion: the endpoint refuses instead of erasing blind."""
+        import spotify_ai.api.gdpr_routes as gdpr_module
+        from spotify_ai.services.data_lifecycle import ErasureAuditUnavailable
+
+        async def refuse(**kwargs):
+            raise ErasureAuditUnavailable(
+                "lifecycle.data_erasure_log does not exist; refusing to erase"
+            )
+
+        monkeypatch.setattr(gdpr_module, "request_erasure", refuse)
+
+        resp = client.delete("/api/gdpr/data")
+        assert resp.status_code == 503
+        assert "does not exist" in resp.json()["detail"]
 
     def test_gdpr_export_empty_tables(self, client, monkeypatch):
         """Tables that don't exist appear as empty lists."""

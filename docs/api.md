@@ -101,11 +101,13 @@ than becoming a second, redundant UI path.
 | method-paths | does | verdict |
 |---|---|---|
 | `GET` `/api/gdpr/data` | exports every table the app owns as JSON | documented admin API |
-| `DELETE` `/api/gdpr/data` | erases every row the app owns, in dependency order | documented admin API |
+| `DELETE` `/api/gdpr/data` | erases every row the app owns, in dependency order, after writing an audit row that survives it | documented admin API |
 
 Deliberately never a page affordance: the GET response is the owner's whole dataset and the DELETE
 is irreversible, so both stay behind the key. The table list and the order live in
-`src/spotify_ai/api/gdpr_routes.py`; `tests/test_gdpr_routes.py` covers both directions.
+`src/spotify_ai/services/data_lifecycle.py`; `tests/test_gdpr_routes.py` covers both directions and
+`tests/test_data_lifecycle.py` proves the erasure removes the rows and leaves the audit row that
+records it (`lifecycle.data_erasure_log`, migration `021`).
 
 ## 4. Wired into the UI — 1 path
 

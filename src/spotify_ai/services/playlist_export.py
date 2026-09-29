@@ -15,12 +15,14 @@ would be testing itself; this one reads the artefact.
 **It lands in the bucket, not ``/tmp``.**  The key is
 ``exports/playlists/<playlist_id>/<slug>_<stamp>.<ext>`` under the provider's own
 prefix (``spotify-ai/`` by default), which is the ``exports/`` prefix P0-5
-configured its 30-day lifecycle rule on.  There is no temporary file anywhere in
-this module — the only copy of the bytes lives in memory and in the bucket — and
-when the bucket is **not configured** the export is refused with
-:class:`ExportStorageError` rather than quietly written somewhere else.  A local
-checkout has no ``GCP_STORAGE_BUCKET``, so that refusal is the honest answer here;
-the test suite proves the target path instead of pretending to upload.
+configured its lifecycle rule on (:data:`EXPORTS_LIFECYCLE_DAYS` days, the one
+retention window H-9 keeps in ``spotify_ai.services.data_lifecycle``).  There is
+no temporary file anywhere in this module — the only copy of the bytes lives in
+memory and in the bucket — and when the bucket is **not configured** the export
+is refused with :class:`ExportStorageError` rather than quietly written somewhere
+else.  A local checkout has no ``GCP_STORAGE_BUCKET``, so that refusal is the
+honest answer here; the test suite proves the target path instead of pretending
+to upload.
 
 **KI-005 is why the signed URL is not a failure.**  Export buckets enforce public
 access prevention, so a signed URL is how a file leaves the project — but signing
@@ -44,12 +46,19 @@ from spotify_ai.playlist_studio.exports import (
     render_export,
     verify_export,
 )
+from spotify_ai.services.data_lifecycle import EXPORT_RETENTION_DAYS
 
 logger = logging.getLogger(__name__)
 
 #: The one storage prefix P0-5 put a lifecycle rule on.  Kept here as a fact
 #: about the deployment, so a test can assert the export stays inside it.
 EXPORTS_LIFECYCLE_PREFIX = "exports/"
+
+#: How many days an export lives under that prefix, read from the single
+#: retention module (H-9) rather than repeated here — so the bucket's rule and
+#: the code that writes into it cannot drift apart.  ``tests/test_data_lifecycle.py``
+#: asserts this is the same object the policy holds, not a copy of the number.
+EXPORTS_LIFECYCLE_DAYS = EXPORT_RETENTION_DAYS
 
 #: The two answers :attr:`ExportResult.read_back` may carry.
 READ_BACK_STORAGE = "storage"
