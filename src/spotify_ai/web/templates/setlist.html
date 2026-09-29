@@ -1,0 +1,162 @@
+{#
+  G-3 · Setlist Creator — a pasted concert setlist, as a playlist.
+
+  One page, one stage: paste a list, get the playlist.  The page states three
+  things rather than implying them, because each is a way a screen like this
+  lies:
+
+  * **where the setlist came from** — no setlist API is wired here, so the source
+    is the paste.  ``services/setlist_creator.PASTE_ONLY_STATEMENT`` says so in
+    the page's own copy, and the same module stamps every row with its source;
+  * **that the playlist is exactly as long as the setlist** — the parsed line
+    count and the playlist's row count are both printed, and the service refuses
+    to build a playlist whose two disagree;
+  * **what did not match** — the unmatched lines are listed with the text they
+    were pasted as, never dropped, and the playlist keeps them as its own rows.
+
+  Nothing is written, here or anywhere: the saved-playlist write needs an
+  owner-applied migration (a new ``studio.playlist_copies.op``) and the Spotify
+  write is D-9's, so the button that would create a playlist is disabled with its
+  reason beside it.
+
+  The form is a plain POST and the page renders no JavaScript of its own, so it
+  works with scripts off, like every other surface.
+#}
+{% extends "base.html" %}
+{% block title %}{{ title }} — Spotify AI Analytics{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">{{ title }}</h1>
+    <p class="page-subtitle">{{ subtitle }}</p>
+    <p class="ui-text-muted" data-testid="setlist-source-statement">{{ paste_statement }}</p>
+    <p class="ui-text-muted" data-testid="setlist-provenance">{{ source_statement }}</p>
+  </div>
+</header>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert" data-testid="setlist-degraded">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The setlist could not be matched against your catalogue, so no playlist
+       was built. Reload when the database is back.</p>
+  </div>
+</div>
+{% endif %}
+
+<section class="ui-card" aria-labelledby="setlist-paste-heading" data-testid="setlist-paste">
+  <h2 class="ui-card-title" id="setlist-paste-heading">Paste the setlist</h2>
+  <p class="ui-text-muted">{{ empty_reason }}</p>
+  <form method="post" action="{{ setlist_path }}" data-testid="setlist-form"
+        class="ui-stack ui-stack-gap-xs">
+    <label class="ui-text-secondary" for="setlist-text">The setlist, one song per line</label>
+    <textarea id="setlist-text" name="text" rows="12" class="ui-input"
+              data-testid="setlist-text"
+              placeholder="The Cure - Plainsong&#10;The Cure - Pictures of You&#10;The Cure - Lovesong&#10;Encore:&#10;The Cure - Just Like Heaven">{{ submitted_text }}</textarea>
+    <label class="ui-text-secondary" for="setlist-name">Playlist name (optional)</label>
+    <input id="setlist-name" name="name" type="text" class="ui-input"
+           data-testid="setlist-name" value="{{ submitted_name }}"
+           placeholder="Setlist playlist">
+    <button class="ui-btn ui-btn-primary" type="submit" data-testid="setlist-submit">Build the playlist</button>
+  </form>
+</section>
+
+{% if playlist %}
+<section class="ui-card" aria-labelledby="setlist-playlist-heading" data-testid="setlist-playlist">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="setlist-playlist-heading">{{ playlist.name }}</h2>
+    <span class="ui-text-muted" data-testid="setlist-counts">
+      <span data-testid="setlist-parsed">{{ playlist.parsed_count }}</span> lines parsed ·
+      <span data-testid="setlist-rows">{{ playlist.row_count }}</span> rows in the playlist ·
+      <span data-testid="setlist-matched">{{ playlist.matched_rows | length }}</span> matched
+    </span>
+  </div>
+
+  {% if playlist.parsed_count == 0 %}
+  <div class="ui-empty setlist-empty" data-testid="setlist-nothing-parsed">
+    <p class="ui-text-muted">{{ nothing_parsed_reason }}</p>
+  </div>
+  {% else %}
+  <p class="ui-text-muted" data-testid="setlist-complete">
+    {{ playlist.row_count }} rows for {{ playlist.parsed_count }} parsed lines — one row
+    per line, asserted by the builder before the playlist could render.
+  </p>
+  <ol class="ranked-list" data-ranked-list="setlist">
+    {% for row in playlist.rows %}
+    <li class="ranked-item setlist-row"
+        data-setlist-row="{{ row.position }}"
+        data-setlist-match="{{ row.match }}"
+        data-setlist-source="{{ row.source }}"
+        data-setlist-track="{{ row.track_id if row.track_id is not none else '' }}">
+      <div class="ranked-info">
+        <span class="ranked-name">{{ row.label }}</span>
+        <span class="ranked-sub">
+          {{ row.position }}. position in the setlist ·
+          {% if row.matched %}
+          <span class="ui-badge ui-badge-accent" data-setlist-state="matched">matched</span>
+          {% else %}
+          <span class="ui-badge" data-setlist-state="unmatched">unmatched</span>
+          {% endif %}
+          <span class="ui-badge" data-setlist-source-badge>{{ row.source }}</span>
+        </span>
+        <span class="ui-text-muted setlist-why" data-setlist-why>{{ row.why }}</span>
+        {% if row.matched and row.spotify_uri %}
+        <a class="ui-btn ui-btn-secondary" href="https://open.spotify.com/track/{{ row.spotify_uri.rsplit(':', 1)[-1] }}"
+           target="_blank" rel="noopener" data-setlist-spotify
+           data-spotify-uri="{{ row.spotify_uri }}">Open on Spotify</a>
+        {% endif %}
+        {% if not row.matched %}
+        <span class="ui-text-muted" data-setlist-pasted>Pasted as: “{{ row.pasted_label }}”</span>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+
+  {% if truncated %}
+  <p class="ui-text-muted" data-testid="setlist-truncated">{{ truncated_reason }}</p>
+  {% endif %}
+  <p class="ui-text-muted" data-testid="setlist-catalogue">
+    Compared against {{ playlist.catalogue_candidates }} catalogue candidate rows
+    (the artists the setlist named, and any title that matched) in one query.
+  </p>
+  {% endif %}
+</section>
+
+{% if playlist.parsed_count %}
+<section class="ui-card" aria-labelledby="setlist-unmatched-heading" data-testid="setlist-unmatched">
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="setlist-unmatched-heading">Did not match</h2>
+    <span class="ui-text-muted" data-testid="setlist-unmatched-count">{{ playlist.unmatched_count }}</span>
+  </div>
+  <p class="ui-text-muted" data-testid="setlist-unmatched-sentence">{{ unmatched_sentence }}</p>
+  {% if playlist.unmatched %}
+  <ol class="setlist-unmatched-list" data-testid="setlist-unmatched-list">
+    {% for row in playlist.unmatched %}
+    <li data-setlist-unmatched-row="{{ row.position }}" data-setlist-source="{{ row.source }}">
+      <span class="ranked-name">{{ row.pasted_label }}</span>
+      <span class="ui-text-muted" data-setlist-unmatched-why>{{ row.why }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</section>
+
+<section class="ui-card" aria-labelledby="setlist-save-heading" data-testid="setlist-save">
+  <h2 class="ui-card-title" id="setlist-save-heading">Save this playlist</h2>
+  <div class="ui-stack ui-stack-gap-xs">
+    <button class="ui-btn ui-btn-primary" type="button" disabled aria-disabled="true"
+            data-setlist-save>Create this playlist</button>
+    <span class="ui-text-muted" data-testid="setlist-save-blocked">
+      Nothing has been written. An in-app copy is roadmap item <strong>D-8</strong>'s
+      write and its provenance table's <code>op</code> is a check constraint, so a
+      setlist would need an owner-applied migration; writing to Spotify is
+      <strong>D-9</strong>'s job, behind A-11's scope check. This page is the
+      preview that must precede either.
+    </span>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

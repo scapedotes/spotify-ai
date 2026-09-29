@@ -46,6 +46,7 @@ from spotify_ai.web.ingest_health_routes import router as ingest_health_router
 from spotify_ai.web.lyrics_routes import router as lyrics_router
 from spotify_ai.web.pages import router as pages_router
 from spotify_ai.web.routes import router as web_router
+from spotify_ai.web.setlist_routes import router as setlist_router
 
 
 @asynccontextmanager
@@ -296,6 +297,11 @@ def create_app() -> FastAPI:
     # Server-rendered pages (Jinja2 + HTMX) — mounted before the root-level
     # Spotify OAuth routes so the dashboard owns "/".
     app.include_router(pages_router)
+    # G-3 · the Setlist Creator's own router — kept out of ``pages_router``
+    # because ``tests/test_tab_nav.py`` asserts that router's page list against
+    # the shell's tab mapping, and a one-off tool is neither a tab nor one of
+    # E-1's five discovery cards.
+    app.include_router(setlist_router)
     app.include_router(ingest_health_router)
     # F-4: the lyrics pane — GET /track/<id>/lyrics (and its fragment and its two
     # actions).  Its own module, like the ingest-health surfaces above.
