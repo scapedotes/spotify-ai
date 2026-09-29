@@ -5,9 +5,12 @@
 #
 # Builds the image with Cloud Build (the WSL distro has no Docker daemon),
 # deploys the revision, waits for it to report Ready, asserts that the running
-# image is the one just built, and then runs ``smoke/test_deployed.py`` against
-# it.  The stale revision and the dead chat both survived earlier sessions
-# because nothing checked after deploying; this script is the check.
+# image is the one just built, runs `deploy/gcp/verify_deploy.sh` (A-5: the
+# image tag ends with HEAD's short SHA, /favicon.ico answers 307, and the
+# deployed chat.js carries its fix marker — unconditionally, no flag skips it),
+# and then runs ``smoke/test_deployed.py`` against it.  The stale revision and
+# the dead chat both survived earlier sessions because nothing checked after
+# deploying; this script is the check.
 #
 # It then re-points the Cloud Run Jobs at the new image, because they do not
 # follow the service's image by themselves — the first version of them stayed
@@ -97,6 +100,17 @@ echo "==> running image: ${image}"
 # revision is still serving".
 if [[ "$image" != *":${TAG}" ]]; then
     echo "FAIL: the deployed image is not the one just built (expected tag ${TAG})" >&2
+    exit 1
+fi
+
+# A-5's assertions, run automatically and unconditionally — no flag skips them.
+# The inline tag check above stays (it fails before any HTTP call and its
+# behaviour is pinned offline); this adds the two criteria a tag alone cannot
+# prove: the favicon redirect and the fix marker in the deployed chat.js.
+if ! bash deploy/gcp/verify_deploy.sh --tag "$TAG" --url "$SERVICE_URL"; then
+    echo "FAIL: deploy/gcp/verify_deploy.sh's A-5 assertions failed against" >&2
+    echo "      ${SERVICE_URL}. The revision is stale or broken; the deploy is" >&2
+    echo "      not green and the Cloud Run Jobs are left where they are." >&2
     exit 1
 fi
 
