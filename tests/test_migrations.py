@@ -50,6 +50,7 @@ ROLLBACK_NAMES = {
     "016_playlist_copies_rollback.sql",
     "017_lyrics_cache_rollback.sql",
     "021_data_lifecycle_rollback.sql",
+    "022_memory_lifecycle_rollback.sql",
 }
 
 
@@ -124,7 +125,7 @@ def _ledger_names(conn: Any) -> list[str]:
 
 
 class TestOrderingRule:
-    def test_plan_is_exactly_the_nineteen_forward_migrations(self) -> None:
+    def test_plan_is_exactly_the_twenty_forward_migrations(self) -> None:
         names = [path.name for path in apply_migrations.migration_plan()]
         assert names == [
             "001_schema_expansion.sql",
@@ -146,6 +147,7 @@ class TestOrderingRule:
             "016_playlist_copies.sql",
             "017_lyrics_cache.sql",
             "021_data_lifecycle.sql",
+            "022_memory_lifecycle.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:

@@ -17,18 +17,25 @@ the single seam between the two items, so the browser, the API and the recall pa
 all follow one implementation.
 
 Everything in this file is offline: the rules are pure functions of (a memory row,
-a clock), and the write-path half drives a **fake store**, so a merge is proven
-without a database, a vector or a network call.  The live half — the two columns
-the migration adds and the store's merge against them — is asserted in
-``tests/test_memory_store.py`` where the store's own live round trips already live.
+a clock), and both the write path and the store's two halves are driven with
+**fakes**, so a merge is proven without a database, a vector or a network call.
+The store half is asserted against recorded statements because the ledger it
+writes to (``lifecycle.memory_entry``, migration 022) does not exist on the live
+database until the migration is applied — the migration's own DDL *was* executed
+against the live schema inside a rolled-back transaction and its constraints and
+indexes checked, but "the duplicate really merged in the database" is a claim this
+file cannot make yet, and does not.
 """
 
 import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 from spotify_ai.ai.memory.lifecycle import (
     DECAY_HALF_LIFE_DAYS,
+    DEFAULT_IMPORTANCE,
+    MERGE_IMPORTANCE_BUMP,
     PROTECT_IMPORTANCE,
     RETIRE_BELOW,
     decayed_importance,
@@ -36,6 +43,7 @@ from spotify_ai.ai.memory.lifecycle import (
     decay_targets,
     merge_target,
 )
+from spotify_ai.ai.memory.store import MemoryStore
 from spotify_ai.ai.memory.write_back import MemoryWriteBack
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
@@ -365,3 +373,145 @@ class TestTheWritePathMerges:
 async def _boom(*args: Any, **kwargs: Any) -> int:
     """A merge that fails the way a database does."""
     raise RuntimeError("merge failed")
+
+
+# ---------------------------------------------------------------------------
+# The store's half — the SQL that turns "the same fact" into one row
+# ---------------------------------------------------------------------------
+
+
+class _FakeSession:
+    """A session that records what it was asked to run."""
+
+    #: What ``scalar_one()`` answers — the id a real INSERT ... RETURNING gives.
+    INSERTED_ID = 77
+
+    def __init__(self) -> None:
+        self.statements: list[tuple[str, dict[str, Any]]] = []
+        self.committed = False
+
+    async def execute(self, stmt: Any, params: dict[str, Any] | None = None) -> Any:
+        self.statements.append((str(stmt), params or {}))
+        result = MagicMock()
+        result.mappings.return_value.all.return_value = []
+        result.scalar_one.return_value = self.INSERTED_ID
+        result.scalar_one_or_none.return_value = None
+        return result
+
+    async def commit(self) -> None:
+        self.committed = True
+
+    async def __aenter__(self) -> "_FakeSession":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> bool:
+        return False
+
+
+class TestTheStoreMerge:
+    """``MemoryStore.merge_memory`` stamps the ledger; ``find_by_key`` guards.
+
+    The statements are asserted rather than executed because the ledger they touch
+    does not exist on the live database until migration 022 is applied.
+    """
+
+    @staticmethod
+    def _store(session: _FakeSession) -> Any:
+        embed = MagicMock()
+        embed.embed_text = AsyncMock(return_value=[0.0] * 768)
+        return MemoryStore(embed_service=embed, session_factory=lambda: session)
+
+    def test_an_empty_key_never_reads_the_database(self) -> None:
+        session = _FakeSession()
+        assert asyncio.run(self._store(session).find_by_key("")) == []
+        assert session.statements == []
+
+    def test_the_merge_stamps_the_ledger_and_counts_the_restatement(self) -> None:
+        session = _FakeSession()
+        returned = asyncio.run(
+            self._store(session).merge_memory(
+                7,
+                key="preference:user loves jazz",
+                memory_text="User loves jazz",
+                at=NOW,
+            )
+        )
+
+        assert returned == 7
+        assert session.committed is True
+        assert "UPDATE conversation_memory" in session.statements[0][0]
+        ledger_sql, params = session.statements[-1]
+        assert "lifecycle.memory_entry" in ledger_sql
+        assert "ON CONFLICT (memory_id) DO UPDATE" in ledger_sql
+        assert params["id"] == 7
+        assert params["key"] == "preference:user loves jazz"
+        assert params["bump"] == MERGE_IMPORTANCE_BUMP
+        assert params["now"] == NOW
+
+    def test_the_first_restatement_of_an_unledgered_memory_starts_above_default(
+        self,
+    ) -> None:
+        # The row exists (written before F-10) but has no ledger entry: the insert
+        # half of the upsert must not lose the restatement that created it.
+        session = _FakeSession()
+        asyncio.run(self._store(session).merge_memory(7, key="preference:x", at=NOW))
+        _, params = session.statements[-1]
+        assert params["start"] == DEFAULT_IMPORTANCE + MERGE_IMPORTANCE_BUMP
+
+    def test_the_lookup_reads_retirement_from_the_f11_seam_not_the_ledger(self) -> None:
+        # Retirement is F-11's flag in sync_state; the lookup must not invent a
+        # second source for it.  (Asserted by the query shapes, since executing them
+        # needs the ledger.)
+        session = _FakeSession()
+        asyncio.run(self._store(session).find_by_key("preference:user loves jazz"))
+        lookup_sql, params = session.statements[0]
+        assert "LEFT JOIN lifecycle.memory_entry" in lookup_sql
+        assert params["mtype"] == "preference"
+        # ...and the flag is read through the same module that owns it, in the same
+        # session, rather than joined into the lookup.
+        assert len(session.statements) == 2
+        assert "sync_state" in session.statements[1][0]
+
+    def test_a_database_without_the_ledger_writes_a_new_row_instead(self) -> None:
+        # This is the live database's state while 022 is unapplied, and it was a
+        # real failure before it was a test: the lookup raised, and because it
+        # shares a connection with the write it was optimising, the *write* then
+        # failed with an aborted transaction.  Three things must hold.
+        class _NoLedger(_FakeSession):
+            def __init__(self) -> None:
+                super().__init__()
+                self.rolled_back = False
+
+            async def execute(
+                self, stmt: Any, params: dict[str, Any] | None = None
+            ) -> Any:
+                self.statements.append((str(stmt), params or {}))
+                raise RuntimeError('relation "lifecycle.memory_entry" does not exist')
+
+            async def rollback(self) -> None:
+                self.rolled_back = True
+
+        raising, normal = _NoLedger(), _FakeSession()
+        sessions = iter([raising, normal])
+        embed = MagicMock()
+        embed.embed_text = AsyncMock(return_value=[0.0] * 768)
+        store = MemoryStore(
+            embed_service=embed, session_factory=lambda: next(sessions, normal)
+        )
+
+        assert asyncio.run(store.find_by_key("preference:user loves jazz")) == []
+        assert raising.rolled_back is True, "the failed lookup poisoned the write"
+        assert store._merge_ledger_missing is True
+
+        # And it stops asking: a schema fact is not retried on every write.
+        before = len(raising.statements)
+        assert asyncio.run(store.find_by_key("preference:user loves jazz")) == []
+        assert len(raising.statements) == before
+
+        # The write itself is unaffected: the real write path, on the real store,
+        # writes a new row — which is the pre-F-10 behaviour exactly.
+        written = asyncio.run(
+            MemoryWriteBack(store).from_chat_turn("s1", "preference", "User loves jazz")
+        )
+        assert written == _FakeSession.INSERTED_ID
+        assert normal.committed is True

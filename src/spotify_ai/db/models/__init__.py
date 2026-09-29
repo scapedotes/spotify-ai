@@ -1664,6 +1664,89 @@ class DataErasureLog(Base):
         )
 
 
+class MemoryLifecycleEntry(Base):
+    """One life per stored memory: identity, importance, restatements (F-10).
+
+    Mirrors ``migrations/022_memory_lifecycle.sql``, in the same ``lifecycle``
+    schema as :class:`DataErasureLog` and for the same reason — the schema hash and
+    the drift guard cover ``public`` only, so this ledger cannot look like schema
+    drift to them.
+
+    It is *not* a copy of ``conversation_memory``: the words, the session, the
+    sentiment and the vector stay in the public table, and this holds only what
+    F-10 decides about them.  The row is created lazily, the first time a memory is
+    restated or scored, so a memory written by an older path has no entry until
+    something asks.
+
+    Retirement is deliberately absent: it already has one home (F-11's flag,
+    read and written only through ``spotify_ai/ai/memory/lifecycle.py``), and a
+    second ``retired_at`` here would be a second truth.
+    """
+
+    __tablename__ = "memory_entry"
+    __table_args__ = (
+        CheckConstraint(
+            "importance >= 0 AND importance <= 1", name="ck_memory_entry_importance"
+        ),
+        {"schema": LIFECYCLE_SCHEMA},
+    )
+
+    memory_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("conversation_memory.id", ondelete="CASCADE"),
+        primary_key=True,
+        doc="The memory this ledger describes — one row per memory, never two",
+    )
+    dedupe_key: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+        doc="The identity of the statement; NULL for rows written before F-10",
+    )
+    importance: Mapped[float] = mapped_column(
+        Float,
+        nullable=False,
+        default=0.5,
+        server_default=text("0.5"),
+        doc="How much the memory is worth, 0..1; decayed by age to decide retirement",
+    )
+    merge_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+        doc="How many times this fact was restated and merged instead of duplicated",
+    )
+    superseded_by: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("conversation_memory.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="The newer memory that replaced this one; never a merge target",
+    )
+    last_evidence_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="When this memory was last recalled or restated — the clock decay reads",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        doc="When the ledger row was written",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        doc="When importance or merge_count last moved",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<MemoryLifecycleEntry memory_id={self.memory_id} "
+            f"importance={self.importance} merges={self.merge_count}>"
+        )
+
+
 @event.listens_for(Base.metadata, "before_create")
 def _create_lifecycle_schema(target: Any, connection: Any, **kwargs: Any) -> None:
     """Create the ``lifecycle`` schema before ``create_all`` targets its table.

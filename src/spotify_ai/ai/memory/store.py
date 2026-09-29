@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,9 +17,30 @@ from spotify_ai.ai.memory.provenance import (
     provenance_for,
     provenance_rows,
 )
+from spotify_ai.ai.memory.lifecycle import (
+    DEFAULT_IMPORTANCE,
+    MERGE_IMPORTANCE_BUMP,
+    read_retired,
+)
 from spotify_ai.ai.memory.retrieval import DEFAULT_TOP_K, HybridRetriever
 
 logger = logging.getLogger(__name__)
+
+
+def _is_missing_ledger(exc: BaseException) -> bool:
+    """Whether *exc* says the lifecycle ledger is not in this database.
+
+    Two drivers, two spellings — ``asyncpg`` raises ``UndefinedTableError``,
+    ``psycopg2`` an ``InvalidSchemaName``/``UndefinedTable`` — so this matches on
+    what the message names rather than on a driver class the deployment happens to
+    use.  It is deliberately narrow: any *other* failure keeps its own log line and
+    its own meaning rather than being folded into "migration not applied".
+    """
+    message = str(exc).lower()
+    if "memory_entry" in message:
+        return True
+    return "undefinedtable" in message and "lifecycle" in message
+
 
 #: Recall is scoped to a session, plus this one: the session every memory
 #: written back from the owner's own activity is filed under (F-9).  A fact
@@ -100,6 +122,13 @@ class MemoryStore:
 
             session_factory = async_session_factory
         self._session_factory: Callable[[], Any] = session_factory
+        #: Set when the database turns out to have no lifecycle ledger (migration
+        #: 022 not applied — the state of the live database when F-10 landed).  A
+        #: schema fact, not a transient error, so the lookup is skipped for the
+        #: life of the process instead of re-running a failing query on every
+        #: write: without the ledger, memories simply do not consolidate, which is
+        #: exactly the pre-F-10 behaviour.
+        self._merge_ledger_missing = False
         self._retriever = retriever or HybridRetriever()
 
     # ── Public API ──────────────────────────────────────────────────────────
@@ -180,6 +209,159 @@ class MemoryStore:
             )
             await session.commit()
             return memory_id
+
+    async def find_by_key(self, key: str) -> list[dict[str, Any]]:
+        """The live memories that could be the fact *key* names (roadmap F-10).
+
+        Two sources and one rule.  Rows whose ledger row carries the key are
+        matched by it; rows written *before* F-10 have no key stored, so they are
+        returned as candidates of the same type and their identity is computed from
+        their text — by the same :func:`spotify_ai.ai.memory.lifecycle.dedupe_key`
+        the write path uses, inside
+        :func:`spotify_ai.ai.memory.lifecycle.merge_target`, which is what decides.
+        An old memory is therefore recognised as the same fact it always was,
+        instead of being duplicated once more the next time it is stated.
+
+        Retirement is F-11's flag and lives outside this table, so the rows are
+        annotated with it here rather than filtered here: the decision belongs to
+        :func:`spotify_ai.ai.memory.lifecycle.merge_target`, which is the one place
+        that knows a retired row must not absorb a new statement.  A bounded
+        ``LIMIT`` keeps the lookup from reading a whole history to answer a
+        question about one fact.
+
+        A lookup that cannot run never damages the write it was trying to
+        optimise: the session is rolled back before returning, so a caller sharing
+        one connection is not left with an aborted transaction, and the caller
+        reads ``[]`` — no candidates — which is the pre-F-10 behaviour of writing a
+        new row.  When the *reason* is that the ledger does not exist (migration 022
+        not applied), the fact is remembered and the query is not attempted again.
+        """
+        if not key or self._merge_ledger_missing:
+            return []
+        memory_type = key.split(":", 1)[0]
+        async with self._session_factory() as session:
+            try:
+                rows = (
+                    (
+                        await session.execute(
+                            text("""
+                                SELECT m.id, m.memory_type, m.memory_text,
+                                       e.superseded_by, e.dedupe_key
+                                FROM conversation_memory m
+                                LEFT JOIN lifecycle.memory_entry e
+                                       ON e.memory_id = m.id
+                                WHERE e.superseded_by IS NULL
+                                  AND (e.dedupe_key = :key
+                                       OR (e.dedupe_key IS NULL
+                                           AND m.memory_type = :mtype))
+                                ORDER BY m.id
+                                LIMIT 200
+                            """),
+                            {"key": key, "mtype": memory_type},
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                retired = await read_retired(session)
+            except Exception as exc:  # noqa: BLE001 — see the docstring
+                with suppress(Exception):
+                    await session.rollback()
+                if _is_missing_ledger(exc):
+                    self._merge_ledger_missing = True
+                    logger.warning(
+                        "memory.merge disabled: %s has no lifecycle ledger "
+                        "(migration 022 not applied) — memories will not merge "
+                        "until it is",
+                        self.__class__.__name__,
+                    )
+                else:
+                    logger.warning(
+                        "memory.merge lookup failed for key=%s; writing a new row",
+                        key,
+                        exc_info=True,
+                    )
+                return []
+        return [
+            {**dict(row), "retired_at": retired.get(int(row["id"]))} for row in rows
+        ]
+
+    async def merge_memory(
+        self,
+        memory_id: int,
+        *,
+        key: str | None = None,
+        memory_text: str | None = None,
+        sentiment_score: float | None = None,
+        mood_tag: str | None = None,
+        at: datetime | None = None,
+    ) -> int:
+        """Restate an existing memory: stamp it, count it, never twin it (F-10).
+
+        The same fact stated again is *evidence*, so the ledger row is created if
+        this memory has none yet and updated if it has: importance rises by
+        :data:`spotify_ai.ai.memory.lifecycle.MERGE_IMPORTANCE_BUMP` (capped at 1),
+        ``merge_count`` increments, and ``last_evidence_at`` moves to now — the
+        clock :func:`spotify_ai.ai.memory.lifecycle.decayed_importance` reads, so a
+        memory the owner keeps restating does not decay out from under them.
+
+        The memory's own words are brought up to date (its sentiment and mood with
+        them) but the embedding is deliberately **not** recomputed.  A merge only
+        happens when :func:`dedupe_key` says the statements are the same fact, so
+        the wording differs at most in case, spacing and trailing punctuation — the
+        stored vector still describes what the row says, and re-embedding on every
+        restatement would spend a model call to represent a string that means the
+        same thing.
+
+        Returns the memory id, so the caller can log which row absorbed the
+        restatement.
+        """
+        now = at or datetime.now(UTC)
+        async with self._session_factory() as session:
+            await session.execute(
+                text("""
+                    UPDATE conversation_memory
+                    SET memory_text = COALESCE(:text, memory_text),
+                        sentiment_score = COALESCE(:score, sentiment_score),
+                        mood_tag = COALESCE(:mood, mood_tag)
+                    WHERE id = :id
+                """),
+                {
+                    "id": memory_id,
+                    "text": memory_text,
+                    "score": sentiment_score,
+                    "mood": mood_tag,
+                },
+            )
+            await session.execute(
+                text("""
+                    INSERT INTO lifecycle.memory_entry
+                        (memory_id, dedupe_key, importance, merge_count,
+                         last_evidence_at, updated_at)
+                    VALUES (:id, :key, :start, 1, :now, :now)
+                    ON CONFLICT (memory_id) DO UPDATE
+                    SET dedupe_key = COALESCE(
+                            EXCLUDED.dedupe_key, lifecycle.memory_entry.dedupe_key
+                        ),
+                        importance = LEAST(
+                            1.0,
+                            lifecycle.memory_entry.importance
+                            + :bump
+                        ),
+                        merge_count = lifecycle.memory_entry.merge_count + 1,
+                        last_evidence_at = EXCLUDED.last_evidence_at,
+                        updated_at = EXCLUDED.updated_at
+                """),
+                {
+                    "id": memory_id,
+                    "key": key,
+                    "start": min(1.0, DEFAULT_IMPORTANCE + MERGE_IMPORTANCE_BUMP),
+                    "bump": MERGE_IMPORTANCE_BUMP,
+                    "now": now,
+                },
+            )
+            await session.commit()
+        return memory_id
 
     async def provenance_for(self, memory_id: int) -> dict[str, Any] | None:
         """The provenance row for one memory (``None`` when it has none)."""

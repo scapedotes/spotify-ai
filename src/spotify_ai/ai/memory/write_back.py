@@ -496,6 +496,7 @@ class MemoryWriteBack:
             try:
                 merged_id = await self._store.merge_memory(
                     target,
+                    key=key,
                     memory_text=candidate.memory_text,
                     sentiment_score=sentiment_score,
                     mood_tag=mood_tag,
