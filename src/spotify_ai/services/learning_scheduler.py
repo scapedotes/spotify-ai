@@ -180,6 +180,7 @@ class LearningScheduler:
             "discover": self._job_discover,
             "cost": self._job_cost,
             "memory-rebuild": self._job_memory_rebuild,
+            "archive": self._job_archive,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -522,6 +523,34 @@ class LearningScheduler:
                 return await WeeklyDigestJob(settings=self._settings).run(session)
 
         return await _run()
+
+    async def _job_archive(self) -> dict[str, Any]:
+        """Catch each weekly/rolling playlist before Spotify rotates it (roadmap G-2).
+
+        Same shape as ``_job_discover``: the job records its own ``learning_runs``
+        row (kind ``archive.capture``) — the row the *next* run reads its
+        fingerprints out of, which is what makes a rotation detectable — so routing
+        it through ``_run_recorded`` would write a second, emptier row beside it.
+        Its schedule is Cloud Scheduler (``deploy/gcp/jobs.sh``, weekly) rather than
+        this loop's timers.
+
+        The job never raises for a Spotify refusal: it reports ``status='error'``,
+        which the CLI turns into a non-zero exit, which is what A-9's policy reads.
+        """
+        from spotify_ai.jobs.archive_automations import (
+            ArchiveAutomationJob,
+            LiveArchivePort,
+        )
+
+        port = LiveArchivePort()
+        report = await ArchiveAutomationJob(port).run()
+        return {
+            "status": report.status,
+            "captures": report.captured,
+            "rotations": report.rotations,
+            "items_archived": report.archive_items,
+            "error": report.error,
+        }
 
     async def _job_discover(self) -> dict[str, Any]:
         """Build today's Discover Daily list and record it (roadmap G-1).

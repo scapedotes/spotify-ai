@@ -194,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
             "discover",
             "cost",
             "memory-rebuild",
+            "archive",
         ],
         help="Which learning job to run once",
     )

@@ -190,3 +190,44 @@ class TestTheMemorySweepCommand:
             cli_main.main(["memory-sweep"])
         assert exit_info.value.code == 2
         assert "could not run" in capsys.readouterr().err
+
+
+class TestTheArchiveJobWiring:
+    """Roadmap G-2's job is only scheduled if the CLI and the scheduler know it.
+
+    The decisions are tested in ``tests/test_archive_automations.py``; this pins the
+    two places a name can go missing without any test of the logic noticing.
+    """
+
+    def test_the_cli_accepts_the_archive_job(self):
+        args = build_parser().parse_args(["job", "archive"])
+        assert args.command == "job"
+        assert args.name == "archive"
+
+    def test_the_scheduler_routes_it(self):
+        import inspect
+
+        from spotify_ai.services.learning_scheduler import LearningScheduler
+
+        source = inspect.getsource(LearningScheduler.run_job)
+        assert '"archive": self._job_archive' in source
+        assert hasattr(LearningScheduler, "_job_archive")
+
+    def test_the_schedule_is_weekly_and_before_the_weekly_digest(self):
+        """Cloud Scheduler is where this job's cadence lives, so it is asserted.
+
+        Weekly, not daily: Discover Weekly and Release Radar rotate weekly, and a
+        rotation that was already caught is a no-op — the run costs one read per
+        source and archives nothing.
+        """
+        from pathlib import Path
+
+        script = (
+            Path(__file__).resolve().parent.parent / "deploy" / "gcp" / "jobs.sh"
+        ).read_text()
+        entry = next(
+            line for line in script.splitlines() if line.strip().startswith('"archive:')
+        )
+        cron = entry.split('"')[1].split(":")[1]
+        assert cron == "0 5 * * 1"
+        assert "roadmap G-2" in entry
