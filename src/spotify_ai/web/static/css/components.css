@@ -422,6 +422,170 @@
   clip-path: inset(50%);
 }
 
+/* ── F-1 · the chat layer ─────────────────────────────────────────────── */
+/*
+   The chat is a layer, not a destination: the shell renders
+   `partials/_chat_sheet.html` on every page, this is what makes it a bottom
+   sheet, and `js/chat-sheet.js` owns the open/close, the gesture and the
+   scroll it gives back.  The transcript inside it reuses the chat bubble
+   classes style.css already draws (`.chat-msg`, `.chat-sql-block`,
+   `.chat-input`), so the layer and /chat cannot drift apart.
+
+   Every value here is a token from design-tokens.css — this block states no
+   colour and no spacing literal of its own (tests/test_chat_sheet.py pins
+   that), and it lives in the component layer rather than in style.css, whose
+   B-2 block is read by tests/test_tab_nav.py.
+
+   `[hidden]` has to be re-stated: an author `display: flex` outranks the user
+   agent's `display: none` for the hidden attribute, and a sheet that cannot be
+   hidden is a sheet that covers the page it belongs to.
+*/
+.ui-chat-sheet {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  max-block-size: 70vh;
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  border-top: var(--hairline) solid var(--border-color);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+}
+
+.ui-chat-sheet[hidden] {
+  display: none;
+}
+
+.ui-chat-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+/* The drag affordance.  Drawn, not borrowed from an image: the thickness is
+   the smallest step of the spacing scale. */
+.ui-chat-sheet-grip {
+  position: absolute;
+  top: var(--space-2xs);
+  left: 50%;
+  inline-size: var(--space-2xl);
+  block-size: var(--space-3xs);
+  transform: translateX(-50%);
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+}
+
+.ui-chat-sheet-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.ui-chat-sheet-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-inline-start: auto;
+}
+
+.ui-chat-thread-list {
+  max-inline-size: var(--space-3xl);
+}
+
+.ui-chat-sheet-messages {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  /* Scrolling the transcript must not scroll the page behind it. */
+  overscroll-behavior: contain;
+  padding: var(--space-xs) 0;
+}
+
+.ui-chat-welcome-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+
+.ui-chat-sheet-input {
+  padding-top: var(--space-xs);
+  border-top: var(--hairline) solid var(--border-subtle);
+}
+
+.ui-chat-stop {
+  align-self: flex-end;
+}
+
+/* U-6 · per-message controls.  Always drawn rather than revealed on hover: a
+   control that only exists under a pointer is not a control. */
+.ui-chat-msg-actions {
+  display: flex;
+  gap: var(--space-3xs);
+  margin-top: var(--space-2xs);
+}
+
+.ui-chat-action {
+  min-height: var(--tap-min);
+  font-size: var(--font-size-xs);
+}
+
+.ui-chat-stopped {
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* F-1 · the track-row half: the same act a swipe performs, for anyone without
+   a pointer. */
+.ui-track-ask {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--tap-min);
+  min-block-size: var(--tap-min);
+}
+
+/* The one gesture, on every page.  Above the tab bar on a phone (the bar owns
+   the bottom edge below the phone breakpoint), in the corner on a desktop,
+   and out of the way while the sheet is open. */
+.ui-chat-fab {
+  position: fixed;
+  right: var(--space-md);
+  bottom: var(--space-md);
+  z-index: var(--z-sticky);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: var(--tap-min);
+  box-shadow: var(--shadow-accent);
+}
+
+body[data-chat-sheet="open"] .ui-chat-fab {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .ui-chat-fab {
+    bottom: calc(var(--tap-comfortable) + var(--space-lg));
+  }
+}
+
+@media (min-width: 768px) {
+  .ui-chat-sheet {
+    right: var(--space-md);
+    bottom: var(--space-md);
+    left: var(--space-md);
+    max-inline-size: calc(var(--space-3xl) * 12);
+    margin-inline: auto;
+    border: var(--hairline) solid var(--border-color);
+    border-radius: var(--radius-lg);
+  }
+}
+
 /*
    Motion preference
    -----------------

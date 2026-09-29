@@ -1,0 +1,250 @@
+/**
+ * F-1 · the chat sheet's chrome.
+ *
+ * ``chat.js`` owns the conversation; this file owns the layer's *behaviour as a
+ * layer*, and nothing else:
+ *
+ * * the **trigger** — a real button on every page, the Ctrl/Cmd+K shortcut, and
+ *   a swipe up on the pill, all three through one function;
+ * * the **gesture on a track row** — a swipe opens the sheet pre-seeded with
+ *   that track's context (name, artist, id), the same act as the row's own
+ *   "Ask about this track" button;
+ * * the **scroll it restores** — the layer does not lock the page, and closing
+ *   it puts the page back exactly where it was.  A sheet that leaves the page
+ *   scrolled to the top is the bug this is here to not have: the position is
+ *   taken before the sheet opens and handed back on close, whatever happened
+ *   inside the sheet's own transcript.
+ * * **Escape** closes it, and the caret goes back to whatever had it.
+ *
+ * State the tests read: ``data-chat-sheet="open"`` on ``<body>``,
+ * ``data-chat-scroll-at-open`` / ``data-chat-scroll-restored`` on the sheet,
+ * and ``data-chat-seed*`` when a row seeded it.  The chat sheet is *not* modal
+ * (``aria-modal="false"``): the page behind it stays alive, which is the whole
+ * point of the assistant being a layer rather than a page.
+ */
+
+(function () {
+  "use strict";
+
+  /** A swipe has to travel this far before it counts as a gesture, not a tap. */
+  var SWIPE_MIN = 40;
+
+  var sheet = null;
+  var trigger = null;
+  var savedScrollY = 0;
+  var savedFocus = null;
+  var drag = null;
+
+  function surface() {
+    if (!window.SpotifyChat) return null;
+    return window.SpotifyChat.sheet() || window.SpotifyChat.page();
+  }
+
+  function isOpen() {
+    return !!sheet && sheet.hidden === false;
+  }
+
+  /** One gesture: open it, or put it away. */
+  function toggle() {
+    if (isOpen()) close();
+    else open();
+  }
+
+  /**
+   * Open the layer.
+   *
+   * @param {object} [options]
+   * @param {string} [options.question] — pre-fill the composer and ask it
+   * @param {object} [options.track] — ``{id, name, artist}``: the context the
+   *   seed came from, kept on the sheet so it is readable without a browser
+   */
+  function open(options) {
+    var opts = options || {};
+    if (!sheet) return null;
+
+    if (!isOpen()) {
+      savedScrollY = window.scrollY || window.pageYOffset || 0;
+      savedFocus = document.activeElement;
+      sheet.hidden = false;
+      sheet.setAttribute("data-chat-scroll-at-open", String(savedScrollY));
+      document.body.setAttribute("data-chat-sheet", "open");
+      if (trigger) trigger.setAttribute("aria-expanded", "true");
+      // history.replaceState would make the sheet a URL; it is a layer, not a
+      // destination, so the address bar is left alone.
+    }
+
+    var chat = surface();
+    if (!chat) return null;
+    if (opts.question) {
+      seed(chat, opts.question, opts.track);
+    } else {
+      chat.activate();
+    }
+    return chat;
+  }
+
+  /** Pre-seed the composer from a row and ask it. */
+  function seed(chat, question, track) {
+    var input = chat.root.querySelector('[data-chat-role="input"]');
+    if (input) {
+      input.value = question;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (sheet) {
+      sheet.setAttribute("data-chat-seed", question);
+      if (track) {
+        sheet.setAttribute("data-chat-seed-id", track.id || "");
+        sheet.setAttribute("data-chat-seed-name", track.name || "");
+        sheet.setAttribute("data-chat-seed-artist", track.artist || "");
+      }
+    }
+    chat.ask(question);
+  }
+
+  /** Close the layer and give the page back the scroll position it had. */
+  function close() {
+    if (!sheet || !isOpen()) return;
+    sheet.hidden = true;
+    document.body.removeAttribute("data-chat-sheet");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    window.scrollTo(0, savedScrollY);
+    sheet.setAttribute("data-chat-scroll-restored", String(savedScrollY));
+    // The caret goes back where it was — and when it *was* nowhere (the sheet
+    // was opened with the keyboard shortcut from the body), it goes to the
+    // trigger, so closing never leaves the caret on nothing at all.
+    var target = savedFocus;
+    if (!target || target === document.body || typeof target.focus !== "function") {
+      target = trigger;
+    }
+    if (target && typeof target.focus === "function") target.focus();
+  }
+
+  // ── Gestures ───────────────────────────────────────────────────────────
+
+  /** The question a track row asks on the owner's behalf. */
+  function trackQuestion(name, artist) {
+    if (name && artist) {
+      return (
+        'Tell me about "' +
+        name +
+        '" by ' +
+        artist +
+        " — when did I listen to it, and how much?"
+      );
+    }
+    if (name) return 'Tell me about "' + name + '".';
+    return "";
+  }
+
+  /** Open the sheet from a track row — the swipe and the button both land here. */
+  function seedFrom(values) {
+    var question = trackQuestion(values.name, values.artist);
+    if (!question) return;
+    open({ question: question, track: values });
+  }
+
+  function seedFromRow(row) {
+    seedFrom({
+      id: row.getAttribute("data-track-seed-id") || "",
+      name: row.getAttribute("data-track-seed-name") || "",
+      artist: row.getAttribute("data-track-seed-artist") || "",
+    });
+  }
+
+  function seedFromAsk(button) {
+    seedFrom({
+      id: button.getAttribute("data-track-id") || "",
+      name: button.getAttribute("data-track-name") || "",
+      artist: button.getAttribute("data-track-artist") || "",
+    });
+  }
+
+  function onPointerDown(event) {
+    if (event.button && event.button !== 0) return;
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    var row = target.closest("[data-track-actions]");
+    if (row) {
+      drag = { kind: "row", x: event.clientX, y: event.clientY, node: row };
+      return;
+    }
+    var pill = target.closest("[data-chat-open]");
+    if (pill) drag = { kind: "trigger", x: event.clientX, y: event.clientY, node: pill };
+  }
+
+  function onPointerUp(event) {
+    if (!drag) return;
+    var dx = event.clientX - drag.x;
+    var dy = event.clientY - drag.y;
+    var gesture = drag;
+    drag = null;
+    if (gesture.kind === "row") {
+      // A mostly-horizontal swipe along the row.  Vertical swipes belong to
+      // the page's own scrolling, and a tap is a tap: only a deliberate
+      // movement counts.
+      if (Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy)) {
+        seedFromRow(gesture.node);
+      }
+      return;
+    }
+    // Swiping the pill upwards opens the layer — the phone gesture, no reach.
+    if (dy <= -SWIPE_MIN) open();
+  }
+
+  function onClick(event) {
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    var ask = target.closest("[data-track-ask]");
+    if (ask) {
+      seedFromAsk(ask);
+      return;
+    }
+    if (target.closest("[data-chat-open]")) toggle();
+  }
+
+  function onKeyDown(event) {
+    if ((event.metaKey || event.ctrlKey) && event.key && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      toggle();
+      return;
+    }
+    if (event.key === "Escape" && isOpen()) close();
+  }
+
+  function bind() {
+    sheet = document.querySelector('[data-chat-surface="sheet"]');
+    trigger = document.querySelector("[data-chat-open]");
+
+    // The listeners are attached even on a page with no sheet (``/chat`` is a
+    // chat surface itself): the row gestures and the shortcut then land on
+    // whatever surface exists, and ``open()`` is a no-op when there is none.
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, { passive: true });
+    document.addEventListener("pointerup", onPointerUp, { passive: true });
+
+    if (!sheet) return;
+    var closeBtn = sheet.querySelector('[data-chat-role="close"]');
+    if (closeBtn) closeBtn.addEventListener("click", close);
+  }
+
+  /** The layer's public handle — also what a test (or a page) drives it with. */
+  window.SpotifyChatSheet = {
+    open: open,
+    close: close,
+    toggle: toggle,
+    isOpen: isOpen,
+    seedFromRow: seedFromRow,
+    trackQuestion: trackQuestion,
+    surface: surface,
+    scrollAtOpen: function () {
+      return savedScrollY;
+    },
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bind);
+  } else {
+    bind();
+  }
+})();

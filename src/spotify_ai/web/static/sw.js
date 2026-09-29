@@ -48,7 +48,11 @@
    ========================================================================= */
 
 const CACHE_PREFIX = 'spotify-ai-shell';
-const CACHE_VERSION = '3';
+/* v4 · F-1 added a shell script (js/chat-sheet.js) and rewrote chat.js: the
+   era of the chat that only existed on /chat.  A version bump is what makes
+   the next visit revalidate this file and drop the old shell cache, so a chat
+   that shipped broken stays broken for nobody. */
+const CACHE_VERSION = '4';
 const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo
@@ -58,6 +62,7 @@ const PRECACHE_URLS = [
   '/static/css/components.css',
   '/static/style.css',
   '/static/chat.js',
+  '/static/js/chat-sheet.js',
   '/static/js/connection.js',
   '/static/js/surface-state.js',
   '/static/favicon.svg',

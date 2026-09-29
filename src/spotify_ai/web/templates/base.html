@@ -96,6 +96,13 @@
        has no handler for the scheme.  Deferred, and delegated on the document,
        so it also covers rows an HTMX fragment or a script adds later. #}
   <script src="/static/js/deep-link.js" defer></script>
+  {# F-1 · the chat is a layer, so its engine loads on every page, not only on
+       /chat.  ``chat.js`` binds to every ``[data-chat-surface]`` it finds —
+       the shell's sheet, or the page-shaped surface on /chat — and is inert
+       when there is none.  ``js/chat-sheet.js`` is the sheet's own chrome:
+       the trigger, the gesture, the scroll it restores. #}
+  <script src="/static/chat.js" defer></script>
+  <script src="/static/js/chat-sheet.js" defer></script>
   <script>
     /* B-3 · PWA glue.  Both halves stay conservative: the theme colour is
        copied out of the B-1 token sheet (one source of truth, and no hex
@@ -433,6 +440,15 @@
       <span class="tabbar-label">You</span>
     </a>
   </nav>
+
+  {#
+    F-1 · the chat layer itself.  Rendered by the shell so it is on *every*
+    page; ``/chat`` sets ``chat_page_surface`` because that page already is a
+    chat surface and a second, hidden copy of the same composer would only
+    duplicate ids and labels.  Everything else about the layer — whose thread,
+    which endpoints — is in the partial.
+  #}
+  {% if not chat_page_surface %}{% include "partials/_chat_sheet.html" %}{% endif %}
 
   {% block scripts %}{% endblock %}
 </body>

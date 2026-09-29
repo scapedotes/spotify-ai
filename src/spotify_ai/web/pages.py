@@ -132,6 +132,7 @@ from spotify_ai.playlist_studio.transfer import (
 )
 from spotify_ai.services import job_runs
 from spotify_ai.services import releases as releases_surface
+from spotify_ai.services.chat_thread import owner_thread_id
 from spotify_ai.services.playlist_export import (
     ExportStorageError,
     export_playlist,
@@ -434,6 +435,19 @@ def _render(
     stored_theme = getattr(request.state, "profile_theme", None)
     if stored_theme is not None:
         ctx.setdefault("theme", stored_theme)
+    # F-1 · the chat sheet is part of the shell, so every page has to say whose
+    # thread it opens on — the composer posts it as the session id.  Derived
+    # from the owner's identity and not from this request or this process
+    # (``services/chat_thread.py``), because a thread has to still be there
+    # after the process that started it is gone.  Without a configured session
+    # secret it is "default", which is what the page-shaped chat used before
+    # this item, so the turns already stored under that id stay reachable.
+    ctx.setdefault(
+        "chat_thread_id",
+        owner_thread_id(
+            getattr(request.app.state, "session_settings", None) or _settings
+        ),
+    )
     return templates.TemplateResponse(request, template, ctx, status_code=status_code)
 
 
@@ -1037,8 +1051,15 @@ async def page_dashboard_alias(
 
 @router.get("/chat", response_class=HTMLResponse, include_in_schema=False)
 async def page_chat(request: Request) -> HTMLResponse:
-    """Conversational analytics — the page talks to ``/api/chat/*``."""
-    return _render(request, "chat.html")
+    """Conversational analytics — the page talks to ``/api/chat/*``.
+
+    F-1 · ``chat_page_surface`` is the one page the shell's chat *sheet* is not
+    rendered on: this page already is a chat surface, and a second hidden copy
+    of the same composer would only duplicate ids and accessible names.  The
+    flag is set here rather than in the template because a child template's
+    top-level ``{% set %}`` is not visible to ``base.html``.
+    """
+    return _render(request, "chat.html", {"chat_page_surface": True})
 
 
 @router.post("/theme", include_in_schema=False)

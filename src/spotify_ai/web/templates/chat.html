@@ -6,6 +6,21 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
 {% endblock %}
 
+{#
+  F-1 · this page is the chat layer, expanded.  The shell renders the same
+  engine into a bottom sheet on every other page (``partials/_chat_sheet.html``);
+  here the surface is the page itself, so ``chat_page_surface`` tells
+  ``base.html`` not to render a second, hidden copy of the composer.
+
+  The surface contract is the same in both places — ``data-chat-surface`` plus
+  one element per ``data-chat-role`` — which is what lets ``chat.js`` bind to
+  either without knowing which one it is looking at.  The ids stay as they
+  were (``#chat-form``, ``#chat-input``, ``#chat-messages``, ``#chat-error``):
+  the streaming tests drive them by name.
+
+  ``chat_page_surface`` is set by the route (``web/pages.py``), not here: a
+  child template's top-level ``{% set %}`` is not visible to the parent.
+#}
 {% block content %}
 {#
   B-8 · every document needs a level-one heading (axe `page-has-heading-one`),
@@ -13,9 +28,19 @@
   heading is announced, not shown — the composer is the page.
 #}
 <h1 class="ui-visually-hidden">Chat</h1>
-<div class="chat-layout">
+<div
+  class="chat-layout"
+  data-chat-surface="page"
+  data-chat-restore="false"
+  data-chat-thread-id="{{ chat_thread_id | default('default', true) }}"
+  data-chat-query-url="/api/chat/query"
+  data-chat-thread-url="/api/chat/thread"
+  data-chat-new-thread-url="/api/chat/thread/new"
+  data-chat-threads-url="/api/chat/threads"
+  data-chat-history-url="/api/chat/history"
+>
   <!-- Chat messages -->
-  <div class="chat-messages" id="chat-messages" role="log" aria-label="Chat messages">
+  <div class="chat-messages" id="chat-messages" data-chat-role="messages" role="log" aria-label="Chat messages">
     <div class="chat-welcome">
       <svg width="48" height="48" viewBox="0 0 168 168" fill="none" aria-hidden="true">
         <circle cx="84" cy="84" r="84" fill="#1DB954"/>
@@ -35,25 +60,29 @@
   </div>
 
   <!-- Error toast -->
-  <div class="chat-error" id="chat-error" role="alert" hidden>
-    <span id="chat-error-text"></span>
-    <button class="chat-error-retry" id="chat-error-retry" hidden>Retry</button>
-    <button class="chat-error-dismiss" id="chat-error-dismiss" aria-label="Dismiss error">&times;</button>
+  <div class="chat-error" id="chat-error" data-chat-role="error" role="alert" hidden>
+    <span id="chat-error-text" data-chat-role="error-text"></span>
+    <button class="chat-error-retry" id="chat-error-retry" data-chat-role="error-retry" hidden>Retry</button>
+    <button class="chat-error-dismiss" id="chat-error-dismiss" data-chat-role="error-dismiss" aria-label="Dismiss error">&times;</button>
   </div>
 
   <!-- Input bar -->
   <div class="chat-input-bar">
-    <form class="chat-input-form" id="chat-form" autocomplete="off">
+    <form class="chat-input-form" id="chat-form" data-chat-role="form" autocomplete="off">
       <textarea
         class="chat-input"
         id="chat-input"
+        data-chat-role="input"
         rows="1"
         placeholder="Ask about your listening history..."
         aria-label="Message"
         enterkeyhint="send"
       ></textarea>
-      <button class="chat-send-btn" id="chat-send-btn" type="submit" aria-label="Send message" disabled>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      {# U-6 · stop: a turn that is streaming can be aborted, and the transcript
+         keeps what already arrived. #}
+      <button class="ui-btn ui-btn-secondary chat-stop-btn" id="chat-stop-btn" data-chat-role="stop" type="button" hidden>Stop</button>
+      <button class="chat-send-btn" id="chat-send-btn" type="submit" data-chat-role="send" aria-label="Send message" disabled>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
       </button>
     </form>
   </div>
@@ -63,5 +92,4 @@
 {% block scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/sql.min.js"></script>
-<script src="/static/chat.js"></script>
 {% endblock %}

@@ -92,10 +92,27 @@
 {%- else -%}
 {%- set _spotify_class = "ui-btn ui-btn-primary ui-track-action-spotify" -%}
 {%- endif -%}
-<div class="ui-track-actions" data-track-actions role="group" aria-label="Track actions for {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}">
+<div class="ui-track-actions" data-track-actions role="group" aria-label="Track actions for {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}"
+     {#- F-1 · the context the chat layer needs when this row is swiped.  On the
+         row itself, not on a fourth action: the B-6 row is pinned at three
+         actions (tests/test_action_row.py), and a chat seed is not one of
+         them. -#}
+     data-track-seed-id="{{ _link.track_id or '' }}"
+     data-track-seed-name="{{ _name }}"
+     data-track-seed-artist="{{ _artist }}">
   {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _link.track_id or '' }}">Add to queue</button>
   {% endif %}<a class="{{ _spotify_class }}" data-track-action="spotify" href="{{ _link.web_url }}"{% if _link.uri %} data-spotify-uri="{{ _link.uri }}"{% endif %} target="_blank" rel="noopener">Open on Spotify</a>
   <a class="ui-btn ui-btn-secondary ui-track-action-context" data-track-action="context" href="{{ _context_href }}">{{ context_label }}</a>
+  {#- F-1 · the chat force in the row: a swipe on the row opens the sheet
+      pre-seeded with this track, and this button is the same act for anyone
+      without a pointer.  It carries the track's name, artist and id, which is
+      what "pre-seeded with that track's context" means — the sheet posts a
+      question naming this track, in the owner's own thread. -#}
+  <button type="button" class="ui-btn ui-btn-ghost ui-track-ask" data-track-ask data-testid="track-ask"
+          data-track-id="{{ _link.track_id or '' }}" data-track-name="{{ _name }}" data-track-artist="{{ _artist }}"
+          aria-label="Ask the assistant about {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+  </button>
 </div>
 {%- endmacro -%}
 
