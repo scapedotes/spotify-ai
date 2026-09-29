@@ -336,12 +336,17 @@ is **H-7**'s item; it has not been rehearsed.
 
 ## A-13's decision and its monthly line
 
-**A-13** is open — no cold start has been timed, on the deployed URL or anywhere else, and this item
-does not fake one (rule 5 of the campaign: never simulate the missing half). What H-6 owes it is the
+**A-13 is measured (2026-09-30).** The cold start from `minScale=0` is **4.1–5.3 s** (two samples,
+mean 4.7 s) against **0.13–0.30 s** warm, timed on the deployed URL with
+`curl -w '%{time_total}'` and confirmed by Cloud Run's own `Starting new instance. Reason:
+AUTOSCALING` log line; the method, the commands and the log are recorded in
+`docs/deployment-status.md` (§ *A-13 · the measured cold start*). What H-6 owes it is the
 **decision and its price**, in the same place as the database question.
 
-**Decision: `minScale=0` stays.** Paying for warmth is not justified by any measurement that exists
-today, and it would break the ≤ $20/month target on its own. The deployed shape is
+**Decision: `minScale=0` stays.** The measured penalty is 4–5 s on the *first* interaction after an
+idle period — not on every request, because a session then keeps the instance warm — and paying for
+warmth is not justified by any measurement that exists today, and it would break the ≤ $20/month
+target on its own. The deployed shape is
 `--cpu=2 --memory=2Gi --concurrency=40 --min-instances=0 --max-instances=3 --timeout=3600`
 (`deploy/gcp/cloudbuild.yaml`), and the repo's own deployment plan already describes request-based
 billing for this service (`docs/gcp-deployment-plan.md`: "CPU is throttled to ~0 between requests").
@@ -360,16 +365,23 @@ billing account per month, the repository's own figure (`docs/gcp-deployment-pla
 so the cheapest reading of a warm instance at the deployed shape is **≈ $25/month**, and that is
 still over the ≤ $20/month target on its own.
 
-**The trigger that flips it:** A-13's own measurement — when the real cold start is known, and only
-if it exceeds the page budget **H-1** sets, buy warmth. In that case downsize the service to
+**The trigger that flips it:** A-13's own measurement — **now taken (4.1–5.3 s from zero)**, and it
+has not flipped the default, because the budget that would have to be breached does not yet bound a
+cold start. When a page budget that **H-1** sets names a cold-start figure, buy warmth only if the
+measured 4–5 s exceeds it. In that case downsize the service to
 1 vCPU / 512 MiB first (≈ $10/month idle) and re-measure, because the deployed shape's warm price
 (≈ $26–105/month) is larger than every database line on this ladder. **H-6 does not set the
 cold-start threshold** — inventing one here would be exactly the "decision without numbers" the
-roadmap is trying to retire. A-13 records the measured cold start in
+roadmap is trying to retire, and `docs/performance-budget.md` (H-1) says in terms that it does *not*
+bound a cold start. A-13 records the measured cold start in
 `docs/deployment-status.md`; H-1 writes the budget; this table prices the two options.
 
 The now-playing poll interval A-13 also asks for (a phone unlocked dozens of times a day must not
-wake an instance each time) is not set here either — it depends on the same measurement.
+wake an instance each time) is **30 s, gated on the tab being visible** — stated, and priced here as
+zero: a locked or backgrounded phone sends nothing at all, so the strip never wakes an instance while
+the owner is not using the app, and the first refresh after an unlock is the request the owner's own
+action already requires. The interval and that reasoning are recorded with the measurement in
+`docs/deployment-status.md`.
 
 ---
 
@@ -413,7 +425,7 @@ whole reason the default keeps `minScale=0`.
 | Neon p95, cold start, account-level price (rung 2) | **not measured** — no account exists | **H-4**, then the `--dsn` command above |
 | VM p95 on an `e2-small` | **not measured** — no VM exists; the 1-CPU cap is the conservative stand-in | **H-7**'s restore drill, then the `--dsn` command |
 | Same-fixture comparison across rungs | **not met** — same statements and row counts, different rows | **H-2**/**H-3**, or a scratch database the owner approves |
-| Cold start from `minScale=0` | **not measured** — needs the deployed URL | **A-13** |
+| Cold start from `minScale=0` | **measured** — 4.1–5.3 s from zero (2 samples, mean 4.7 s) vs 0.13–0.30 s warm, 2026-09-30, revision `spotify-ai-00012-hj9` | `docs/deployment-status.md` § *A-13 · the measured cold start* (re-run its two commands) |
 | The ≤ $20/month target | **arithmetic only** — no billing read exists | **H-8**'s budget alerts and the digest's monthly cost line |
 | Region-exact Cloud SQL prices (Stockholm) | read from the page's default region (`us-central1`) | read the `europe-north2` row of Google's pricing page |
 

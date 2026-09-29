@@ -23,16 +23,17 @@ would target nothing, so :func:`available_controls` offers exactly
 ``("transfer",)`` and the route refuses the rest rather than sending a request
 that cannot land.
 
-**The poll interval is the repository's documented default, not A-13's
-measurement.**  :data:`POLL_INTERVAL_SECONDS` is 30 s — the interval the
-dashboard's own stats bar already polls at (``docs/caching-strategy.md``, I-10,
-inside the 300 s cache TTL) — because A-13 has recorded no cold-start number and
-``docs/cost-ladder.md`` (§ *A-13's decision and its monthly line*) says the
-now-playing interval "is not set here either — it depends on the same
-measurement".  The poll is also gated on the tab being visible
-(``partials/_now_playing.html``), which is A-13's actual constraint: a phone
-unlocked dozens of times a day must not wake an instance on every unlock.  When
-A-13 records its number, this constant is the one line that changes.
+**The poll interval is A-13's, and A-13 has now measured.**  :data:`POLL_INTERVAL_SECONDS` is 30 s —
+the interval the dashboard's own stats bar already polls at (``docs/caching-strategy.md``, I-10,
+inside the 300 s cache TTL) — and the poll is gated on the tab being visible
+(``partials/_now_playing.html``).  A-13 measured the cold start from ``minScale=0`` on 2026-09-30
+(**4.1–5.3 s** from zero, 0.13–0.30 s warm; ``docs/deployment-status.md`` § *A-13 · the measured cold
+start*) and kept ``minScale=0`` (``docs/cost-ladder.md`` § *A-13's decision and its monthly line*).
+The interval stays at 30 s because it cannot add a wake of its own: a locked or backgrounded phone
+becomes hidden, the trigger's condition is false, and no request is sent at all, so the strip never
+wakes an instance while the owner is not using the app — the first refresh after an unlock is the
+request the owner's own action already requires.  If a page budget ever bounds a cold start below the
+measured 4–5 s, the answer is warmth, not a shorter interval.
 """
 
 import logging

@@ -16,7 +16,7 @@ roadmap Phase 0.
 | Resource | State |
 |---|---|
 | Cloud Run service `spotify-ai` | Ready. Canonical URL `https://spotify-ai-rhstl3e6ra-ma.a.run.app`. |
-| Revisions | `spotify-ai-00010-2ff` (**current**, image tag `app:24e3d6e` = `feat/personalization-learning-loop`'s tip), `spotify-ai-00009-8xc`, `spotify-ai-00004-shc` (image tag `app:9f2a04e`), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the stale one). **Corrected 2026-09-26 22:15 CEST** — three documents in this set named three different "current" revisions (`00004`, `00009`, `00010`) with no reconciliation; this line is now the single measured value, re-read with `gcloud run revisions list --service spotify-ai --region europe-north2`. |
+| Revisions | Latest master deploy: the image tag is `master`'s short SHA, asserted by `deploy/gcp/verify_deploy.sh` on every deploy (A-5). At the A-5/A-13 measurement (2026-09-30) the running revision was `spotify-ai-00012-hj9`, image tag `app:0454ec6`; before it `spotify-ai-00010-2ff` (image tag `app:24e3d6e` — the stale revision A-5 replaced), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the original stale one). Re-read with `gcloud run revisions list --service spotify-ai --region europe-north2`. |
 | Request timeout | **3600 s** — set for SSE chat streams. |
 | Scaling | `minScale` unset (→ 0), `maxScale` 3. |
 | Ingress | `all`. |
@@ -94,6 +94,97 @@ APPWRITE_DATABASE_ID=lunaclone
    LRU map and a real `Retry-After`; `RATE_LIMIT_TRUST_FORWARDED_HEADERS=true` is set on revision
    `spotify-ai-00007-ldr`. → **KI-007/KI-008**, **P0-7: done** (verified by tests, not yet by a
    real client's forwarded address).
+
+## A-5 · the deploy assertion, run by the deploy itself (verified 2026-09-30)
+
+`scripts/deploy.sh` now runs `deploy/gcp/verify_deploy.sh` **unconditionally** — no flag skips it —
+after the revision reports Ready and before the Cloud Run Jobs are re-pointed, so a deploy cannot be
+called green while any of A-5's three criteria is false. Measured on the deployed URL 2026-09-30
+(revision `spotify-ai-00012-hj9`, image tag `app:0454ec6` = `HEAD`):
+
+```
+PASS  deployed image tag matches HEAD's short SHA — running …/spotify-ai/app:0454ec6 (tag 0454ec6), expected tag 0454ec6
+PASS  GET /favicon.ico answers 307 — HTTP 307, expected 307
+PASS  the deployed chat.js contains its fix marker — HTTP 200, 35978 bytes, 1 occurrence(s) of 'failed to handle SSE event'
+
+all A-5 assertions passed against https://spotify-ai-rhstl3e6ra-ma.a.run.app (tag 0454ec6)
+```
+
+The same command run against the revision A-5 replaced (`app:24e3d6e`) failed the first line and
+named both tags — which is the point: KI-002 was a stale revision nothing checked. The egress flag
+A-5 pairs with the redeploy lives in `deploy/gcp/cloudbuild.yaml` and on the live service
+(`run.googleapis.com/vpc-access-egress=private-ranges-only`, KI-021), and the service carries
+`minScale` unset → 0 with `maxScale=3`, `startup-cpu-boost=true`.
+
+**Three defects in the deploy's own gate had to be fixed before any run could be green** (all in
+`smoke/test_deployed.py`, each now pinned offline by `tests/test_smoke_deployed_engine.py`): the chat
+check read an httpx *streaming* response's `.text`, which raises `ResponseNotRead` — a `StreamError`,
+not an `HTTPError`, so it escaped the check's handler and failed the run with a traceback; the
+SQL-shape check demanded a literal `" FROM "` and rejected the model's own multi-line
+`SELECT SUM(plays) AS total_plays\nFROM daily_listening;`; and the 380 px browser check navigated with
+no `Authorization` header, so a service behind Cloud Run IAM answered 403 and the criterion could
+never pass. With those fixed, `bash scripts/deploy.sh` exits 0: A-5's assertions pass, all eight smoke
+checks pass, and the nine Cloud Run Jobs are re-pointed at the new tag.
+
+## A-13 · the measured cold start, and the min-instances decision
+
+Measured against revision `spotify-ai-00012-hj9` (the deployed shape: 2 vCPU / 2 GiB,
+`concurrency=40`, `minScale` unset → 0, `maxScale=3`, `startup-cpu-boost=true`). **Method:** stop all
+traffic (nothing polls this service — no uptime check exists), let the instance scale to zero, then
+time the *first* request with `curl -w '%{time_total}'`; the cold start is confirmed from Cloud Run's
+own log line rather than inferred from the latency.
+
+| Sample | Idle window (UTC) | First request `GET /health` | Immediately after (warm) |
+|---|---|---|---|
+| 1 | 22:31:21 → 22:52:21 (21 min) | **5.273 s** | 0.205 s |
+| 2 | 22:53:58 → 23:14:59 (21 min) | **4.108 s** | 0.130 s |
+| warm baseline (10 samples) | — | — | 0.130–0.304 s |
+
+The commands that produced them (each request re-mints the token; the two idle windows ran
+unattended):
+
+```bash
+URL=https://spotify-ai-rhstl3e6ra-ma.a.run.app
+TOKEN=$(gcloud auth print-identity-token --audiences=$URL)
+curl -s -o /dev/null -w '%{time_total}\n' -H "Authorization: Bearer $TOKEN" "$URL/health"
+gcloud logging read 'resource.type="cloud_run_revision"
+  AND resource.labels.service_name="spotify-ai"
+  AND textPayload=~"Starting new instance"' \
+  --limit=5 --freshness=1h --format='value(timestamp,textPayload)'
+```
+
+The log confirms both were genuine cold starts, at the second the request arrived (and the app is
+serving ~3.6–5.0 s after the instance start):
+
+```
+2026-09-29T22:52:21.253163Z  Starting new instance. Reason: AUTOSCALING - … or no existing capacity for current traffic.
+2026-09-29T22:52:25.813062Z  INFO:     Started server process [1]
+2026-09-29T23:14:59.033835Z  Starting new instance. Reason: AUTOSCALING - … or no existing capacity for current traffic.
+2026-09-29T23:15:02.331897Z  INFO:     Started server process [1]
+```
+
+**The number: 4.1–5.3 s from zero (2 samples, mean 4.7 s), against 0.13–0.30 s warm.** The cold start
+is paid once per idle period — the instance then stays warm for the next requests of the session —
+not once per request.
+
+**The min-instances decision, and its price, live in `docs/cost-ladder.md`** (§ *A-13's decision and
+its monthly line*): `minScale=0` stays, because one warm instance costs ≈ **$25/month** over the
+≤ $20/month target on its own, while the measured penalty is 4–5 s on the first interaction after an
+idle period. **The trigger that would flip it is a page budget that bounds a cold start —
+`docs/performance-budget.md` (H-1) explicitly does not bound one** ("nothing here bounds a cold
+start"), so this record states the number and names the threshold as H-1's to set rather than
+inventing one.
+
+**The now-playing poll interval: 30 s, and only while the tab is visible**
+(`playback.POLL_INTERVAL_SECONDS`; the trigger is
+`hx-trigger="load, every 30s [document.visibilityState === 'visible']"`). A locked or backgrounded
+phone sends **nothing** — when the phone locks, the page becomes hidden and polling stops, so an idle
+instance is never kept awake and never woken by the strip while the owner is not using the app. The
+first refresh after an unlock is the request the owner's own action already requires (the resume or
+reload that shows the strip), so the poll adds no wake of its own; when that lands on a
+scaled-to-zero instance it is the 4–5 s above, once per idle period. 30 s also matches the
+dashboard's stats bar and sits inside the 300 s cache TTL (I-10). If a future page budget bounds a
+cold start below 4–5 s, the answer is warmth (`minScale=1`), not a shorter interval.
 
 ## What still does not work in the cloud (re-verified 2026-09-26)
 
@@ -259,13 +350,15 @@ runs whether or not anyone opens the app.
 ## Redeploy procedure (what Phase 0 will automate)
 
 ```bash
-scripts/deploy.sh                  # build, deploy, wait, assert the tag, smoke test
-scripts/deploy.sh --skip-smoke     # build + deploy only
+scripts/deploy.sh                  # build, deploy, wait, assert (A-5), smoke test
+scripts/deploy.sh --skip-smoke     # build, deploy and assert A-5 only
 ```
 
 It tags the image with `git rev-parse --short HEAD`, warns when the tree is dirty (because then the
 tag does not describe everything in the image), waits for `Ready`, fails if the running image is not
-the tag it just built, and then runs `smoke/test_deployed.py`. The manual equivalent, if you need it:
+the tag it just built, then runs `deploy/gcp/verify_deploy.sh` — A-5's assertions (the tag, the
+`/favicon.ico` 307, the chat.js fix marker), which no flag skips — and finally
+`smoke/test_deployed.py`. The manual equivalent, if you need it:
 
 ```bash
 gcloud builds submit --config deploy/gcp/cloudbuild.yaml \
