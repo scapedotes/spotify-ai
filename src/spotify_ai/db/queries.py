@@ -5254,3 +5254,67 @@ def unknown_artist_tracks(
         artist_id=int(artist_id),
         limit=_clamped(limit, UNKNOWN_LIMIT_MAX),
     )
+
+
+# ---------------------------------------------------------------------------
+# Setlist creator (G-3) — the catalogue rows a pasted setlist could match
+# ---------------------------------------------------------------------------
+
+
+def setlist_catalogue_candidates(
+    artist_keys: list[str],
+    title_keys: list[str],
+    title_prefixes: list[str],
+) -> TextClause:
+    """The catalogue rows a pasted setlist could match — one statement per paste.
+
+    ``services.setlist_creator`` normalises every pasted line and hands this
+    statement three bound lists: the artists the paste named, the *exact*
+    normalised titles, and those titles with their trailing decorations
+    stripped, as prefixes.  The statement returns the **superset** of rows those
+    could match and makes no decision about which line matched what — that
+    decision is Python's, on both sides of the comparison, so the matching rule
+    lives in one place (G-3's module docstring states why).
+
+    Two properties are load-bearing:
+
+    * **equality and prefix only — never `%term%` similarity.**  ``LIKE
+      'prefix%'`` matches a catalogue name that *starts with* the pasted,
+      stripped title, which is the loose tier's shape: ``strip_decorations``
+      only ever removes a title's **suffix**, so a catalogue name begins with
+      its own stripped form.  A near-match that guessed the wrong song is
+      exactly the silent failure G-3's *"listed rather than dropped"* exists to
+      prevent, so nothing fuzzier is here.
+    * **the artist branch is an equality on the normalised name**, so the
+      statement does not scan the catalogue per line: the whole paste is one
+      query, and a title-only line (which named no artist) is still reachable
+      through the exact-title branch.
+
+    The prefixes are escaped by :func:`_like_term` before ``%`` is appended, so a
+    pasted title containing ``_`` or ``%`` means those characters and not a
+    wildcard.  An empty list is a legitimate argument — ``ANY('{}')`` is false,
+    which is the right answer for a paste that named no artists.
+    """
+    return text(
+        """
+        SELECT
+            t.id            AS track_id,
+            t.name          AS title,
+            a.id            AS artist_id,
+            a.name          AS artist,
+            t.duration_ms   AS duration_ms,
+            t.spotify_uri   AS spotify_uri
+        FROM tracks AS t
+        JOIN artists AS a ON a.id = t.artist_id
+        WHERE lower(btrim(a.name)) = ANY(:artist_keys)
+           OR lower(btrim(t.name)) = ANY(:title_keys)
+           OR lower(btrim(t.name)) LIKE ANY(:title_prefixes)
+        ORDER BY t.id ASC
+        """
+    ).bindparams(
+        artist_keys=[str(key) for key in artist_keys],
+        title_keys=[str(key) for key in title_keys],
+        title_prefixes=[
+            f"{_like_term(str(prefix))}%" for prefix in title_prefixes if prefix
+        ],
+    )
