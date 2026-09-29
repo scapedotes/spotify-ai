@@ -590,3 +590,47 @@ owner — the gate refuses a register entry no roadmap item cites).
 **Pushed.** `gitlab` and `origin` both at `ae1b503`, MR !1 head matches. Nothing deployed; the app
 runs locally on **http://localhost:8765** (and **http://100.119.23.61:8765** over the tailnet) against
 the live database.
+
+
+## Wave 21 — 2026-09-29T00:02:56Z: five items landed, and the suite measured against a base
+
+**Landed (78/102 = 76.5 %), pushed to gitlab and origin at `95756fa`:** `80da0b9` E-6 (ported, not
+cherry-picked), `42b4463`+`a0e2aea` D-7, `c73e4c7` E-5, `64b0d2c`+`8c95218` D-3, `f80fde7` D-8, and
+`95756fa` the integration repair.
+
+**Every conflict was resolved by hand, and the dangerous pattern is now understood.** The registries —
+`sw.js` `OFFLINE_SURFACES`, `surfaces.py` `SURFACES`, both test ratchets — each had two sides adding
+their own entry, which is safe to keep both of. The trap is a file where two constructs share ONE
+closing line: `schemas.py` had two classes whose docstrings both closed on the same `"""`, and
+`test_offline_states.py` two nested dict entries sharing seven closing lines. A keep-both resolution
+there emits one closer for two constructs — **it compiles**, and `py_compile` alone passed on a wrong
+resolution three times in this session. What caught it: counting route decorators (59 → 62, exactly
+D-8's three routes), counting registrations, and reading the shared segment before splitting it.
+Two earlier attempts are recorded in the transcript: one duplicated an entire module tail while
+compiling cleanly, one left `SURFACES` with an unmatched `)`.
+
+**Two verification gaps the children's own runs missed.** D-3 shipped `create_similar_source_tracks`
+and `create_similar_candidates` with no property tests, so the ratchet was red; its report claimed
+"1245 passed, 0 failed over my tests plus every module I touched" and that file was not among them.
+D-8's `playlist_export_rows` registry entry and its import were lost when its duplicate copy of E-6's
+test class was dropped in the merge. Both fixed in `95756fa`; the ratchet reads **232 passed**.
+
+**The full suite cannot be run as one process on this host, and that predates this wave.** It
+segfaults (exit 139) at garbage-collection time — once mid-test in `test_analytics_service.py`, once
+during collection, once on the first 28 files. Measured against the pre-wave base `3ab11c8` in a
+throwaway worktree, with the same file set: **the base segfaults on all three attempts too**, and its
+first-28-file chunk gives **the same 4 failed and 16 errors** the current tree gives. So the crash and
+those 20 results are the environment, not the wave. Run in six chunks the current tree reads: chunk 1
+4 failed / 956 passed / 16 errors (identical at base; the wave adds ~93 passing tests), chunk 2
+**22 failed** (the `test_doc_freshness.py` counters, I-4's), chunk 3 641 passed clean, chunk 5 1 failed
+that does not reproduce on a re-run, and chunks 4 and 6 crashed — chunk 4 re-run clean at **856
+passed, 3 skipped**. Net: no failure is attributable to this wave, and the standing red remains the 22
+documented counters.
+
+**GitLab Duo's first review of this wave failed on a server-side session conflict** ("GitLab Duo is
+already responding to this chat in another tab"), not on the diff: no local duo process existed, the
+collision was GitLab's own session state, and the run aborted with exit 1 after 4673 log lines. A
+retry was launched. Its one partial observation was checked and is a false alarm: `services/unknown.py`
+uses the slug `unknown` while `surfaces.py` and `sw.js` register `unknown-tracks` — but those are two
+different registries with different naming conventions, exactly as E-4 has hub slug `genres` and
+surface `genre-explore`. The retry's brief says so explicitly so it does not re-report it.
