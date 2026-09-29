@@ -196,6 +196,38 @@ def normalize_title(value: Any) -> str:
     return normalize_name(strip_decorations(str(value or "")))
 
 
+#: Every apostrophe spelling to try against the catalogue: the plain one, plus
+#: each typographic form :data:`_APOSTROPHES` folds.  Derived from that table so
+#: the two cannot drift apart.
+_SQL_APOSTROPHES: tuple[str, ...] = tuple(
+    sorted({"'"}.union(chr(code) for code in _APOSTROPHES if code != ord("'")))
+)
+
+
+def _sql_spellings(value: Any) -> tuple[str, ...]:
+    """The spellings of *value* the statement's ``lower(btrim(name))`` may meet.
+
+    The statement compares the raw catalogue spelling — ``lower`` and ``btrim``
+    only, no NFKC, no quote folding — against the keys it is handed, so the folded
+    key alone does not cover it: a row tagged ``Don’t`` is not reachable by the
+    key ``don't``.  Measured on the live library, 331 of its 84,230 track names
+    and 12 of its 19,654 artist names have a ``casefold`` form that differs from
+    their ``lower`` one, overwhelmingly for exactly this reason.  Naming an artist
+    usually hid the gap (that branch fetched the row anyway); the title branch is
+    the only way in for a line that names none, and it is where the miss showed.
+
+    Returning several spellings keeps the statement a *superset*; the decision
+    itself stays in Python, where both sides go through :func:`normalize_name`.
+    """
+    text = _WHITESPACE.sub(" ", unicodedata.normalize("NFKC", str(value or ""))).strip()
+    if not text:
+        return ()
+    spellings = {normalize_name(text)}
+    for apostrophe in _SQL_APOSTROPHES:
+        spellings.add(text.lower().replace("'", apostrophe))
+    return tuple(sorted(spellings))
+
+
 # ---------------------------------------------------------------------------
 # The parsed line and the catalogue track
 # ---------------------------------------------------------------------------
@@ -442,20 +474,32 @@ def catalogue_query_keys(
     ``(artist_keys, title_keys, title_prefixes)`` — the artists named, the exact
     normalised titles, and the *suffix-stripped* titles as prefixes.  The third
     is what makes the statement a superset of the loose tier (a catalogue name
-    starts with its own stripped form); both spellings of each prefix are sent
-    (the folded one and the plain lower-cased one) because the SQL compares with
-    ``lower``/``btrim`` rather than NFKC.
+    starts with its own stripped form).
+
+    Every name is sent in **several spellings** (:func:`_sql_spellings`), because
+    the statement compares ``lower(btrim(name))`` and therefore cannot fold what
+    :func:`normalize_name` folds.  Sending only the folded key silently missed
+    every catalogue row whose own tag spells an apostrophe the typographic way —
+    the paste's ``Don't`` against the tag's ``Don’t`` matched nothing, and G-3's
+    rule is that a line the catalogue *holds* must never be reported as missing.
     """
-    artist_keys = _distinct(entry.artist_key for entry in entries)
-    title_keys = _distinct(entry.title_key for entry in entries)
+    artist_keys = _distinct(
+        candidate
+        for entry in entries
+        if entry.artist
+        for candidate in _sql_spellings(entry.artist)
+    )
+    title_keys = _distinct(
+        candidate
+        for entry in entries
+        if entry.title
+        for candidate in _sql_spellings(entry.title)
+    )
     prefixes = _distinct(
         candidate
         for entry in entries
         if entry.title
-        for candidate in (
-            entry.loose_title_key,
-            strip_decorations(entry.title).strip().casefold(),
-        )
+        for candidate in _sql_spellings(strip_decorations(entry.title))
     )
     return artist_keys, title_keys, prefixes
 

@@ -384,6 +384,35 @@ class TestTheStatement:
         assert titles == ["lovesong", "plainsong"]
         assert prefixes == ["lovesong", "plainsong"]
 
+    def test_a_plain_apostrophe_also_sends_the_typographic_spelling(self) -> None:
+        """The statement compares raw ``lower(btrim(name))`` and cannot fold.
+
+        Sending only the folded key made a tag written ``Don’t`` invisible to a
+        paste written ``Don't`` — the catalogue *held* the track and G-3's rule
+        says it must not read as missing.
+        """
+        entries = sc.parse_setlist("Chromeo - Don't Turn The Lights On")
+        artists, titles, prefixes = sc.catalogue_query_keys(entries)
+        assert artists == ["chromeo"]
+        # The folded key, then one spelling per apostrophe the fold knows about,
+        # in the order ``_distinct`` sorts them by codepoint: ' ` ´ ‘ ’.
+        assert titles == [
+            "don't turn the lights on",
+            "don`t turn the lights on",
+            "don´t turn the lights on",
+            "don‘t turn the lights on",
+            "don\u2019t turn the lights on",
+        ]
+        assert prefixes == titles
+
+    def test_every_apostrophe_the_fold_knows_is_also_sent_to_the_database(self) -> None:
+        """Coverage, not just the U+2019 case: any character the fold maps to ``'``."""
+        folded = {chr(code) for code in sc._APOSTROPHES}
+        entries = sc.parse_setlist("Chromeo - Don't Turn The Lights On")
+        _, titles, _ = sc.catalogue_query_keys(entries)
+        sent = {char for title in titles for char in title if char in folded | {"'"}}
+        assert sent == folded | {"'"}
+
 
 # ---------------------------------------------------------------------------
 # The page
@@ -524,3 +553,49 @@ class TestLiveDatabase:
             assert "catalogue rows carry it" in row.why
         else:
             assert "one catalogue row carries it" in row.why
+
+    def test_a_title_only_line_with_a_plain_apostrophe_is_not_reported_missing(
+        self,
+    ) -> None:
+        """The statement's own contract, against the live catalogue.
+
+        This library holds the same title spelled two ways: five rows tagged with
+        U+0027 and one with U+2019 (track 520).  The statement's title branch
+        compares the *key list* against the tag's raw ``lower(btrim(name))``, so
+        the folded key alone reached the five and silently missed 520 — and for a
+        line that names no artist the title branch is the only way in.  The
+        shipped key list must reach all of them.
+        """
+        entries = sc.parse_setlist("Don't Turn The Lights On")
+        _, keys, _ = sc.catalogue_query_keys(entries)
+
+        async def run(bound_titles: list[str]) -> set[int]:
+            engine = create_async_engine(async_engine.url, poolclass=NullPool)
+            try:
+                async with AsyncSession(engine) as session:
+                    result = await session.execute(
+                        setlist_catalogue_candidates([], bound_titles, [])
+                    )
+                    return {int(row[0]) for row in result.all()}
+            finally:
+                await engine.dispose()
+
+        pre_fix = asyncio.run(run(["don't turn the lights on"]))
+        assert 520 not in pre_fix, "the folded key alone must not reach the tagged row"
+        shipped = asyncio.run(run(keys))
+        assert 520 in shipped, "the shipped key list must reach the tagged row"
+        assert pre_fix <= shipped, "every spelling widens the candidate superset"
+
+    def test_a_named_artist_still_resolves_the_same_tagged_title(self) -> None:
+        """The artist branch alone fetched this row, so pin it as unchanged.
+
+        Both spellings of the paste must resolve to the *same* track: this is the
+        case that masked the title-branch gap, and it must not regress.
+        """
+        straight = self._build("Chromeo - Don't Turn The Lights On")
+        typographic = self._build("Chromeo - Don\u2019t Turn The Lights On")
+        (row,) = straight.rows
+        assert row.matched, row.why
+        (tagged,) = typographic.rows
+        assert tagged.matched, tagged.why
+        assert row.track_id == tagged.track_id
