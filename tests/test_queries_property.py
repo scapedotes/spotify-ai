@@ -1617,6 +1617,33 @@ class TestTrackContextBuilders:
         )
 
 
+class TestTheLyricsLookup:
+    """``get_track_lyrics_lookup`` — one track's provider signature (F-4)."""
+
+    def test_it_projects_the_four_fields_of_the_signature(self) -> None:
+        stmt = queries.get_track_lyrics_lookup(track_id=26)
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt).lower()
+        for column in ("track_name", "artist_name", "album_name", "duration_ms"):
+            assert column in sql, column
+        # The album is a LEFT JOIN: a track with no album row is still a track
+        # whose lyric can be searched for by name.
+        assert "left join albums al on al.id = t.album_id" in sql
+        assert "where t.id = :track_id" in sql
+
+    @given(track_id=positive_ints)
+    @settings(max_examples=20)
+    def test_a_track_id_is_bound_as_an_int(self, track_id: int) -> None:
+        stmt = queries.get_track_lyrics_lookup(track_id=str(track_id))
+        assert stmt._bindparams["track_id"].value == track_id
+
+    @given(track_id=positive_ints)
+    @settings(max_examples=20)
+    def test_it_is_pure(self, track_id: int) -> None:
+        first = str(queries.get_track_lyrics_lookup(track_id))
+        assert str(queries.get_track_lyrics_lookup(track_id)) == first
+
+
 class TestRelatedMemories:
     """``get_related_memories`` — a best-effort text match, escaped."""
 
@@ -2203,6 +2230,9 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         "get_track_audio_features",
         "get_track_header",
         "get_track_play_history",
+        # F-4's lyrics lookup: the track whose lyric is being asked for is the
+        # subject, and a lookup of no track is not a lookup.
+        "get_track_lyrics_lookup",
         "get_artist_header",
         "get_artist_top_tracks",
         # C-12's year-scoped five: the *year* is the whole subject of each, and

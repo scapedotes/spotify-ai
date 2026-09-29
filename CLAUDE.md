@@ -183,13 +183,13 @@ uv run pytest -v --tb=short smoke/ -m live                    # live smoke (need
 
 - **Data ends March 2026** — use `--period 365` or explicit date ranges; relative short periods return empty
 - **Web search is simulated** — `WebSearchHandler` uses LLM knowledge only, no real HTTP fetch
-- **Genius scraping is fragile** — regex on `data-lyrics-container`; may break if Genius changes HTML
+- **Lyrics come from LRCLIB (F-4)** — key-less, but its terms require a descriptive `User-Agent` on every request and honouring `Retry-After` on a 429; the Genius scraper and its `data-lyrics-container` regex were retired by F-4
 - **Vector dims are hardcoded** — `feature_vector`=12d, `semantic_vibe_vector`=128d, `memory_vector`=256d; changing requires model + query + service updates
 - **Migration semicolon split** — multi-statement functions must use `$$` dollar-quoting
 - **Spotify OAuth (PKCE)** — `/api/spotify/*` routes implement PKCE OAuth flow; requires `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` in env
 - **Spotify OAuth broker** — `https://auth.lunaclone.me` (Appwrite Function `spotify-oauth`, project `69e55525003b3a548682`, DB `lunaclone`) owns the Spotify credentials and the registered redirect URI `https://auth.lunaclone.me/callback`. Set `SPOTIFY_BROKER_URL` + `APPWRITE_*` to read tokens from it via `GET /api/spotify/connect`; leaving `SPOTIFY_BROKER_URL` empty falls back to the in-app PKCE flow
 - **API otherwise open** — Non-Spotify endpoints are `CORS: *` with no auth. Personal tool — don't expose publicly.
-- **Enrichment keys optional** — `GENIUS_API_KEY`, `NEWSAPI_API_KEY` missing → graceful degradation
+- **Enrichment keys optional** — `NEWSAPI_API_KEY` missing → graceful degradation (lyrics need no key at all)
 
 ---
 
@@ -204,8 +204,8 @@ uv run pytest -v --tb=short smoke/ -m live                    # live smoke (need
 | `LLM_PROVIDER` | LLM to use: `proxy` / `bedrock` / `oracle_genai` / `alibaba_tongyi` / `azure_openai` / `google_vertexai` |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | LiteLLM proxy auth |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` | Spotify OAuth (required for /api/spotify endpoints) |
-| `GENIUS_API_KEY` | Lyrics enrichment (optional) |
 | `NEWSAPI_API_KEY` | Cultural enrichment (optional) |
+| `LYRICS_USER_AGENT` | Client identity LRCLIB's terms require on every lyrics request (has a default) |
 | `S3_BUCKET` | Cloud export via S3 (optional) |
 | `ORACLE_NAMESPACE`, `ORACLE_BUCKET` | Cloud export via Oracle Object Storage (optional) |
 | `CLOUD_STORAGE_PROVIDER` | Override storage provider (defaults to CLOUD_PROVIDER) |

@@ -94,6 +94,25 @@ def _changed_rows(result: EnrichmentResult) -> bool:
     )
 
 
+def _duration_seconds(value: Any) -> int | None:
+    """A track's length in whole seconds, or ``None`` when it is unknown (F-4).
+
+    The lyrics provider's exact signature takes seconds (it matches a length
+    within ±2 s), while the catalogue stores milliseconds.  ``None`` is passed
+    through rather than turned into 0: "we do not know how long this track is"
+    must stay a missing signature field, not a claim that it lasts no time.
+    """
+    if value is None:
+        return None
+    try:
+        milliseconds = int(value)
+    except TypeError, ValueError:
+        return None
+    if milliseconds <= 0:
+        return None
+    return int(round(milliseconds / 1000))
+
+
 class EnrichmentPipeline:
     """Orchestrate lyrics, cultural, vibe, audio, and stats enrichment across tracks.
 
@@ -350,6 +369,8 @@ class EnrichmentPipeline:
                     artist_name,
                     mode,
                     result,
+                    album_name=track.get("album_name"),
+                    duration_seconds=_duration_seconds(track.get("duration_ms")),
                 )
             except Exception:
                 logger.exception("Error enriching track %d", track_id)
@@ -363,6 +384,9 @@ class EnrichmentPipeline:
         artist_name: str,
         mode: str,
         result: EnrichmentResult,
+        *,
+        album_name: str | None = None,
+        duration_seconds: int | None = None,
     ) -> None:
         """Enrich a single track via lyrics and/or cultural services."""
         result.tracks_processed += 1
@@ -377,6 +401,9 @@ class EnrichmentPipeline:
                     track_id,
                     track_name,
                     artist_name,
+                    album_name=album_name,
+                    duration_seconds=duration_seconds,
+                    session=session,
                 )
                 if score is not None:
                     updates.append("lyrical_sentiment_score = :score")

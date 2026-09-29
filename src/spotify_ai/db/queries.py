@@ -1241,8 +1241,16 @@ def get_tracks_needing_enrichment(
             music that actually gets listened to.
 
     Returns a query selecting ``tracks.id``, ``tracks.name``,
-    ``artists.name AS artist_name``, ``tracks.lyrical_sentiment_score``,
+    ``artists.name AS artist_name``, ``albums.name AS album_name``,
+    ``tracks.duration_ms``, ``tracks.lyrical_sentiment_score``,
     ``tracks.cultural_relevance_tags``, ``tracks.last_external_sync``.
+
+    ``album_name`` and ``duration_ms`` travel with the row because F-4's lyrics
+    provider is asked with a track's *exact signature* (artist, title, album,
+    duration — LRCLIB matches within ±2 s) and only falls back to a name search
+    when a field is missing.  Both are NULL for a track whose album row or length
+    the catalogue does not have, and the caller hands the NULLs straight on
+    rather than inventing a value the provider would then match on.
     """
     lyrics_filter = "t.lyrical_sentiment_score IS NULL"
     cultural_filter = "t.cultural_relevance_tags IS NULL"
@@ -1264,12 +1272,15 @@ def get_tracks_needing_enrichment(
             t.id,
             t.name                                          AS track_name,
             COALESCE(a.name, '(unknown)')                   AS artist_name,
+            al.name                                         AS album_name,
+            t.duration_ms,
             t.lyrical_sentiment_score,
             t.cultural_relevance_tags,
             t.last_external_sync,
             COALESCE(p.play_count, 0)                       AS play_count
         FROM tracks t
         LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN albums al ON al.id = t.album_id
         LEFT JOIN plays p ON p.track_id = t.id
         WHERE ({where_clause}
            OR t.last_external_sync IS NULL
@@ -3367,6 +3378,36 @@ def get_track_header(track_id: int) -> TextClause:
             )                             AS last_played_at
         FROM tracks t
         LEFT JOIN artists a ON a.id = t.artist_id
+        WHERE t.id = :track_id
+        """
+    ).bindparams(track_id=int(track_id))
+
+
+def get_track_lyrics_lookup(track_id: int) -> TextClause:
+    """Everything a lyrics fetch needs about one track, or no rows (F-4).
+
+    One statement, because the four fields travel together: the provider's exact
+    signature is (artist, title, album, duration) and a lookup missing its album
+    or its length is a *different* request (LRCLIB's name search) rather than the
+    same one with a hole in it.  ``None`` means "there is no such track" and only
+    that — which is the pane's 404, the same contract :func:`get_track_header`
+    states.
+
+    ``album_name`` is NULL for a track with no album row, and ``duration_ms``
+    NULL for one whose length was never ingested; both are handed on as NULL so
+    the caller can tell "unknown" from "zero".
+    """
+    return text(
+        """
+        SELECT
+            t.id            AS track_id,
+            t.name          AS track_name,
+            COALESCE(a.name, '(unknown)') AS artist_name,
+            al.name         AS album_name,
+            t.duration_ms   AS duration_ms
+        FROM tracks t
+        LEFT JOIN artists a ON a.id = t.artist_id
+        LEFT JOIN albums al ON al.id = t.album_id
         WHERE t.id = :track_id
         """
     ).bindparams(track_id=int(track_id))

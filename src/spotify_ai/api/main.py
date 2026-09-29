@@ -43,6 +43,7 @@ from spotify_ai.api.visualizer_routes import router as visualizer_router
 
 from spotify_ai.db.session import async_engine
 from spotify_ai.web.ingest_health_routes import router as ingest_health_router
+from spotify_ai.web.lyrics_routes import router as lyrics_router
 from spotify_ai.web.pages import router as pages_router
 from spotify_ai.web.routes import router as web_router
 
@@ -296,6 +297,9 @@ def create_app() -> FastAPI:
     # Spotify OAuth routes so the dashboard owns "/".
     app.include_router(pages_router)
     app.include_router(ingest_health_router)
+    # F-4: the lyrics pane — GET /track/<id>/lyrics (and its fragment and its two
+    # actions).  Its own module, like the ingest-health surfaces above.
+    app.include_router(lyrics_router)
     app.include_router(session_router)
     app.include_router(spotify_router)
     app.include_router(spotify_root_router)

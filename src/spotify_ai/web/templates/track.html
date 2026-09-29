@@ -182,5 +182,26 @@
   </div>
 </section>
 
+<section class="dashboard-section" id="track-lyrics" aria-labelledby="lyrics-heading">
+  {# F-4 · the lyrics pane.  Loaded as a fragment so a page view never calls the
+     provider: the card fetches its own state from the cache-backed pane route,
+     and only the *fetch* button on that card makes a request out.  A reader
+     without JavaScript reaches the same pane as a page through this link. #}
+  <div hx-get="/track/{{ track_id }}/lyrics/pane" hx-trigger="load" hx-swap="outerHTML">
+    <div class="ui-card" id="lyrics-pane" data-lyrics-pane="1" data-lyrics-status="loading">
+      <div class="ui-card-header">
+        <h2 class="ui-card-title" id="lyrics-heading">Lyrics</h2>
+        <p class="ui-card-subtitle">Loading the lyrics pane…</p>
+      </div>
+      <div class="card-body">
+        <p class="ui-text-muted">
+          <a href="/track/{{ track_id }}/lyrics">Open the lyrics pane</a> — the lyric, its two
+          modes (synced/plain) and a translation, from LRCLIB, cached in our own table.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
 {% endif %}
 {% endblock %}

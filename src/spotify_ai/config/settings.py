@@ -498,8 +498,29 @@ class Settings(BaseSettings):
     rate_limit_max_buckets: int = 10_000
 
     # ── Enrichment: External API Keys ──────────────────────────────────────────
-    genius_api_key: str = ""
+    # ``GENIUS_API_KEY`` used to be read here.  F-4 replaced the Genius scraper
+    # (and its HTML regex) with LRCLIB, a genuinely key-less provider, so there
+    # is no lyrics key to configure any more — see the lyrics block below.
     newsapi_api_key: str = ""
+
+    # ── Lyrics pane (roadmap F-4) ──────────────────────────────────────────────
+    # LRCLIB needs no key and no registration; what its terms require of a
+    # client is a descriptive ``User-Agent`` ("your application's name, version,
+    # and a link to its homepage or project page") and honouring ``Retry-After``
+    # on a 429.  Both are implemented in :mod:`spotify_ai.lyrics.lrclib` and
+    # asserted by tests; the four settings below are the knob per install.
+    lyrics_provider_base_url: str = "https://lrclib.net"
+    lyrics_user_agent: str = (
+        "spotify-ai-analytics/1.0 (+https://github.com/hoffe/spotify-ai-analytics)"
+    )
+    #: The longest ``Retry-After`` this client will *sleep through*.  A longer
+    #: one is recorded on the cache row and stated by the pane instead — a route
+    #: serving a page must not hold a request for minutes on the provider's say.
+    lyrics_max_retry_after_seconds: int = 60
+    #: Spacing between two consecutive provider calls — the top of the 200-500 ms
+    #: the provider's docs ask for, so a batch pass cannot look like a flood.
+    lyrics_min_interval_seconds: float = 0.5
+    lyrics_request_timeout_seconds: float = 15.0
 
     # ── Second genre source (roadmap F-13 / v2 P1-8) ───────────────────────────
     # Spotify's artist endpoint is the first genre source and its ceiling is

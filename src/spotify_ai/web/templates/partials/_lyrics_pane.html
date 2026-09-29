@@ -1,0 +1,117 @@
+{# F-4 · the lyrics pane.
+
+  One card, two modes (synced/plain) and one translation, reading the answers
+  the routes hand it and *stating* every absence it can meet:
+
+  * `pane.lines` present  — the lyric, timed when synced, with each line's
+    translation underneath it when a stored one aligns line for line;
+  * `pane.degrade_reason` — synced was asked for and the track has no timings,
+    so the plain lyric is shown and the degradation is written out;
+  * `pane.empty_*`        — a stated empty state (not cached / LRCLIB has none /
+    rate-limited with its Retry-After / the lookup failed / instrumental), each
+    with its own title and reason, never a 500 and never a blank card.
+
+  `data-lyrics-*` attributes carry the facts a test (and a screen reader) needs:
+  the effective mode, the requested one, the cache status, the provider and the
+  time, and the line count.  The provenance block is rendered from the cache row
+  only — the pane has no way to invent a provider or a time.
+#}
+{% from "_macros.html" import surface_state_block with context %}
+{% set _pane = pane %}
+<div class="ui-card lyrics-pane" id="lyrics-pane"
+     data-lyrics-pane="1"
+     data-lyrics-status="{{ _pane.status if _pane else 'unavailable' }}"
+     data-lyrics-requested-mode="{{ mode }}"
+     data-lyrics-mode="{{ _pane.mode if _pane else mode }}"
+     data-lyrics-line-count="{{ _pane.line_count if _pane else 0 }}"
+     {% if _pane and _pane.provider %}data-lyrics-provider="{{ _pane.provider }}"{% endif %}
+     {% if _pane and _pane.fetched_at_label %}data-lyrics-fetched-at="{{ _pane.fetched_at_label }}"{% endif %}
+     {% if _pane and _pane.degraded %}data-lyrics-degraded="1"{% endif %}>
+  <div class="ui-card-header">
+    <h2 class="ui-card-title" id="lyrics-heading">Lyrics</h2>
+    <p class="ui-card-subtitle">
+      Sourced from LRCLIB (no API key) and cached in our own table.
+    </p>
+  </div>
+
+  <div class="lyrics-modes" role="tablist" aria-label="Lyric mode">
+    {% for value, label in modes %}
+      <a class="lyrics-mode{% if value == (_pane.mode if _pane else mode) %} lyrics-mode--active{% endif %}"
+         role="tab"
+         aria-selected="{{ 'true' if value == (_pane.mode if _pane else mode) else 'false' }}"
+         data-lyrics-mode-link="{{ value }}"
+         href="{{ pane_url(track_id, mode=value, lang=lang) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+
+  {% if _pane and _pane.cached %}
+    <p class="lyrics-provenance ui-text-muted"
+       data-lyrics-provenance="1">
+      Provider <strong>{{ _pane.provider }}</strong>{% if _pane.provider_id %} (record {{ _pane.provider_id }}){% endif %}
+      &middot; found by {{ _pane.match_kind or "signature" }} lookup
+      &middot; fetched {{ _pane.fetched_at_label or "at an unrecorded time" }}
+      {% if _pane.retry_after_seconds is not none %}
+        &middot; last answer was 429, Retry-After {{ _pane.retry_after_seconds }}s
+      {% endif %}
+    </p>
+  {% endif %}
+
+  {% if _pane and _pane.degrade_reason %}
+    <p class="lyrics-degraded" data-lyrics-degraded-reason="1">{{ _pane.degrade_reason }}</p>
+  {% endif %}
+
+  {% if _pane and _pane.lines %}
+    <ol class="lyrics-lines" data-lyrics-lines="1">
+      {% for line in _pane.lines %}
+        <li class="lyrics-line"
+            {% if line.seconds is not none %}data-lyrics-second="{{ '%.2f'|format(line.seconds) }}"{% endif %}>
+          {% if line.stamp %}<span class="lyrics-stamp" aria-hidden="true">{{ line.stamp }}</span>{% endif %}
+          <span class="lyrics-text">{{ line.text }}</span>
+          {% if line.translated %}
+            <span class="lyrics-translation" lang="{{ _pane.translation_lang }}"
+                  data-lyrics-translation="{{ _pane.translation_lang }}">{{ line.translated }}</span>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ol>
+    {% if _pane.translation_reason %}
+      <p class="ui-text-muted" data-lyrics-translation-reason="1">{{ _pane.translation_reason }}</p>
+    {% endif %}
+  {% elif _pane %}
+    <div data-lyrics-empty="1">
+      {{ surface_state_block(
+           "error" if _pane.status in ("error",) else ("loading" if not _pane.cached else "empty"),
+           _pane.empty_reason,
+           surface="lyrics",
+           title=_pane.empty_title) }}
+    </div>
+  {% elif db_offline %}
+    <div data-lyrics-empty="1">
+      {{ surface_state_block("error",
+           "The database could not be read, so the lyrics cache could not be consulted.",
+           surface="lyrics",
+           title="Lyrics unavailable right now") }}
+    </div>
+  {% endif %}
+
+  <div class="lyrics-actions">
+    <form method="post" action="/track/{{ track_id }}/lyrics/fetch?mode={{ mode }}{% if lang %}&lang={{ lang }}{% endif %}">
+      <button type="submit" class="btn btn-secondary"
+              data-lyrics-fetch="1">
+        {% if _pane and _pane.status == "not_found" %}Ask LRCLIB again{% else %}Fetch lyrics from LRCLIB{% endif %}
+      </button>
+    </form>
+    {% if _pane and _pane.lines %}
+      <form method="post" action="/track/{{ track_id }}/lyrics/translate?mode={{ mode }}{% if lang %}&lang={{ lang }}{% endif %}"
+            class="lyrics-translate">
+        <label class="ui-text-muted" for="lyrics-lang">Translate into</label>
+        <select id="lyrics-lang" name="lang" data-lyrics-lang="1">
+          {% for value, label in langs %}
+            <option value="{{ value }}"{% if value == lang %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-secondary" data-lyrics-translate="1">Translate</button>
+      </form>
+    {% endif %}
+  </div>
+</div>

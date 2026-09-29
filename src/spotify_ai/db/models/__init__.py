@@ -1364,3 +1364,190 @@ def _create_studio_schema(target: Any, connection: Any, **kwargs: Any) -> None:
     able to build this table, not fail on a schema it was never told to create.
     """
     connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {STUDIO_SCHEMA}"))
+
+
+# ---------------------------------------------------------------------------
+# The lyrics cache (roadmap F-4)
+# ---------------------------------------------------------------------------
+#
+# One row per track we have asked the key-less provider (LRCLIB) about, and one
+# row per (track, language) we have translated a lyric into.  F-4's acceptance
+# names the two columns this table exists for — *"the cache records ``provider``
+# and ``fetched_at``"* — so both are ``NOT NULL``: a lyric whose origin and time
+# are unknown is not a cache entry, it is an unattributed string.
+#
+# ``fetch_status`` is why a *negative* answer is stored: "LRCLIB has no lyric for
+# this track" is the provider's answer and belongs in the cache beside the
+# positive ones, kept apart from ``rate_limited``/``error`` (we were not allowed
+# to ask, or the call failed) — the pane states each of those in its own words.
+#
+# The table lives in its own ``lyrics`` schema for the reason 014's, 015's and
+# 016's live in ``genre``, ``covers`` and ``studio``: ``scripts/env_check.py``'s
+# schema hash and the drift guard cover ``public`` only, so an item landing
+# beside four others on one database cannot look like schema drift to them.  The
+# migration (``017_lyrics_cache.sql``) creates the same schema, tables and check
+# constraints, and the ``before_create`` hook below creates the schema, so
+# ``Base.metadata.create_all`` — the bootstrap and the drift guard's rebuild
+# half — and a migrated database still agree.
+
+LYRICS_SCHEMA = "lyrics"
+
+#: The four answers a lookup can be cached under.  ``found``/``not_found`` are
+#: the provider answering; ``rate_limited``/``error`` are it refusing.
+#: ``tests/test_lyrics_lrclib.py`` asserts this stays in step with
+#: :data:`spotify_ai.lyrics.lrclib.STATUSES`.
+LYRICS_STATUSES: tuple[str, ...] = ("found", "not_found", "rate_limited", "error")
+
+#: How the record was found: the exact signature (``/api/get``) or the name
+#: search (``/api/search``).
+LYRICS_MATCH_KINDS: tuple[str, ...] = ("exact", "search")
+
+#: The check constraints' shapes, shared verbatim with the migration.
+LYRICS_STATUS_SHAPE = (
+    "fetch_status IN (" + ", ".join(f"'{s}'" for s in LYRICS_STATUSES) + ")"
+)
+LYRICS_MATCH_KIND_SHAPE = (
+    "match_kind IN (" + ", ".join(f"'{m}'" for m in LYRICS_MATCH_KINDS) + ")"
+)
+
+
+class TrackLyrics(Base):
+    """The cached lyric of one track, with the provider and time it came from.
+
+    ``track_id`` is the primary key: "what are this track's lyrics" is one fact,
+    and a re-fetch replaces it (moving ``fetched_at`` forward) rather than
+    appending a revision.  ``ON DELETE CASCADE``: a lyric for a track the
+    catalogue no longer has is not a fact about anything.
+    """
+
+    __tablename__ = "track_lyrics"
+    __table_args__ = (
+        CheckConstraint(LYRICS_STATUS_SHAPE, name="ck_track_lyrics_fetch_status"),
+        CheckConstraint(LYRICS_MATCH_KIND_SHAPE, name="ck_track_lyrics_match_kind"),
+        {"schema": LYRICS_SCHEMA},
+    )
+
+    track_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("tracks.id", ondelete="CASCADE"),
+        primary_key=True,
+        doc="``tracks.id`` — one cached lyric per track",
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32), nullable=False, doc="Who answered: ``lrclib``"
+    )
+    provider_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, doc="The provider's own id for the record"
+    )
+    match_kind: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="exact",
+        server_default="exact",
+        doc="exact | search — which endpoint found it",
+    )
+    instrumental: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        doc="The provider marks this track as having no words",
+    )
+    has_synced: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        doc="A timed lyric is stored — the sync mode's precondition",
+    )
+    plain_lyrics: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="Untimed lyric text"
+    )
+    synced_lyrics: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="LRC (``[mm:ss.xx]``) timed lyric text"
+    )
+    fetch_status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        doc="found | not_found | rate_limited | error",
+    )
+    retry_after_seconds: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        doc="What a 429 asked us to wait, honoured before the next request",
+    )
+    detail: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="The provider's (or the network's) own words"
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        doc="When this row was written — every fetch, including a re-fetch",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<TrackLyrics track={self.track_id} provider={self.provider!r} "
+            f"status={self.fetch_status!r}>"
+        )
+
+
+class TrackLyricsTranslation(Base):
+    """One lyric translated into one language, line for line.
+
+    A child of :class:`TrackLyrics` (``ON DELETE CASCADE``): a translation of a
+    lyric we no longer have is not a fact about anything.  ``lines`` is a JSON
+    array with one entry per lyric line — the alignment *is* the contract, and a
+    translation with a different line count is refused when it is read back
+    (:func:`spotify_ai.lyrics.pane.build_pane`), not shown misaligned.
+    """
+
+    __tablename__ = "track_lyrics_translations"
+    __table_args__ = ({"schema": LYRICS_SCHEMA},)
+
+    track_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(f"{LYRICS_SCHEMA}.track_lyrics.track_id", ondelete="CASCADE"),
+        primary_key=True,
+        doc="The cached lyric this translates",
+    )
+    lang: Mapped[str] = mapped_column(
+        String(16), primary_key=True, doc="A language tag: ``de``, ``pt-BR``"
+    )
+    lines: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, doc="One entry per lyric line, in order"
+    )
+    provider: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Who translated it: ``llm:<model>``"
+    )
+    mode: Mapped[str] = mapped_column(
+        String(8),
+        nullable=False,
+        default="synced",
+        server_default="synced",
+        doc="Which line set was translated: synced | plain",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        doc="When this translation was written",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<TrackLyricsTranslation track={self.track_id} lang={self.lang!r} "
+            f"lines={len(self.lines or [])}>"
+        )
+
+
+@event.listens_for(Base.metadata, "before_create")
+def _create_lyrics_schema(target: Any, connection: Any, **kwargs: Any) -> None:
+    """Create the ``lyrics`` schema before ``create_all`` targets its tables.
+
+    The same reason as the genre, covers and studio hooks above: a from-scratch
+    rebuild must be able to build these tables, not fail on a schema it was
+    never told to create.
+    """
+    connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {LYRICS_SCHEMA}"))
