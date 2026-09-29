@@ -634,3 +634,55 @@ retry was launched. Its one partial observation was checked and is a false alarm
 uses the slug `unknown` while `surfaces.py` and `sw.js` register `unknown-tracks` — but those are two
 different registries with different naming conventions, exactly as E-4 has hub slug `genres` and
 surface `genre-explore`. The retry's brief says so explicitly so it does not re-report it.
+
+
+## Wave 22 close-out, and what GitLab Duo found in it — 2026-09-29 (continuation session)
+
+**Wave 22 was landed but not recorded.** E-7, E-8, F-1, F-4, F-7 and G-3 are committed on the
+feature branch and pushed (`a946d02`), yet `ops/agentic/state/worklog.json` held no entry for any of
+them, so the campaign read **78/102** while the tree already held **84/102**. Recorded in this session:
+**84/98 workable = 85.7 %**. The state directory is gitignored, so that accounting lives on this host
+and not in the repository — a wave that lands without its `worklog.json` entry is invisible to the
+next session's arithmetic.
+
+**The assembled tree found one gap G-3's own run could not.** `setlist_catalogue_candidates` shipped
+with no property tests and no `BUILDERS_REQUIRING_ARGUMENTS` entry, so `tests/test_queries_property.py`
+read **2 failed** on the assembled tree while G-3's own run was green — the wave-21 D-3 pattern a
+second time, which is why the ratchet exists. Repaired in `8ad121d`; the ratchet reads **251 passed**.
+The other two failures in that run were not the tree's: a live page test that passes alone (load), and
+nothing else.
+
+**GitLab Duo's review of wave 22 did finish** — the previous session's retry wrote **797 KB** to
+`/home/hoffe/.hermes/cache/scratch/duo_review_w22.txt` and produced three findings. Each was
+re-derived against the code rather than taken on trust, and **two are false positives**:
+
+| Finding | Verdict |
+|---|---|
+| `except TypeError, ValueError:` in `mood_dj.py` / `lrclib.py` is Python-2 syntax that catches only `TypeError` | **WRONG.** PEP 758 (Python 3.14) makes the parenthesised-free tuple clause legal and equivalent; verified on the project interpreter (**3.14.0**): `int('x')` under that exact clause is caught. The form is also the house style at **11 pre-existing call sites**, none of them wave-22 code, so churning the two it named would be reformatting files the wave never touched. No change. |
+| `setlist_catalogue_candidates` compares `lower(btrim(name))` against a key that `normalize_name` NFKC-folds, casefolds and **apostrophe-folds** | **REAL, and fixed.** The statement folds nothing, so a row tagged `Don’t` (U+2019) was not reachable by the folded key `don't`. Measured on the live library: **331 of 84,230** track names and **12 of 19,654** artist names have a `casefold` form that differs from their `lower` one, overwhelmingly for this reason. |
+| `rebuild.py`'s `feedback_rows` INNER JOIN silently drops feedback for deleted tracks | **NOT REACHABLE.** `app_feedback.track_id` is `REFERENCES tracks(id) ON DELETE SET NULL`, so a deleted track nulls the column, and the query already filters `track_id IS NOT NULL` on purpose. Live check: **0** orphaned rows of 125 carrying a `track_id`. The INNER JOIN is redundant, not lossy. No change. |
+
+**The F-2 fix (`_sql_spellings`, this session's second repair commit).** Every artist, title and prefix
+key is now sent in the spellings the statement can actually see: the folded key *plus* one per
+apostrophe character that fold knows about (derived from `_APOSTROPHES`, so the two tables cannot
+drift). The statement stays a superset and every decision stays in Python, where both sides go through
+`normalize_name`. **Honest scope:** the *mechanism* touches 331 names, but naming an artist usually hid
+it — that branch fetched the row anyway. The reachable miss is a **title-only line**, and only where
+the statement's title branch is the way in; the live test therefore asserts the statement's own
+contract (the folded key alone does not reach the U+2019-tagged row 520; the shipped key list does)
+rather than a matcher outcome, because a title-only line needs a *unique* title match and this title is
+held six times over. Verified failing before the fix (`520 not in {599, 4912, 7983, 36203, 70394}`) and
+passing after, with `tests/test_setlist_creator.py` at **58 passed**.
+
+**Wave 23 dispatched: six items, one worktree and one branch each** — D-9, F-12, F-2, F-3, G-1, H-9 —
+from base `66c4e18`, with the wave-23 briefs' hand-written notes restored after a re-run of
+`roadmap_wave_worktrees.py` had stripped them. Two things were corrected at dispatch: the briefs all
+claimed "019 is reserved for you", which collides at cherry-pick time, so each item was given its own
+number (**018** D-9, **019** F-12, **020** G-1, **021** H-9, **022** F-2, **023** F-3); and each child
+was told the I-3 ratchet is the one that bites. Six children, not ten — ten throttles the provider into
+fallback models.
+
+**One environment observation worth keeping.** With six children testing at once the Cloud SQL Auth
+Proxy began failing `psycopg2 ... connection timeout expired`, and `db-g1-small` is a shared-core
+instance: parallel live tests are not merely flaky, they can time out the connection itself.
+
