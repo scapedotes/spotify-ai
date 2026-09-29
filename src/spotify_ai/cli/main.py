@@ -192,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
             "vibe-backfill",
             "digest",
             "cost",
+            "memory-rebuild",
         ],
         help="Which learning job to run once",
     )

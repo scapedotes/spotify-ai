@@ -178,6 +178,7 @@ class LearningScheduler:
             "vibe-backfill": self._job_vibe_backfill,
             "digest": self._job_digest,
             "cost": self._job_cost,
+            "memory-rebuild": self._job_memory_rebuild,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -518,6 +519,25 @@ class LearningScheduler:
 
             async with async_session_factory() as session:
                 return await WeeklyDigestJob(settings=self._settings).run(session)
+
+        return await _run()
+
+    async def _job_memory_rebuild(self) -> dict[str, Any]:
+        """Rebuild the semantic index from the three activity tables (roadmap F-7).
+
+        The index is a *derived* store: ``listening_history``, ``chat_messages``
+        and ``app_feedback`` are the truth and ``conversation_memory`` is an
+        index over it, so deleting that index and running this job must bring it
+        back — see :mod:`spotify_ai.ai.memory.rebuild`.  Like ``digest`` and
+        ``cost`` it is not in :attr:`_jobs`: a rebuild is an operator action or a
+        post-migration step, not a tick on a timer.  It reports rows in and rows
+        out, and running it twice writes nothing the second time.
+        """
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.ai.memory.rebuild import rebuild_job
+
+            return await rebuild_job()
 
         return await _run()
 
