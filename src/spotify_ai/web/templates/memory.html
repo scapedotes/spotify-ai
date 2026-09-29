@@ -140,14 +140,28 @@
         <span class="ui-memory-meta" id="memory-count"></span>
       </div>
 
-      <!-- Per-type filter.  A link, not a client-side filter: filtering the page
-           you happen to be on would hide every match that fell on another page. -->
+      <!-- The three filters.  Links, not client-side filters: filtering the page
+           you happen to be on would hide every match that fell on another page.
+           Their hrefs are built in one Python function so a link for one filter
+           cannot drop the other two. -->
       <div class="ui-filter-tabs" aria-label="Filter memories by type">
-        <a class="period-btn {% if not memory_type %}active{% endif %}" id="tab-all"
-           href="/memory?view=memories">All</a>
-        {% for name in memory_types %}
-        <a class="period-btn {% if memory_type == name %}active{% endif %}" id="tab-{{ name }}"
-           href="/memory?view=memories&amp;memory_type={{ name }}">{% if name == 'behavioral_pattern' %}Behavioral{% else %}{{ name|capitalize }}{% endif %}</a>
+        {% for link in memory_type_links %}
+        <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
+           href="{{ link.href }}">{{ link.label }}</a>
+        {% endfor %}
+      </div>
+
+      <div class="ui-filter-tabs" aria-label="Filter memories by date">
+        {% for link in memory_period_links %}
+        <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
+           href="{{ link.href }}">{{ link.label }}</a>
+        {% endfor %}
+      </div>
+
+      <div class="ui-filter-tabs" aria-label="Filter memories by confidence">
+        {% for link in memory_confidence_links %}
+        <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
+           href="{{ link.href }}">{{ link.label }}</a>
         {% endfor %}
       </div>
 
@@ -175,15 +189,22 @@
   let _total = 0;
   let _page = 0;
   let _search = '';
-  // The per-type filter is server-side state (it is in the URL), so the JS only
-  // carries it back to the API — paging and searching must not silently drop it.
+  // The three filters are server-side state (they are in the URL), so the JS only
+  // carries them back to the API — paging and searching must not silently drop
+  // one, or the list would quietly stop matching the URL that is on screen.
   let _type = {{ memory_type|tojson }};
+  let _period = {{ memory_period|tojson }};
+  let _minConfidence = {{ memory_min_confidence|tojson }};
 
   function buildUrl() {
     const offset = _page * PAGE_SIZE;
     let url = '/api/memory?limit=' + PAGE_SIZE + '&offset=' + offset;
     if (_search) url += '&search=' + encodeURIComponent(_search);
     if (_type) url += '&memory_type=' + encodeURIComponent(_type);
+    if (_period && _period !== 'all') url += '&period=' + encodeURIComponent(_period);
+    if (_minConfidence !== null && _minConfidence !== undefined) {
+      url += '&min_confidence=' + _minConfidence;
+    }
     return url;
   }
 
@@ -260,6 +281,13 @@
   function provenanceHtml(m) {
     const bits = [];
     if (m.session_id) bits.push('from session ' + escHtml(String(m.session_id).substring(0, 12)));
+    // The confidence the filter acts on is stated on the row itself, so a filtered
+    // list is readable without opening the API: unknown is said, not left blank.
+    if (m.confidence === null || m.confidence === undefined) {
+      bits.push('confidence unknown');
+    } else {
+      bits.push('confidence ' + Number(m.confidence).toFixed(2));
+    }
     if (m.last_recalled_at) {
       bits.push('last recalled ' + String(m.last_recalled_at).substring(0, 16).replace('T', ' '));
     } else {

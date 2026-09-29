@@ -229,7 +229,10 @@ class TestListMemories:
         mock_scalars.all.return_value = [mem1]
 
         mock_result = MagicMock()
-        mock_result.scalars.return_value = mock_scalars
+        # F-10 added the confidence column to the listing's select, so a row comes
+        # back as ``(ConversationMemory, confidence)`` rather than as the ORM object
+        # alone — the fake session has to answer in that shape.
+        mock_result.all.return_value = [(mem1, 0.8)]
         mock_result.scalar.return_value = 1
 
         mock_db = AsyncMock(spec=AsyncSession)
@@ -242,6 +245,7 @@ class TestListMemories:
             assert items.memories[0].id == 1
             assert items.memories[0].content == "User prefers upbeat music"
             assert items.memories[0].category == "preference"
+            assert items.memories[0].confidence == 0.8
 
         asyncio.run(_run())
 

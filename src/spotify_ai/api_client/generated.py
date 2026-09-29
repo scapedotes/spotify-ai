@@ -177,6 +177,7 @@ class MemoryItem(TypedDict):
     """A single RAG memory entry, with the provenance the browser shows."""
 
     category: NotRequired[str | None]
+    confidence: NotRequired[float | None]
     content: Required[str]
     created_at: NotRequired[str | None]
     id: Required[int]
@@ -451,7 +452,9 @@ class GetApiMemoryQuery(TypedDict):
 
     limit: NotRequired[int]
     memory_type: NotRequired[str | None]
+    min_confidence: NotRequired[float | None]
     offset: NotRequired[int]
+    period: NotRequired[str | None]
     search: NotRequired[str | None]
 
 

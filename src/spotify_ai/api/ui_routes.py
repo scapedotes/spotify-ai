@@ -10,16 +10,17 @@ Provides:
 """
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import String, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
-from spotify_ai.db.models import ConversationMemory, Track
+from spotify_ai.ai.memory.provenance import MEMORY_SIGNAL
+from spotify_ai.db.models import AppFeedback, ConversationMemory, Track
 from spotify_ai.db.session import get_db
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,11 @@ class MemoryItem(BaseModel):
     #: recalled again until the owner restores them.
     retired: bool = False
     retired_at: datetime | None = None
+    #: How much the write-back trusted this memory when it stored it, from F-9's
+    #: provenance row (``app_feedback.weight``).  ``None`` means no provenance row:
+    #: a memory written before F-9, which is why the browser's confidence filter
+    #: treats unknown as *not* passing a threshold rather than as confident.
+    confidence: float | None = None
 
 
 class MemoryUpdate(BaseModel):
@@ -83,6 +89,50 @@ class MemoryListResponse(BaseModel):
     total: int
     #: How many of ``total`` are retired; the page states it beside the total.
     retired: int = 0
+
+
+#: The date windows the browser offers: ``(value, label, length)``.  One structure,
+#: so the filter's arithmetic, the URL values and the labels cannot drift apart.
+PERIOD_WINDOWS: tuple[tuple[str, str, timedelta | None], ...] = (
+    ("all", "All time", None),
+    ("today", "Today", timedelta(days=1)),
+    ("7d", "7 days", timedelta(days=7)),
+    ("30d", "30 days", timedelta(days=30)),
+    ("365d", "A year", timedelta(days=365)),
+)
+
+#: The window lengths by value, for the one function that does arithmetic on them.
+_PERIOD_LENGTHS: dict[str, timedelta | None] = {
+    value: length for value, _, length in PERIOD_WINDOWS
+}
+
+#: The confidence thresholds the browser offers (F-10's "filter by confidence"):
+#: ``(value, label)``, with ``None`` meaning no threshold.  The values live beside
+#: the query parameter that enforces them, so the page and the API cannot disagree.
+CONFIDENCE_OPTIONS: tuple[tuple[float | None, str], ...] = (
+    (None, "Any"),
+    (0.5, "0.5+"),
+    (0.7, "0.7+"),
+    (0.9, "0.9+"),
+)
+
+
+def _period_cutoff(period: str | None, *, now: datetime) -> datetime | None:
+    """The instant a named window starts, or ``None`` for "all time".
+
+    An unknown window is refused rather than ignored: a filter that silently
+    widens to everything is indistinguishable from a broken one, and this endpoint
+    is reached by links the owner types and edits.
+    """
+    if period is None or period == "all":
+        return None
+    if period not in _PERIOD_LENGTHS:
+        allowed = ", ".join(sorted(_PERIOD_LENGTHS))
+        raise HTTPException(
+            status_code=400, detail=f"unknown period {period!r}; use one of: {allowed}"
+        )
+    window = _PERIOD_LENGTHS[period]
+    return now - window if window is not None else None
 
 
 class FeedbackResponse(BaseModel):
@@ -215,8 +265,10 @@ def _parse_iso(value: str | None) -> datetime | None:
         return None
 
 
-def _memory_item(row: ConversationMemory, retired: dict[int, str]) -> MemoryItem:
-    """Project a row plus its retirement state into the API's shape."""
+def _memory_item(
+    row: ConversationMemory, retired: dict[int, str], confidence: float | None = None
+) -> MemoryItem:
+    """Project a row plus its retirement state and confidence into the API's shape."""
     stamp = retired.get(row.id)
     return MemoryItem(
         id=row.id,
@@ -229,6 +281,30 @@ def _memory_item(row: ConversationMemory, retired: dict[int, str]) -> MemoryItem
         last_recalled_at=row.last_recalled_at,
         retired=stamp is not None,
         retired_at=_parse_iso(stamp),
+        confidence=confidence,
+    )
+
+
+def _confidence_column() -> Any:
+    """One memory's confidence, as a correlated scalar subquery.
+
+    F-9's provenance row *is* the ``app_feedback`` row whose ``signal`` is
+    ``remember`` and whose ``context->>'memory_id'`` is the memory's id, so
+    confidence is ``weight`` there.  Newest row wins, the same rule
+    :func:`spotify_ai.ai.memory.provenance.provenance_for` reads with, so the
+    browser and the API cannot disagree about which provenance row is current.
+    """
+    return (
+        select(AppFeedback.weight)
+        .where(
+            AppFeedback.signal == MEMORY_SIGNAL,
+            AppFeedback.context["memory_id"].astext
+            == func.cast(ConversationMemory.id, String),
+        )
+        .order_by(AppFeedback.id.desc())
+        .limit(1)
+        .scalar_subquery()
+        .label("confidence")
     )
 
 
@@ -244,18 +320,44 @@ async def list_memories(
     memory_type: Annotated[
         str | None, Query(description="One memory type; the per-type filter")
     ] = None,
+    period: Annotated[
+        str | None,
+        Query(description="Date window: all (default), today, 7d, 30d, 365d"),
+    ] = None,
+    min_confidence: Annotated[
+        float | None,
+        Query(
+            ge=0.0,
+            le=1.0,
+            description="Keep only memories the write-back trusted at least this much",
+        ),
+    ] = None,
 ) -> MemoryListResponse:
     """Return conversation_memory rows, newest first, with retirement state.
 
-    ``memory_type`` is the browser's per-type filter and is applied to the count as
-    well as the page, so the number beside the list is the number of entries of
-    *that* type rather than of the whole store.
+    ``memory_type`` is the browser's per-type filter, ``period`` its date filter and
+    ``min_confidence`` its confidence filter (F-10).  Every filter is applied to the
+    count as well as to the page, so the number beside the list is the number of
+    entries *that match* rather than of the whole store.
+
+    A confidence threshold is strict in one direction worth stating: a memory with
+    **no** provenance row reads as unknown confidence and does **not** pass a
+    threshold.  The filter's question is "show me the ones I can trust", and a
+    missing confidence is not trust — it is the absence of a judgement, which the
+    row's own ``confidence: null`` says plainly on the page.
     """
-    base_q = select(ConversationMemory)
+    cutoff = _period_cutoff(period, now=datetime.now(UTC))
+    confidence_col = _confidence_column()
+
+    base_q = select(ConversationMemory, confidence_col)
     if search:
         base_q = base_q.where(ConversationMemory.memory_text.ilike(f"%{search}%"))
     if memory_type:
         base_q = base_q.where(ConversationMemory.memory_type == memory_type)
+    if cutoff is not None:
+        base_q = base_q.where(ConversationMemory.created_at >= cutoff)
+    if min_confidence is not None:
+        base_q = base_q.where(confidence_col >= min_confidence)
 
     count_q = select(func.count()).select_from(base_q.subquery())
     total_result = await db.execute(count_q)
@@ -267,13 +369,13 @@ async def list_memories(
         .offset(offset)
     )
     result = await db.execute(stmt)
-    rows = result.scalars().all()
+    rows = result.all()
 
     retired = await memory_lifecycle.read_retired(db)
     return MemoryListResponse(
         total=total,
         retired=await memory_lifecycle.count_retired(db),
-        memories=[_memory_item(r, retired) for r in rows],
+        memories=[_memory_item(row[0], retired, row[1]) for row in rows],
     )
 
 

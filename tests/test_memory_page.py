@@ -21,19 +21,27 @@ row written by somebody else in between must not read as a defect here.
 import asyncio
 import json
 import re
+import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 
+from spotify_ai.ai.memory.provenance import (
+    MemoryProvenance,
+    MemorySource,
+    insert_provenance,
+)
 from spotify_ai.api.ui_routes import (
     MemoryUpdate,
+    _period_cutoff,
+    list_memories,
     retire_memory,
     restore_memory,
     update_memory,
@@ -464,3 +472,239 @@ class TestTheControlsThePhoneTaps:
         editor_rules = css[css.index(marker) :]
         assert "width: 100%" in editor_rules
         assert "box-sizing: border-box" in editor_rules
+
+
+# ---------------------------------------------------------------------------
+# F-10 clause 3 — the date and confidence filters
+# ---------------------------------------------------------------------------
+
+#: Everything this file's F-10 tests create carries this marker in its text, so the
+#: listing can be scoped to exactly those rows with ``search`` and the assertions
+#: do not depend on what else the live database holds.
+_F10_MARKER = "f10-filter-fixture"
+
+
+class TestTheDateWindow:
+    """``_period_cutoff`` is the whole date rule: named windows, one arithmetic."""
+
+    def test_all_time_is_no_cutoff(self) -> None:
+        now = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
+        assert _period_cutoff(None, now=now) is None
+        assert _period_cutoff("all", now=now) is None
+
+    def test_a_named_window_subtracts_exactly_its_length(self) -> None:
+        now = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
+        assert _period_cutoff("7d", now=now) == now - timedelta(days=7)
+        assert _period_cutoff("365d", now=now) == now - timedelta(days=365)
+
+    def test_an_unknown_window_is_refused_rather_than_ignored(self) -> None:
+        # A filter that silently widens to everything is indistinguishable from a
+        # broken one, and people reach this endpoint by editing a URL.
+        now = datetime(2026, 9, 29, 12, 0, tzinfo=UTC)
+        with pytest.raises(HTTPException) as refused:
+            _period_cutoff("last-tuesday", now=now)
+        assert refused.value.status_code == 400
+        assert "last-tuesday" in refused.value.detail
+
+
+@pytest.fixture()
+def f10_rows() -> Iterator[tuple[str, dict[str, int]]]:
+    """Three owned memories: recent+trusted, old+untrusted, recent+no provenance.
+
+    Created with F-9 provenance rows (except the third, deliberately bare) and
+    removed whatever the test does, including their ``app_feedback`` rows.
+    """
+    marker = f"{_F10_MARKER}-{uuid.uuid4().hex[:8]}"
+    created: dict[str, int] = {}
+
+    async def _create(session: Any) -> dict[str, int]:
+        now = datetime.now(UTC)
+        rows = {
+            "trusted": ConversationMemory(
+                session_id=_TEST_SESSION,
+                memory_type="preference",
+                memory_text=f"{marker} recent and trusted",
+                created_at=now,
+            ),
+            "old": ConversationMemory(
+                session_id=_TEST_SESSION,
+                memory_type="preference",
+                memory_text=f"{marker} old and untrusted",
+                created_at=now - timedelta(days=40),
+            ),
+            "bare": ConversationMemory(
+                session_id=_TEST_SESSION,
+                memory_type="preference",
+                memory_text=f"{marker} recent with no provenance",
+                created_at=now,
+            ),
+        }
+        session.add_all(list(rows.values()))
+        await session.flush()
+        for name, confidence in (("trusted", 0.95), ("old", 0.3)):
+            await insert_provenance(
+                session,
+                memory_id=int(rows[name].id),
+                memory_type="preference",
+                session_id=_TEST_SESSION,
+                provenance=MemoryProvenance(
+                    source=MemorySource.CHAT,
+                    observed_at=now,
+                    confidence=confidence,
+                    rule="test.f10.filters",
+                ),
+            )
+        return {name: int(row.id) for name, row in rows.items()}
+
+    created = _run(_create)
+    try:
+        yield marker, created
+    finally:
+
+        async def _cleanup(session: Any) -> None:
+            ids = list(created.values())
+            await session.execute(
+                text(
+                    "DELETE FROM app_feedback "
+                    "WHERE signal = 'remember' "
+                    "AND context->>'memory_id' = ANY(:ids)"
+                ),
+                {"ids": [str(i) for i in ids]},
+            )
+            await session.execute(
+                delete(ConversationMemory).where(ConversationMemory.id.in_(ids))
+            )
+
+        _run(_cleanup)
+
+
+def _list(
+    marker: str,
+    *,
+    period: str | None = None,
+    min_confidence: float | None = None,
+) -> Any:
+    """``list_memories`` scoped to the fixture's own rows, on a fresh session."""
+
+    async def _main(session: Any) -> Any:
+        return await list_memories(
+            db=session,
+            limit=50,
+            offset=0,
+            search=marker,
+            memory_type=None,
+            period=period,
+            min_confidence=min_confidence,
+        )
+
+    return _run(_main)
+
+
+class TestTheListingFilters:
+    """The acceptance's "filter by type/date/confidence", on live rows."""
+
+    def test_without_a_filter_all_three_are_listed(
+        self, f10_rows: tuple[str, dict[str, int]]
+    ) -> None:
+        marker, rows = f10_rows
+        listing = _list(marker)
+        assert {m.id for m in listing.memories} == set(rows.values())
+        assert listing.total == 3
+
+    def test_the_date_filter_drops_the_older_memory(
+        self, f10_rows: tuple[str, dict[str, int]]
+    ) -> None:
+        marker, rows = f10_rows
+        listing = _list(marker, period="7d")
+        assert rows["old"] not in {m.id for m in listing.memories}
+        assert rows["trusted"] in {m.id for m in listing.memories}
+        # The count is the filtered count, not the store's: the number beside the
+        # list must describe the list.
+        assert listing.total == 2
+
+    def test_a_wider_window_keeps_both_ages(
+        self, f10_rows: tuple[str, dict[str, int]]
+    ) -> None:
+        marker, rows = f10_rows
+        listing = _list(marker, period="365d")
+        assert {m.id for m in listing.memories} == set(rows.values())
+
+    def test_the_confidence_filter_drops_the_untrusted_memory(
+        self, f10_rows: tuple[str, dict[str, int]]
+    ) -> None:
+        marker, rows = f10_rows
+        listing = _list(marker, min_confidence=0.9)
+        ids = {m.id for m in listing.memories}
+        assert rows["trusted"] in ids
+        assert rows["old"] not in ids
+        assert listing.total == 1
+
+    def test_a_low_threshold_keeps_the_untrusted_memory(
+        self, f10_rows: tuple[str, dict[str, int]]
+    ) -> None:
+        marker, rows = f10_rows
+        listing = _list(marker, min_confidence=0.2)
+        ids = {m.id for m in listing.memories}
+        assert rows["trusted"] in ids
+        assert rows["old"] in ids
+
+    def test_unknown_confidence_is_not_trust(self, f10_rows) -> None:
+        """A row with no provenance does not pass a threshold, even 0.0.
+
+        The filter asks "show me the ones I can trust"; a missing confidence is the
+        absence of a judgement, and the row says so itself with ``confidence: null``
+        rather than being counted as confident by default.
+        """
+        marker, rows = f10_rows
+        listing = _list(marker, min_confidence=0.0)
+        ids = {m.id for m in listing.memories}
+        assert rows["bare"] not in ids
+        assert rows["trusted"] in ids
+
+    def test_the_listing_reports_each_memory_s_confidence(
+        self, f10_rows: tuple[str, dict[str, int]]
+    ) -> None:
+        marker, rows = f10_rows
+        by_id = {m.id: m for m in _list(marker).memories}
+        assert by_id[rows["trusted"]].confidence == pytest.approx(0.95)
+        assert by_id[rows["bare"]].confidence is None
+
+    def test_the_page_offers_both_filters_and_keeps_the_others_in_its_links(
+        self, client: TestClient
+    ) -> None:
+        html = client.get(
+            "/memory",
+            params={"view": "memories", "memory_type": "observation", "period": "7d"},
+        ).text
+        # The two new filters are reachable controls, not just API parameters.
+        assert 'id="period-7d"' in html
+        assert 'id="period-all"' in html
+        assert 'id="confidence-0.7"' in html
+        # And a link for one filter must not drop the others.
+        assert "memory_type=observation" in html
+        assert "period=7d" in html
+
+    def test_an_unknown_window_is_refused_by_the_api(self) -> None:
+        """The listing refuses an unknown window instead of widening to everything.
+
+        Asserted on the route itself rather than through the page's test app, which
+        mounts only the page router: this is a hand-edited URL reaching the API, and
+        a filter that quietly showed *everything* would be indistinguishable from a
+        working one.
+        """
+
+        async def _main(session: Any) -> Any:
+            return await list_memories(
+                db=session,
+                limit=50,
+                offset=0,
+                search=None,
+                memory_type=None,
+                period="last-tuesday",
+                min_confidence=None,
+            )
+
+        with pytest.raises(HTTPException) as refused:
+            _run(_main)
+        assert refused.value.status_code == 400
+        assert "last-tuesday" in refused.value.detail

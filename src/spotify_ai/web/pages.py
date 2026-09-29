@@ -92,6 +92,7 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
+from spotify_ai.api.ui_routes import CONFIDENCE_OPTIONS, PERIOD_WINDOWS
 from spotify_ai.ai.surface_context import (
     artist_surface,
     period_surface,
@@ -2928,6 +2929,88 @@ async def _memory_facts(db: AsyncSession) -> dict[str, Any]:
     }
 
 
+def _filter_slug(value: Any) -> str:
+    """A filter value as an element id: ``None`` → ``any``, 0.7 → ``0.7``."""
+    if value is None:
+        return "any"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def _memory_filter_url(
+    *,
+    memory_type: str | None,
+    period: str | None,
+    min_confidence: float | None,
+) -> str:
+    """One ``/memory`` URL with only the filters that are actually set.
+
+    An unset filter is *absent* rather than empty: ``period=`` would be refused by
+    the API (an unknown window), and a URL that carries its defaults is a URL whose
+    reader cannot tell a filter from its absence.
+    """
+    params: list[tuple[str, str]] = [("view", "memories")]
+    if memory_type:
+        params.append(("memory_type", memory_type))
+    if period and period != "all":
+        params.append(("period", period))
+    if min_confidence is not None:
+        params.append(("min_confidence", f"{min_confidence:g}"))
+    return "/memory?" + urlencode(params)
+
+
+def _memory_filter_links(
+    *,
+    key: str,
+    id_prefix: str,
+    options: Any,
+    active: Any,
+    memory_type: str | None,
+    period: str | None,
+    min_confidence: float | None,
+) -> list[dict[str, Any]]:
+    """One link per filter option, each carrying the *other* filters and its own.
+
+    Built here rather than in the template for one reason: a link that quietly
+    drops the filter it is not about produces a result the owner did not ask for
+    and cannot see why.  One function means the three filters cannot drift apart.
+    """
+    links: list[dict[str, Any]] = []
+    for option in options:
+        value, label = option[0], option[1]
+        # The URL is the current state with *this* filter replaced, built once so
+        # the key under construction cannot be passed twice.
+        selected: dict[str, Any] = {
+            "memory_type": memory_type,
+            "period": period,
+            "min_confidence": min_confidence,
+        }
+        selected[key] = value
+        links.append(
+            {
+                "id": f"{id_prefix}-{_filter_slug(value)}",
+                "label": label,
+                "href": _memory_filter_url(**selected),
+                "active": value == active,
+            }
+        )
+    return links
+
+
+def _memory_type_options() -> list[tuple[str | None, str]]:
+    """The per-type filter's options: ``All``, then one per memory type.
+
+    The labels are the page's own (a raw ``behavioral_pattern`` is a type, not a
+    label), and they live here so all three filter rows are built by one function.
+    """
+    options: list[tuple[str | None, str]] = [(None, "All")]
+    for name in memory_lifecycle.MEMORY_TYPES:
+        label = "Behavioral" if name == "behavioral_pattern" else name.capitalize()
+        options.append((name, label))
+    return options
+
+
 @router.get("/memory", response_class=HTMLResponse, include_in_schema=False)
 async def page_memory(
     request: Request,
@@ -2938,15 +3021,25 @@ async def page_memory(
     memory_type: Annotated[
         str | None, Query(description="One memory type; the per-type filter")
     ] = None,
+    period: Annotated[
+        str | None,
+        Query(pattern="^(all|today|7d|30d|365d)$", description="The date window"),
+    ] = None,
+    min_confidence: Annotated[
+        float | None,
+        Query(ge=0.0, le=1.0, description="The confidence threshold"),
+    ] = None,
 ) -> HTMLResponse:
-    """Memory browser *and* learning journal — one page, two filters (F-11).
+    """Memory browser *and* learning journal — one page, two views (F-11/F-10).
 
     ``?view=memories&memory_type=preference`` browses memories by type, each with
-    its provenance, editable and retirable; ``?view=journal&day=2026-09-27``
-    narrates one night.  They are the same destination because two surfaces
-    narrating the same memories would be one nav destination too many — the
-    review's reason for merging the items, and the reason the two filters sit
-    beside each other here.
+    its provenance, editable and retirable; F-10 adds the date window and the
+    confidence threshold beside it, so one URL can ask "the trusted ones from this
+    week" without the page having to know how any of it is queried.
+    ``?view=journal&day=2026-09-27`` narrates one night.  They are the same
+    destination because two surfaces narrating the same memories would be one nav
+    destination too many — the review's reason for merging the items, and the
+    reason the filters sit beside each other here.
     """
     journal = None
     facts: dict[str, Any] = {"total": None, "last_write": None, "retired": None}
@@ -2974,6 +3067,35 @@ async def page_memory(
             "view": view,
             "memory_types": memory_lifecycle.MEMORY_TYPES,
             "memory_type": memory_type,
+            "memory_period": period or "all",
+            "memory_min_confidence": min_confidence,
+            "memory_type_links": _memory_filter_links(
+                key="memory_type",
+                id_prefix="tab",
+                options=_memory_type_options(),
+                active=memory_type,
+                memory_type=memory_type,
+                period=period,
+                min_confidence=min_confidence,
+            ),
+            "memory_period_links": _memory_filter_links(
+                key="period",
+                id_prefix="period",
+                options=PERIOD_WINDOWS,
+                active=period or "all",
+                memory_type=memory_type,
+                period=period,
+                min_confidence=min_confidence,
+            ),
+            "memory_confidence_links": _memory_filter_links(
+                key="min_confidence",
+                id_prefix="confidence",
+                options=CONFIDENCE_OPTIONS,
+                active=min_confidence,
+                memory_type=memory_type,
+                period=period,
+                min_confidence=min_confidence,
+            ),
             "memory_total": facts["total"],
             "memory_last_write": facts["last_write"],
             "memory_retired": facts["retired"],
