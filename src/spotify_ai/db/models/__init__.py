@@ -805,7 +805,8 @@ class AppFeedback(Base):
         nullable=False,
         doc=(
             "like | dislike | skip | play | repeat | save | unsave | queue_add | "
-            "remove | mood | remember (an F-9 memory write-back record)"
+            'remove | dont_show (E-8 "don\'t show me again") | mood | '
+            "remember (an F-9 memory write-back record)"
         ),
     )
     track_id: Mapped[int | None] = mapped_column(

@@ -11,9 +11,18 @@ this module answers the two questions that make that answer usable:
   nightly profile recompute.
 
 The optional LLM narration only ever phrases the numbers computed here.
-"""
 
-from __future__ import annotations
+The two v2 controls (**E-8**) live here too, because both are ranking decisions
+rather than UI sugar:
+
+* *novelty* and *diversity* are resolved by :meth:`RecommendService.control_plan`
+  into the numbers the lane merge actually reads — the profile's stored
+  ``novelty_preference`` supplies the novelty default, which is what finally puts
+  that unused field to work;
+* *"don't show me again"* is a durable ``app_feedback`` signal plus a
+  process-local session ledger, so a dismissed track leaves the list in front of
+  the listener and every list ranked afterwards.
+"""
 
 import logging
 from datetime import UTC, datetime
@@ -23,6 +32,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from spotify_ai.db.models import AppFeedback
+from spotify_ai.services.feedback_service import DISMISS_SIGNAL, SIGNAL_WEIGHTS
 from spotify_ai.services.taste_engine import TasteEngine
 
 logger = logging.getLogger(__name__)
@@ -39,6 +50,33 @@ EXPLAINABLE_FEATURES: tuple[str, ...] = (
 
 # Affinity above which naming the artist / genre in the explanation is honest.
 STRONG_AFFINITY = 0.5
+
+#: Novelty used when neither the request nor the profile supplies one.
+DEFAULT_NOVELTY = 0.25
+#: Diversity used when the request does not carry a control (2 tracks per artist).
+DEFAULT_DIVERSITY = 0.5
+#: One artist's most-picked track count at either end of the diversity control.
+MAX_PER_ARTIST_CAP = 3
+MIN_PER_ARTIST_CAP = 1
+
+#: Where a quoted explanation number comes from.  ``explain_candidate`` tags
+#: every claim with one of these keys, and the tests refuse a claim whose source
+#: is not in the vocabulary — a number without a named source is a vibe.
+EXPLANATION_SOURCES: dict[str, str] = {
+    "taste_profiles.feature_prefs": "your profile's stored feature averages",
+    "taste_profiles.artist_affinity": "your profile's stored artist affinity",
+    "taste_profiles.genre_affinity": "your profile's stored genre affinity",
+    "taste_profiles.mood_mix": "your profile's stored mood mix",
+    "listening_history": "your own play history",
+    "app_feedback": "your explicit like / dislike signals",
+    "track_features": "the track's own audio-feature row",
+}
+
+#: Track ids hidden inside one live session: ``{session_id: {track_id, ...}}``.
+#: The durable half of "don't show me again" is the ``app_feedback`` row; this
+#: ledger is what makes the *same* list drop the track before the next query has
+#: re-read the database, and it is deliberately process-local.
+_SESSION_DISMISSALS: dict[str, set[int]] = {}
 
 
 def _pct(value: float) -> str:
@@ -107,7 +145,14 @@ def explain_candidate(
     The sentence leads with the strongest *claimed* signal so the reason chips
     and the prose agree: explicit feedback, then artist affinity, then genre
     affinity, then the measured acoustic match.  Every number quoted comes from
-    the stored profile or the track's own feature row.
+    the stored profile or the track's own feature row, and the same claims are
+    returned as structured ``evidence`` — each entry naming where its number came
+    from (:data:`EXPLANATION_SOURCES`) — so a caller can render or check the
+    reason without parsing prose.
+
+    The worst case matters more than the best: when no affinity, mood or named
+    feature separates the track, the sentence still quotes the measured number
+    that ranked it rather than asserting it "feels close".
     """
     features = features or {}
     artist = candidate.get("artist") or "this artist"
@@ -121,9 +166,14 @@ def explain_candidate(
     dominant_share = (profile.get("mood_mix") or {}).get(dominant) if dominant else None
     match_by_feature = {item["feature"]: item for item in matched}
     familiar_lane = candidate.get("lane") == "familiar"
+    similarity = candidate.get("similarity")
+    acoustic_match = candidate.get("acoustic_match")
 
     if explicit > 0.3:
-        why = f"You rated {artist} up, and this track keeps the sound you rated up"
+        why = (
+            f"You rated {artist} up (explicit score {explicit:+.2f}), and this "
+            f"track keeps the sound you rated up"
+        )
     elif familiar_lane and plays:
         why = (
             f"You have played it {plays:,} times — a name you keep coming back to, "
@@ -136,8 +186,9 @@ def explain_candidate(
         )
     elif genre_bonus > STRONG_AFFINITY and genres:
         why = (
-            f"It lands on {' and '.join(genres[:2])} — genres that already carry "
-            f"the most weight in your listening"
+            f"It lands on {' and '.join(genres[:2])} (genre affinity "
+            f"{genre_bonus:.2f}) — genres that already carry the most weight in "
+            f"your listening"
         )
     elif mood and mood == dominant and dominant_share:
         why = (
@@ -154,9 +205,96 @@ def explain_candidate(
                 f"to your profile average"
             )
         else:
-            why = f"Its {pretty} tracks your profile average"
+            why = (
+                f"Its {pretty} tracks your profile average ({_pct(lead['match'])} "
+                f"match)"
+            )
     else:
-        why = "It is among the closest acoustic matches to your profile right now"
+        if isinstance(acoustic_match, int | float) and not isinstance(
+            acoustic_match, bool
+        ):
+            why = (
+                f"No single named signal stands out, so it is ranked on the "
+                f"measured acoustic distance alone — {float(acoustic_match):.2f} "
+                f"weighted feature closeness"
+            )
+        elif isinstance(similarity, int | float) and not isinstance(similarity, bool):
+            why = (
+                f"Its stored feature vector is {float(similarity):.2f} "
+                f"cosine-similar to your profile vector"
+            )
+        else:
+            why = (
+                "No named signal separates it yet: it is ranked on score order "
+                f"alone ({plays} play(s) on record, no feature match, affinity "
+                "or mood)"
+            )
+
+    evidence: list[dict[str, Any]] = []
+    if matched:
+        lead = matched[0]
+        evidence.append(
+            {
+                "claim": f"{lead['feature'].replace('_', ' ')} match",
+                "value": lead["match"],
+                "source": "taste_profiles.feature_prefs",
+            }
+        )
+    if artist_bonus:
+        evidence.append(
+            {
+                "claim": f"artist affinity for {artist}",
+                "value": round(artist_bonus, 3),
+                "source": "taste_profiles.artist_affinity",
+            }
+        )
+    if genre_bonus and genres:
+        evidence.append(
+            {
+                "claim": f"genre affinity for {genres[0]}",
+                "value": round(genre_bonus, 3),
+                "source": "taste_profiles.genre_affinity",
+            }
+        )
+    if explicit:
+        evidence.append(
+            {
+                "claim": "explicit feedback score",
+                "value": round(explicit, 3),
+                "source": "app_feedback",
+            }
+        )
+    evidence.append(
+        {
+            "claim": "plays in your history",
+            "value": plays,
+            "source": "listening_history",
+        }
+    )
+    if isinstance(similarity, int | float) and not isinstance(similarity, bool):
+        evidence.append(
+            {
+                "claim": "cosine similarity to your profile vector",
+                "value": round(float(similarity), 3),
+                "source": "track_features",
+            }
+        )
+    if isinstance(acoustic_match, int | float) and not isinstance(acoustic_match, bool):
+        evidence.append(
+            {
+                "claim": "spread-weighted acoustic match",
+                "value": round(float(acoustic_match), 3),
+                "source": "taste_profiles.feature_prefs",
+            }
+        )
+    if mood and dominant_share:
+        evidence.append(
+            {
+                "claim": f"{dominant} quadrant share of weighted listening",
+                "value": round(float(dominant_share), 3),
+                "source": "taste_profiles.mood_mix",
+            }
+        )
 
     if mood and mood != dominant and dominant_share:
         why += f"; it shifts you from your usual {dominant} into {mood}"
@@ -167,6 +305,7 @@ def explain_candidate(
 
     return {
         "why": why,
+        "evidence": evidence,
         "matched": matched,
         "plays": plays,
         "fresh": plays == 0,
@@ -222,6 +361,66 @@ class RecommendService:
         return chosen
 
     @classmethod
+    def control_plan(
+        cls,
+        *,
+        limit: int,
+        novelty: Optional[float] = None,
+        diversity: Optional[float] = None,
+        profile: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Resolve the two v2 knobs into the numbers the ranking actually reads.
+
+        ``novelty`` runs 0 (stay inside what the listener's own library and
+        profile already like) to 1 (all new ground); ``diversity`` runs 0 (score
+        order, up to :data:`MAX_PER_ARTIST_CAP` tracks from one artist) to 1 (one
+        track per artist, :data:`MIN_PER_ARTIST_CAP`).  The result is a data
+        structure rather than a branch inside the merge so the same plan can be
+        reported in the payload, asserted in a test and reproduced by hand.
+
+        A caller that passes neither knob gets the profile's stored
+        ``novelty_preference`` — the field the roadmap calls out as existing and
+        unused — falling back to :data:`DEFAULT_NOVELTY` when the profile has
+        none, and :data:`DEFAULT_DIVERSITY` (the pre-E-8 two-per-artist behaviour)
+        for diversity.
+        """
+        profile = profile or {}
+        stored_novelty = profile.get("novelty_preference")
+        if novelty is not None:
+            requested_novelty = float(novelty)
+            novelty_source = "request"
+        elif stored_novelty is not None:
+            requested_novelty = float(stored_novelty)
+            novelty_source = "profile"
+        else:
+            requested_novelty = DEFAULT_NOVELTY
+            novelty_source = "default"
+
+        resolved_novelty = min(1.0, max(0.0, requested_novelty))
+        resolved_diversity = min(
+            1.0,
+            max(0.0, float(diversity if diversity is not None else DEFAULT_DIVERSITY)),
+        )
+        span = MAX_PER_ARTIST_CAP - MIN_PER_ARTIST_CAP
+        per_artist_cap = MIN_PER_ARTIST_CAP + int(
+            round((1.0 - resolved_diversity) * span)
+        )
+        if resolved_novelty >= 1.0:
+            familiar_target = 0
+        else:
+            familiar_target = min(limit, int(round(limit * (1.0 - resolved_novelty))))
+        return {
+            "novelty": round(resolved_novelty, 3),
+            "diversity": round(resolved_diversity, 3),
+            "novelty_source": novelty_source,
+            "fresh_target": max(0, limit - familiar_target),
+            "familiar_target": familiar_target,
+            "familiar_share": round(familiar_target / limit, 3) if limit else 0.0,
+            "per_artist_cap": per_artist_cap,
+            "limit": limit,
+        }
+
+    @classmethod
     def _merge_lanes(
         cls,
         fresh: list[dict[str, Any]],
@@ -229,22 +428,32 @@ class RecommendService:
         *,
         limit: int,
         familiar_target: int,
+        per_artist_cap: int = MAX_PER_ARTIST,
+        exclude_ids: Optional[set[int]] = None,
     ) -> list[dict[str, Any]]:
         """Blend the two lanes into one list, reserving room for familiarity.
 
         Familiar picks are taken first so the reserved slots cannot be filled by
         the (longer, higher-pool) fresh lane; the remainder is fresh matches, and
         a second pass tops the list up from whichever lane has anything left.
+
+        *per_artist_cap* is the diversity control's resolved number — moving it
+        changes which tracks survive the cap.  *exclude_ids* carries the live
+        session's "don't show me again" ledger, so a dismissed track is skipped
+        and the next candidate takes its slot instead of the list running short.
         """
         chosen: list[dict[str, Any]] = []
         seen: set[int] = set()
+        hidden = exclude_ids or set()
         per_artist: dict[Any, int] = {}
 
         def take(item: dict[str, Any]) -> bool:
             if len(chosen) >= limit or item["track_id"] in seen:
                 return False
+            if item["track_id"] in hidden:
+                return False
             artist_key = item.get("artist_id")
-            if per_artist.get(artist_key, 0) >= cls.MAX_PER_ARTIST:
+            if per_artist.get(artist_key, 0) >= per_artist_cap:
                 return False
             seen.add(item["track_id"])
             per_artist[artist_key] = per_artist.get(artist_key, 0) + 1
@@ -259,6 +468,104 @@ class RecommendService:
             take(item)
         chosen.sort(key=lambda item: item["affinity_score"], reverse=True)
         return chosen
+
+    @classmethod
+    def session_dismissals(cls, session_id: str) -> set[int]:
+        """Track ids hidden inside *session_id* (the process-local half)."""
+        return set(_SESSION_DISMISSALS.get(session_id, set()))
+
+    @classmethod
+    def reset_session_dismissals(cls, session_id: Optional[str] = None) -> None:
+        """Forget process-local dismissals — test isolation, or a fresh session."""
+        if session_id is None:
+            _SESSION_DISMISSALS.clear()
+        else:
+            _SESSION_DISMISSALS.pop(session_id, None)
+
+    @classmethod
+    def dismiss(
+        cls,
+        db: Session,
+        *,
+        track_uri: Optional[str] = None,
+        track_id: Optional[int] = None,
+        session_id: str = "default",
+        user_id: str = "default",
+    ) -> dict[str, Any]:
+        """ "Don't show me again" — in this session, and in every later one.
+
+        Two halves, deliberately.  The ``app_feedback`` row makes the refusal
+        durable: the taste engine reads :data:`DISMISS_SIGNAL` with no date
+        window, so the track is out of the candidate pool for good rather than
+        until the feedback window rolls over.  The process-local ledger is what
+        removes it from the list the owner is looking at *right now*, before the
+        next query has revisited the database.
+
+        Returns:
+            ``{"status", "track_id", "session_id", "signal", "persisted"}``;
+            ``status`` is ``"unmatched"`` when the URI is not in the local
+            library, in which case nothing is written and nothing is suppressed.
+        """
+        resolved_id = track_id
+        artist_id: Optional[int] = None
+        if resolved_id is None and track_uri:
+            row = (
+                db.execute(
+                    text("SELECT id, artist_id FROM tracks WHERE spotify_uri = :uri"),
+                    {"uri": track_uri},
+                )
+                .mappings()
+                .first()
+            )
+            if row is not None:
+                resolved_id = int(row["id"])
+                artist_id = (
+                    int(row["artist_id"]) if row["artist_id"] is not None else None
+                )
+
+        if resolved_id is None:
+            return {
+                "status": "unmatched",
+                "track_uri": track_uri,
+                "track_id": None,
+                "session_id": session_id,
+                "persisted": False,
+                "detail": "track not in the local library — nothing to hide",
+            }
+
+        weight = SIGNAL_WEIGHTS[DISMISS_SIGNAL]
+        db.add(
+            AppFeedback(
+                user_id=user_id,
+                signal=DISMISS_SIGNAL,
+                track_id=resolved_id,
+                artist_id=artist_id,
+                weight=weight,
+                source="recommend",
+                context={"session_id": session_id},
+                note="don't show me again",
+            )
+        )
+        db.commit()
+        _SESSION_DISMISSALS.setdefault(session_id, set()).add(resolved_id)
+        logger.info(
+            "Track %s dismissed as %s (session=%s, weight=%.1f)",
+            track_uri or resolved_id,
+            DISMISS_SIGNAL,
+            session_id,
+            weight,
+        )
+        return {
+            "status": "ok",
+            "track_uri": track_uri,
+            "track_id": resolved_id,
+            "session_id": session_id,
+            "signal": DISMISS_SIGNAL,
+            "weight": weight,
+            "persisted": True,
+            "hidden_in_session": True,
+            "detail": "Hidden from this session and left out of every later one.",
+        }
 
     @classmethod
     def _play_evidence(
@@ -339,7 +646,9 @@ class RecommendService:
         limit: int = 12,
         exclude_recent_days: int = 30,
         user_id: str = "default",
-        familiar_share: float = 0.25,
+        novelty: Optional[float] = None,
+        diversity: Optional[float] = None,
+        session_id: str = "default",
     ) -> dict[str, Any]:
         """Return taste-ranked picks with explanations and loop state.
 
@@ -349,37 +658,53 @@ class RecommendService:
         *exclude_recent_days*).  Only fresh matches would read as a machine
         guessing; only familiar ones would read as a repeat button.
 
+        The mix is not fixed: :meth:`control_plan` turns the two v2 controls into
+        the lane split and the per-artist cap, and the profile's stored
+        ``novelty_preference`` supplies the novelty default when the caller passes
+        none.
+
         Args:
             db: Sync session (the ranker is synchronous).
             limit: How many picks to return.
             exclude_recent_days: Tracks played inside this window are skipped.
             user_id: Profile owner.
-            familiar_share: Fraction of the list reserved for familiar re-listens.
+            novelty: 0 keeps the list in the listener's own library, 1 makes it
+                all new ground; ``None`` uses the profile's stored preference.
+            diversity: 0 lets one artist take up to three slots, 1 allows one
+                track per artist; ``None`` is the two-per-artist default.
+            session_id: The live session whose "don't show me again" ledger is
+                applied on top of the durable exclusions.
 
         Returns:
-            A payload with ``items`` (each carrying ``explanation``), the profile
-            headline numbers and ``loop`` — the feedback state that shaped it.
+            A payload with ``items`` (each carrying ``explanation``), the resolved
+            ``controls``, the profile headline numbers and ``loop`` — the feedback
+            state that shaped it.
         """
         profile = TasteEngine.latest_profile(db, user_id=user_id)
+        plan = cls.control_plan(
+            limit=limit, novelty=novelty, diversity=diversity, profile=profile
+        )
         if profile is None:
             return {
                 "status": "no_profile",
                 "generated_at": datetime.now(UTC).isoformat(),
                 "items": [],
+                "controls": plan,
+                "session_id": session_id,
+                "hidden_in_session": sorted(cls.session_dismissals(session_id)),
                 "loop": cls.loop_state(db),
                 "detail": "No taste profile yet — recompute to build one.",
             }
 
+        hidden = _SESSION_DISMISSALS.get(session_id, set())
         candidates = TasteEngine.rank_candidates(
             db,
             profile,
             limit=max(limit * 4, 40),
             exclude_recent_days=exclude_recent_days,
         )
-        fresh = cls._dedupe(candidates)
-        familiar_target = (
-            max(1, round(limit * familiar_share)) if familiar_share > 0 else 0
-        )
+        fresh = cls._dedupe(candidates, per_artist_cap=plan["per_artist_cap"])
+        familiar_target = plan["familiar_target"]
         familiar = (
             cls._dedupe(
                 TasteEngine.familiar_candidates(
@@ -387,13 +712,19 @@ class RecommendService:
                     profile,
                     limit=max(familiar_target * 3, 12),
                     exclude_recent_days=exclude_recent_days,
-                )
+                ),
+                per_artist_cap=plan["per_artist_cap"],
             )
             if familiar_target
             else []
         )
         candidates = cls._merge_lanes(
-            fresh, familiar, limit=limit, familiar_target=familiar_target
+            fresh,
+            familiar,
+            limit=limit,
+            familiar_target=familiar_target,
+            per_artist_cap=plan["per_artist_cap"],
+            exclude_ids=hidden,
         )
         evidence = cls._play_evidence(db, [c["track_id"] for c in candidates])
 
@@ -430,6 +761,9 @@ class RecommendService:
             "lookback_days": profile.get("lookback_days"),
             "narrative": profile.get("narrative"),
             "exclude_recent_days": exclude_recent_days,
+            "controls": plan,
+            "session_id": session_id,
+            "hidden_in_session": sorted(hidden),
             "lanes": lanes,
             "items": items,
             "loop": cls.loop_state(db),

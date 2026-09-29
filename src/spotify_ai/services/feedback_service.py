@@ -17,8 +17,15 @@ from spotify_ai.db.models import AppFeedback, Artist, Track
 
 logger = logging.getLogger(__name__)
 
+#: The one signal that is not a weight but a hard exclusion.  "Don't show me
+#: again" (roadmap ``E-8``) has to keep meaning *again*: the taste engine reads
+#: this signal with **no date window**, so a dismissed track stays out of every
+#: later ranking rather than returning when the feedback window rolls over.
+DISMISS_SIGNAL = "dont_show"
+
 # Signed strength per signal. Positive raises a track's weight in the taste model,
-# negative lowers it; ``save`` is the strongest positive because it is deliberate.
+# negative lowers it; ``save`` is the strongest positive because it is deliberate,
+# and ``dont_show`` the strongest negative because it is a refusal.
 SIGNAL_WEIGHTS: dict[str, float] = {
     "like": 1.0,
     "save": 1.5,
@@ -30,6 +37,7 @@ SIGNAL_WEIGHTS: dict[str, float] = {
     "dislike": -1.0,
     "unsave": -1.0,
     "remove": -0.75,
+    DISMISS_SIGNAL: -2.0,
 }
 
 

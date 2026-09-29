@@ -55,6 +55,17 @@
     </div>
     <div class="card-body">
       <p class="page-subtitle" id="for-you-note">Ranked against your learned taste profile. Every pick states why it is here, and your 👎 changes the very next ranking.</p>
+      <div class="fy-meta" id="for-you-controls">
+        <label for="fy-novelty">Novelty <span id="fy-novelty-value">—</span></label>
+        <input type="range" id="fy-novelty" min="0" max="100" step="5" value="25"
+               aria-label="Novelty: 0 keeps the list in your own library, 100 makes it all new ground"
+               oninput="forYouControlChanged()">
+        <label for="fy-diversity">Diversity <span id="fy-diversity-value">—</span></label>
+        <input type="range" id="fy-diversity" min="0" max="100" step="5" value="50"
+               aria-label="Diversity: 0 leaves the score order alone, 100 allows one track per artist"
+               oninput="forYouControlChanged()">
+      </div>
+      <p class="page-subtitle" id="for-you-controls-note">Novelty moves the fresh/familiar split; diversity moves how many tracks one artist may take.</p>
       <span class="loading-spinner" id="for-you-loading" hidden></span>
       <div class="fy-grid" id="for-you-list"></div>
       <p class="empty-state" id="for-you-empty" hidden>No picks yet.</p>
@@ -686,9 +697,54 @@
 
   // ── For you right now (taste-ranked picks + feedback loop) ────────────
 
+  /* E-8 · the session whose "don't show me again" ledger this page owns, and the
+   * two controls.  A control is sent as 0..1; the server resolves it into the
+   * lane split and the per-artist cap and reports the resolved numbers back in
+   * `controls`, which is what the note under the sliders quotes — the page never
+   * guesses what a slider meant. */
+  var FOR_YOU_SESSION = "for-you";
+  var fyControlsSynced = false;
+
   var LANE_LABELS = {
     familiar: ["Re-listen", "fy-lane-familiar"],
     new_ground: ["New ground", "fy-lane-fresh"],
+  };
+
+  function forYouControlValue(id) {
+    var el = document.getElementById(id);
+    if (!el) return null;
+    var raw = parseInt(el.value, 10);
+    return isNaN(raw) ? null : raw / 100;
+  }
+
+  function forYouControlLabels() {
+    var novelty = forYouControlValue("fy-novelty");
+    var diversity = forYouControlValue("fy-diversity");
+    var n = document.getElementById("fy-novelty-value");
+    var d = document.getElementById("fy-diversity-value");
+    if (n) n.textContent = novelty === null ? "—" : Math.round(novelty * 100) + "%";
+    if (d) d.textContent = diversity === null ? "—" : Math.round(diversity * 100) + "%";
+  }
+
+  /* The first response is authoritative: it carries the profile's own novelty
+   * preference, so the sliders start where the ranking actually started. */
+  function syncForYouControls(controls) {
+    if (!controls || fyControlsSynced) return;
+    var n = document.getElementById("fy-novelty");
+    var d = document.getElementById("fy-diversity");
+    if (n && typeof controls.novelty === "number") {
+      n.value = String(Math.round(controls.novelty * 100));
+    }
+    if (d && typeof controls.diversity === "number") {
+      d.value = String(Math.round(controls.diversity * 100));
+    }
+    fyControlsSynced = true;
+    forYouControlLabels();
+  }
+
+  window.forYouControlChanged = function () {
+    forYouControlLabels();
+    loadForYou(true);
   };
 
   function spotifyTrackUrl(uri) {
@@ -717,6 +773,7 @@
 
     var items = (data && data.items) || [];
     count.textContent = items.length ? String(items.length) : "—";
+    syncForYouControls(data && data.controls);
 
     if (data && data.profile_version != null && data.confidence != null) {
       note.textContent = "Profile v" + data.profile_version + " · confidence " +
@@ -760,16 +817,22 @@
         "<div class='fy-actions'>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 1, this)\">More like this</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 0, this)\">Not for me</button>" +
+        "<button class='btn btn-secondary' onclick=\"forYouDismiss('" + uri + "', this)\">Don't show me again</button>" +
         (url ? "<a class='btn btn-secondary' href='" + url + "' data-spotify-uri='" +
           escAttr(spotifyDeepUri(item.spotify_uri)) + "' target='_blank' rel='noopener'>Open</a>" : "") +
         "</div></div>";
     }).join("");
 
+    var controls = (data && data.controls) || {};
     if (loop) {
       var l = data.loop || {};
       loop.innerHTML = "<span>Feedback loop: " + (l.artists_rated || 0) +
         " artists rated (" + (l.artists_boosted || 0) + " boosted)</span>" +
-        "<span>" + (l.tracks_excluded || 0) + " rated-down tracks kept out of the pool</span>";
+        "<span>" + (l.tracks_excluded || 0) + " rated-down or hidden tracks kept out of the pool</span>" +
+        "<span>Controls: novelty " + Math.round((controls.novelty || 0) * 100) +
+        "% (from " + (controls.novelty_source || "default") + "), diversity " +
+        Math.round((controls.diversity || 0) * 100) + "%, " +
+        (controls.per_artist_cap || 2) + " per artist</span>";
     }
   }
 
@@ -781,7 +844,13 @@
     if (spin) list.innerHTML = "";
     loading.hidden = false;
     try {
-      var resp = await fetch("/api/recommend/for-you?limit=8");
+      var url = "/api/recommend/for-you?limit=8&session_id=" +
+        encodeURIComponent(FOR_YOU_SESSION);
+      if (fyControlsSynced) {
+        url += "&novelty=" + forYouControlValue("fy-novelty") +
+          "&diversity=" + forYouControlValue("fy-diversity");
+      }
+      var resp = await fetch(url);
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       renderForYou(await resp.json());
     } catch (err) {
@@ -817,6 +886,40 @@
       .catch(function (err) {
         console.error("Feedback failed:", err);
         showToast("Could not record that feedback.", "error");
+        btn.disabled = false;
+      });
+  };
+
+  /* E-8 · "don't show me again".  One POST records the refusal and hides the
+   * card; the server answers with what it did, and a track that is not in the
+   * local library answers `unmatched` rather than pretending it was hidden. */
+  window.forYouDismiss = function (uri, btn) {
+    var card = btn.closest(".fy-card");
+    btn.disabled = true;
+    fetch("/api/recommend/dismiss", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ track_uri: uri, session_id: FOR_YOU_SESSION }),
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.status !== "ok") {
+          showToast(data.detail || "Could not hide that track.", "warning");
+          btn.disabled = false;
+          return;
+        }
+        showToast(data.detail || "Hidden from this session and later ones.", "info");
+        if (card) {
+          card.classList.add("fy-gone");
+          setTimeout(function () {
+            card.remove();
+            if (!document.querySelectorAll(".fy-card").length) loadForYou(true);
+          }, 260);
+        }
+      })
+      .catch(function (err) {
+        console.error("Dismiss failed:", err);
+        showToast("Could not hide that track.", "error");
         btn.disabled = false;
       });
   };

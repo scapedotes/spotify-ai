@@ -25,6 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from spotify_ai.db.models import TasteProfile, TasteSnapshot
+from spotify_ai.services.feedback_service import DISMISS_SIGNAL
 
 logger = logging.getLogger(__name__)
 
@@ -1002,13 +1003,19 @@ class TasteEngine:
     def _feedback_partiality(
         cls, db: Session, window_days: int = 365
     ) -> tuple[set[int], dict[int, float]]:
-        """Return ``(disliked track ids, per-artist explicit score in [-1, 1])``.
+        """Return ``(excluded track ids, per-artist explicit score in [-1, 1])``.
 
         Explicit signals are the listener's own words, so they outrank anything
         inferred from plays.  The artist score is the sum of signed weights that
         artist collected, divided by the strongest absolute score in the window
-        so it always fits ``[-1, 1]``.  A track whose own weight sum is negative
-        is excluded from recommendations entirely.
+        so it always fits ``[-1, 1]``.
+
+        Two kinds of track are excluded.  A track whose own weight sum is
+        negative inside *window_days* is one; a track carrying
+        :data:`~spotify_ai.services.feedback_service.DISMISS_SIGNAL` (roadmap
+        ``E-8``'s "don't show me again") is the other, and that one is read
+        **without** the window on purpose — a dismissal is a permanent no, so a
+        later like does not buy the track back into the pool either.
         """
         artist_rows = db.execute(
             text(
@@ -1028,12 +1035,15 @@ class TasteEngine:
                 SELECT track_id
                 FROM app_feedback
                 WHERE track_id IS NOT NULL
-                  AND created_at >= NOW() - (:window_days * INTERVAL '1 day')
+                  AND (
+                      created_at >= NOW() - (:window_days * INTERVAL '1 day')
+                      OR signal = :dismiss_signal
+                  )
                 GROUP BY track_id
-                HAVING SUM(weight) < 0
+                HAVING SUM(weight) < 0 OR bool_or(signal = :dismiss_signal)
                 """
             ),
-            {"window_days": window_days},
+            {"window_days": window_days, "dismiss_signal": DISMISS_SIGNAL},
         ).all()
         scores = {int(artist_id): float(score) for artist_id, score in artist_rows}
         peak = max((abs(value) for value in scores.values()), default=0.0)
@@ -1199,7 +1209,7 @@ class TasteEngine:
             "affinity_score": round(score, 4),
             "lane": lane,
             "reasons": cls._reasons(
-                row["artist_name"], artist_bonus, genre_bonus, explicit
+                row["artist_name"], artist_bonus, genre_bonus, explicit, acoustic
             ),
         }
 
@@ -1334,16 +1344,35 @@ class TasteEngine:
 
     @staticmethod
     def _reasons(
-        artist: str, artist_bonus: float, genre_bonus: float, explicit: float = 0.0
+        artist: str,
+        artist_bonus: float,
+        genre_bonus: float,
+        explicit: float = 0.0,
+        acoustic: float = 0.0,
     ) -> list[str]:
-        """Human-readable rationale chips for a candidate."""
-        reasons = ["acoustically close to your profile"]
+        """Human-readable rationale chips, each naming the number behind it.
+
+        A chip is the shortest explanation the UI shows, so a chip that only
+        asserts closeness ("acoustically close to your profile") is a vibe: it
+        cannot be checked.  Every chip therefore carries the measured value the
+        ranking actually used, and appears only once that value clears the
+        threshold it quotes.
+        """
+        reasons = [f"acoustic match {round(acoustic * 100)}% of your profile"]
         if artist and artist_bonus > 0.5:
-            reasons.append(f"you listen to {artist} a lot")
+            reasons.append(
+                f"you listen to {artist} a lot (artist affinity {artist_bonus:.2f})"
+            )
         if genre_bonus > 0.5:
-            reasons.append("matches your top genres")
+            reasons.append(
+                f"matches your top genres (genre affinity {genre_bonus:.2f})"
+            )
         if explicit > 0.3:
-            reasons.append(f"your feedback on {artist} is positive")
+            reasons.append(
+                f"your feedback on {artist} is positive (explicit score {explicit:+.2f})"
+            )
         elif explicit < -0.3:
-            reasons.append(f"you rated {artist} down before")
+            reasons.append(
+                f"you rated {artist} down before (explicit score {explicit:+.2f})"
+            )
         return reasons
