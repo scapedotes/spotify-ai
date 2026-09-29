@@ -16,7 +16,7 @@ roadmap Phase 0.
 | Resource | State |
 |---|---|
 | Cloud Run service `spotify-ai` | Ready. Canonical URL `https://spotify-ai-rhstl3e6ra-ma.a.run.app`. |
-| Revisions | Latest master deploy: the image tag is `master`'s short SHA, asserted by `deploy/gcp/verify_deploy.sh` on every deploy (A-5). At the A-5/A-13 measurement (2026-09-30) the running revision was `spotify-ai-00012-hj9`, image tag `app:0454ec6`; before it `spotify-ai-00010-2ff` (image tag `app:24e3d6e` — the stale revision A-5 replaced), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the original stale one). Re-read with `gcloud run revisions list --service spotify-ai --region europe-north2`. |
+| Revisions | `spotify-ai-00013-q27` (**current**, image tag `app:c7e4f35` = the `master` merge commit I-2 deployed), `spotify-ai-00012-hj9` (image tag `app:0454ec6`, the branch's last deploy and the revision A-13's cold start was measured on), `spotify-ai-00010-2ff` (image tag `app:24e3d6e` — the stale revision A-5 replaced), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the original stale one). Re-read 2026-09-30 with `gcloud run revisions list --service spotify-ai --region europe-north2`; `deploy/gcp/verify_deploy.sh` fails the deploy if the running tag is not `HEAD`'s short SHA. |
 | Request timeout | **3600 s** — set for SSE chat streams. |
 | Scaling | `minScale` unset (→ 0), `maxScale` 3. |
 | Ingress | `all`. |
@@ -114,7 +114,9 @@ The same command run against the revision A-5 replaced (`app:24e3d6e`) failed th
 named both tags — which is the point: KI-002 was a stale revision nothing checked. The egress flag
 A-5 pairs with the redeploy lives in `deploy/gcp/cloudbuild.yaml` and on the live service
 (`run.googleapis.com/vpc-access-egress=private-ranges-only`, KI-021), and the service carries
-`minScale` unset → 0 with `maxScale=3`, `startup-cpu-boost=true`.
+`minScale` unset → 0 with `maxScale=3`, `startup-cpu-boost=true`. The same assertions ran green on the
+**master** deploy that made this the deployed truth (I-2): image tag `app:c7e4f35`, revision
+`spotify-ai-00013-q27`.
 
 **Three defects in the deploy's own gate had to be fixed before any run could be green** (all in
 `smoke/test_deployed.py`, each now pinned offline by `tests/test_smoke_deployed_engine.py`): the chat
