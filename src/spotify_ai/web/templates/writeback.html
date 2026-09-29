@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+
+{% block title %}{% if plans %}Write back to Spotify — {{ plans[0].playlist_name }} — {% endif %}Spotify AI Analytics{% endblock %}
+
+{% block content %}
+{# D-9 · *Write-back to Spotify*, behind A-11's scope check.
+
+   Roadmap acceptance (verbatim): *"With the scope present, a created playlist is
+   visible in the owner's Spotify account (verified by re-reading it through the
+   API); with it absent, every write affordance is hidden with a stated reason and
+   the export path is offered instead; nothing claims success without a read-back"*.
+
+   **The preview is the product.**  Six operations, each with its exact count, the
+   sentences it would carry out and the reason it is or is not offered — all of
+   them rendered before any control, and none of them a call.
+
+   **The write is the POST below, and it carries the count back as its
+   confirmation.**  Its default is a dry run, which sends nothing, so that control
+   is always present.  The apply control renders only while A-11's measurement says
+   the ``playlist_write`` capability is *granted*; a hidden capability is a hidden
+   control with a stated reason, never a disabled one — and the export links at the
+   foot of the page are the path that works in every case.
+
+   **A run that was sent says so, and a run the re-read did not confirm says that
+   instead.**  ``writeback_result`` is the engine's own status: ``ok`` only when the
+   playlist was re-read and it holds what the plan asked for. #}
+<style>
+  .wb-ops { display: flex; flex-direction: column; gap: var(--space-md); }
+  .wb-op { border: var(--hairline) solid var(--border-subtle); border-radius: var(--radius-sm); padding: var(--space-sm); }
+  .wb-op-head { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: baseline; }
+  .wb-op-title { font-weight: 600; }
+  .wb-count { font-size: var(--font-size-lg); font-variant-numeric: tabular-nums; }
+  .wb-statements { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-3xs); }
+  .wb-notes { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-3xs); }
+  .wb-hidden { border-left: var(--hairline) solid var(--color-warning); padding-left: var(--space-sm); }
+  .wb-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); align-items: center; }
+  .wb-calls { list-style: none; padding: 0; margin: 0; font-family: var(--font-mono, monospace); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+  .wb-export { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+</style>
+
+{% if writeback_read_failed %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The playlist's rows could not be read, so nothing is offered rather than a guess — reload when the database is back.</p>
+  </div>
+</div>
+{% elif missing %}
+<div class="ui-card">
+  <div class="card-body">
+    <h1 class="ui-empty-title">No such playlist</h1>
+    <p class="ui-text-muted">Nothing in the library carries id <code>{{ playlist_id }}</code>. It may have been removed since the last import; the grid lists what is here now.</p>
+    <p><a class="ui-btn ui-btn-secondary" href="/library">Back to the library</a></p>
+  </div>
+</div>
+{% else %}
+{% set offered = plans | selectattr("executable") | list %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title" data-testid="writeback-title">Write back {{ plans[0].playlist_name }} to Spotify</h1>
+    <p class="page-subtitle ui-text-muted">Create, rename, reorder, remove or fill a playlist in your real Spotify account. Every operation states its exact effect before it happens, and every run is re-read through the API before it counts as done.</p>
+  </div>
+  <div class="page-header-right">
+    <a class="ui-btn ui-btn-secondary" data-testid="writeback-playlist-link" href="/playlist/{{ playlist_id }}">Back to the playlist</a>
+    <a class="ui-btn ui-btn-ghost" data-testid="writeback-studio-link" href="/playlist/{{ playlist_id }}/studio">Editing block</a>
+    <a class="ui-btn ui-btn-ghost" data-testid="writeback-copy-link" href="/playlist/{{ playlist_id }}/copy">Copy or export</a>
+  </div>
+</header>
+
+{% if writeback_result == "ok" %}
+<div class="ui-banner" role="status" data-testid="writeback-result">Saved and confirmed: {{ writeback_result_note }}</div>
+{% elif writeback_result_note %}
+<div class="ui-banner ui-banner-warning" role="alert" data-testid="writeback-result">{{ writeback_result_note }}</div>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="writeback-offer-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="writeback-offer-heading">What this screen can do</h2>
+      <span class="ui-text-muted" data-testid="writeback-offered-count">{{ offered | length }} of {{ plans | length }} offered</span>
+    </div>
+    <div class="card-body ui-stack ui-stack-gap-sm">
+      {% if offered %}
+      <p class="ui-text-muted" data-testid="writeback-scope-granted">
+        A-11 measured the token and it carries <code>playlist-modify-public</code> / <code>playlist-modify-private</code>, so the write controls below are offered. A real run still re-reads the playlist before it counts as done.
+      </p>
+      {% else %}
+      <div class="wb-hidden" data-testid="writeback-hidden">
+        <p><strong>Every write affordance is hidden.</strong> {{ plans[0].hidden_reason or "A-11 has not measured the token's scopes, and an unmeasured scope is not a grant." }}</p>
+        <p class="ui-text-muted">The export path below works today and needs no Spotify scope at all: it writes the playlist to a file in the export bucket, validated by parsing it back.</p>
+      </div>
+      <div class="wb-export" data-testid="writeback-export-links">
+        {% for fmt in formats %}
+        <a class="ui-btn ui-btn-secondary" data-testid="writeback-export-{{ fmt }}" href="/playlist/{{ playlist_id }}/export?format={{ fmt }}">Export {{ fmt | upper }}</a>
+        {% endfor %}
+        <a class="ui-btn ui-btn-ghost" data-testid="writeback-copy-offer" href="/playlist/{{ playlist_id }}/copy">Copy in this app</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% if run %}
+<section class="dashboard-section" aria-labelledby="writeback-run-heading">
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <h2 class="ui-card-title" id="writeback-run-heading">The run</h2>
+      <span class="ui-text-muted" data-testid="writeback-run-status">{{ run.status }}</span>
+    </div>
+    <div class="card-body ui-stack ui-stack-gap-sm">
+      <p class="ui-text-muted" data-testid="writeback-run-reason">{{ run.reason }}</p>
+      {% if run.error %}<p class="ui-text-muted" data-testid="writeback-run-error">{{ run.error }}</p>{% endif %}
+      {% if run.read_back %}
+      <p data-testid="writeback-run-readback">{{ "Confirmed: " if run.read_back.ok else "Not confirmed: " }}{{ run.read_back.detail }}</p>
+      {% endif %}
+      <div data-testid="writeback-run-calls">
+        <p class="ui-text-muted">{{ run.calls | length }} request(s) {{ "that would be sent" if run.dry_run else "sent" }}:</p>
+        <ul class="wb-calls">
+          {% for call in run.calls %}<li data-testid="writeback-run-call">{{ call }}</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="dashboard-section" aria-labelledby="writeback-ops-heading">
+  <h2 class="ui-card-title" id="writeback-ops-heading">The six operations</h2>
+  <div class="wb-ops">
+    {% for plan in plans %}
+    <article class="wb-op" data-testid="writeback-op-{{ plan.op }}">
+      <div class="wb-op-head">
+        <span class="wb-op-title" data-testid="writeback-op-title">{{ plan.text }}</span>
+        <span class="ui-text-muted" data-testid="writeback-op-state-{{ plan.op }}">{{ plan.capability_state | replace("_", " ") }}</span>
+        <span class="wb-count" data-testid="writeback-count-{{ plan.op }}">{{ plan.count }}</span>
+        <span class="ui-text-muted">change{{ "" if plan.count == 1 else "s" }}{% if plan.batches %} · {{ plan.batches }} request{{ "" if plan.batches == 1 else "s" }}{% endif %}</span>
+      </div>
+
+      <ul class="wb-statements" data-testid="writeback-statements-{{ plan.op }}">
+        {% for statement in plan.statements %}<li class="ui-text-muted">{{ statement }}</li>{% endfor %}
+      </ul>
+
+      {% if plan.order %}
+      <details data-testid="writeback-order-{{ plan.op }}">
+        <summary class="ui-text-muted">{{ plan.order | length }} of {{ plan.order_total }} row{{ "" if plan.order_total == 1 else "s" }} named</summary>
+        <ol data-testid="writeback-order-rows-{{ plan.op }}">
+          {% for row in plan.order %}<li data-position="{{ row.position }}">{{ row.label }}</li>{% endfor %}
+        </ol>
+      </details>
+      {% endif %}
+
+      {% if plan.notes %}
+      <ul class="wb-notes" data-testid="writeback-notes-{{ plan.op }}">
+        {% for note in plan.notes %}<li class="ui-text-muted">{{ note }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+
+      {% if plan.blockers %}
+      <div class="wb-hidden" data-testid="writeback-blockers-{{ plan.op }}">
+        {% for blocker in plan.blockers %}<p class="ui-text-muted">{{ blocker }}</p>{% endfor %}
+      </div>
+      {% endif %}
+
+      <div class="wb-actions">
+        <form method="post" action="/playlist/{{ playlist_id }}/writeback/run" data-testid="writeback-dry-form-{{ plan.op }}">
+          <input type="hidden" name="op" value="{{ plan.op }}">
+          <input type="hidden" name="dry_run" value="1">
+          {% if plan.op == "reorder_playlist" and plan.from_position is not none %}
+          <input type="hidden" name="from_position" value="{{ plan.from_position }}">
+          <input type="hidden" name="to_position" value="{{ plan.to_position }}">
+          {% endif %}
+          <button class="ui-btn ui-btn-secondary" type="submit" data-testid="writeback-dry-{{ plan.op }}">Dry run</button>
+        </form>
+        {% if plan.op == "rename_playlist" %}
+        {# A rename is the one operation whose parameter the page cannot guess:
+           the new name is the whole request, so it is an input, and the two
+           buttons below are the same form — one previews, one applies. #}
+        <form method="post" action="/playlist/{{ playlist_id }}/writeback/run" data-testid="writeback-rename-form">
+          <input type="hidden" name="op" value="rename_playlist">
+          <input type="hidden" name="confirm" value="1">
+          <label class="ui-text-muted" for="writeback-new-name">New name on Spotify</label>
+          <input id="writeback-new-name" name="new_name" type="text" value="{{ plan.new_name }}" data-testid="writeback-new-name">
+          <button class="ui-btn ui-btn-secondary" type="submit" name="dry_run" value="1" data-testid="writeback-rename-preview">Preview rename</button>
+          <button class="ui-btn ui-btn-primary" type="submit" name="dry_run" value="0" data-testid="writeback-rename-apply"{% if not plan.executable and plan.capability_state != "granted" %} disabled{% endif %}>Rename on Spotify</button>
+        </form>
+        {% endif %}
+        {% if plan.executable and plan.exact and plan.op != "rename_playlist" %}
+        <form method="post" action="/playlist/{{ playlist_id }}/writeback/run" data-testid="writeback-run-form-{{ plan.op }}">
+          <input type="hidden" name="op" value="{{ plan.op }}">
+          <input type="hidden" name="dry_run" value="0">
+          <input type="hidden" name="confirm" value="{{ plan.count }}">
+          {% if plan.op == "create_playlist" %}
+          <input type="hidden" name="new_name" value="{{ plan.new_name }}">
+          {% endif %}
+          {% if plan.op == "reorder_playlist" and plan.from_position is not none %}
+          <input type="hidden" name="from_position" value="{{ plan.from_position }}">
+          <input type="hidden" name="to_position" value="{{ plan.to_position }}">
+          {% endif %}
+          <input type="hidden" name="public" value="{{ "true" if plan.public else "false" }}">
+          <button class="ui-btn ui-btn-primary" type="submit" data-testid="writeback-run-{{ plan.op }}">Apply {{ plan.count }} change{{ "" if plan.count == 1 else "s" }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

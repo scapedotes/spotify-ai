@@ -37,6 +37,10 @@ Layout::
     POST /playlist/<playlist_id>/copy      the confirmed copy, with its provenance (D-8)
     GET /playlist/<playlist_id>/export     one playlist as csv | m3u | json, into
                                            the export bucket (D-8)
+    GET /playlist/<playlist_id>/writeback  the six write-back operations, behind
+                                        A-11's scope check and preview-first (D-9)
+    POST /playlist/<playlist_id>/writeback/run  run one — a dry run by default,
+                                        re-read through the API before it counts
 
     GET /dashboard/stats-bar        fragment: lifetime totals
     GET /dashboard/streak           fragment: current/longest streak
@@ -136,6 +140,9 @@ from spotify_ai.playlist_studio.transfer import (
     copy_preview,
     spotify_transfer_state,
 )
+from spotify_ai.writeback import engine as writeback_engine
+from spotify_ai.writeback import ops as writeback_ops
+from spotify_ai.writeback.client import build_client as build_writeback_client
 from spotify_ai.services import job_runs
 from spotify_ai.services import releases as releases_surface
 from spotify_ai.services.chat_thread import owner_thread_id
@@ -4077,6 +4084,320 @@ async def page_playlist_export(
             "X-Export-Read-Back": result.read_back,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Write-back to Spotify — the six operations, behind A-11's scope check (D-9)
+# ---------------------------------------------------------------------------
+#
+# The roadmap's row: *create/rename/reorder/delete a playlist and add/remove
+# tracks, all preview-first*, with the scope present a created playlist visible in
+# the owner's account "verified by re-reading it through the API", and with it
+# absent "every write affordance hidden with a stated reason and the export path
+# offered instead".
+#
+# Three rules, one per clause:
+#
+# * **the GET is the preview.**  All six operations render with their exact count,
+#   the sentences they would carry out and the reason each is not offered, and
+#   nothing is written — the plans are values (`writeback.ops`).
+# * **the POST is the only place a call is sent, and it is a dry run by default.**
+#   A real run passes the same gates D-7's does: a known operation, the
+#   confirmation number the preview stated, A-11's measurement, and a count that
+#   is a number rather than a floor.  The gates are checked *before* a client is
+#   built, so a refused write never even reads a token.
+# * **nothing claims success without a read-back.**  The engine re-reads the
+#   playlist through the API after the calls and the page renders that verdict;
+#   "unconfirmed" is its own outcome, not a success with a footnote.
+#
+# When A-11's report is absent the affordances are hidden rather than shown
+# disabled, and the page offers the export links the D-8 route already serves.
+
+#: The sentences the page turns a run's result code into.  The codes are this
+#: module's own literals, so nothing user-supplied reaches the Location header.
+_WRITEBACK_RESULTS: dict[str, str] = {
+    "dry_run": "Dry run — these requests were not sent.",
+    "ok": "Done, and the re-read confirms it.",
+    "unconfirmed": (
+        "The requests were sent, but the re-read did not confirm them — nothing "
+        "is claimed about the account."
+    ),
+    "refused": "Refused before sending anything; the stated reason is below.",
+    "no-client": "No Spotify token is configured on this instance, so nothing was sent.",
+    "error": "Spotify refused the call or it did not complete; the message is below.",
+    "count-mismatch": (
+        "The confirmation number did not match the count this preview stated, so "
+        "nothing was sent."
+    ),
+    "unknown-operation": "That is not one of the six write-back operations.",
+    "missing-playlist": "There is no such playlist in the library.",
+    "store-unavailable": "The database could not be reached.",
+}
+
+#: Form values that mean "actually write".  Anything else — including an absent
+#: field — is a dry run, which is the safe default the tests rely on.
+_WRITEBACK_WRITE_VALUES = frozenset({"0", "false", "no", "off"})
+
+#: Form values that mean ``public`` on a create.  Anything else — including an
+#: absent field — is private, which is the safe default for somebody's library.
+_WRITEBACK_PUBLIC_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def _writeback_report(request: Request) -> Any:
+    """A-11's measured scope report, the same one D-7's surfaces read."""
+    return _sync_report(request)
+
+
+def _writeback_redirect(
+    playlist_id: int,
+    result: str,
+    *,
+    op: str | None = None,
+    applied: int | None = None,
+) -> RedirectResponse:
+    """POST/redirect/GET back to the write-back page with the outcome in the query.
+
+    The write-back is the item with the largest blast radius in Phase D — it
+    changes the owner's real account — so a real run redirects rather than
+    rendering, and the numbers that ride along are this module's own code and
+    ints, never a value the caller supplied.
+    """
+    params: dict[str, str] = {"result": result}
+    if op:
+        params["op"] = op
+    if applied is not None:
+        params["applied"] = str(int(applied))
+    return RedirectResponse(
+        f"/playlist/{playlist_id}/writeback?{urlencode(params)}", status_code=303
+    )
+
+
+async def _writeback_client(request: Request) -> Any:
+    """The real Spotify client for a non-dry run, or ``None`` when no token exists.
+
+    Only reached on a run that is *not* a dry run, which the template offers only
+    while A-11's measurement says the capability is granted.  The broker read is
+    off the event loop because it is a blocking HTTP call.
+    """
+    from spotify_ai.config.settings import Settings
+    from spotify_ai.services import spotify_scopes
+
+    settings = getattr(request.app.state, "session_settings", None) or Settings()
+    token = await asyncio.to_thread(spotify_scopes.load_owner_token, settings)
+    return build_writeback_client(token.token)
+
+
+def _writeback_plans(
+    read: Any,
+    request: Request,
+    *,
+    new_name: str = "",
+    public: bool = False,
+    from_position: int | None = None,
+    to_position: int | None = None,
+) -> tuple[Any, ...]:
+    """The six plans for one read, each carrying A-11's verdict."""
+    return writeback_ops.plan_all(
+        read.rows,
+        playlist_id=read.playlist_id,
+        playlist_name=read.name,
+        spotify_id=read.spotify_id,
+        report=_writeback_report(request),
+        new_name=new_name or None,
+        public=public,
+        from_position=from_position,
+        to_position=to_position,
+        truncated=read.truncated,
+    )
+
+
+def _writeback_context(
+    request: Request,
+    playlist_id: int,
+    *,
+    plans: Any,
+    read_failed: bool,
+    missing: bool = False,
+    result: str | None = None,
+    op: str | None = None,
+    applied: int | None = None,
+    run: Any = None,
+) -> dict[str, Any]:
+    """The context ``writeback.html`` renders, whether it is a page or a dry run."""
+    note = _WRITEBACK_RESULTS.get(result or "")
+    if note and applied is not None and result == "ok" and applied:
+        note = f"{note} {applied} change(s) applied."
+    return {
+        "plans": plans,
+        "writeback_read_failed": read_failed,
+        "missing": missing,
+        "playlist_id": playlist_id,
+        "writeback_result": result,
+        "writeback_result_note": note,
+        "writeback_result_op": op if op in writeback_ops.WRITEBACK_OPS else None,
+        "writeback_applied": applied,
+        "run": run,
+        "formats": EXPORT_FORMATS,
+    }
+
+
+@router.get(
+    "/playlist/{playlist_id}/writeback",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def page_playlist_writeback(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    result: str | None = Query(None),
+    op: str | None = Query(None),
+    applied: int | None = Query(None, ge=0),
+) -> HTMLResponse:
+    """The six write-back operations for one playlist, preview-first (D-9).
+
+    A read of our own tables (the membership rows D-5, D-7 and D-8 already read)
+    crossed with A-11's measured scope report, so each operation renders with its
+    exact count *and* the reason it is or is not offered.  Three outcomes, told
+    apart the way D-2's page tells them apart:
+
+    * a preview — 200, six operations, each with its count and its stated verdict;
+    * a playlist the library does not hold — 404 (``missing``), because "it is not
+      there" is not "we could not look";
+    * a *read* that failed — 200 with the degraded banner and no numbers, because
+      a guess here would be a claim about somebody's Spotify account.
+
+    **Nothing here writes**: the POST below is the only place a call is sent, and
+    its default is a dry run.
+    """
+    if _db_offline(request):
+        return _render(
+            request,
+            "writeback.html",
+            _writeback_context(request, playlist_id, plans=(), read_failed=True),
+        )
+    try:
+        read = await bulk_preview.read_playlist(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("writeback preview %s: %s", playlist_id, exc)
+        return _render(
+            request,
+            "writeback.html",
+            _writeback_context(request, playlist_id, plans=(), read_failed=True),
+        )
+    if read is None:
+        return _render(
+            request,
+            "writeback.html",
+            _writeback_context(
+                request, playlist_id, plans=(), read_failed=False, missing=True
+            ),
+            status_code=404,
+        )
+    return _render(
+        request,
+        "writeback.html",
+        _writeback_context(
+            request,
+            playlist_id,
+            plans=_writeback_plans(read, request),
+            read_failed=False,
+            result=result,
+            op=op,
+            applied=applied,
+        ),
+    )
+
+
+@router.post("/playlist/{playlist_id}/writeback/run", include_in_schema=False)
+async def run_playlist_writeback(
+    request: Request,
+    playlist_id: int,
+    db: AsyncSession = Depends(get_db),
+    op: str = Form(""),
+    dry_run: str = Form("1"),
+    confirm: int = Form(0),
+    new_name: str = Form(""),
+    public: str = Form("false"),
+    from_position: int | None = Form(None),
+    to_position: int | None = Form(None),
+) -> Response:
+    """Run one write-back operation — a dry run unless the form asks otherwise (D-9).
+
+    The gates, in order, and each one refuses rather than half-does:
+
+    1. the operation has to be one of the six;
+    2. a *write* has to carry the exact count the preview stated (``confirm``) —
+       a number the caller read off the page, so an operation cannot be fired by
+       a stale form;
+    3. the plan has to be executable at all: A-11's measurement granted the
+       capability, and the plan itself has no gap (no Spotify id, no new name,
+       nothing to do, a count that is only a floor).  A hidden scope refuses here,
+       before a token is read;
+    4. a plan whose read was truncated is refused, because its count is a floor.
+
+    A dry run passes none of those gates and sends nothing: it re-renders the page
+    with the requests that *would* have been made, which is what the tests use.
+    """
+    if op not in writeback_ops.WRITEBACK_OPS:
+        return _writeback_redirect(playlist_id, "unknown-operation")
+    if _db_offline(request):
+        return _writeback_redirect(playlist_id, "store-unavailable")
+    try:
+        read = await bulk_preview.read_playlist(db, playlist_id)
+    except Exception as exc:  # noqa: BLE001
+        await _discard_failed_read(db)
+        log.warning("writeback run read %s: %s", playlist_id, exc)
+        return _writeback_redirect(playlist_id, "store-unavailable")
+    if read is None:
+        return _writeback_redirect(playlist_id, "missing-playlist")
+
+    wants_write = dry_run.strip().lower() in _WRITEBACK_WRITE_VALUES
+    public_flag = public.strip().lower() in _WRITEBACK_PUBLIC_VALUES
+    plans = _writeback_plans(
+        read,
+        request,
+        new_name=new_name,
+        public=public_flag,
+        from_position=from_position,
+        to_position=to_position,
+    )
+    plan = plans[writeback_ops.WRITEBACK_OPS.index(op)]
+    if wants_write:
+        # The gates are checked *before* a client is built: a refused write must
+        # not even read a token, let alone send anything.
+        if confirm != plan.count:
+            return _writeback_redirect(playlist_id, "count-mismatch", op=op)
+        if not plan.executable:
+            return _writeback_redirect(playlist_id, "refused", op=op)
+
+    client = await _writeback_client(request) if wants_write else None
+    run = await writeback_engine.execute(plan, client, dry_run=not wants_write)
+    log.info(
+        "writeback %s playlist=%s dry_run=%s status=%s applied=%s calls=%s",
+        op,
+        playlist_id,
+        run.dry_run,
+        run.status,
+        run.applied,
+        len(run.calls),
+    )
+    if run.dry_run:
+        return _render(
+            request,
+            "writeback.html",
+            _writeback_context(
+                request,
+                playlist_id,
+                plans=plans,
+                read_failed=False,
+                result=run.status,
+                op=op,
+                run=run,
+            ),
+        )
+    return _writeback_redirect(playlist_id, run.status, op=op, applied=run.applied)
 
 
 # ---------------------------------------------------------------------------

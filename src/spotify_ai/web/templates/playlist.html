@@ -57,10 +57,10 @@
       {% if playlist.description %}<span class="ui-text-muted">{{ playlist.description }}</span>{% endif %}
     </p>
     {# The acceptance line, stated plainly: whose playlist this is, and what that
-       means for editing.  Owned playlists are where D-9's write-back will act;
-       until that lands, nothing here claims a working write affordance. #}
+       means for editing.  Owned playlists are where D-9's write-back acts, from
+       its own screen — this page makes no write affordance of its own. #}
     <p class="ui-text-muted" data-testid="playlist-writability">
-      {% if playlist.is_owned %}You own this playlist{% if playlist.account %} ({{ playlist.account }}){% endif %}<span data-testid="playlist-writable-flag"> — writable</span> once D-9 lands the write-back; everything here is read-only today.
+      {% if playlist.is_owned %}You own this playlist{% if playlist.account %} ({{ playlist.account }}){% endif %}<span data-testid="playlist-writable-flag"> — writable</span> through the write-back screen whenever the token carries the <code>playlist-modify</code> scopes; when it does not, that screen hides its controls and offers the export path instead.
       {% else %}You follow this playlist — it is curated by someone else, so no write actions are offered.{% endif %}
     </p>
   </div>
@@ -68,6 +68,9 @@
     {# D-5 · the editing block: a preview of merge/split/order/shuffle/dedupe.
        A preview only — writing to Spotify is D-9, behind A-11's scope check. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-studio-link" href="/playlist/{{ playlist.id }}/studio">Edit playlist</a>
+    {# D-9 · *write-back to Spotify* — the six operations that change the real
+       playlist, behind A-11's scope check, preview-first and read back after. #}
+    <a class="ui-btn ui-btn-secondary" data-testid="playlist-writeback-link" href="/playlist/{{ playlist.id }}/writeback">Write back to Spotify</a>
     {# D-6 · *View insights* — this playlist crossed with the play history. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-insights-link" href="/playlist/{{ playlist.id }}/insights">View insights</a>
     {# D-10 · the cover picker — the surface where this playlist's cover is chosen
