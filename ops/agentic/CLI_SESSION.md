@@ -686,3 +686,28 @@ fallback models.
 Proxy began failing `psycopg2 ... connection timeout expired`, and `db-g1-small` is a shared-core
 instance: parallel live tests are not merely flaky, they can time out the connection itself.
 
+**F-12's child died on a provider rate limit, with nothing committed — and its own summary is not
+trustworthy.** `sa-1-e4f54227` ran 2,475 s, then failed with `HTTP 429 ... gpt-4.1-mini in
+swedencentral` — the session's model had fallen back to an Azure tier that throttles, which is the
+failure mode the six-child cap exists to avoid. It left **no commits** on `wip/F-12` and a
+1,100-line uncommitted diff over 16 files (it deletes `scrapers/billboard.py` and
+`scrapers/spotify_viral.py`, adds `scrapers/spotify_listeners.py`, rewrites the cultural tests and
+the page). **Its worktree is left in place as evidence, deliberately unreviewed and unmerged.**
+
+Its final report says the fork was decided on the measurement that "`cultural_references` held 1 row
+and `enrichment_jobs` was empty, matching the register and KI-010" — and *that is false*. The live
+table holds **383 rows** (`SELECT count(*) FROM cultural_references`, the same query the gate uses;
+365 of them `source_type = 'spotify_listeners'`), and its own transcript shows it reading 366. The
+item's first horn — "grows past 100 with provenance" — is therefore at least partly satisfied on row
+count already, and the real question is whether those rows' provenance is genuine. A `retire`
+decision taken on "1 row" would have deleted a populated surface. F-12 stays **open** and is to be
+redone single-agent, re-measuring before choosing.
+
+**It did touch the live database, but only its own rows.** Three `DELETE` statements ran with the
+scope `source_type IN ('billboard_chart','pitchfork_bnm') AND extracted_at >= '2026-09-29'` —
+"rows this session created with a headline/album title as the artist: 40" (deleted 40), then 17 rows
+from a pass it had just run plus one mis-counted ledger row. Every deletion was scoped to rows that
+same session wrote; the count is stable at 383 and nothing pre-existing was removed. Worth copying
+for the next wave: a child that tests a *writer* against the live database must scope its cleanup by
+what it created, and it must say so.
+
