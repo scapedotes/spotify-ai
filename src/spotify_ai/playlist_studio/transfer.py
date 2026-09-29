@@ -21,10 +21,12 @@ is the difference between "a playlist that looks like another one" and "a copy o
 it", and the store writes both in one transaction.
 
 **The Spotify half is D-9's, and this module says so instead of faking it.**
-``ROADMAP.md`` gives the write-back to D-9, behind A-11's scope check; it is not
-built, so :func:`spotify_transfer_state` answers *unavailable* with the reason
-(either the measured scope refusal, or D-9's absence) and the surface offers the
-export path that works today.  Nothing here makes a mutating Spotify call.
+``ROADMAP.md`` gives the write-back to D-9, behind A-11's scope check; it is built
+there, on its own screen, and this page keeps offering the export path that needs
+no scope at all.  When the write scope is missing,
+:func:`spotify_transfer_state` answers *unavailable* with A-11's own measured
+reason rather than a claim about a capability nothing here has.  Nothing in this
+module makes a mutating Spotify call.
 """
 
 from collections.abc import Iterable, Sequence
@@ -43,11 +45,14 @@ COPY_OP = "copy"
 COPY_SAMPLE_LIMIT_DEFAULT = 50
 COPY_SAMPLE_LIMIT_MAX = 500
 
-#: Why the Spotify half is not offered, in the words the surface renders.
+#: Why this screen does not offer the Spotify half, in the words it renders.  The
+#: write-back itself is D-9's, on the playlist's own ``/writeback`` screen; this
+#: page says where it is rather than claiming it does not exist.
 D9_WRITE_BACK_NOTE = (
-    "Writing a copy to Spotify is D-9's write-back, behind A-11's scope check. "
-    "It is not built yet, so this screen does not offer it — the export below is "
-    "the path that works today."
+    "Writing a copy to Spotify is D-9's write-back, behind A-11's scope check — "
+    "it is on the playlist's write-back screen, where it is offered only while "
+    "the token's playlist-modify scopes are granted. This screen offers the "
+    "export below, which needs no scope at all."
 )
 
 
@@ -109,12 +114,13 @@ def spotify_transfer_state(
 
     * the scope probe measured the token and the write scope is **absent** — the
       refusal is A-11's own reason, quoted;
-    * otherwise the write-back simply is not built (D-9), and
-      :data:`D9_WRITE_BACK_NOTE` says so.
+    * otherwise this page simply does not offer the transfer, and
+      :data:`D9_WRITE_BACK_NOTE` says where the write-back lives (D-9's own
+      screen) and that the export is the path that needs no scope.
 
     Either way the answer is *not offered*: this item implements the in-app copy
     and the export, and a surface that offered a transfer would be offering a call
-    nothing here makes.
+    this page does not make.
     """
     if measured and not enabled:
         note = (
