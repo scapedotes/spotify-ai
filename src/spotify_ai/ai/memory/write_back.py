@@ -48,6 +48,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from spotify_ai.ai.memory.lifecycle import dedupe_key, merge_target
 from spotify_ai.ai.memory.provenance import (
     GLOBAL_SESSION_ID,
     MemoryProvenance,
@@ -446,11 +447,10 @@ class MemoryWriteBack:
         """
         try:
             provenance = candidate.provenance(at=at)
-            memory_id = await self._store.store_memory(
-                session_id=candidate.session_id,
-                memory_type=candidate.memory_type,
-                memory_text=candidate.memory_text,
+            memory_id = await self._write(
+                candidate,
                 provenance=provenance,
+                at=at,
                 sentiment_score=sentiment_score,
                 mood_tag=mood_tag,
             )
@@ -467,6 +467,78 @@ class MemoryWriteBack:
             candidate.confidence,
         )
         return memory_id
+
+    async def _write(
+        self,
+        candidate: Candidate,
+        *,
+        provenance: MemoryProvenance,
+        at: datetime | None,
+        sentiment_score: float | None,
+        mood_tag: str | None,
+    ) -> int:
+        """Merge *candidate* into the memory it restates, or write a new row.
+
+        Roadmap **F-10**.  The same fact said twice is one memory: the second time
+        it is *evidence* — the merge stamps the row and returns its id — rather
+        than a twin row that recall would then hand to the model twice, ranked
+        against itself.
+
+        Both halves are deliberately tolerant, because neither is worth failing a
+        turn over: a store without the lookup, a lookup that errors and a merge
+        that errors all fall through to the insert this method has always done.
+        The cost of that is a duplicate; the cost of the alternative is a memory
+        the owner stated and the app dropped.
+        """
+        key = dedupe_key(candidate.memory_type, candidate.memory_text)
+        target = await self._merge_target(key)
+        if target is not None:
+            try:
+                merged_id = await self._store.merge_memory(
+                    target,
+                    memory_text=candidate.memory_text,
+                    sentiment_score=sentiment_score,
+                    mood_tag=mood_tag,
+                    at=at,
+                )
+            except Exception:  # noqa: BLE001 — fall through and insert
+                logger.warning(
+                    "memory.merge failed for memory_id=%s; inserting instead",
+                    target,
+                    exc_info=True,
+                )
+            else:
+                logger.info("memory.merged memory_id=%s key=%s", merged_id, key)
+                return int(merged_id)
+
+        return await self._store.store_memory(
+            session_id=candidate.session_id,
+            memory_type=candidate.memory_type,
+            memory_text=candidate.memory_text,
+            provenance=provenance,
+            sentiment_score=sentiment_score,
+            mood_tag=mood_tag,
+        )
+
+    async def _merge_target(self, key: str) -> int | None:
+        """The id an existing live memory gives *key*, or ``None``.
+
+        A store that cannot answer keeps the pre-F-10 behaviour exactly, so a
+        double in an older test — or a store whose rows predate the key column —
+        writes a new row instead of failing.
+        """
+        if not key or not hasattr(self._store, "find_by_key"):
+            return None
+        try:
+            existing = await self._store.find_by_key(key)
+        except Exception:  # noqa: BLE001 — the lookup is an optimisation
+            logger.warning(
+                "memory.merge lookup failed for key=%s; inserting instead",
+                key,
+                exc_info=True,
+            )
+            return None
+        return merge_target(key, existing)
 
     async def remember_all(
         self, candidates: Sequence[Candidate], *, at: datetime | None = None
