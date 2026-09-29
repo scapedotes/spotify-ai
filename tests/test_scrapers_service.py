@@ -75,9 +75,9 @@ class TestScraperService:
     # ------------------------------------------------------------------
 
     def test_init_builds_scrapers(self) -> None:
-        """ScraperService auto-creates 6 scraper instances."""
+        """ScraperService auto-creates 7 scraper instances."""
         service = ScraperService()
-        assert len(service.scrapers) == 6
+        assert len(service.scrapers) == 7
         types = [type(s).__name__ for s in service.scrapers]
         assert "PitchforkScraper" in types
         assert "PodcastRssScraper" in types
@@ -85,6 +85,11 @@ class TestScraperService:
         assert "BillboardScraper" in types
         assert "PitchforkBNMScraper" in types
         assert "SpotifyViralScraper" in types
+        # F-12's source: the monthly-listener chart, first in the list because it
+        # is the one source that matches this library at scale, so a bounded pass
+        # spends its budget there before the feeds.
+        assert "SpotifyListenersScraper" in types
+        assert types[0] == "SpotifyListenersScraper"
 
     @pytest.mark.anyio
     async def test_run_all_aggregates_results(

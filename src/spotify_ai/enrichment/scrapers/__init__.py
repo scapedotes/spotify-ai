@@ -11,6 +11,7 @@ from spotify_ai.enrichment.scrapers.pitchfork import PitchforkScraper
 from spotify_ai.enrichment.scrapers.pitchfork_bnm import PitchforkBNMScraper
 from spotify_ai.enrichment.scrapers.podcast_rss import PodcastRssScraper
 from spotify_ai.enrichment.scrapers.scraper_service import ScraperService
+from spotify_ai.enrichment.scrapers.spotify_listeners import SpotifyListenersScraper
 from spotify_ai.enrichment.scrapers.spotify_viral import SpotifyViralScraper
 from spotify_ai.enrichment.scrapers.trap_radio import TrapRadioScraper
 
@@ -22,6 +23,7 @@ __all__ = [
     "PodcastRssScraper",
     "ScraperResult",
     "ScraperService",
+    "SpotifyListenersScraper",
     "SpotifyViralScraper",
     "TrapRadioScraper",
 ]

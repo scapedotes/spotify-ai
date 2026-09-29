@@ -628,6 +628,11 @@ class Settings(BaseSettings):
     scraper_pitchfork_feed_url: str = "https://pitchfork.com/feed/feed-news/rss"
     scraper_podcast_feed_urls: str = ""  # comma-separated RSS feed URLs
     scraper_trap_radio_url: str = ""
+    #: The one external source that matches this library at scale (roadmap F-12):
+    #: Spotify's monthly-listener artist chart as published in plain HTML by
+    #: kworb.net.  Every stored row carries the artist's own page URL as its
+    #: provenance, and a row is only stored for an artist the library holds.
+    scraper_spotify_listeners_url: str = "https://kworb.net/spotify/listeners.html"
     scraper_batch_size: int = 10
     scraper_days_lookback: int = 90
 
