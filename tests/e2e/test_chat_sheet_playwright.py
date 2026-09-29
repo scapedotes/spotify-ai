@@ -470,3 +470,105 @@ class TestAThreadFromBeforeTheDeploy:
             "data-chat-thread-id", "probe-owner-20260102T000000000000Z"
         )
         assert page.locator("#chat-sheet [data-chat-stored]").count() == 0
+
+
+class TestTheChipKnowsTheSurface:
+    """F-2 · what the sheet is speaking about, driven in a real browser.
+
+    The server-rendered half (the chip names the entity) and the endpoint half
+    (the context changes the answer) are asserted in
+    ``tests/test_surface_context.py``.  This is the third: the *client* reads
+    the chip out of the document it is in, puts it on the wire with the turn,
+    and stops putting it there when the owner clears it.  ``_Api.requests`` is
+    the evidence — what the page actually sent, not what it meant to.
+
+    ``?period=`` is the surface used here because it needs no row: the window is
+    the page's own statement about itself, so the test does not depend on a
+    particular playlist or artist existing in the shared database.
+    """
+
+    def _open_on(self, page: Page, url: str) -> None:
+        page.goto(url)
+        _open(page)
+
+    def _ask(self, page: Page) -> None:
+        page.fill(
+            '#chat-sheet [data-chat-role="input"]',
+            "what did I listen to most this period?",
+        )
+        page.click('#chat-sheet [data-chat-role="send"]')
+        expect(
+            page.locator(
+                '#chat-sheet [data-chat-msg-role="assistant"] .chat-msg-content'
+            )
+        ).to_contain_text("1,234")
+
+    def test_the_turn_carries_the_entity_the_page_is_about(
+        self, page: Page, layer_server: str
+    ) -> None:
+        stub = _Api(page)
+        self._open_on(page, layer_server + "/?period=90d")
+
+        chip = page.locator('#chat-sheet [data-chat-role="context"]')
+        expect(chip).to_be_visible()
+        expect(
+            page.locator('#chat-sheet [data-chat-role="context-name"]')
+        ).to_contain_text("90 days")
+        assert page.get_attribute("#chat-sheet", "data-chat-context") == "period"
+
+        self._ask(page)
+        assert stub.requests, "no query was posted"
+        assert stub.requests[-1]["context"] == {
+            "kind": "period",
+            "label": "90 days",
+            "reference": "90",
+        }
+
+    def test_clearing_the_chip_stops_sending_it(
+        self, page: Page, layer_server: str
+    ) -> None:
+        stub = _Api(page)
+        self._open_on(page, layer_server + "/?period=90d")
+        chip = page.locator('#chat-sheet [data-chat-role="context"]')
+        expect(chip).to_be_visible()
+
+        page.click('#chat-sheet [data-chat-role="context-clear"]')
+        expect(chip).to_be_hidden()
+        assert page.get_attribute("#chat-sheet", "data-chat-context") is None
+        assert page.evaluate("window.SpotifyChat.sheet().context()") is None
+
+        self._ask(page)
+        assert "context" not in stub.requests[-1], stub.requests[-1]
+
+    def test_a_page_that_names_no_entity_claims_none(
+        self, page: Page, layer_server: str
+    ) -> None:
+        """/library is about a grid, not an entity: no chip, and no context sent."""
+        stub = _Api(page)
+        self._open_on(page, layer_server + "/library")
+        expect(page.locator('#chat-sheet [data-chat-role="context"]')).to_be_hidden()
+        assert page.evaluate("window.SpotifyChat.sheet().context()") is None
+
+        self._ask(page)
+        assert "context" not in stub.requests[-1], stub.requests[-1]
+
+    def test_clearing_is_the_documents_not_the_browsers(
+        self, page: Page, layer_server: str
+    ) -> None:
+        """Nothing is stored, so the *next* page states its own surface again.
+
+        Clearing is not a preference that follows the owner around; it is this
+        document's sheet ceasing to claim an entity.  The document after it
+        names its own window, because that is where the context comes from.
+        """
+        _Api(page)
+        self._open_on(page, layer_server + "/?period=90d")
+        page.click('#chat-sheet [data-chat-role="context-clear"]')
+        expect(page.locator('#chat-sheet [data-chat-role="context"]')).to_be_hidden()
+
+        self._open_on(page, layer_server + "/?period=7d")
+        expect(page.locator('#chat-sheet [data-chat-role="context"]')).to_be_visible()
+        expect(
+            page.locator('#chat-sheet [data-chat-role="context-name"]')
+        ).to_contain_text("7 days")
+        assert page.get_attribute("#chat-sheet", "data-chat-context") == "period"
