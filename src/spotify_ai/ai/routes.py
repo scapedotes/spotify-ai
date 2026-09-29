@@ -37,6 +37,7 @@ from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
 from spotify_ai.ai.sql_engine import NaturalLanguageQueryEngine
+from spotify_ai.ai.surface_context import SurfaceContext, resolve_question
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.api.streaming import (
     CLOUD_RUN_MAX_REQUEST_SECONDS,
@@ -188,6 +189,15 @@ class ChatQueryRequest(BaseModel):
     )
     session_id: str = Field(
         "default", description="Session identifier for conversation continuity"
+    )
+    context: SurfaceContext | None = Field(
+        default=None,
+        description=(
+            "F-2 · the surface the owner is looking at.  Its entity pins the "
+            "question's deictic references before the intent is classified; "
+            "absent (a cleared chip, or a page that names no entity) the "
+            "question reaches the router exactly as it was typed."
+        ),
     )
 
 
@@ -349,13 +359,21 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             with anyio.fail_after(lifecycle.seconds_remaining()):
                 context = conversation.get_context(body.session_id, n_last=5)
 
+                # F-2 · what the owner is looking at pins the question's deictic
+                # references ("this playlist") to the entity the sheet's chip
+                # names.  With no context -- a cleared chip, or a page that names
+                # no entity -- this is the question exactly as it was typed.  The
+                # turn is still *stored* as the owner wrote it, so the transcript
+                # and the replay of it read the way the owner remembers them.
+                asking = resolve_question(body.question, body.context)
+
                 # Inject relevant memories into context before routing
                 injector = svc.memory_injector
-                context = await injector.inject(body.session_id, body.question, context)
+                context = await injector.inject(body.session_id, asking, context)
 
                 # Step 1: Classify and dispatch
                 intent_result, handler_result = await router_inst.route(
-                    body.question,
+                    asking,
                     context=context,
                     session_id=body.session_id,
                 )

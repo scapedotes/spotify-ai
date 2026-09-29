@@ -88,6 +88,12 @@ from spotify_ai.analytics.schemas import (
     TotalStats,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
+from spotify_ai.ai.surface_context import (
+    artist_surface,
+    period_surface,
+    playlist_surface,
+    track_surface,
+)
 from spotify_ai.analytics.cursor import InvalidCursor, decode_session_address
 from spotify_ai.analytics.filters import (
     FILTER_LABELS,
@@ -454,6 +460,12 @@ def _render(
             getattr(request.app.state, "session_settings", None) or _settings
         ),
     )
+    # F-2 · and which surface that thread is being asked *about*.  The page
+    # decides (``ai/surface_context.py``): a route that has an entity to name
+    # passes a ``SurfaceContext``, and every other page leaves this ``None`` and
+    # renders no chip -- the sheet never carries a context in from anywhere but
+    # the document being rendered.
+    ctx.setdefault("chat_context", None)
     return templates.TemplateResponse(request, template, ctx, status_code=status_code)
 
 
@@ -1032,6 +1044,7 @@ async def page_dashboard(
         None,
         what="daily_trend",
     )
+    period_ctx = _period_context(period)
     return _render(
         request,
         "dashboard.html",
@@ -1039,7 +1052,12 @@ async def page_dashboard(
             "data": data,
             "clock": clock,
             "trend_series": trend_series,
-            **_period_context(period),
+            **period_ctx,
+            # F-2 · the dashboard's numbers are counted over this window, so the
+            # sheet can say which window "this period" is.
+            "chat_context": period_surface(
+                period_ctx["period"], period_ctx["period_label"]
+            ),
         },
     )
 
@@ -1180,6 +1198,8 @@ async def page_insights(
             "sound_radar": radar,
             "streak_calendar": streak_calendar,
             **context,
+            # F-2 · every number on this page is counted over one window.
+            "chat_context": period_surface(context["period"], context["period_label"]),
         },
     )
 
@@ -2974,6 +2994,10 @@ async def page_explore(
         "chart_type": chart_type,
         **period_ctx,
         "chart_data": chart_data,
+        # F-2 · the explorer charts one window; the sheet names it.
+        "chat_context": period_surface(
+            period_ctx["period"], period_ctx["period_label"]
+        ),
         "artists": await _safe(
             request,
             # "all time" is a named period, not a magic number - same table as everything else
@@ -3279,6 +3303,8 @@ async def page_track(
                 rows=plays, next_cursor=None, limit=max(1, len(plays))
             ),
             "track_id": track_id,
+            # F-2 · "make this track louder" has something to refer to.
+            "chat_context": track_surface(track_id, track.name) if track else None,
         },
         status_code=404 if (track is None and not offline) else 200,
     )
@@ -3315,7 +3341,14 @@ async def page_artist(
     return _render(
         request,
         "artist.html",
-        {"artist": artist, "artist_id": artist_id, **context},
+        {
+            "artist": artist,
+            "artist_id": artist_id,
+            **context,
+            # F-2 · the artist is the surface's entity; the window rides along in
+            # the page's own ``period_*`` values, not in a second chip.
+            "chat_context": artist_surface(artist_id, artist.name) if artist else None,
+        },
         status_code=404 if (artist is None and not offline) else 200,
     )
 
@@ -3398,13 +3431,19 @@ async def page_playlist(
         request, service, playlist_id, cursor, limit, filters
     )
     status = 404 if detail is None else 200
+    playlist = detail if detail is not _PLAYLIST_READ_FAILED else None
     return _render(
         request,
         "playlist.html",
         {
-            "playlist": detail if detail is not _PLAYLIST_READ_FAILED else None,
+            "playlist": playlist,
             "playlist_id": playlist_id,
             "playlist_read_failed": detail is _PLAYLIST_READ_FAILED,
+            # F-2 · an unreadable playlist names no entity, so the sheet claims
+            # none: "we could not read it" is not a name to answer with.
+            "chat_context": (
+                playlist_surface(playlist_id, playlist.name) if playlist else None
+            ),
             **track_filter_context(
                 filters,
                 path=f"/playlist/{playlist_id}",

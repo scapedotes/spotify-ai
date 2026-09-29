@@ -422,6 +422,49 @@
   clip-path: inset(50%);
 }
 
+/* ── F-2 · the context chip ───────────────────────────────────────────── */
+/*
+   What the sheet is currently speaking about.  The chip is server-rendered
+   inside the sheet (`partials/_chat_sheet.html`) and reads as one line: the
+   kind, the entity, and the control that clears it.  It is placed above the
+   chat layer's own block so that block's token audit still slices exactly the
+   text it was written against.
+
+   `[hidden]` is re-stated for the same reason the sheet re-states it: an
+   author `display: flex` outranks the user agent's `display: none`, and a
+   chip that cannot be hidden is a chip that claims a context the page never
+   named.
+*/
+.ui-chat-context {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-xs);
+  max-inline-size: 100%;
+  padding: var(--space-2xs) var(--space-sm);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-input);
+}
+
+.ui-chat-context[hidden] {
+  display: none;
+}
+
+.ui-chat-context-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-chat-context-clear {
+  min-height: var(--tap-min);
+  font-size: var(--font-size-xs);
+}
+
 /* ── F-1 · the chat layer ─────────────────────────────────────────────── */
 /*
    The chat is a layer, not a destination: the shell renders

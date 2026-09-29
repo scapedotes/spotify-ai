@@ -29,6 +29,13 @@
  * Every turn is posted with the surface's ``data-chat-thread-id``: the owner's
  * durable thread, resolved by the server (see ``services/chat_thread.py``).
  * That is what makes a thread survive a deploy — no thread id is minted here.
+ *
+ * F-2 adds the *other* half of "where": the page also names the entity it is
+ * about (this playlist / this artist / this track / this period), the sheet
+ * renders it as a chip, and every turn posts it as ``context``.  The value is
+ * read out of the document's own markup and never stored, so clearing the chip
+ * is the only way it can go away — and leaving the page is the only way it can
+ * arrive.
  */
 
 (function () {
@@ -191,6 +198,9 @@
     var threadList = role(root, "thread-list");
     var newThreadBtn = role(root, "new-thread");
     var closeBtn = role(root, "close");
+    // F-2 · the entity the page named, and the control that clears it.
+    var contextEl = role(root, "context");
+    var contextClear = role(root, "context-clear");
 
     var urls = {
       query: root.getAttribute("data-chat-query-url") || QUERY_URL,
@@ -210,7 +220,55 @@
       lastQuery: "",
       threadLoaded: false,
       threadsLoaded: false,
+      // F-2 · the entity this page named, read out of this document and
+      // nowhere else (``readContext`` below); ``null`` once it is cleared.
+      context: readContext(),
     };
+    // The surface states its own context, so a test (or the console) can read
+    // it off the element instead of guessing at the chip's attributes.
+    if (state.context) root.setAttribute("data-chat-context", state.context.kind);
+
+    // ── The surface's context (F-2) ──────────────────────────────────────
+
+    /**
+     * What this page is about, read from the sheet's own markup.
+     *
+     * Deliberately a read of *the current document* rather than anything
+     * remembered: there is no cookie, no ``localStorage`` and no module state
+     * behind the chip, so a page the owner has left cannot put a context on
+     * this one.  A page that named no entity renders a chip that is ``hidden``
+     * and carries no kind — which is why both are checked, and why the check
+     * is here rather than at the point of use.
+     *
+     * @returns {{kind: string, label: string, reference: string}|null}
+     */
+    function readContext() {
+      if (!contextEl || contextEl.hidden) return null;
+      var kind = contextEl.getAttribute("data-chat-context-kind");
+      if (!kind) return null;
+      return {
+        kind: kind,
+        label: contextEl.getAttribute("data-chat-context-label") || "",
+        reference: contextEl.getAttribute("data-chat-context-reference") || "",
+      };
+    }
+
+    /**
+     * Drop the context for this document: the chip goes, and every later turn
+     * is asked without it.  Turns already asked are untouched — they were
+     * answered with the context they were asked with.
+     */
+    function clearContext() {
+      state.context = null;
+      if (contextEl) {
+        contextEl.hidden = true;
+        contextEl.removeAttribute("data-chat-context-kind");
+        contextEl.removeAttribute("data-chat-context-label");
+        contextEl.removeAttribute("data-chat-context-reference");
+      }
+      root.removeAttribute("data-chat-context");
+      root.setAttribute("data-chat-context-cleared", "true");
+    }
 
     function setStreaming(on) {
       state.streaming = on;
@@ -523,14 +581,20 @@
       scrollToBottom();
       setStreaming(true);
 
+      var payload = {
+        question: trimmed,
+        show_sql: true,
+        session_id: state.threadId,
+      };
+      // F-2 · sent only while the chip is set.  Cleared means cleared: the
+      // request carries no context at all, and the server then routes the
+      // question exactly as it was typed.
+      if (state.context) payload.context = state.context;
+
       var request = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: trimmed,
-          show_sql: true,
-          session_id: state.threadId,
-        }),
+        body: JSON.stringify(payload),
       };
       if (state.controller) request.signal = state.controller.signal;
 
@@ -793,6 +857,12 @@
       });
     }
 
+    if (contextClear) {
+      contextClear.addEventListener("click", function () {
+        clearContext();
+      });
+    }
+
     // Suggestion chips, and the SQL toggle/copy inside any message.
     messagesEl.addEventListener("click", function (event) {
       var chip = event.target.closest(".suggestion-chip");
@@ -843,6 +913,11 @@
       threadId: function () {
         return state.threadId;
       },
+      /** F-2 · the entity this surface is asking about, or null. */
+      context: function () {
+        return state.context;
+      },
+      clearContext: clearContext,
       resume: resume,
       renderStored: renderStored,
       loadThread: loadThread,

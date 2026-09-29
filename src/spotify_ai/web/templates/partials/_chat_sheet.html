@@ -78,6 +78,34 @@
     </div>
   </div>
 
+  {# F-2 · the context chip: what this sheet is speaking about, named here and
+     clearable by the owner.  It is server-rendered with the page, so it can
+     only ever describe the document it is in — no cookie and no browser
+     storage carries a page the owner has left into this one.  ``chat_context``
+     is ``None`` when the page names no entity, and the chip is then ``hidden``
+     and carries no kind at all, so there is nothing in the markup to read a
+     stale entity out of.  ``chat.js`` reads the attributes, sends them with
+     each turn, and drops them for good when *Clear context* is pressed. #}
+  <div
+    class="ui-chat-context"
+    data-chat-role="context"
+    data-testid="chat-context"
+    {% if chat_context %}data-chat-context-kind="{{ chat_context.kind }}" data-chat-context-label="{{ chat_context.label }}" data-chat-context-reference="{{ chat_context.reference }}"{% else %}hidden{% endif %}
+  >
+    <span
+      class="ui-chat-context-name"
+      data-chat-role="context-name"
+      data-testid="chat-context-name"
+    >{% if chat_context %}{{ chat_context.chip_name() }}{% endif %}</span>
+    <button
+      type="button"
+      class="ui-btn ui-btn-ghost ui-chat-context-clear"
+      data-chat-role="context-clear"
+      data-testid="chat-context-clear"
+      aria-label="Clear the page context"
+    >Clear context</button>
+  </div>
+
   <div
     class="chat-messages ui-chat-sheet-messages"
     data-chat-role="messages"
