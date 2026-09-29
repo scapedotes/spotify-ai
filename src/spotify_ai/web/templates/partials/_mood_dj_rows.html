@@ -1,0 +1,53 @@
+{#
+  E-7 · Mood DJ / vibe radio — the stream's rows.
+
+  One partial, one caller (``mood_dj.html``) and registered as a data surface
+  (``web/surfaces.py``, ``mood-dj``).  Each row is the shared dual-action row
+  (B-6) plus the two things this item adds: the row's *why* — E-2's evidence,
+  and the session's skip clause when the loop moved this pick — and the row's
+  own *Skip* link, which is the address of this session with the track
+  appended to ``?skipped=``.
+
+  **No album art, no year** — the same absence E-2's rows state: this schema
+  has no image URL and no release date, so the row shows the ranking evidence
+  where the reference app shows artwork rather than a placeholder that looks
+  like data.
+#}
+{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{% set _rows = stream.rows if stream else none %}
+{% set _state = surface_state(_rows, db_offline) %}
+{% for track in stream.rows %}
+<li class="ranked-item mood-dj-row" data-mood-dj-row="{{ track.track_id }}"
+    data-mood-dj-position="{{ track.position }}"
+    data-mood-dj-score="{{ '%.4f'|format(track.score) }}"
+    {% if track.penalty %}data-mood-dj-penalty="{{ '%.2f'|format(track.penalty) }}"{% endif %}>
+  <div class="ranked-info">
+    <span class="ranked-name"><span class="ui-text-muted" data-mood-dj-place>{{ track.position }}</span>. {{ track.name }}</span>
+    <span class="ranked-sub">{{ track.artist_name }}</span>
+    <span class="ui-text-muted mood-dj-why" data-mood-dj-why>{{ track.why }}</span>
+    {% if track.penalty %}
+    <span class="ui-text-muted" data-mood-dj-demoted>
+      Session skip penalty −{{ '%.2f'|format(track.penalty) }}: base {{ '%.2f'|format(track.base_score) }} → {{ '%.2f'|format(track.score) }}
+    </span>
+    {% endif %}
+    <a class="ui-btn ui-btn-secondary" data-skip="{{ track.track_id }}"
+       href="{{ (skip_links | default({})).get(track.track_id, surface_path | default('/discover/mood-dj')) }}">Skip</a>
+    {{ track_actions(track) }}
+  </div>
+</li>
+{% endfor %}
+<li class="mood-dj-more" id="mood-dj-more" data-surface="mood-dj" data-surface-state="{{ _state }}">
+  {% if _rows %}
+  <p class="ui-text-muted">That is the whole session — every pick's score, the term that earned it and any skip penalty it carries are on the row itself.</p>
+  {% else %}
+  <div class="ui-empty mood-dj-empty">
+    {% if _state == "error" %}
+    {{ surface_state_block("error", "Mood DJ is unavailable while the database cannot be read.", surface="mood-dj", title="Unavailable") }}
+    {% else %}
+    {{ surface_state_block("empty", stream.empty_reason if (stream and stream.empty_reason) else "No picks to show for this seed and mood yet.", surface="mood-dj", title="No picks") }}
+    {% endif %}
+    <a class="ui-btn ui-btn-secondary" href="{{ surface_path | default('/discover/mood-dj') }}">Back to the picker</a>
+  </div>
+  {% endif %}
+</li>

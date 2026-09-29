@@ -15,6 +15,8 @@ Layout::
     GET /discover                   the discovery hub: five entry points (E-1)
     GET /discover/<slug>            a surface's entry screen (E-1)
     GET /discover/genres?genre=<tag>  explore genres: the picker, then the playlist (E-4)
+    GET /discover/mood-dj?seed=&mood=&length=&skipped=  Mood DJ: a seeded stream
+                                        with a skip loop (E-7)
     GET /jobs                      the last runs of every job (G-6)
     GET /history                   playback history, newest first (C-5)
     GET /time-machine              "this week in 2013" + the rediscovery queue (C-11)
@@ -211,6 +213,23 @@ from spotify_ai.services.similar_songs import (
     SURFACE_SLUG,
     create_playlist_handoff,
     mood_filter,
+)
+from spotify_ai.services.mood_dj import (
+    DEFAULT_LENGTH as MOOD_DJ_DEFAULT_LENGTH,
+    LENGTH_CHOICES as MOOD_DJ_LENGTH_CHOICES,
+    MAX_LENGTH as MOOD_DJ_MAX_LENGTH,
+    MIN_LENGTH as MOOD_DJ_MIN_LENGTH,
+    SURFACE_LABEL as MOOD_DJ_LABEL,
+    SURFACE_SLUG as MOOD_DJ_SURFACE_SLUG,
+    SURFACE_SUMMARY as MOOD_DJ_SUMMARY,
+    DjSession,
+    length_href as mood_dj_length_href,
+    length_value as mood_dj_length_value,
+    load_mood as mood_dj_load_mood,
+    mood_href as mood_dj_mood_href,
+    progress_label as mood_dj_progress_label,
+    session_url as mood_dj_session_url,
+    skip_url as mood_dj_skip_url,
 )
 from spotify_ai.web.covers import (
     album_cover_svg,
@@ -2172,6 +2191,205 @@ async def _similar_result_context(
         "picks": None,
         "similar": similar,
         "handoff": handoff,
+        "mood_dj_path": MOOD_DJ_PATH,
+        "db_offline": _db_offline(request) or read_failed,
+    }
+
+
+# ── E-7 · Mood DJ / vibe radio — the session E-2's seed screen launches ──────
+# Registered *above* ``HUB_PATH/{slug}`` for E-2's, E-3's, E-4's, E-5's and E-6's
+# reason: FastAPI matches in registration order, so this exact path is E-7's
+# screen and the generic "results are not built yet" door below never answers
+# for it.  E-1's hub keeps its five cards (the roadmap fixes them), so E-7 is
+# not a sixth: it is entered from E-2's seed screen, which already carries the
+# seed the stream needs, with ``?seed=&mood=``.
+#
+# Two stages on one route, like E-2's: no seed is the picker (IMG-12's mood list
+# plus E-2's most-played chooser), a seed is the stream.  The whole session —
+# the mood, the length and the skip list — lives in the address, so a *Skip* is
+# a plain link, the loop needs no script, and the back button undoes a skip.
+
+MOOD_DJ_PATH = f"{HUB_PATH}/{MOOD_DJ_SURFACE_SLUG}"
+
+
+@router.get(MOOD_DJ_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def page_mood_dj(
+    request: Request,
+    q: str | None = None,
+    seed: int | None = None,
+    mood: str | None = None,
+    length: str | None = None,
+    skipped: str | None = None,
+    service: AnalyticsService = ServiceDep,
+) -> HTMLResponse:
+    """Mood DJ: one mood, one seed, a stream you skip through (E-7).
+
+    No ``seed`` is the picker (the mood list and the seed chooser), a ``seed``
+    is the stream.  A missing track is a 404; a read that failed is *not* — it
+    renders the surface's degraded state instead, E-2's own rule.
+    """
+    chosen = mood_dj_load_mood(mood)
+    size = mood_dj_length_value(length)
+    offline = _db_offline(request)
+
+    if seed is None:
+        return _render(
+            request,
+            "mood_dj.html",
+            await _mood_dj_picker_context(
+                request, service, q=q or "", chosen=chosen, size=size
+            ),
+        )
+
+    stream = None
+    read_failed = False
+    if not offline:
+        try:
+            stream = await service.mood_dj(
+                seed, mood=chosen.slug, length=length, skipped=skipped
+            )
+        except Exception as exc:  # noqa: BLE001
+            read_failed = True
+            log.warning("page query mood_dj failed (%s) — rendering empty", exc)
+    if stream is None and not offline and not read_failed:
+        raise HTTPException(status_code=404, detail=f"no track {seed}")
+
+    return _render(
+        request,
+        "mood_dj.html",
+        _mood_dj_stream_context(
+            request, stream=stream, chosen=chosen, size=size, read_failed=read_failed
+        ),
+    )
+
+
+async def _mood_dj_picker_context(
+    request: Request,
+    service: AnalyticsService,
+    *,
+    q: str,
+    chosen: Any,
+    size: int,
+) -> dict[str, Any]:
+    """The picker stage: IMG-12's moods and E-2's own seed chooser.
+
+    A lookup that failed is stated on the page rather than raised: the picker
+    is reachable with the database down, so it has to render an answer either
+    way (E-1's test walks doors in exactly this state).
+    """
+    term = q.strip()
+    picks: list[Any] = []
+    error: str | None = None
+    if not _db_offline(request):
+        try:
+            page = await service.similar_seed_picks(term)
+            picks = list(page.picks)
+            term = page.query
+        except Exception as exc:  # noqa: BLE001
+            error = "The track lookup could not be read just now."
+            log.warning("page query similar_seed_picks failed (%s)", exc)
+    return {
+        "surface_path": MOOD_DJ_PATH,
+        "surface_label": MOOD_DJ_LABEL,
+        "surface_summary": MOOD_DJ_SUMMARY,
+        "stage": "pick",
+        "mood": chosen,
+        "moods": MOODS,
+        "session": None,
+        "stream": None,
+        "picks": {"query": term, "picks": picks, "error": error},
+        "length": size,
+        "length_choices": MOOD_DJ_LENGTH_CHOICES,
+        "default_length": MOOD_DJ_DEFAULT_LENGTH,
+        "min_length": MOOD_DJ_MIN_LENGTH,
+        "max_length": MOOD_DJ_MAX_LENGTH,
+        "skipped_count": 0,
+        "progress": None,
+        "stream_url": None,
+        "restart_url": None,
+        "length_links": {},
+        "mood_links": {},
+        "skip_links": {},
+    }
+
+
+def _mood_dj_stream_context(
+    request: Request,
+    *,
+    stream: Any,
+    chosen: Any,
+    size: int,
+    read_failed: bool,
+) -> dict[str, Any]:
+    """The stream stage: the picks, their whys, the loop's links and the length.
+
+    The session the links are built from is rebuilt from the *service's* own
+    answer (``stream.length``, ``stream.skipped_track_ids``) rather than from
+    the raw query string, so a hand-typed ``?length=100000`` cannot leave the
+    controls pointing at one session while the screen renders another.
+    """
+    session = None
+    stream_url = None
+    restart_url = None
+    length_links: dict[int, str] = {}
+    mood_links: dict[str, str] = {}
+    skip_links: dict[int, str] = {}
+    progress = None
+    if stream is not None:
+        session = DjSession(
+            seed_track_id=stream.seed.track_id,
+            mood=chosen,
+            length=stream.length,
+            skipped_track_ids=tuple(stream.skipped_track_ids),
+        )
+        stream_url = mood_dj_session_url(path=MOOD_DJ_PATH, session=session)
+        restart_url = mood_dj_session_url(
+            path=MOOD_DJ_PATH, session=session.restarted()
+        )
+        length_links = {
+            choice: mood_dj_length_href(
+                choice,
+                path=MOOD_DJ_PATH,
+                seed_track_id=session.seed_track_id,
+                mood=chosen,
+            )
+            for choice in MOOD_DJ_LENGTH_CHOICES
+        }
+        mood_links = {
+            entry.slug: mood_dj_mood_href(
+                entry, path=MOOD_DJ_PATH, seed_track_id=session.seed_track_id
+            )
+            for entry in MOODS
+        }
+        skip_links = {
+            row.track_id: mood_dj_skip_url(
+                path=MOOD_DJ_PATH, session=session, track_id=row.track_id
+            )
+            for row in stream.rows
+        }
+        progress = mood_dj_progress_label(session, len(stream.rows))
+    return {
+        "surface_path": MOOD_DJ_PATH,
+        "surface_label": MOOD_DJ_LABEL,
+        "surface_summary": MOOD_DJ_SUMMARY,
+        "stage": "stream",
+        "mood": chosen,
+        "moods": MOODS,
+        "session": session,
+        "stream": stream,
+        "picks": None,
+        "length": size,
+        "length_choices": MOOD_DJ_LENGTH_CHOICES,
+        "default_length": MOOD_DJ_DEFAULT_LENGTH,
+        "min_length": MOOD_DJ_MIN_LENGTH,
+        "max_length": MOOD_DJ_MAX_LENGTH,
+        "skipped_count": session.skipped_count if session else 0,
+        "progress": progress,
+        "stream_url": stream_url,
+        "restart_url": restart_url,
+        "length_links": length_links,
+        "mood_links": mood_links,
+        "skip_links": skip_links,
         "db_offline": _db_offline(request) or read_failed,
     }
 
@@ -3538,6 +3756,8 @@ async def run_playlist_sync(
     if run.status == "ok" and not run.batches:
         return _sync_redirect(playlist_id, "nothing-to-do", op=op, applied=0)
     return _sync_redirect(playlist_id, run.status, op=op, applied=run.applied)
+
+
 # Duplicate / transfer / export — the copy, and the file (D-8)
 # ---------------------------------------------------------------------------
 #

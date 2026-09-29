@@ -122,6 +122,7 @@ const OFFLINE_SURFACES = [
   { name: 'releases', label: 'Releases' },
   { name: 'unknown-tracks', label: 'Unknown tracks' },
   { name: 'create-similar', label: 'Create similar' },
+  { name: 'mood-dj', label: 'Mood DJ' },
 ];
 
 function isNeverCached(pathname) {

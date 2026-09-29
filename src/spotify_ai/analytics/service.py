@@ -65,6 +65,15 @@ from spotify_ai.services.similar_songs import (
     mood_evidence,
     mood_filter,
 )
+from spotify_ai.services.mood_dj import (
+    DjCandidate,
+    DjSession,
+    build_stream,
+    length_value,
+    load_mood,
+    no_rows_reason,
+    parse_skipped,
+)
 from spotify_ai.services.unknown import (
     DEFAULT_ARTIST_LIMIT,
     TasteCentroid,
@@ -130,6 +139,8 @@ from spotify_ai.analytics.schemas import (
     ListeningStreak,
     MonthlyTrend,
     MoodMap,
+    MoodDjPick,
+    MoodDjStream,
     MoodPoint,
     MoodQuadrant,
     NewReleases,
@@ -265,6 +276,8 @@ from spotify_ai.db.queries import (
     library_grid,
     playlist_artist_concentration,
     most_played_seed_tracks,
+    mood_dj_pool,
+    mood_dj_skipped_artists,
     new_releases_for_followed_artists,
     new_releases_order_words,
     new_releases_state,
@@ -2599,6 +2612,177 @@ class AnalyticsService:
             ),
             coverage=coverage_model,
             limit=size,
+        )
+
+    # ------------------------------------------------------------------
+    # E-7 · Mood DJ / vibe radio — the session and its skip loop
+    # ------------------------------------------------------------------
+
+    async def mood_dj(
+        self,
+        seed_track_id: int,
+        *,
+        mood: str = DEFAULT_MOOD.slug,
+        length: Any = None,
+        skipped: Any = None,
+    ) -> MoodDjStream | None:
+        """One Mood DJ session's stream, with its skips already applied (E-7).
+
+        ``None`` means "there is no such track" and only that — the page answers
+        404, exactly as E-2's screen does.  A seed that exists but cannot seed
+        (no usable 12-d vector) and a mood whose cut-off leaves nothing return a
+        ``MoodDjStream`` with ``rows == []`` and ``empty_reason`` set; a *read*
+        that failed is neither, so this raises and the page renders its degraded
+        state for it.
+
+        The loop, in order: the seed and the mood decide the candidate pool
+        (E-2's ranking, one projection wider — see
+        :func:`spotify_ai.db.queries.mood_dj_pool`); the tracks this session has
+        already skipped are resolved to their artists in one small read
+        (:func:`spotify_ai.db.queries.mood_dj_skipped_artists`); then
+        :func:`spotify_ai.services.mood_dj.build_stream` drops the skipped
+        tracks and demotes every other track by those artists.  Every step is a
+        function of the address, so the same URL always renders the same stream
+        and the back button undoes a skip.
+
+        **Not cached**, for E-2's own reason and one more: the key space is one
+        entry per ``(track, mood, length, skip-list)``, and the skip list makes
+        it unbounded — a 300 s cache over that only evicts the dashboard's own
+        keys.
+        """
+        chosen = load_mood(mood)
+        size = length_value(length)
+        skipped_ids = parse_skipped(skipped)
+        seed_row = await self._fetch_one(similar_seed(seed_track_id))
+        if seed_row is None:
+            return None
+
+        seed = SimilarSeedTrack(
+            track_id=self._coerce_int(seed_row["track_id"]),
+            name=seed_row["name"],
+            artist_name=seed_row["artist_name"] or "",
+            spotify_id=spotify_track_id(seed_row["spotify_uri"]),
+            spotify_uri=seed_row["spotify_uri"],
+            duration_ms=seed_row["duration_ms"],
+            has_features=bool(seed_row["has_features"]),
+            has_vibe=bool(seed_row["has_vibe"]),
+        )
+        coverage = await self._fetch_one(vibe_vector_coverage())
+        coverage_model = VibeCoverage(
+            with_vectors=self._coerce_int((coverage or {}).get("with_vectors")),
+            tracks=self._coerce_int((coverage or {}).get("tracks")),
+        )
+
+        session = DjSession(
+            seed_track_id=seed.track_id,
+            mood=chosen,
+            length=size,
+            skipped_track_ids=skipped_ids,
+        )
+        if not seed.has_features:
+            return MoodDjStream(
+                seed=seed,
+                mood=chosen.slug,
+                mood_label=chosen.label,
+                mood_predicate=chosen.predicate_label,
+                rows=[],
+                empty_reason=(
+                    "This track cannot start a stream: the library holds no "
+                    "usable 12-d feature vector for it (no features row, or a "
+                    "degenerate all-zero one), so there is nothing to measure "
+                    "the pool against."
+                ),
+                length=size,
+                skipped_track_ids=list(skipped_ids),
+                coverage=coverage_model,
+            )
+
+        artist_ids: list[int] = []
+        if skipped_ids:
+            artist_rows = await self._fetch_all(
+                mood_dj_skipped_artists(list(skipped_ids))
+            )
+            artist_ids = [
+                self._coerce_int(row["artist_id"])
+                for row in artist_rows
+                if row.get("artist_id") is not None
+            ]
+        session = DjSession(
+            seed_track_id=seed.track_id,
+            mood=chosen,
+            length=size,
+            skipped_track_ids=skipped_ids,
+            skipped_artist_ids=tuple(artist_ids),
+        )
+
+        pool = await self._fetch_all(
+            mood_dj_pool(
+                seed.track_id,
+                mood_column=chosen.column,
+                mood_threshold=chosen.threshold,
+                limit=session.pool_limit,
+            )
+        )
+        candidates = [
+            DjCandidate(
+                track_id=self._coerce_int(row["track_id"]),
+                name=row["name"],
+                artist_id=(
+                    None
+                    if row.get("artist_id") is None
+                    else self._coerce_int(row["artist_id"])
+                ),
+                artist_name=row["artist_name"] or "",
+                spotify_uri=row["spotify_uri"],
+                duration_ms=row["duration_ms"],
+                feature_similarity=self._coerce_float(row["feature_similarity"]),
+                vibe_similarity=(
+                    None
+                    if row["vibe_similarity"] is None
+                    else self._coerce_float(row["vibe_similarity"])
+                ),
+                energy=row["energy"],
+                valence=row["valence"],
+                danceability=row["danceability"],
+                instrumentalness=row["instrumentalness"],
+            )
+            for row in pool
+        ]
+        picks = build_stream(candidates, session)
+        rows = [
+            MoodDjPick(
+                position=pick.position,
+                track_id=pick.track_id,
+                name=pick.name,
+                artist_id=pick.candidate.artist_id,
+                artist_name=pick.artist_name,
+                spotify_id=spotify_track_id(pick.candidate.spotify_uri),
+                spotify_uri=pick.candidate.spotify_uri,
+                duration_ms=pick.candidate.duration_ms,
+                feature_similarity=pick.candidate.feature_similarity,
+                vibe_similarity=pick.candidate.vibe_similarity,
+                base_score=pick.candidate.base_score,
+                score=pick.score,
+                penalty=pick.penalty,
+                why=pick.why,
+                energy=pick.candidate.energy,
+                valence=pick.candidate.valence,
+                danceability=pick.candidate.danceability,
+                instrumentalness=pick.candidate.instrumentalness,
+            )
+            for pick in picks
+        ]
+        return MoodDjStream(
+            seed=seed,
+            mood=chosen.slug,
+            mood_label=chosen.label,
+            mood_predicate=chosen.predicate_label,
+            rows=rows,
+            empty_reason=None if rows else no_rows_reason(session),
+            length=size,
+            skipped_track_ids=list(skipped_ids),
+            skipped_artist_ids=artist_ids,
+            coverage=coverage_model,
         )
 
     # ------------------------------------------------------------------

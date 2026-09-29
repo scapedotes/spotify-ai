@@ -225,6 +225,18 @@ SURFACES: tuple[Surface, ...] = (
         "Create similar",
         "No track in the catalogue could be ranked against this source.",
     ),
+    # E-7 · the Mood DJ stream.  Registered for E-2's reason (server-rendered
+    # HTML that comes back empty for several distinct reasons) and one more: the
+    # stream's own loop can empty it after a run of skips, and "you skipped
+    # everything" is a different answer from "this mood had nothing" *and* from
+    # "the database could not be read" — the three the row's empty state tells
+    # apart.
+    Surface(
+        "mood-dj",
+        "partials/_mood_dj_rows.html",
+        "Mood DJ",
+        "No picks to show for this seed and mood yet.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

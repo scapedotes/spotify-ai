@@ -1783,6 +1783,97 @@ class SeedPicks(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# E-7 · Mood DJ / vibe radio — the session, its picks and the loop
+# ---------------------------------------------------------------------------
+
+
+class MoodDjPick(BaseModel):
+    """One place in a Mood DJ stream, with the score that earned it and the why.
+
+    The projection is what :func:`track_actions` reads — ``track_id``, ``name``,
+    ``artist_name``, ``spotify_uri`` — plus the session's own arithmetic:
+    ``base_score`` is E-2's ranking number, ``score`` is the number that ordered
+    this stream (the base score minus any demotion), and ``penalty`` is the part
+    of it this session's skips removed.  ``why`` is the sentence the row owes
+    the owner, and it names the demotion when there is one.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    position: int = Field(ge=1, description="1-based place in the session")
+    track_id: int = Field(description="``tracks.id``, what the Skip row carries")
+    name: str = Field(description="Track name")
+    artist_id: int | None = Field(default=None, description="``tracks.artist_id``")
+    artist_name: str = Field(default="", description="Primary artist name")
+    spotify_id: str | None = Field(default=None, description="Real Spotify track id")
+    spotify_uri: str | None = Field(default=None, description="Stored Spotify URI")
+    duration_ms: int | None = Field(default=None, description="Duration, when known")
+    feature_similarity: float = Field(
+        description="Cosine between the two 12-d normalised feature vectors"
+    )
+    vibe_similarity: float | None = Field(
+        default=None,
+        description="Cosine between the two 128-d vectors, when both exist",
+    )
+    base_score: float = Field(description="E-2's score: feature + weight * vibe")
+    score: float = Field(description="Session score: base_score minus the penalty")
+    penalty: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="How much this session's skips removed from base_score",
+    )
+    why: str = Field(description="Why this pick is here, naming its evidence")
+    energy: float | None = Field(default=None, description="energy, when stored")
+    valence: float | None = Field(default=None, description="valence, when stored")
+    danceability: float | None = Field(
+        default=None, description="danceability, when stored"
+    )
+    instrumentalness: float | None = Field(
+        default=None, description="instrumentalness, when stored"
+    )
+
+    @property
+    def demoted(self) -> bool:
+        """Whether the loop moved this pick's score."""
+        return self.penalty > 0.0
+
+
+class MoodDjStream(BaseModel):
+    """The whole answer behind ``/discover/mood-dj`` for one session.
+
+    ``rows`` empty is a state, not a failure: ``empty_reason`` says which
+    absence it is (the mood's cut-off left nothing, every candidate has been
+    skipped, or the seed cannot seed at all), and a *read* that failed is
+    neither — the page renders its degraded state for that (``db_offline``), as
+    every B-4 surface does.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    seed: SimilarSeedTrack = Field(description="The track the stream is seeded by")
+    mood: str = Field(description="The mood slug this session was filtered by")
+    mood_label: str = Field(description="The mood's name, as IMG-12 spells it")
+    mood_predicate: str = Field(description="The cut-off, in the screen's own words")
+    rows: list[MoodDjPick] = Field(
+        default_factory=list, description="The stream's picks, best first"
+    )
+    empty_reason: str | None = Field(
+        default=None, description="Why there are no picks, when there are none"
+    )
+    length: int = Field(default=12, ge=1, description="The session length asked for")
+    skipped_track_ids: list[int] = Field(
+        default_factory=list, description="Tracks this session has skipped, in order"
+    )
+    skipped_artist_ids: list[int] = Field(
+        default_factory=list,
+        description="The distinct artists behind the skipped tracks (the demotion's key)",
+    )
+    coverage: VibeCoverage = Field(
+        default_factory=VibeCoverage, description="B-10's reach, as a live count"
+    )
+
+
+# ---------------------------------------------------------------------------
 # D-3 · Create similar — the proposed playlist and its source
 # ---------------------------------------------------------------------------
 
@@ -2382,6 +2473,8 @@ class NewReleases(BaseModel):
     shown: int = Field(default=0, ge=0, description="Rows actually drawn")
     truncated: bool = Field(description="Whether the limit cut the list short")
     ingest: ReleaseIngest = Field(description="When the rail last filled this list")
+
+
 class UnknownArtistChoice(BaseModel):
     """One artist the *Discover unknown* picker offers, and how much is unheard (E-5).
 

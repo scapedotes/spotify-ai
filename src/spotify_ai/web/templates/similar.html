@@ -126,6 +126,14 @@
     <span class="ui-text-muted" data-testid="similar-handoff-blocked">{{ handoff.reason }}</span>
     {% endif %}
   </div>
+  <div class="ui-stack ui-stack-gap-xs" data-testid="similar-mood-dj">
+    {# E-7 · keep listening from this seed: the stream is seeded by the same
+       track and pre-filtered by the same mood, and carries the skip loop E-2's
+       static list does not. #}
+    <a class="ui-btn ui-btn-secondary" data-mood-dj-launch
+       href="{{ mood_dj_path }}?seed={{ similar.seed.track_id }}&amp;mood={{ similar.mood }}">Start a vibe radio</a>
+    <span class="ui-text-muted">Mood DJ (E-7) plays this seed and mood as a stream you can skip through.</span>
+  </div>
   {% endif %}
 </section>
 {% endif %}

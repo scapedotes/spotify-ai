@@ -1714,6 +1714,139 @@ def most_played_seed_tracks(limit: int = SEED_PICK_LIMIT) -> TextClause:
 
 
 # ---------------------------------------------------------------------------
+# Mood DJ (E-7) — the session's candidate pool and the skipped artists
+# ---------------------------------------------------------------------------
+
+
+def mood_dj_pool(
+    seed_track_id: int,
+    *,
+    mood_column: str | None = None,
+    mood_threshold: float | None = None,
+    limit: int = SIMILAR_DEFAULT_LIMIT,
+) -> TextClause:
+    """The session's candidate pool for one seed and mood (roadmap **E-7**).
+
+    The ranking is **E-2's own expression, unchanged** —
+    ``feature_similarity + SIMILAR_VIBE_WEIGHT * COALESCE(vibe_similarity, 0)``,
+    with the same cosine band and the same ``ORDER BY score DESC, track_id ASC``
+    total order — so a session with no skips shows exactly E-2's list, and the
+    two stay one rule rather than two that can drift.
+
+    It is not :func:`similar_tracks` for one reason: a session's skip loop is
+    keyed on the *artist* (a skipped artist's other tracks are demoted), so the
+    pool has to carry ``artist_id``, which E-2's projection deliberately does
+    not.  Changing E-2's shipped statement to add a column would move an item
+    that has already landed, so this one states the session's own projection
+    instead — the same call ``create_similar_candidates`` made for D-3.
+
+    ``limit`` is the session's :attr:`spotify_ai.services.mood_dj.DjSession.pool_limit`:
+    one row per place, plus one per skip already taken, plus a margin, because
+    the skips remove rows *after* the pool is fetched.
+    """
+    if mood_column is not None and mood_column not in SIMILAR_MOOD_COLUMNS:
+        msg = (
+            f"unknown mood column {mood_column!r}; "
+            f"expected one of {SIMILAR_MOOD_COLUMNS}"
+        )
+        raise ValueError(msg)
+    mood_predicate = ""
+    mood_params: dict[str, float] = {}
+    if mood_column is not None:
+        if mood_threshold is None:
+            msg = f"mood column {mood_column!r} needs a threshold"
+            raise ValueError(msg)
+        mood_predicate = f"AND tf.{mood_column} >= :mood_threshold"
+        mood_params = {"mood_threshold": float(mood_threshold)}
+    low, high = SIMILAR_COSINE_BAND
+    return text(
+        f"""
+        WITH seed AS (
+            SELECT
+                tf.feature_vector_norm     AS feature_vector,
+                sv.semantic_vibe_vector    AS vibe_vector
+            FROM track_features tf
+            LEFT JOIN semantic_vibe_vectors sv ON sv.track_id = tf.track_id
+            WHERE tf.track_id = :seed_track_id
+              AND tf.feature_vector_norm IS NOT NULL
+        ),
+        candidate AS (
+            SELECT
+                t.id                            AS track_id,
+                t.name                          AS name,
+                t.artist_id                     AS artist_id,
+                COALESCE(ar.name, '')           AS artist_name,
+                t.spotify_uri                   AS spotify_uri,
+                t.duration_ms                   AS duration_ms,
+                tf.energy                       AS energy,
+                tf.valence                      AS valence,
+                tf.danceability                 AS danceability,
+                tf.instrumentalness             AS instrumentalness,
+                1 - (tf.feature_vector_norm <=> seed.feature_vector)
+                                                AS feature_similarity,
+                CASE
+                    WHEN sv.semantic_vibe_vector IS NOT NULL
+                     AND seed.vibe_vector IS NOT NULL
+                     AND (1 - (sv.semantic_vibe_vector <=> seed.vibe_vector))
+                         BETWEEN {low} AND {high}
+                    THEN 1 - (sv.semantic_vibe_vector <=> seed.vibe_vector)
+                END                             AS vibe_similarity
+            FROM track_features tf
+            JOIN tracks t                       ON t.id = tf.track_id
+            LEFT JOIN artists ar                ON ar.id = t.artist_id
+            LEFT JOIN semantic_vibe_vectors sv  ON sv.track_id = tf.track_id
+            CROSS JOIN seed
+            WHERE tf.feature_vector_norm IS NOT NULL
+              AND t.id <> :seed_track_id
+              {mood_predicate}
+        )
+        SELECT
+            track_id,
+            name,
+            artist_id,
+            artist_name,
+            spotify_uri,
+            duration_ms,
+            energy,
+            valence,
+            danceability,
+            instrumentalness,
+            feature_similarity,
+            vibe_similarity,
+            feature_similarity
+                + {SIMILAR_VIBE_WEIGHT} * COALESCE(vibe_similarity, 0) AS score
+        FROM candidate
+        WHERE feature_similarity BETWEEN {low} AND {high}
+        ORDER BY score DESC, track_id ASC
+        LIMIT :limit
+        """
+    ).bindparams(
+        seed_track_id=int(seed_track_id),
+        limit=int(limit),
+        **mood_params,
+    )
+
+
+def mood_dj_skipped_artists(track_ids: list[int]) -> TextClause:
+    """The distinct artists behind the tracks a session has already skipped.
+
+    The session's address carries the *tracks* the owner pressed skip on; the
+    demotion is applied to their artist, and a track that has already left the
+    pool cannot report its own artist.  One small indexed read answers it for
+    every skipped track at once, so the loop stays one extra query rather than
+    one per skip.
+    """
+    return text(
+        """
+        SELECT DISTINCT artist_id
+        FROM tracks
+        WHERE id = ANY(:track_ids)
+          AND artist_id IS NOT NULL
+        """
+    ).bindparams(track_ids=[int(track_id) for track_id in track_ids])
+
+
+# ---------------------------------------------------------------------------
 # Track filters (D-4) — one predicate set, applied to a playlist or the library
 # ---------------------------------------------------------------------------
 
