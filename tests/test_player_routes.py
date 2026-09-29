@@ -30,7 +30,7 @@ from spotify_ai.services import spotify_scopes
 from spotify_ai.web import pages, player_routes
 from spotify_ai.web.player_routes import PlaybackAccess, PlaybackSession, get_playback_session
 
-from tests.test_playback_service import DEVICES, ITEM, FakeDevice
+from tests.test_playback_service import DEVICES, FakeDevice
 
 TOKEN = "test-token"
 SEED_TRACK_ID = 11213
