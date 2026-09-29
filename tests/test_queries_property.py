@@ -2256,6 +2256,11 @@ BUILDERS_REQUIRING_ARGUMENTS: frozenset[str] = frozenset(
         # has a meaningful no-argument call.
         "create_similar_source_tracks",
         "create_similar_candidates",
+        # E-7's two: the session's pool is seeded by a track, and the skipped
+        # artists are the ids the address already carries, so neither has a
+        # meaningful no-argument call.
+        "mood_dj_pool",
+        "mood_dj_skipped_artists",
     }
 )
 
@@ -2631,6 +2636,8 @@ class TestNewReleasesBuilders:
         ):
             first = str(builder(source))
             assert str(builder(source)) == first, builder.__name__
+
+
 class TestPlaylistSyncRows:
     """D-7's read: one playlist's rows with the state a bulk sync plans against.
 
@@ -2716,7 +2723,6 @@ class TestPlaylistTransferBuilders:
         assert str(playlist_export_rows(playlist_id, limit)) == first
 
 
-
 class TestCreateSimilarBuilders:
     """D-3's two builders: the source's own tracks and the ranked candidates.
 
@@ -2752,7 +2758,9 @@ class TestCreateSimilarBuilders:
         """The column is interpolated, so the set has to be closed."""
         try:
             create_similar_candidates(
-                "[0.1,0.2]", mood_column="energy); DROP TABLE tracks; --", mood_threshold=0.5
+                "[0.1,0.2]",
+                mood_column="energy); DROP TABLE tracks; --",
+                mood_threshold=0.5,
             )
         except ValueError:
             return
@@ -2764,7 +2772,65 @@ class TestCreateSimilarBuilders:
         first = str(create_similar_source_tracks(track_ids))
         assert str(create_similar_source_tracks(track_ids)) == first
         second = str(create_similar_candidates("[0.1,0.2]", exclude_ids=track_ids))
-        assert str(create_similar_candidates("[0.1,0.2]", exclude_ids=track_ids)) == second
+        assert (
+            str(create_similar_candidates("[0.1,0.2]", exclude_ids=track_ids)) == second
+        )
+
+
+class TestMoodDjBuilders:
+    """E-7's two builders: the session's pool and the skipped artists' read.
+
+    The behaviour lives in ``tests/test_mood_dj.py``; this class carries the
+    *property* half every builder here must have — a ``TextClause``, bound
+    parameters rather than interpolated ones, and purity under repetition — so
+    the ratchet below can find each builder by name.
+    """
+
+    def test_every_builder_returns_a_textclause(self) -> None:
+        for stmt in (
+            queries.mood_dj_pool(7),
+            queries.mood_dj_skipped_artists([1, 2]),
+        ):
+            _assert_textclause(stmt, "SELECT")
+
+    def test_the_seed_and_the_limit_are_always_bound(self) -> None:
+        stmt = queries.mood_dj_pool(7, limit=4)
+        assert stmt._bindparams["seed_track_id"].value == 7
+        assert stmt._bindparams["limit"].value == 4
+
+    def test_a_mood_is_a_predicate_before_the_ranking(self) -> None:
+        assert "mood_threshold" not in queries.mood_dj_pool(7)._bindparams
+        stmt = queries.mood_dj_pool(7, mood_column="energy", mood_threshold=0.7)
+        assert stmt._bindparams["mood_threshold"].value == 0.7
+        assert "AND tf.energy >= :mood_threshold" in str(stmt)
+
+    def test_an_unknown_mood_column_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="unknown mood column"):
+            queries.mood_dj_pool(7, mood_column="loudness", mood_threshold=0.5)
+        with pytest.raises(ValueError, match="needs a threshold"):
+            queries.mood_dj_pool(7, mood_column="energy")
+
+    def test_the_pool_is_ranked_by_e2s_own_expression(self) -> None:
+        sql = re.sub(r"\s+", " ", str(queries.mood_dj_pool(7)))
+        assert "COALESCE(vibe_similarity, 0)" in sql
+        assert "ORDER BY score DESC, track_id ASC" in sql
+
+    def test_the_skipped_artists_read_binds_every_id(self) -> None:
+        stmt = queries.mood_dj_skipped_artists([1, 2, 3])
+        assert stmt._bindparams["track_ids"].value == [1, 2, 3]
+        assert "ANY(:track_ids)" in str(stmt)
+
+    @given(track_id=integers(min_value=1, max_value=2**31 - 1))
+    @settings(max_examples=50)
+    def test_every_builder_is_pure_for_any_seed(self, track_id: int) -> None:
+        first = str(queries.mood_dj_pool(track_id))
+        assert str(queries.mood_dj_pool(track_id)) == first
+
+    @given(track_ids=lists(integers(min_value=1, max_value=2**31 - 1), max_size=5))
+    @settings(max_examples=50)
+    def test_the_skipped_read_is_pure_for_any_ids(self, track_ids: list[int]) -> None:
+        first = str(queries.mood_dj_skipped_artists(track_ids))
+        assert str(queries.mood_dj_skipped_artists(track_ids)) == first
 
 
 class TestEveryBuilderIsPropertyTested:

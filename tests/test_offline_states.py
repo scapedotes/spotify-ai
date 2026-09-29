@@ -109,6 +109,9 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     "releases": {"releases": None},
     "unknown-tracks": {"tracks": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
     "create-similar": {"plan": SimpleNamespace(rows=[], empty_reason=None, limit=25)},
+    # E-7 · the Mood DJ stream: no picks yet, no reason recorded — the state a
+    # session with an unread pool renders.
+    "mood-dj": {"stream": SimpleNamespace(rows=[], empty_reason=None)},
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -380,6 +383,28 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
             empty_reason=None,
             limit=25,
         )
+    },
+    # E-7 · the Mood DJ stream with one pick: the row's own why, a position and
+    # the session's score, plus a skip link.
+    "mood-dj": {
+        "stream": SimpleNamespace(
+            rows=[
+                SimpleNamespace(
+                    position=1,
+                    track_id=11,
+                    name="Roof Garden",
+                    artist_name="DJ Roxx",
+                    spotify_id=None,
+                    spotify_uri=None,
+                    score=1.05,
+                    base_score=1.05,
+                    penalty=0.0,
+                    why="12-d feature cosine 0.97 to the seed.",
+                )
+            ],
+            empty_reason=None,
+        ),
+        "skip_links": {11: "/discover/mood-dj?seed=94&skipped=11"},
     },
 }
 
