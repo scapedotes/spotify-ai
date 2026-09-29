@@ -237,6 +237,16 @@ SURFACES: tuple[Surface, ...] = (
         "Mood DJ",
         "No picks to show for this seed and mood yet.",
     ),
+    # F-3 · the now-playing strip.  Its empty state is the *read* one Spotify
+    # answers with when no device is active anywhere — "nothing is playing right
+    # now" — which is why the strip can be empty and still hold a transfer
+    # control, and why an unreadable player state is the error state instead.
+    Surface(
+        "now-playing",
+        "partials/_now_playing.html",
+        "Now playing",
+        "Nothing is playing right now.",
+    ),
 )
 
 _BY_NAME = {surface.name: surface for surface in SURFACES}

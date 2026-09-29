@@ -144,6 +144,7 @@ from spotify_ai.services.learning_journal import (
     parse_day,
 )
 from spotify_ai.services.period import PERIODS, parse_period, resolve_period
+from spotify_ai.services.playback import POLL_INTERVAL_SECONDS
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
     Album,
@@ -270,6 +271,11 @@ _jinja_env = Environment(
 # ``Environment`` in ``tests/test_action_row.py`` registers the same dict, which
 # is what keeps both render paths on the same markup.
 _jinja_env.globals.update(TEMPLATE_GLOBALS)
+# F-3 · the now-playing strip's poll interval, stated once.  It is a Jinja
+# global rather than a per-render context key because two render paths need it
+# (the dashboard's card carries the ``hx-trigger``, and the fragment answers the
+# poll) and neither should be able to state a different number.
+_jinja_env.globals.setdefault("now_playing_poll", POLL_INTERVAL_SECONDS)
 templates = Jinja2Templates(env=_jinja_env)
 
 

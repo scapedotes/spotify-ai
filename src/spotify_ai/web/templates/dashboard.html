@@ -52,30 +52,24 @@
   {% endwith %}
 </section>
 
-<!-- Now Playing + Streak (two-column) -->
+<!-- Now Playing (F-3) + Streak (two-column) -->
 <section class="dashboard-section">
   <div class="dashboard-grid-2">
-    <!-- Now Playing placeholder -->
-    <div class="card" id="now-playing-card">
-      <div class="card-header">
-        <h2 class="card-title">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-          Now Playing
-        </h2>
-      </div>
-      <div class="card-body">
-        <div class="now-playing-placeholder">
-          <div class="now-playing-icon">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-          </div>
-          <h3 class="now-playing-title">Connect your Spotify</h3>
-          <p class="now-playing-subtitle">Link your Spotify account to see what's currently playing and access real-time listening features.</p>
-          <a href="/api/spotify/login" class="spotify-connect-btn">
-            <svg width="18" height="18" viewBox="0 0 168 168" fill="currentColor"><circle cx="84" cy="84" r="84"/><path d="M126 84c0 23.2-18.8 42-42 42S42 107.2 42 84s18.8-42 42-42 42 18.8 42 42Z" fill="#fff"/><path d="M84 54c-16.6 0-30 13.4-30 30s13.4 30 30 30 30-13.4 30-30-13.4-30-30-30Zm12.8 43.3c-.5.8-1.5 1.1-2.4.6-6.7-4.1-15.1-5-25.1-2.7-.9.2-1.9-.3-2.1-1.3-.2-.9.3-1.9 1.3-2.1 10.4-2.4 19.4-1.4 26.6 3 .9.5 1.1 1.6.7 2.5Zm3.4-8.2c-.6 1-1.9 1.4-2.9.8-7.7-4.7-19.5-6.1-28.6-3.3-1.1.3-2.2-.3-2.5-1.4-.3-1.1.3-2.2 1.4-2.5 10.6-3.2 23.6-1.6 32.6 3.9 1 .6 1.4 1.9.8 2.9l-.8.5Zm.3-8.5c-9.2-5.5-24.4-6-32.4-3.3-1.3.4-2.7-.3-3.1-1.6-.4-1.3.3-2.7 1.6-3.1 9.3-3 26.3-2.5 37 3.7 1.2.7 1.6 2.2.9 3.4-.7 1.2-2.2 1.6-3.4.9h-.6Z" fill="#1DB954"/></svg>
-            Connect Spotify
-          </a>
-        </div>
-      </div>
+    {# F-3 · the strip polls.  The panel is filled by a fragment rather than in
+       this render: reading the player state is a third-party round trip, and a
+       dashboard must not wait behind Spotify.  The trigger sits on this card,
+       which the fragment never replaces (``innerHTML``), so ``load`` fires once
+       and the interval simply continues.  The poll is gated on a *visible* tab
+       — A-13's constraint is that a phone unlocked dozens of times a day must
+       not wake an instance on every unlock — and ``now_playing_poll`` is
+       ``playback.POLL_INTERVAL_SECONDS``, registered on the environment in
+       ``pages.py`` so the number has one home. #}
+    <div class="card" id="now-playing-card"
+         hx-get="/dashboard/now-playing"
+         hx-trigger="load, every {{ now_playing_poll }}s [document.visibilityState === 'visible']"
+         hx-target="#now-playing-card"
+         hx-swap="innerHTML">
+      {% include "partials/_now_playing.html" %}
     </div>
     <!-- Streak (lazy-loaded via HTMX) -->
     <div id="streak-section"

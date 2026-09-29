@@ -33,7 +33,7 @@ import json
 import re
 import shutil
 import subprocess
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,6 +45,12 @@ from starlette.responses import HTMLResponse
 
 from spotify_ai.analytics.provenance import build_daily_series
 from spotify_ai.db.queries import RADAR_AXES
+from spotify_ai.services.playback import (
+    PlaybackDevice,
+    PlaybackState,
+    TrackInfo,
+    build_strip,
+)
 from spotify_ai.web import pages, surfaces
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.surfaces import SURFACES, Surface, surface_state
@@ -81,6 +87,32 @@ def _history(rows: list[object]) -> SimpleNamespace:
     return SimpleNamespace(rows=rows, next_cursor=None, limit=20)
 
 
+def _ready_state() -> PlaybackState:
+    """A Connect device actively playing a catalogue track — F-3's ready state."""
+    return PlaybackState(
+        available=True,
+        is_playing=True,
+        device=PlaybackDevice(
+            id="device-1",
+            name="Pixel 9",
+            kind="Smartphone",
+            is_active=True,
+            volume_percent=61,
+        ),
+        track=TrackInfo(
+            spotify_id="4uLU6hMCjMI75M1A2tKUQC",
+            uri="spotify:track:4uLU6hMCjMI75M1A2tKUQC",
+            name="Bohemian Rhapsody",
+            artists="Queen",
+            album="A Night at the Opera",
+            image_url="https://i.scdn.co/image/cover",
+            duration_ms=354_000,
+        ),
+        progress_ms=41_000,
+        read_at=datetime(2026, 9, 29, 9, 30, tzinfo=UTC),
+    )
+
+
 #: The context that renders each surface with nothing to show.  ``None`` and
 #: ``[]`` are what the fragment routes hand a partial when their read answered
 #: "nothing in this window", so these are the real inputs, not stand-ins.
@@ -112,6 +144,11 @@ EMPTY_CONTEXT: dict[str, dict[str, object]] = {
     # E-7 · the Mood DJ stream: no picks yet, no reason recorded — the state a
     # session with an unread pool renders.
     "mood-dj": {"stream": SimpleNamespace(rows=[], empty_reason=None)},
+    # F-3 · the now-playing strip with no reading.  That is the state a *hidden*
+    # strip renders (the token does not carry the playback scope, so the reason
+    # is the sentence under the surface) and the state an account with no device
+    # anywhere renders — the same claim either way: nothing to show.
+    "now-playing": {"now_playing": None},
 }
 
 #: The context that renders each surface with data — the third of the four
@@ -406,6 +443,12 @@ READY_CONTEXT: dict[str, dict[str, object]] = {
         ),
         "skip_links": {11: "/discover/mood-dj?seed=94&skipped=11"},
     },
+    # F-3 · the strip as the route builds it: the *real* view object from the
+    # real module, because its fields (which control is the toggle, the quarter
+    # marks, the seeded E-2 link) are computed rules rather than raw rows — a
+    # hand-written stand-in would be a second version of them, and the one that
+    # drifts would be the fixture.
+    "now-playing": {"now_playing": build_strip(_ready_state(), seed_track_id=11213)},
 }
 
 

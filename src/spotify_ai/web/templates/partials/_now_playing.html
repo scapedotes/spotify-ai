@@ -1,0 +1,175 @@
+{# =========================================================================
+   F-3 · The now-playing strip (IMG-18), its transport row, and its two cards
+   =========================================================================
+   Rendered by three paths, and they must not drift:
+
+   * the dashboard's card includes it with no reading in context — the
+     ``loading`` state, because the panel is filled by ``hx-get`` immediately
+     after the page renders (a live Spotify read inside the page render would
+     put a third-party round trip in front of the dashboard);
+   * ``GET /dashboard/now-playing`` (``web/player_routes.py``) renders it with a
+     :class:`spotify_ai.services.playback.NowPlayingStrip`;
+   * ``POST /dashboard/now-playing/<control>`` renders it from the *read-back*
+     state and adds ``command_result``, so the verdict line under the controls is
+     the device's own report rather than the press's optimism.
+
+   The transport row is drawn from ``now_playing.controls``, which
+   ``playback.available_controls`` derives from the device state that was just
+   read: with no active Connect device the only control there is
+   *transfer playback*, and the strip says why instead of offering a
+   play/pause that would target nothing.
+
+   The two cards deep-link into E-2 (``/discover/similar?seed=<id>``) and C-5
+   (``/history``).  The addresses come from ``playback``, not from here, so the
+   seeded link and its test cannot disagree.
+   ========================================================================= #}
+{% from "_macros.html" import surface_state, surface_state_block with context %}
+{# B-4 · this surface's state.  A reading that was never handed in is *loading*
+   (the dashboard's include); an explicit ``none`` is the strip's own empty
+   state — "we read, and nothing is playing" is a different claim. #}
+{% set _state = "loading" if now_playing is not defined else ("error" if (db_offline or (now_playing_error is defined and now_playing_error)) else surface_state(now_playing, db_offline)) %}
+<div class="card-body now-playing-body" id="now-playing-strip"
+     data-surface="now-playing" data-surface-state="{{ _state }}"
+     {% if now_playing is not none and now_playing is defined %}data-read-at="{{ now_playing.read_at.isoformat(timespec='seconds') }}"{% endif %}>
+  <h2 class="card-title now-playing-heading">Now Playing</h2>
+
+  {% if _state == "loading" %}
+  {{ surface_state_block("loading", "Reading what is playing …", surface="now-playing") }}
+
+  {% elif _state == "error" %}
+  {{ surface_state_block("error", now_playing_error if now_playing_error is defined and now_playing_error else "The database could not be read, so the now-playing strip cannot say what is playing.", surface="now-playing", title="Unavailable") }}
+
+  {% elif _state == "empty" %}
+  {{ surface_state_block("empty", now_playing_reason if now_playing_reason is defined and now_playing_reason else "Nothing is playing right now.", surface="now-playing", title="Nothing is playing right now.") }}
+
+  {% else %}
+  {% set _track = now_playing.track %}
+  <div class="now-playing-now">
+    {% if _track and _track.image_url %}
+    <img class="now-playing-art" src="{{ _track.image_url }}" alt="" width="72" height="72" loading="lazy">
+    {% else %}
+    <span class="now-playing-art now-playing-art--none" aria-hidden="true">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    </span>
+    {% endif %}
+    <div class="now-playing-meta">
+      {% if _track %}
+      <span class="now-playing-name" data-playing-name>{{ _track.name }}</span>
+      <span class="now-playing-artist" data-playing-artist>{{ _track.artists }}{% if _track.album %} · {{ _track.album }}{% endif %}</span>
+      {% else %}
+      <span class="now-playing-name" data-playing-name>{{ now_playing.state_label }}</span>
+      <span class="now-playing-artist" data-playing-artist>Spotify reports no track on the active device.</span>
+      {% endif %}
+      <span class="now-playing-device ui-text-muted" data-playing-device>
+        {{ now_playing.state_label }}{% if now_playing.device %} on {{ now_playing.device.name }} ({{ now_playing.device.kind }}){% endif %}
+      </span>
+    </div>
+  </div>
+
+  {% if _track %}
+  <div class="now-playing-progress" data-playing-progress="{{ now_playing.progress_percent }}">
+    <span class="now-playing-clock" data-playing-progress-label>{{ now_playing.progress_label }}</span>
+    <progress class="now-playing-bar" max="100" value="{{ now_playing.progress_percent }}" aria-label="Playback position"></progress>
+    <span class="now-playing-clock" data-playing-duration-label>{{ now_playing.duration_label }}</span>
+  </div>
+  {% endif %}
+
+  {% if command_result is defined and command_result %}
+  {# The reconciliation, stated: what was asked, what Spotify answered, and what
+     the device state says *afterwards*.  This element is the difference between
+     a strip that trusts the press and one that reads the device back. #}
+  <p class="now-playing-verdict" role="status"
+     data-command="{{ command_result.control }}"
+     data-command-accepted="{{ command_result.accepted }}"
+     data-command-read-back="{{ command_result.read_back }}"
+     data-command-agrees="{{ command_result.agrees if command_result.agrees is not none else 'unknown' }}">{{ command_result.label }}: {{ command_result.detail }}</p>
+  {% endif %}
+
+  <div class="now-playing-controls" data-controls="{{ now_playing.controls | map(attribute='key') | join(',') }}">
+    {% if now_playing.transport_reason %}
+    {# A-11's gate, with B-6's precedent: the affordance is hidden and the reason
+       is stated, and the track is still one tap away on Spotify itself. #}
+    <p class="now-playing-hidden-reason ui-text-muted" data-transport-hidden>{{ now_playing.transport_reason }}</p>
+    <a class="ui-btn ui-btn-secondary now-playing-open-spotify" data-open-on-spotify
+       href="{{ spotify_link(_track.spotify_id if _track else none, name=_track.name if _track else none, artist=_track.artists if _track else none).web_url }}"
+       {% if _track and spotify_link(_track.spotify_id, name=_track.name, artist=_track.artists).has_uri %}data-spotify-uri="{{ spotify_link(_track.spotify_id, name=_track.name, artist=_track.artists).uri }}"{% endif %}
+       rel="noopener" target="_blank">Open on Spotify</a>
+    {% else %}
+    {% if now_playing.no_device_reason %}
+    <p class="now-playing-no-device ui-text-muted" data-no-device-reason>{{ now_playing.no_device_reason }}</p>
+    {% endif %}
+    <div class="now-playing-transport">
+      {% if now_playing.primary %}
+      <form class="now-playing-control" method="post" action="{{ strip_path }}/{{ now_playing.primary.key }}"
+            hx-post="{{ strip_path }}/{{ now_playing.primary.key }}" hx-target="#now-playing-card" hx-swap="innerHTML">
+        <button type="submit" class="ui-btn ui-btn-primary" data-control="{{ now_playing.primary.key }}"
+                aria-label="{{ now_playing.primary.label }}">{{ now_playing.primary.label }}</button>
+      </form>
+      {% endif %}
+      {% for control in now_playing.controls if control.key in ("previous", "next") %}
+      <form class="now-playing-control" method="post" action="{{ strip_path }}/{{ control.key }}"
+            hx-post="{{ strip_path }}/{{ control.key }}" hx-target="#now-playing-card" hx-swap="innerHTML">
+        <button type="submit" class="ui-btn ui-btn-secondary" data-control="{{ control.key }}"
+                aria-label="{{ control.label }}">{{ control.label }}</button>
+      </form>
+      {% endfor %}
+    </div>
+
+    {% set _keys = now_playing.controls | map(attribute='key') | list %}
+    {% if "seek" in _keys and now_playing.seek_points %}
+    <form class="now-playing-seek" method="post" action="{{ strip_path }}/seek"
+          hx-post="{{ strip_path }}/seek" hx-target="#now-playing-card" hx-swap="innerHTML">
+      <label class="ui-text-muted" for="now-playing-seek-ms">Jump to</label>
+      <select id="now-playing-seek-ms" name="position_ms">
+        {% for position, label in now_playing.seek_points %}
+        <option value="{{ position }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="ui-btn ui-btn-secondary" data-control="seek" aria-label="Seek">Seek</button>
+    </form>
+    {% endif %}
+
+    {% if "volume" in _keys %}
+    <form class="now-playing-volume" method="post" action="{{ strip_path }}/volume"
+          hx-post="{{ strip_path }}/volume" hx-target="#now-playing-card" hx-swap="innerHTML">
+      <label class="ui-text-muted" for="now-playing-volume">Volume</label>
+      <input type="range" id="now-playing-volume" name="volume_percent" min="0" max="100" step="1"
+             value="{{ now_playing.device.volume_percent if now_playing.device and now_playing.device.volume_percent is not none else 50 }}">
+      <button type="submit" class="ui-btn ui-btn-secondary" data-control="volume" aria-label="Set volume">Set</button>
+    </form>
+    {% endif %}
+
+    {% set _devices = now_playing.transfers %}
+    <form class="now-playing-transfer" method="post" action="{{ strip_path }}/transfer"
+          hx-post="{{ strip_path }}/transfer" hx-target="#now-playing-card" hx-swap="innerHTML">
+      <label class="ui-text-muted" for="now-playing-device">Play on</label>
+      <select id="now-playing-device" name="device_id" data-transfer-devices>
+        {% for device in _devices %}
+        <option value="{{ device.id }}"{% if device.is_active %} selected{% endif %}>{{ device.name }} ({{ device.kind }})</option>
+        {% else %}
+        <option value="">no Connect device is available</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="ui-btn ui-btn-secondary" data-control="transfer" aria-label="Transfer playback">Transfer playback</button>
+      {% if now_playing.transfer_only and not _devices %}
+      <span class="ui-text-muted">Open Spotify on a device first, then transfer to it.</span>
+      {% endif %}
+    </form>
+    {% endif %}
+  </div>
+
+  {# The two cards IMG-18 asks for, deep-linked into the surfaces that answer
+     them: E-2's similar songs (seeded by this track when we hold it) and C-5's
+     playback history. #}
+  <div class="now-playing-cards">
+    <a class="now-playing-card-link" data-deep-link="e-2" href="{{ now_playing.similar_href }}">
+      <span class="now-playing-card-title">Similar songs</span>
+      <span class="now-playing-card-sub ui-text-muted">{% if now_playing.similar_seeded %}seeded by this track{% else %}pick a seed to start from{% endif %}</span>
+    </a>
+    <a class="now-playing-card-link" data-deep-link="c-5" href="{{ now_playing.history_href }}">
+      <span class="now-playing-card-title">My playback history</span>
+      <span class="now-playing-card-sub ui-text-muted">every play, newest first</span>
+    </a>
+  </div>
+  {% endif %}
+</div>
