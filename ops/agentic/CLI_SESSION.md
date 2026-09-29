@@ -814,3 +814,49 @@ property ratchets + migrations **566 passed**; `tests/test_doc_freshness.py` **1
 H-9's narrow erasure table list; the erasure 500-without-audit-id hardening above; and the
 library-counter tolerance question.
 
+---
+
+## F-10 — memory lifecycle, landed alone, and Duo's review of it
+
+**Landed in four commits, all four acceptance clauses, no subagents.** `de4cb7e` the rules
+(`dedupe_key`, `merge_target`, `decayed_importance`, `decay_targets`) in `ai/memory/lifecycle.py` —
+the seam F-11's docstring had already reserved for this item; `90bd9f3` the ledger
+(`lifecycle.memory_entry`, migration 022 + rollback, `find_by_key`/`merge_memory`); `290ca74` the
+sweep and a `memory-sweep` CLI command; `dafd079` the browser's date and confidence filters.
+
+**Where the state went, and why not on the table.** The obvious home was columns on
+`conversation_memory`. That table is in `public`, which `expected_schema_hash.txt`,
+`expected_rebuild_hash.txt` and the live-vs-rebuild reconciliation all pin, so adding columns would
+have failed that guard on any database where the migration is unapplied — precisely the state H-9's
+021 is in. A table in the `lifecycle` schema, beside 021's `data_erasure_log`, is invisible to a
+guard that covers `public` only. Retirement stayed where F-11 put it: one home, one truth.
+
+**Two defects found during the work, one by a test and one by Duo.**
+The first was mine and the *live* tests found it: with 022 unapplied the merge lookup raised, and
+because it shares a connection with the write it was optimising, the write then failed with "current
+transaction is aborted" — three live write-back tests went red. The lookup now rolls its own session
+back, reads as "no candidates" (the pre-F-10 behaviour) and stops retrying an absent ledger.
+The second is Duo's, from its review of `e3f82ce..290ca74`: `_is_missing_ledger` treated *any* error
+naming `memory_entry` as "migration not applied", so a check-constraint or FK violation would latch
+merging off for the life of the process — a bounded failure made permanent and silent. Fixed in
+`c3568a4`, with five of the new assertions failing against the old predicate. Duo's suggested fix
+(require `"does not exist"` too) also lost the missing-*schema* case, so the predicate requires a
+missing-object error **and** the ledger or schema name.
+
+**Duo's other five priorities were clean**, and recorded as clean rather than re-litigated: merging
+cannot write into a retired or superseded row; the sweep cannot retire a protected, already-retired,
+superseded or recently-recalled row; the decay boundary and evidence clock are exact; 022 touches no
+`public` object, its rollback is narrower than it, and the ORM mirrors every column, type,
+nullability, default, FK action and index; and the CLI separates "ran and found nothing" from
+"could not run" by exit code.
+
+**Open, and the reason F-10 is `done_local` rather than deployed:** 021 + 022 are not applied to the
+live database, so merging and sweeping are inert there until the owner runs them. This is not
+untested code — the migration's DDL was executed against the live schema inside a rolled-back
+transaction (both FK actions, the check constraint and both indexes confirmed, then discarded), the
+rules and the sweep are asserted against fakes, and the filters run against real rows — but no claim
+is made that a memory has actually merged or been swept in the live store.
+
+**Progress:** 91/98 (92.9%). Next: the four remaining queued items (F-6, G-2, G-5, H-3, H-4, H-5, H-7)
+and the four owner-only ones (A-5, A-9, A-13, I-2).
+
