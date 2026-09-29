@@ -19,7 +19,7 @@ the owner actually listens to next.
 > **it was not re-checked while writing this document** (no deploy, no `gcloud`: that is a hard
 > constraint of the roadmap item that produced this file). What is recorded there: the service is
 > Ready and its chat answers with real numbers from the same Cloud SQL instance this file measures —
-> "deployed URL (271,618 plays verified)" is the smoke test's assertion that the chat answer carried
+> "deployed URL (271,712 plays verified)" is the smoke test's assertion that the chat answer carried
 > the database's own play count, not a reading of the live revision taken here. The running revision
 > is `spotify-ai-00010-2ff`, image tag `app:24e3d6e`. What is still missing there: a human access
 > path (no IAP — an anonymous browser still gets 403), alerting, and CI. Those gaps are itemised with
@@ -231,46 +231,46 @@ session: running the whole offline suite is the campaign driver's job (it serial
 floor is set under the standing 71 % reading rather than under a fresh one. `scripts/ci.sh`'s full
 gate run was not executed for the same reason.
 
-## Data status — measured 2026-09-27
+## Data status — measured 2026-09-29
 
 Verified against the live Cloud SQL instance (`spotify-ai-db`, PostgreSQL 17, `europe-north2`),
 read locally through the Cloud SQL proxy. Every number below came from a query, not from a previous
 document. Counters that grow with use (`conversation_memory`, `chat_sessions`, `chat_messages`,
-`learning_runs`) are marked **~** and were read at **2026-09-27 15:10 CEST** — they move within the
+`learning_runs`) are marked **~** and were read at **2026-09-29 19:35 CEST** — they move within the
 hour, which is the point. Those readings are not gated by `tests/test_doc_freshness.py` (a reading is not a claim);
 every other number in this table is, against the live database and `scripts/env_check.py`'s
 one-day-of-plays tolerance.
 
 | Table | Rows | Notes |
 |---|---|---|
-| `listening_history` | 271,618 | 2009-02-17 → 2026-09-27 (17.6 years); the live sync appends new plays |
-| `tracks` | 84,185 | 54,068 of them played at least once |
-| `artists` | 19,646 | 3,266 with genres |
-| `albums` | 44,570 | |
-| `track_features` | 79,560 | 94.51 % of the catalog; 362 *played* tracks still lack features |
+| `listening_history` | 271,712 | 2009-02-17 → 2026-09-29 (17.6 years); the live sync appends new plays |
+| `tracks` | 84,230 | 54,115 of them played at least once |
+| `artists` | 19,654 | 3,268 with genres |
+| `albums` | 44,587 | |
+| `track_features` | 79,560 | 94.46 % of the catalog; 407 *played* tracks still lack features |
 | `user_playlists` | 1,739 | |
-| `playlist_tracks` | 636,229 | |
-| `saved_tracks` | 7,928 | Liked Songs |
+| `playlist_tracks` | 636,243 | |
+| `saved_tracks` | 7,932 | Liked Songs |
 | `saved_albums` | 3,740 | |
 | `followed_artists` / `followed_users` | 143 / 9 | |
-| `semantic_vibe_vectors` | 408 | per-track vibe embeddings — 0.48 % of the 84,185-track catalogue, and **0.75 %** of the 54,068 played tracks (the played share is what B-10's 95 % bar measures). See KI-009. |
-| `conversation_memory` | **~19** | 13 observation · 3 behavioural pattern · 3 preference |
+| `semantic_vibe_vectors` | 497 | per-track vibe embeddings — 0.59 % of the 84,230-track catalogue, and **0.92 %** of the 54,115 played tracks (the played share is what B-10's 95 % bar measures). See KI-009. |
+| `conversation_memory` | **~106** | 45 observation · 4 behavioural pattern · 57 preference |
 | `cultural_references` | 1 | the cultural layer is effectively empty (KI-010) |
-| `taste_profiles` / `taste_snapshots` | 14 / 19 | newest profile: v14, confidence 0.9965, 42,925 sample plays |
-| `learning_runs` | **~307** | ingest/enrich/taste audit trail; 7 historical errors, none since the fixes |
-| `app_feedback` | 121 | explicit thumbs up/down that bends the ranking |
-| `chat_sessions` / `chat_messages` | **~13 / ~146** | |
+| `taste_profiles` / `taste_snapshots` | 21 / 21 | newest profile: v21, confidence 0.9961, 42,626 sample plays |
+| `learning_runs` | **~1102** | ingest/enrich/taste audit trail; 18 historical errors in the audit trail's own history |
+| `app_feedback` | 179 | explicit thumbs up/down that bends the ranking |
+| `chat_sessions` / `chat_messages` | **~20 / ~654** | |
 
 Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), extensions
-`plpgsql` + `vector`, 303 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
+`plpgsql` + `vector`, 309 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
 2013 4,161 · 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
-2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,378
-(through 2026-09-26; the buckets sum to the 271,618 in the table above, and the live sync appends).
+2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,472
+(through 2026-09-29; the buckets sum to the 271,712 in the table above, and the live sync appends).
 
 Two coverage numbers are the ones to watch, because they are the two the memory layer depends on. The
-taste model v14, confidence 0.9965 over 42,925 plays — that sample is the plays inside the profile's
+taste model v21, confidence 0.9961 over 42,626 plays — that sample is the plays inside the profile's
 lookback window, and the model is rebuilt by the learning loop from listening history plus
-enrichment. And the vibe vectors cover 408 of 84,185 tracks: the table and its vector indexes are
+enrichment. And the vibe vectors cover 497 of 84,230 tracks: the table and its vector indexes are
 healthy, so the coverage gap is the open problem (KI-009), not the schema.
 
 `scripts/reconcile_history.py`
@@ -281,7 +281,7 @@ script in this repository. The finding it acted on — 88,383 near-duplicate pai
 unique to the older export, so nothing unique was lost — is recorded rather than re-verified while
 writing this document.
 
-**The last 362 played tracks** have no features and no duration. This is not an import failure:
+**The last 407 played tracks** have no features and no duration. This is not an import failure:
 every one of them is written as the literal string `null` in all five `Missing AF Batch` exports, so
 the backfiller rejects them as incomplete (the target columns are NOT NULL). The gap is Spotify's
 own endpoint restriction (recorded in the import audit — not re-checked while writing this): with

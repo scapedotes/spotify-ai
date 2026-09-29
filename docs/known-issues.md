@@ -172,11 +172,11 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ### KI-009 · Semantic vibe vectors cover 0.48 % of the catalog
 - **Evidence.** `SELECT count(*), count(DISTINCT track_id) FROM semantic_vibe_vectors` → **408 / 408**
-  rows for **84,185** tracks in `tracks`.
+  rows for **84,230** tracks in `tracks`.
 - **Impact.** Vibe search, vibe-based pick scoring and any 128-d similarity feature are computed over
   408 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
   library.
-- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,068 distinct played tracks) as a
+- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,115 distinct played tracks) as a
   background job with a cost estimate before it runs. Landed 2026-09-27: the scheduled, resumable
   job exists (`src/spotify_ai/jobs/vibe_backfill.py`, `spotify-ai job vibe-backfill`) and reports
   its own coverage — on that date **408 of 54,068 played tracks, 0.7546 %**, against a 95 % bar, so
@@ -213,7 +213,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   owner-side check and is left open with the deployed-URL half of G-6.
 
 ### KI-011 · Played artists with no genres, and the Spotify ceiling behind it
-- **Evidence.** `artists`: 19,646 total, 5,075 attempted (`genre_synced_at`), **3,266 with genres**
+- **Evidence.** `artists`: 19,654 total, 5,080 attempted (`genre_synced_at`), **3,268 with genres**
   (3,231 before F-13's second source; as of 2026-09-28). Of artists with ≥5 plays, **1,587** still
   have no genres (1,620 before the first second-source passes; 1,572 left in the queue) — they were
   attempted and Spotify returned an empty genre list.
@@ -228,7 +228,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 ### KI-012 · Documentation has drifted from the database
 - **Evidence.** `docs/database-architecture.md` states `listening_history` = 294,095 rows,
   `artists` = 42,269, `conversation_memory` = 0 rows, `semantic_vibe_vectors` = 0 rows. Measured
-  2026-09-27: **271,618 / 19,646 / 19 / 408**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
+  2026-09-29: **271,712 / 19,654 / 106 / 497**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
   the repository has **88** test files and the suite reports **1,225 passed**. It also documents a
   `user_playlists.owner` column that does not exist.
 - **Impact.** Every new reader (including a future agent) starts from wrong numbers.
@@ -413,14 +413,14 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   notices. The deployed half stays open with the rest of the campaign — nothing here was checked
   against the deployed revision.
 
-### KI-018 · 362 played tracks have no audio features — **consciously retired**
-- **Evidence.** `track_features` covers 79,560 of 84,185 tracks (94.51 %); the gap that matters is
-  the **362 distinct played** tracks with no features, since every feature-driven analysis skips
-  them. Measured 2026-09-27 against the live database
-  (`uv run python scripts/measure_audio_feature_gap.py`): of **54,068 distinct played** tracks,
-  53,706 have features and **362** do not — **0.6695 % of the played catalogue**, affecting
-  **848 of 271,618 plays (0.3122 %)**.
-- **Why it cannot be closed from Spotify (the measured reason).** All **362** carry a canonical
+### KI-018 · 407 played tracks have no audio features — **consciously retired**
+- **Evidence.** `track_features` covers 79,560 of 84,230 tracks (94.46 %); the gap that matters is
+  the **407 distinct played** tracks with no features, since every feature-driven analysis skips
+  them. Measured 2026-09-29 against the live database
+  (`uv run python scripts/measure_audio_feature_gap.py`): of **54,115 distinct played** tracks,
+  53,708 have features and **407** do not — **0.7523 % of the played catalogue**, affecting
+  **920 of 271,712 plays (0.3386 %)**.
+- **Why it cannot be closed from Spotify (the measured reason).** All **407** carry a canonical
   22-char `spotify:track:` URI (0 local files, 0 malformed), so they are *fetchable in principle* —
   but the Spotify Web API `GET /v1/audio-features` now answers **HTTP 403 for every id** on this
   app, including tracks that already have features, while `GET /v1/tracks/{id}` still answers 200.
@@ -429,16 +429,16 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Decision (roadmap C-15).** **Retire**, not impute. The gap-filler is in place —
   `spotify_ai.enrichment.audio_feature_backfill.AudioFeatureGapJob`, a resumable, idempotent,
   batch-at-a-time job with per-run accounting in `learning_runs` (`kind="audio_feature.backfill"`)
-  — and it closes the gap automatically if access is ever restored; today it reports the 362 as
+  — and it closes the gap automatically if access is ever restored; today it reports the 407 as
   unreachable rather than writing anything. The existing `AudioFeatureService` tier-1 (LLM) and
   tier-2 (SHA-256 heuristic) fallbacks are **deliberately not used** here: they would fill the gap
   with fabricated values, corrupting every feature-driven analysis — strictly worse than the
-  honest 0.31 % hole.
-- **Residual cost.** 362 distinct played tracks / 848 plays = **0.3122 % of plays** carry no
+  honest 0.34 % hole.
+- **Residual cost.** 407 distinct played tracks / 920 plays = **0.3386 % of plays** carry no
   audio features and never will from this source. Any feature-driven surface (compatibility, mood,
   the 12-D `feature_vector` analyses) must **exclude** these tracks and **disclose** the missing
-  fraction rather than silently omitting them: an insight should state "based on 99.69 % of plays;
-  362 tracks (0.31 %) lack audio features" so the number is never mistaken for the whole library.
+  fraction rather than silently omitting them: an insight should state "based on 99.66 % of plays;
+  407 tracks (0.34 %) lack audio features" so the number is never mistaken for the whole library.
   `docs/roadmap-history.md`'s P2-1 target ("zero played tracks without features") is therefore
   unreachable via Spotify and is superseded by this retirement.
 - **Fix.** Roadmap **C-15** (this retirement) — supersedes the earlier "extend
@@ -446,7 +446,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ### KI-019 · Docs claim a dataset end date that is no longer true
 - **Evidence.** `deploy/gcp/README.md` says the data "ends 2024-05-05"; the database ends
-  **2026-09-27** (`SELECT max(ts) FROM listening_history`).
+  **2026-09-29** (`SELECT max(ts) FROM listening_history`).
 - **Fix.** Roadmap **I-4** (doc freshness) covers it.
 
 ### KI-020 · Cold starts are unbounded at zero
