@@ -248,6 +248,23 @@ class StoredTurn(BaseModel):
     turn: int | None = None
 
 
+class ThreadResponse(BaseModel):
+    """The owner's current chat thread, as the shell's chat sheet needs it.
+
+    ``thread_id`` is where the next turn is filed; ``owner_thread_id`` is the
+    owner's stable id (F-1, ``services/chat_thread.py``) and is what a "new
+    chat" is minted from.  ``available`` is ``False`` when the store could not
+    be read at all, so the sheet can say *why* it is empty instead of drawing an
+    empty thread as a fact.
+    """
+
+    thread_id: str
+    owner_thread_id: str
+    messages: list[StoredTurn] = Field(default_factory=list)
+    turn_count: int = 0
+    available: bool = True
+
+
 # ---------------------------------------------------------------------------
 # POST /api/chat/query  (SSE stream)
 # ---------------------------------------------------------------------------
@@ -532,6 +549,80 @@ async def chat_history(
         return stored
     svc = _services(request)
     return svc.conversation.get_history(session_id, limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Chat threads (F-1) — the owner's thread, not the process's
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/thread",
+    response_model=ThreadResponse,
+    summary="The owner's current chat thread and its messages",
+)
+async def chat_thread(
+    request: Request,
+    limit: int = Query(50, ge=1, le=200, description="Maximum turns to return"),
+) -> dict[str, Any]:
+    """Return the thread the owner's chat sheet opens on, read from the store.
+
+    F-1's acceptance is that *a thread started before a deploy is still present,
+    with its messages, after the deploy*.  The id is derived from the owner's
+    identity (``SESSION_SECRET``) rather than from the running process, and the
+    thread it names is picked out of ``chat_sessions`` by
+    ``services/chat_thread.py``, so a new revision — a new process, a new
+    container — resolves the same thread and replays the same turns.  Nothing
+    about the answer depends on anything the browser remembered.
+    """
+    from spotify_ai.api.session import get_session_settings
+    from spotify_ai.services.chat_thread import resolve_thread
+
+    return await resolve_thread(get_session_settings(request), history_limit=limit)
+
+
+@router.post(
+    "/thread/new",
+    response_model=ThreadResponse,
+    summary="Mint a new thread in the owner's keyspace",
+)
+async def new_chat_thread(request: Request) -> dict[str, Any]:
+    """Start a new chat: the owner's id plus a UTC stamp.
+
+    Minted server-side on purpose — a client-chosen id could walk out of the
+    owner's keyspace, and the sheet's own session list is scoped to it.
+    """
+    from spotify_ai.api.session import get_session_settings
+    from spotify_ai.services.chat_thread import new_thread_id, owner_thread_id
+
+    owner_id = owner_thread_id(get_session_settings(request))
+    return {
+        "thread_id": new_thread_id(owner_id),
+        "owner_thread_id": owner_id,
+        "messages": [],
+        "turn_count": 0,
+        "available": True,
+    }
+
+
+@router.get("/threads", summary="List the owner's chat threads, newest first")
+async def chat_threads(
+    request: Request,
+    limit: int = Query(50, ge=1, le=200),
+    include_archived: bool = Query(False),
+) -> list[dict[str, Any]]:
+    """The owner's sessions only (F-1).
+
+    ``GET /sessions`` reports every row in ``chat_sessions``; this reports the
+    owner's keyspace, so an integration fixture or a previous campaign's probe
+    session cannot show up in the owner's session list.
+    """
+    from spotify_ai.api.session import get_session_settings
+    from spotify_ai.services.chat_thread import owner_sessions
+
+    return await owner_sessions(
+        get_session_settings(request), limit=limit, include_archived=include_archived
+    )
 
 
 # ---------------------------------------------------------------------------

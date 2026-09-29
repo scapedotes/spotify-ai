@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 80 paths · 83 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 82 paths · 85 operations
 """
 
 from dataclasses import dataclass
@@ -70,13 +70,6 @@ class DashboardSummary(TypedDict):
     top_artists: Required[list["TopArtistResponse"]]
     top_tracks: Required[list["TopTrackResponse"]]
     total_stats: Required["TotalStats"]
-
-
-class DismissRequest(TypedDict):
-    """Body for POST /api/recommend/dismiss — "don't show me again"."""
-
-    session_id: NotRequired[str]
-    track_uri: Required[str]
 
 
 class EnrichHistoryItem(TypedDict):
@@ -280,6 +273,16 @@ class StoredTurn(TypedDict):
     turn: NotRequired[int | None]
 
 
+class ThreadResponse(TypedDict):
+    """The owner's current chat thread, as the shell's chat sheet needs it. ``thread_id`` is where the next turn is filed; ``owner_thread_id`` is the owner's stable id (F-1, ``services/chat_thread.py``) and is what a "new chat" is minted from. ``available`` is ``False`` when the store could not be read at all, so the sheet can say *why* it is empty instead of drawing an empty thread as a fact."""
+
+    available: NotRequired[bool]
+    messages: NotRequired[list["StoredTurn"]]
+    owner_thread_id: Required[str]
+    thread_id: Required[str]
+    turn_count: NotRequired[int]
+
+
 class TopArtistResponse(TypedDict):
     """A single artist entry in the top-artists leaderboard. ``artist_id`` is ``artists.id`` — the row's own page (C-6). It is optional only for backwards compatibility with a payload built by hand; the query always selects it, because without it a leaderboard row would have no destination."""
 
@@ -342,6 +345,19 @@ class GetApiChatHistoryQuery(TypedDict):
 
 class GetApiChatSessionsQuery(TypedDict):
     """Query parameters for ``GET /api/chat/sessions``."""
+
+    include_archived: NotRequired[bool]
+    limit: NotRequired[int]
+
+
+class GetApiChatThreadQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/thread``."""
+
+    limit: NotRequired[int]
+
+
+class GetApiChatThreadsQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/threads``."""
 
     include_archived: NotRequired[bool]
     limit: NotRequired[int]
@@ -426,12 +442,9 @@ class GetApiMemoryQuery(TypedDict):
 class GetApiRecommendForYouQuery(TypedDict):
     """Query parameters for ``GET /api/recommend/for-you``."""
 
-    diversity: NotRequired[float | None]
     exclude_recent_days: NotRequired[int]
     limit: NotRequired[int]
     narrate: NotRequired[bool]
-    novelty: NotRequired[float | None]
-    session_id: NotRequired[str]
 
 
 class GetApiSearchQuery(TypedDict):
@@ -641,6 +654,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "chat",
         "Delete a chat session",
         "delete_chat_session_api_chat_sessions__session_id__delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/thread",
+        "get_api_chat_thread",
+        "chat",
+        "The owner's current chat thread and its messages",
+        "chat_thread_api_chat_thread_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/chat/thread/new",
+        "post_api_chat_thread_new",
+        "chat",
+        "Mint a new thread in the owner's keyspace",
+        "new_chat_thread_api_chat_thread_new_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/threads",
+        "get_api_chat_threads",
+        "chat",
+        "List the owner's chat threads, newest first",
+        "chat_threads_api_chat_threads_get",
     ),
     ApiOperation(
         "POST",
@@ -889,14 +926,6 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "quiz",
         "Submit quiz choices & compute archetype",
         "submit_quiz_api_quiz_submit_post",
-    ),
-    ApiOperation(
-        "POST",
-        "/api/recommend/dismiss",
-        "post_api_recommend_dismiss",
-        "recommend",
-        "Don't show me again",
-        "dismiss_api_recommend_dismiss_post",
     ),
     ApiOperation(
         "POST",
@@ -1261,6 +1290,9 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/chat/sessions": ("get",),
     "/api/chat/sessions/stats": ("get",),
     "/api/chat/sessions/{session_id}": ("delete",),
+    "/api/chat/thread": ("get",),
+    "/api/chat/thread/new": ("post",),
+    "/api/chat/threads": ("get",),
     "/api/compatibility/blend": ("post",),
     "/api/compatibility/compare/{user_a_id}/{user_b_id}": ("get",),
     "/api/compatibility/profiles": ("get",),
@@ -1290,7 +1322,6 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/quiz/export": ("post",),
     "/api/quiz/questions": ("get",),
     "/api/quiz/submit": ("post",),
-    "/api/recommend/dismiss": ("post",),
     "/api/recommend/feedback": ("post",),
     "/api/recommend/for-you": ("get",),
     "/api/recommend/loop-state": ("get",),
@@ -1447,6 +1478,22 @@ class Client:
             "/api/chat/sessions/{session_id}",
             path_params={"session_id": session_id},
         )
+
+    def get_api_chat_thread(
+        self, *, params: GetApiChatThreadQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/thread`` — The owner's current chat thread and its messages"""
+        return self.request("GET", "/api/chat/thread", params=params)
+
+    def post_api_chat_thread_new(self) -> httpx.Response:
+        """``POST /api/chat/thread/new`` — Mint a new thread in the owner's keyspace"""
+        return self.request("POST", "/api/chat/thread/new")
+
+    def get_api_chat_threads(
+        self, *, params: GetApiChatThreadsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/threads`` — List the owner's chat threads, newest first"""
+        return self.request("GET", "/api/chat/threads", params=params)
 
     def post_api_compatibility_blend(self, *, body: "BlendRequest") -> httpx.Response:
         """``POST /api/compatibility/blend`` — Generate joint AI blend playlist"""
@@ -1622,10 +1669,6 @@ class Client:
     def post_api_quiz_submit(self, *, body: "QuizSubmitRequest") -> httpx.Response:
         """``POST /api/quiz/submit`` — Submit quiz choices & compute archetype"""
         return self.request("POST", "/api/quiz/submit", body=body)
-
-    def post_api_recommend_dismiss(self, *, body: "DismissRequest") -> httpx.Response:
-        """``POST /api/recommend/dismiss`` — Don't show me again"""
-        return self.request("POST", "/api/recommend/dismiss", body=body)
 
     def post_api_recommend_feedback(self, *, body: "FeedbackRequest") -> httpx.Response:
         """``POST /api/recommend/feedback`` — Recommend Feedback"""
@@ -1876,7 +1919,6 @@ __all__ = [
     "ChatQueryRequest",
     "DailyTrend",
     "DashboardSummary",
-    "DismissRequest",
     "EnrichHistoryItem",
     "EnrichStartRequest",
     "EnrichStartResponse",
@@ -1899,6 +1941,7 @@ __all__ = [
     "RecommendResponse",
     "SearchResult",
     "StoredTurn",
+    "ThreadResponse",
     "TopArtistResponse",
     "TopTrackResponse",
     "TotalStats",
@@ -1906,6 +1949,8 @@ __all__ = [
     "ValidationError",
     "GetApiChatHistoryQuery",
     "GetApiChatSessionsQuery",
+    "GetApiChatThreadQuery",
+    "GetApiChatThreadsQuery",
     "GetApiCulturalReferencesQuery",
     "PostApiCulturalScrapeNowQuery",
     "GetApiFeedbackRecentQuery",
