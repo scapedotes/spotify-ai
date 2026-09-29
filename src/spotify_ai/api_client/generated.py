@@ -47,6 +47,7 @@ class BlendRequest(TypedDict):
 class ChatQueryRequest(TypedDict):
     """Request body for ``POST /api/chat/query``."""
 
+    context: NotRequired[Union["SurfaceContext", None]]
     question: Required[str]
     session_id: NotRequired[str]
     show_sql: NotRequired[bool]
@@ -278,6 +279,14 @@ class StoredTurn(TypedDict):
     sources: NotRequired[list[Any]]
     tool_calls: NotRequired[list[Any]]
     turn: NotRequired[int | None]
+
+
+class SurfaceContext(TypedDict):
+    """The entity the page in front of the owner is about. ``label`` is the entity's own name -- what the chip shows and what a pinned question says -- and ``reference`` is the stable id behind it, so the chip can be acted on later without the label having to be unique."""
+
+    kind: Required[Literal["playlist", "artist", "track", "period"]]
+    label: Required[str]
+    reference: NotRequired[str]
 
 
 class ThreadResponse(TypedDict):
@@ -1965,6 +1974,7 @@ __all__ = [
     "RecommendResponse",
     "SearchResult",
     "StoredTurn",
+    "SurfaceContext",
     "ThreadResponse",
     "TopArtistResponse",
     "TopTrackResponse",

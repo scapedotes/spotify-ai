@@ -233,10 +233,15 @@ def test_generated_module_says_it_is_generated() -> None:
 
 
 def test_request_models_carry_required_and_optional_fields() -> None:
-    """Pydantic's required set survives as a TypedDict's Required/NotRequired."""
+    """Pydantic's required set survives as a TypedDict's Required/NotRequired.
+
+    ``context`` is F-2's surface chip: the sheet sends the entity the owner is
+    looking at when one is set, so the field is optional and the chat keeps
+    working with it absent.
+    """
     assert generated.ChatQueryRequest.__required_keys__ == frozenset({"question"})
     assert generated.ChatQueryRequest.__optional_keys__ == frozenset(
-        {"session_id", "show_sql"}
+        {"session_id", "show_sql", "context"}
     )
 
 
