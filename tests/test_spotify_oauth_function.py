@@ -6,6 +6,7 @@ tuple form of the ``except`` clause in ``_json_response``.
 """
 
 import importlib.util
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -237,3 +238,117 @@ class TestLogin:
         assert stored[0][1].endswith("/collections/pkce_states/documents")
         assert stored[0][2]["documentId"] == result["state"]
         assert "code_verifier" in stored[0][2]["data"]
+
+
+# Permissions that would expose a secret to any anonymous caller (the Appwrite
+# project id alone is public in client apps, so `read("any")`/`write("any")` on
+# an OAuth collection is equivalent to publishing the secret).
+_ANONYMOUS = {
+    'read("any")',
+    'write("any")',
+    'read("role:all")',
+    'write("role:all")',
+}
+
+
+class _NotFoundGetStub(_AppwriteStub):
+    """Stub whose GET 404s so collection-creation paths are exercised."""
+
+    def _get(self, config: dict, path: str) -> tuple[int, dict]:  # noqa: ARG002
+        self.calls.append(("GET", path, None))
+        return 404, {"message": "collection not found"}
+
+
+class TestNoAnonymousPermissions:
+    """Regression: token/PKCE data must never be anonymously reachable.
+
+    The deployed collections were created with ``read("any")``/``write("any")``
+    and ``documentSecurity=false``, so an unauthenticated GET of
+    ``/databases/lunaclone/collections/pkce_states/documents`` returned live
+    ``code_verifier`` values.  The function must request no public access.
+    """
+
+    def test_tokens_collection_creation_grants_no_anonymous_access(self) -> None:
+        module = _load()
+        stub = _NotFoundGetStub(module)
+        assert module._ensure_tokens_collection(AW) == COLLECTION
+        created = stub.find("POST")
+        assert created, "collection creation must be attempted"
+        payload = created[0][2]
+        assert payload is not None
+        assert set(payload["permissions"]).isdisjoint(_ANONYMOUS)
+        assert payload["documentSecurity"] is False
+        assert any(a["key"] == "refresh_token" for a in payload["attributes"])
+
+    def test_pkce_collection_creation_grants_no_anonymous_access(self) -> None:
+        module = _load()
+        stub = _NotFoundGetStub(module)
+        assert module._ensure_pkce_collection(AW) == "pkce_states"
+        created = stub.find("POST")
+        payload = created[0][2]
+        assert payload is not None
+        assert set(payload["permissions"]).isdisjoint(_ANONYMOUS)
+        assert any(a["key"] == "code_verifier" for a in payload["attributes"])
+
+    def test_stored_token_document_grants_no_anonymous_access(self) -> None:
+        module = _load()
+        stub = _AppwriteStub(module, patch_status=404)
+        module._save_token(AW, COLLECTION, {"access_token": "a", "refresh_token": "r"})
+        created = [c for c in stub.find("POST") if c[1].endswith("/documents")]
+        assert created, "token creation path must run when PATCH 404s"
+        payload = created[0][2]
+        assert payload is not None
+        assert set(payload.get("permissions") or []).isdisjoint(_ANONYMOUS)
+
+    def test_stored_pkce_document_grants_no_anonymous_access(self) -> None:
+        module = _load()
+        stub = _AppwriteStub(module)
+        module.handle_login(AW, "pkce_states")
+        stored = [
+            c
+            for c in stub.find("POST")
+            if c[1].endswith("/collections/pkce_states/documents")
+        ]
+        assert stored, "login must persist the PKCE state"
+        stored_payload = stored[0][2]
+        assert stored_payload is not None
+        assert set(stored_payload.get("permissions") or []).isdisjoint(_ANONYMOUS)
+
+
+class TestPkceExpiry:
+    """Stored ``expires_at`` must actually be enforced on lookup."""
+
+    def test_expired_state_is_rejected_and_purged(self) -> None:
+        module = _load()
+        stub = _AppwriteStub(module)
+        module._aw_get = lambda config, path: (
+            200,
+            {"data": {"code_verifier": "v", "expires_at": "2020-01-01T00:00:00+00:00"}},
+        )
+        assert module._get_pkce_state(AW, "pkce_states", "st") is None
+        assert stub.find("DELETE"), "expired state must be purged"
+
+    def test_naive_past_expiry_is_rejected(self) -> None:
+        module = _load()
+        _AppwriteStub(module)
+        module._aw_get = lambda config, path: (
+            200,
+            {"state": "s", "code_verifier": "v", "expires_at": "2020-01-01T00:00:00"},
+        )
+        assert module._get_pkce_state(AW, "pkce_states", "s") is None
+
+    def test_fresh_state_is_returned(self) -> None:
+        module = _load()
+        _AppwriteStub(module)
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        module._aw_get = lambda config, path: (
+            200,
+            {"data": {"code_verifier": "verifier", "expires_at": future}},
+        )
+        assert module._get_pkce_state(AW, "pkce_states", "s") == "verifier"
+
+    def test_missing_document_is_none(self) -> None:
+        module = _load()
+        _AppwriteStub(module)
+        module._aw_get = lambda config, path: (404, {})
+        assert module._get_pkce_state(AW, "pkce_states", "s") is None
