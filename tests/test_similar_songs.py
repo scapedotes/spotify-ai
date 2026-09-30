@@ -705,7 +705,7 @@ class TestTheHandoff:
         body = client().get(f"{pages.SIMILAR_PATH}?seed=7").text
         assert "data-create-playlist" in body
         assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
-        assert "disabled" not in body
+        assert 'data-create-playlist>Create playlist</a>' in body
         assert D3_NOT_BUILT_REASON not in body
 
     def test_the_published_address_is_a_route_this_app_serves(self) -> None:
@@ -734,7 +734,7 @@ class TestTheHandoff:
         )
         assert "data-create-playlist" in body
         assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
-        assert "disabled" not in body
+        assert 'data-create-playlist>Create playlist</a>' in body
         assert D3_NOT_BUILT_REASON not in body
 
     def test_a_list_with_no_rows_hands_nothing_over(self) -> None:

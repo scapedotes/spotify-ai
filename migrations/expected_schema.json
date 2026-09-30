@@ -1742,6 +1742,11 @@
   ],
   [
    "conversation_memory",
+   "idx_conversation_memory_text",
+   "CREATE INDEX idx_conversation_memory_text ON public.conversation_memory USING gin (to_tsvector('english'::regconfig, memory_text))"
+  ],
+  [
+   "conversation_memory",
    "idx_conversation_memory_vector",
    "CREATE INDEX idx_conversation_memory_vector ON public.conversation_memory USING hnsw (memory_vector vector_cosine_ops)"
   ],

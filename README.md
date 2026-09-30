@@ -261,7 +261,7 @@ one-day-of-plays tolerance.
 | `app_feedback` | 179 | explicit thumbs up/down that bends the ranking |
 | `chat_sessions` / `chat_messages` | **~20 / ~654** | |
 
-Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), extensions
+Database totals: **25 tables, 70 indexes, 4 materialised views (all populated), extensions
 `plpgsql` + `vector`, 309 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
 2013 4,161 · 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
 2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,472
