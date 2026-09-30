@@ -347,6 +347,34 @@ REMOVAL_ORDER_NOTE = (
 )
 
 
+def _normalize_view(
+    plan: edits.NormalizePlan, sample_limit: int
+) -> schemas.NormalizeView:
+    """The rendered form of a normalize plan (D-11).
+
+    The sample is capped by the same ``sample_limit`` every other block uses, so a
+    12,000-row playlist renders as many rows here as it does anywhere else — and
+    ``measured_count`` still states the whole truth.
+    """
+    return schemas.NormalizeView(
+        target_lufs=plan.target,
+        text=edits.NORMALIZE_TEXT,
+        measured_count=plan.measured,
+        unmeasured_count=plan.unmeasured,
+        max_step_before=plan.max_step_before,
+        max_step_after=plan.max_step_after,
+        gains=[
+            schemas.NormalizeGainView(
+                playlist_track_id=gain.row.playlist_track_id,
+                title=gain.row.title,
+                loudness=gain.loudness,
+                gain_db=gain.gain_db,
+            )
+            for gain in plan.gains[:sample_limit]
+        ],
+    )
+
+
 def assemble(
     request: EditRequest,
     sources: Sequence[PlaylistSource],
@@ -368,6 +396,7 @@ def assemble(
     duplicates: schemas.DedupeView | None = None
     split_view: schemas.SplitView | None = None
     shuffle_view: schemas.ShuffleView | None = None
+    normalize_view: schemas.NormalizeView | None = None
 
     if missing:
         status = STATUS_MISSING_PLAYLIST
@@ -406,6 +435,12 @@ def assemble(
         shuffle_view = schemas.ShuffleView(
             algorithm=SHUFFLE_ALGORITHM, seed=seed, text=SHUFFLE_TEXT
         )
+
+    elif request.op == "normalize":
+        plan = edits.normalize_rows(rows)
+        rows = plan.rows
+        notes.extend(plan.notes)
+        normalize_view = _normalize_view(plan, request.sample_limit)
 
     else:  # "split"
         ordered = order_rows(rows, request.order)
@@ -483,6 +518,7 @@ def assemble(
         shuffle=shuffle_view,
         duplicates=duplicates,
         split=split_view,
+        normalize=normalize_view,
         skipped=[
             schemas.SkippedParamView(name=one.name, value=one.value, reason=one.reason)
             for one in request.skipped

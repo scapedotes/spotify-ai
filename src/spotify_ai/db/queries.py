@@ -4271,6 +4271,7 @@ def playlist_edit_rows(playlist_id: int, limit: int) -> TextClause:
             tf.tempo              AS tempo,
             tf.energy             AS energy,
             tf.valence            AS valence,
+            tf.loudness           AS loudness,
             {_EDIT_RELEASE_DATE}  AS release_date
         FROM playlist_tracks pt
         LEFT JOIN tracks t ON t.id = pt.track_id

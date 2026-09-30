@@ -190,6 +190,8 @@ where Spotify's API allows one.
 | **D-9** | **Write-back to Spotify** behind the scope check from `A-11`: create/rename/reorder/delete a playlist and add/remove tracks, all preview-first | The whole phase is hollow if the studio cannot change the real thing | With the scope present, a created playlist is visible in the owner's Spotify account (verified by re-reading it through the API); with it absent, every write affordance is hidden with a stated reason and the export path is offered instead; nothing claims success without a read-back | 1–2 sessions | **High** — external mutation; read-back verification is mandatory, and only ever against a dedicated scratch playlist first |
 | **D-10** | **Playlist cover handling**: pick from existing album art, or upload; *AI-generated covers (`IMG-9`) are explicitly deferred* | Cosmetics last, and the AI variant adds a paid image model for the least functional gain — see anti-scope | A cover can be chosen from candidate artwork already in the DB; the deferral is recorded in the anti-scope section with its reason | 2 h | Low Landed 2026-09-28 (the picker route and template, the covers store, migration 015, 1254 lines of tests — 342 passed, 0 failed on integration); it also owns **KI-030** — its cover routes answer wrongly for a playlist that does not exist, and one check constraint is looser than its comment. |
 
+| **D-11** | **Normalize tracks** (`IMG-10`'s *NORMALIZE TRACKS*, the one image feature the inventory names and the roadmap never carried): level a playlist's sequence by measured loudness — step through the values from the playlist's own median outwards so consecutive tracks differ as little as the data allows, preview-first, with the largest jump before and after stated rather than claimed | The reference set's editing block lists it beside order/shuffle/dedupe, and a playlist whose tracks jump 20 dB between neighbours is the audible version of the same complaint. `track_features.loudness` already holds 79,560 measurements, so no new data is needed | A `normalize` operation in the studio reachable by a plain `<a href>`; a preview that states the target, the measured/unmeasured counts, the largest jump before and after, and a per-row level + gain sample; rows without a usable measurement are kept, not dropped; a playlist that measures nothing says so instead of returning itself; tests that fail before the change | 3 h | Low Landed 2026-09-30 (planner + view + studio link + template block; `docs/roadmap-v4-image-parity.md` J-3). The inventory's dangling `D-11` reference now resolves to this row. |
+
 **Phase D definition of done:** all of the above verified on the deployed app, with `D-9`'s read-back
 proof recorded. **Estimated 20–34 h — about 11 focused sessions at 2.5 h median** (10 item rows; computed from the Effort column, not typed; unpriced rows: none).
 
@@ -337,6 +339,30 @@ They are restored here rather than lost, because each guards something a later p
 **Phase I definition of done:** a green CI run with `master` deployed behind it, the six restored
 engineering-contract items landed, and the doc-freshness test passing from a clean checkout.
 **Estimated 30–43 h — about 15 focused sessions at 2.5 h median** (15 item rows; computed from the Effort column, not typed; unpriced rows: none).
+
+---
+
+## Phase J — image-parity gap closure (2026-09-30)
+
+Opened by the recheck of all 18 reference images and a live sweep of every surface they imply: 48 of
+52 surfaces answered 200, and the four exceptions resolved to one real defect (J-1) plus three wrong
+URLs in the sweep itself. The findings and their evidence live in
+[`docs/roadmap-v4-image-parity.md`](docs/roadmap-v4-image-parity.md). Every other image feature —
+Phase C's charts, the library sheet, the discovery hub and its five entry points, the studio's
+editing block, the lyrics pane, the automation family and the five-destination tab bar — was verified
+present and rendering.
+
+| id | what | why | acceptance | effort | risk / state |
+|---|---|---|---|---|---|
+| **J-1** | **Apply the three migrations the live database never received** (`015` covers, `016` studio, `017` lyrics) | `/track/<id>/lyrics` answered **500** — `relation "lyrics.track_lyrics" does not exist`. F-4, D-8 and D-10 had code and no tables, so three "done" items were broken in the only environment that matters | The schemas and tables exist; the ledger records each file with its checksum; the lyrics pane answers 200; row counts unchanged | 1 h | **Landed 2026-09-30** — additive DDL only, verified: 271,773 plays · 79,560 features · 1,829 playlists all unchanged |
+| **J-2** | **Reconcile the migration ledger with the live schema** — 001–013 and 021/022 are applied but unledgered | `--status` claims thirteen migrations are pending that are in the database; `--check-drift` cannot pass and CI cannot gate the schema. This is what let J-1 happen | Every file is either ledgered *because its objects were checked against live*, or listed with a named exception; `--dry-run` reports 0 pending | 3 h | **High value, low risk** — bookkeeping only, no DDL |
+| **J-3** | **Normalize tracks** (`IMG-10`), the one image feature with no roadmap row and no code | The inventory cited a `D-11` that `ROADMAP.md` never declared, so the reference dangled and the feature was never planned. `track_features.loudness` (79,560 rows) was already there to do it | A `normalize` operation in the studio as a plain link; preview states the target, the counts, the largest jump before and after, and a per-row level + gain; unmeasured rows kept and stated; tests that fail before | 3 h | **Landed 2026-09-30** as **D-11** — live on playlist 879: worst jump 13.837 dB → 6.933 dB, 14 tests, RED→GREEN proved by stashing the implementation |
+| **J-4** | **Stop the startup sync from blocking the request path** | The lifespan reads the whole library and every playlist before the app binds. Measured: a second instance sat in that sync for 9 minutes and never bound; requests during a sync returned 500s; one broker refresh failed on a DNS error mid-sync | `/health` and the first page answer within a stated bound regardless of sync size; two instances can run; no 500 during a sync | 4 h | **Medium** — touches the lifespan every surface depends on |
+| **J-5** | **Fill the four blank worklog entries** (`D-4`, `D-6`, `C-9`, `E-2`) | The features work (verified live) but the campaign's own record of what was done and how it was proved is empty, which is how J-1's class of gap stays invisible | Each entry names its commit and its evidence, or the item is re-opened | 1 h | Low |
+
+**Phase J definition of done:** the migration ledger is truthful, no image feature is unimplemented,
+and the app serves while it syncs.
+**Estimated 12 h — about 5 focused sessions at 2.5 h median** (5 item rows; computed from the Effort column, not typed; unpriced rows: none).
 
 ---
 
