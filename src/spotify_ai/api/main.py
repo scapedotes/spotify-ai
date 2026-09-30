@@ -9,6 +9,7 @@ Usage::
     app.mount("/analytics", create_app())
 """
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -50,6 +51,13 @@ from spotify_ai.web.routes import router as web_router
 from spotify_ai.web.setlist_routes import router as setlist_router
 
 
+#: How long the database probe may take before the app gives up on it and starts
+#: degraded (J-4, KI-022).  A wedged pool answers neither "yes" nor "no", and
+#: uvicorn does not bind its socket until the lifespan yields — so without a bound
+#: a hanging connection means the app never serves at all.
+STARTUP_DB_PROBE_TIMEOUT = 10.0
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan — database engine lifecycle + AI services."""
@@ -68,11 +76,27 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         # database that is perfectly reachable.  Disposing first makes the probe
         # open this loop's own connection.  In production the pool is empty at
         # boot, so this is a no-op.
+        #
+        # **Bounded** (J-4, KI-022).  This probe used to have no timeout, and a
+        # wedged pool — the documented failure mode where a connection is neither
+        # accepted nor refused — left it waiting forever: uvicorn binds its socket
+        # only after the lifespan yields, so the app never served, and a restart
+        # looked like a hang rather than a degraded start.  Measured on this host:
+        # a second instance sat in startup for nine minutes without binding while
+        # its sibling was mid-ingest.  A timeout turns that into the degraded mode
+        # the rest of this function already implements.
         await async_engine.dispose()
-        async with async_engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+        async with asyncio.timeout(STARTUP_DB_PROBE_TIMEOUT):
+            async with async_engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
         app.state.db_available = True
         logger.info("Database connection verified.")
+    except TimeoutError:
+        logger.warning(
+            "Database did not answer within %ss at startup — running in degraded "
+            "mode (a wedged connection is not the same as an absent one).",
+            STARTUP_DB_PROBE_TIMEOUT,
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Database unreachable at startup (%s) — running in degraded mode.", exc

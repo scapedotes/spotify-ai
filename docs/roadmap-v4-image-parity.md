@@ -87,15 +87,30 @@ Acceptance: a `normalize` operation in the studio reachable by a plain `<a href>
 states the target, the per-track gain and the resulting order, a ROADMAP row so the inventory's
 `D-11` resolves, and tests that fail before the change.
 
-### J-4 · Startup runs a full Spotify sync on the request path (P1)
+### J-4 · The startup path could hang the app — DONE 2026-09-30
 
-The lifespan fetches the whole library and every playlist before the app binds its port. Measured
-today: a second instance sat in that sync for **9 minutes** without ever binding, and while the
-first was syncing, requests returned 500s and the broker refresh failed with a DNS error. One
-restart also stalled at saved-tracks offset 4,950 and never resumed.
+Two measured causes, neither of them the one first suspected:
 
-Acceptance: the app answers `/health` and its first page within a stated bound regardless of sync
-size; two instances can run at once; a request during a sync is never a 500.
+1. **The database probe had no timeout.** uvicorn binds its socket only after the lifespan yields, so
+   a wedged pool — KI-022's documented failure mode, where a connection is neither accepted nor
+   refused — meant the app never served at all. Observed: a second instance sat in startup for nine
+   minutes without binding while its sibling was mid-ingest, and a restart looked like a hang rather
+   than a degraded start.
+2. **The learning loop ran every job on its first tick.** `last_run` is per-process state, so at boot
+   every job is "due": ingest began fetching the whole Spotify library and every playlist the moment
+   the process came up, competing with startup and with any sibling instance for the same account.
+   Requests during a sync returned 500s.
+
+Both are bounded now: `STARTUP_DB_PROBE_TIMEOUT` (10 s) turns a wedged pool into the degraded mode
+the lifespan already implemented, and `STARTUP_GRACE_SECONDS` (20 s) lets the app bind and serve
+before the first tick runs its jobs — the jobs still run, they are delayed, not cancelled.
+
+Measured after the change: **0.12 s** from start to a 200 on `/health`, still serving while the
+enrich job runs. Five tests cover it, including a wedged-engine stub that hung the old code.
+
+While verifying this, the log showed a separate defect, now tracked as **J-6**: the vibe-vector
+enrichment logs `Failed to parse vibe vector: Expected 128-dim vector, got 129 dims` once per track
+and skips it.
 
 ### J-5 · Blank worklog entries — DONE 2026-09-30
 
