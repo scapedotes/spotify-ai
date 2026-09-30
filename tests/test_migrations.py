@@ -125,7 +125,7 @@ def _ledger_names(conn: Any) -> list[str]:
 
 
 class TestOrderingRule:
-    def test_plan_is_exactly_the_twenty_forward_migrations(self) -> None:
+    def test_plan_is_exactly_the_twenty_one_forward_migrations(self) -> None:
         names = [path.name for path in apply_migrations.migration_plan()]
         assert names == [
             "001_schema_expansion.sql",
@@ -148,6 +148,7 @@ class TestOrderingRule:
             "017_lyrics_cache.sql",
             "021_data_lifecycle.sql",
             "022_memory_lifecycle.sql",
+            "023_semantic_memory_service.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:
