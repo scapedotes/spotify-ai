@@ -387,9 +387,10 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Fix.** Roadmap **E-11**: classify each as *admin API* (document it) or *wire it into the UI*
   (search, top tracks/artists are obviously useful) or *delete*.
 - **Disposition (E-11), decided 2026-09-28.** Every one of the fifteen paths carries one of the
-  three verdicts below — **fourteen stay as the documented admin read API**, **one
-  (`/api/search`) is wired into the UI** by **E-9** (the library header on `insights.html`), and
-  **none was deleted**. The programmatic API is a product surface in its own right
+  three verdicts below — **thirteen stay as the documented admin read API** and **two are wired
+  into the UI**: `/api/search` by **E-9** (the library header on `insights.html`) and
+  `/api/spotify/connect` by the Spotify-connection anchor in `base.html`. **None was deleted.**
+  The programmatic API is a product surface in its own right
   (`docs/architecture.md`), each path has either a page that renders the same data server-side or an
   in-repo caller, and deleting a working read endpoint to satisfy a count would have removed that
   surface. The documentation half of the verdict is [`api.md`](api.md), which gives every path its
@@ -412,7 +413,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   | `/api/stats` | `GET` | documented admin API | arbitrary `from_date`/`to_date` totals, which no fragment takes; the deploy runbook's own curl example uses it |
   | `/api/gdpr/data` | `GET`, `DELETE` | documented admin API | the export and the erasure of the owner's data right; key-only on purpose — the export is the whole dataset and the erasure is irreversible |
   | `/api/spotify/me` | `GET` | documented admin API | named in `README.md`; the token sanity check against Spotify `/v1/me` |
-  | `/api/spotify/connect` | `GET` | documented admin API | named in `README.md` and `docs/deployment-status.md`; 302 to the broker's login page, a navigation that cannot carry a key |
+  | `/api/spotify/connect` | `GET` | wired into the UI | the "Connect Spotify" anchor in `web/templates/base.html` (desktop and mobile) is on every page; it is a page surface in `api/security.py` because a top-level navigation cannot carry a key — before that it answered 401 in the browser |
   | `/api/spotify/refresh` | `GET`, `POST` | documented admin API | token rotation for an operator or a job; the UI sync button uses `/api/spotify/playlists/trigger-sync` instead |
   | `/api/spotify/sync-status` | `GET` | documented admin API | the sync engine's state, same handler as the page-wired `/api/spotify/playlists/sync-status` |
   | `/api/spotify/broker-status` | `GET` | documented admin API | named in `README.md` and `docs/deployment-status.md`; broker state plus the granted/missing scope table **A-11** needs |
