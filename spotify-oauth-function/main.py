@@ -155,6 +155,12 @@ def _ensure_collection(
 ) -> str | None:
     """Create an Appwrite collection with attributes if it doesn't exist.
 
+    Collections hold OAuth secrets (refresh tokens, PKCE code_verifiers), so
+    they are created with NO public permissions: only the project API key
+    (used by this function and by the web app's broker client) may read or
+    write them.  ``documentSecurity`` stays off so documents inherit the
+    collection's (empty) permission set rather than granting their own.
+
     Returns the collection ID on success, ``None`` on failure.
     """
     # Try to get existing collection first
@@ -169,7 +175,8 @@ def _ensure_collection(
         {
             "collectionId": collection_id,
             "name": name,
-            "permissions": ['read("any")', 'write("any")'],
+            # Never grant anonymous access to token/PKCE collections.
+            "permissions": [],
             "documentSecurity": False,
             "enabled": True,
             "attributes": attributes,
@@ -216,6 +223,19 @@ def _ensure_pkce_collection(aw: dict) -> str | None:
 # ── PKCE state management ─────────────────────────────────────────────────
 
 
+def _parse_datetime(value: object) -> datetime | None:
+    """Parse an Appwrite datetime string (``Z`` or offset) into aware UTC."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 def _save_pkce_state(aw: dict, col_id: str, state: str, code_verifier: str) -> None:
     """Store PKCE state → code_verifier mapping in the database.
 
@@ -224,6 +244,11 @@ def _save_pkce_state(aw: dict, col_id: str, state: str, code_verifier: str) -> N
     data, making client-side filtering unreliable).
 
     Entries expire after 10 minutes to prevent replay attacks.
+
+    No ``permissions`` are set: the document inherits the collection's
+    (empty) permission set, so the code_verifier is never anonymously
+    readable or writable.  This function reads it back with the project
+    API key, which bypasses document permissions.
     """
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
     _aw_post(
@@ -236,7 +261,6 @@ def _save_pkce_state(aw: dict, col_id: str, state: str, code_verifier: str) -> N
                 "code_verifier": code_verifier,
                 "expires_at": expires_at.isoformat(),
             },
-            "permissions": ['read("any")', 'write("any")'],
         },
     )
 
@@ -248,18 +272,25 @@ def _get_pkce_state(aw: dict, col_id: str, state: str) -> str | None:
     attribute data nested under ``data`` — only the single-document
     endpoint does.  By using the state as the document ID we avoid
     needing to list-and-filter entirely.
+
+    Expired entries are deleted and rejected: the stored ``expires_at`` is
+    enforced here so a leaked/replayed state cannot be redeemed after the
+    documented 10-minute window.
     """
     status, data = _aw_get(
         aw,
         f"/databases/{DB_ID}/collections/{col_id}/documents/{state}",
     )
-    if status == 200:
-        return (
-            data.get("code_verifier")
-            or (data.get("data") or {}).get("code_verifier")
-            or None
-        )
-    return None
+    if status != 200:
+        return None
+
+    inner = data.get("data") or {}
+    expires_at = _parse_datetime(data.get("expires_at") or inner.get("expires_at"))
+    if expires_at is not None and datetime.now(timezone.utc) >= expires_at:
+        _delete_pkce_state(aw, col_id, state)
+        return None
+
+    return data.get("code_verifier") or inner.get("code_verifier") or None
 
 
 def _delete_pkce_state(aw: dict, col_id: str, state: str) -> None:
@@ -317,7 +348,6 @@ def _save_token(aw: dict, col_id: str, token_data: dict) -> bool:
         {
             "documentId": "current",
             "data": fields,
-            "permissions": ['read("any")', 'write("any")'],
         },
     )
     if create_status not in (200, 201):
