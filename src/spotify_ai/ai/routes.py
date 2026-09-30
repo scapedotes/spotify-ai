@@ -132,8 +132,17 @@ def create_chat_services() -> ChatServices:
 
     remote_url = environ.get("SEMANTIC_MEMORY_URL", "")
     remote_token = environ.get("SEMANTIC_MEMORY_TOKEN", "")
+    # The deployed service sits behind Cloud Run IAM, so the client also mints a
+    # Google ID token for its audience. Set SEMANTIC_MEMORY_ID_TOKEN=0 only when
+    # the URL points at a local service that is not behind IAM.
+    remote_id_token = environ.get("SEMANTIC_MEMORY_ID_TOKEN", "1") != "0"
     recall_store = (
-        RemoteMemoryStore(memory_store, remote_url, remote_token)
+        RemoteMemoryStore(
+            memory_store,
+            remote_url,
+            remote_token,
+            google_id_token=remote_id_token,
+        )
         if remote_url and remote_token
         else memory_store
     )

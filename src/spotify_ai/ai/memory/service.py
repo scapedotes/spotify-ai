@@ -16,9 +16,14 @@ from spotify_ai.db.session import async_session_factory
 app = FastAPI(title="Spotify semantic memory", docs_url=None, redoc_url=None)
 
 
-def authenticate(authorization: str = Header(default="")) -> None:
+def authenticate(x_memory_token: str = Header(default="")) -> None:
+    """Admit a caller that presents the shared secret in ``X-Memory-Token``.
+
+    The secret does not travel in ``Authorization``: Cloud Run IAM owns that
+    header and expects a Google ID token there, so one header cannot carry both.
+    """
     token = os.environ.get("SEMANTIC_MEMORY_TOKEN", "")
-    if not token or not secrets.compare_digest(authorization, f"Bearer {token}"):
+    if not token or not secrets.compare_digest(x_memory_token, token):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
