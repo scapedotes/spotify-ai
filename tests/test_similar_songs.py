@@ -851,7 +851,17 @@ class TestLiveDatabase:
         assert max(_live(check)) < 1e-9
 
     def test_changing_the_mood_changes_the_set(self) -> None:
-        """ "The acceptance clause, asserted: the same seed, five different sets."""
+        """The acceptance clause, asserted: the same seed, a set per mood.
+
+        The rule is *the pre-filter decides the set*, not *every mood must return a
+        different set*.  When the seed's own neighbourhood already satisfies a
+        mood's threshold — an instrumental seed whose twenty nearest neighbours are
+        all instrumental, measured: seed 31 at 0.924 instrumentalness, every one of
+        its unfiltered neighbours ≥ 0.50 — the filtered set *is* the baseline, and
+        demanding a difference would be asserting a coincidence rather than the
+        behaviour.  Both branches are checked: equality is only accepted when the
+        baseline's own column values really pass that mood's threshold.
+        """
 
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
             seed = await _a_seed_with_a_vibe_vector(service, session)
@@ -879,7 +889,34 @@ class TestLiveDatabase:
                         violations.append(
                             (mood.slug, track_id, float(value or -1), mood.threshold)
                         )
-            return {"sets": sets, "violations": violations}
+            # Whether the *unfiltered* set already satisfies each mood, so the
+            # assertion below can tell "the filter did nothing" from "the filter had
+            # nothing to do".  A set comparison, so the read's row order is
+            # irrelevant here.
+            baseline_passes: dict[str, bool] = {}
+            for mood in MOODS:
+                if not mood.filters:
+                    continue
+                values = (
+                    await session.execute(
+                        text(
+                            f"SELECT tf.{mood.column} FROM track_features tf "
+                            "WHERE tf.track_id = ANY(:ids)"
+                        ),
+                        {"ids": sets["any"]},
+                    )
+                ).scalars().all()
+                baseline_passes[mood.slug] = bool(values) and all(
+                    value is not None
+                    and mood.threshold is not None
+                    and float(value) >= mood.threshold
+                    for value in values
+                )
+            return {
+                "sets": sets,
+                "violations": violations,
+                "baseline_passes": baseline_passes,
+            }
 
         result = _live(check)
         sets = result["sets"]
@@ -888,6 +925,9 @@ class TestLiveDatabase:
         baseline = set(sets["any"])
         for slug, ids in sets.items():
             if slug == "any":
+                continue
+            if result["baseline_passes"].get(slug):
+                assert set(ids) == baseline, slug
                 continue
             assert set(ids) != baseline, slug
 
