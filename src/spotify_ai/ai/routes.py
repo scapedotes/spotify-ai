@@ -127,13 +127,23 @@ def create_chat_services() -> ChatServices:
 
     embed_service = EmbeddingService()
     memory_store = MemoryStore(embed_service=embed_service)
+    from os import environ
+    from spotify_ai.ai.memory.remote import RemoteMemoryStore
+
+    remote_url = environ.get("SEMANTIC_MEMORY_URL", "")
+    remote_token = environ.get("SEMANTIC_MEMORY_TOKEN", "")
+    recall_store = (
+        RemoteMemoryStore(memory_store, remote_url, remote_token)
+        if remote_url and remote_token
+        else memory_store
+    )
     # Memory extraction is bulk, post-turn work — it belongs on the background
     # rail so it never competes with the interactive chat model.
     memory_extractor = MemoryExtractor(
         llm=build_background_client(), memory_store=memory_store
     )
     memory_injector = MemoryInjector(
-        memory_store=memory_store,
+        memory_store=recall_store,
         retirement=_read_retired_memories,
     )
 
