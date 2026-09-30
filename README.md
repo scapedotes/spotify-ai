@@ -19,7 +19,7 @@ the owner actually listens to next.
 > **it was not re-checked while writing this document** (no deploy, no `gcloud`: that is a hard
 > constraint of the roadmap item that produced this file). What is recorded there: the service is
 > Ready and its chat answers with real numbers from the same Cloud SQL instance this file measures —
-> "deployed URL (271,712 plays verified)" is the smoke test's assertion that the chat answer carried
+> "deployed URL (271,744 plays verified)" is the smoke test's assertion that the chat answer carried
 > the database's own play count, not a reading of the live revision taken here. The running revision
 > is `spotify-ai-00010-2ff`, image tag `app:24e3d6e`. What is still missing there: a human access
 > path (no IAP — an anonymous browser still gets 403), alerting, and CI. Those gaps are itemised with
@@ -243,11 +243,11 @@ one-day-of-plays tolerance.
 
 | Table | Rows | Notes |
 |---|---|---|
-| `listening_history` | 271,712 | 2009-02-17 → 2026-09-29 (17.6 years); the live sync appends new plays |
-| `tracks` | 84,968 | 54,115 of them played at least once |
+| `listening_history` | 271,744 | 2009-02-17 → 2026-09-30 (17.6 years); the live sync appends new plays |
+| `tracks` | 84,968 | 54,122 of them played at least once |
 | `artists` | 20,223 | 3,269 with genres |
 | `albums` | 45,244 | |
-| `track_features` | 79,560 | 93.64 % of the catalog; 407 *played* tracks still lack features |
+| `track_features` | 79,560 | 93.64 % of the catalog; 414 *played* tracks still lack features |
 | `user_playlists` | 1,829 | |
 | `playlist_tracks` | 644,387 | |
 | `saved_tracks` | 7,932 | Liked Songs |
@@ -265,7 +265,7 @@ Database totals: **25 tables, 69 indexes, 4 materialised views (all populated), 
 `plpgsql` + `vector`, 309 MB.** Plays per year: 2009 161 · 2010 3,096 · 2011 722 · 2012 3,676 ·
 2013 4,161 · 2014 2,765 · 2015 199 · 2016 12,341 · 2017 32,120 · 2018 26,899 · 2019 39,493 ·
 2020 18,456 · 2021 18,202 · 2022 20,701 · 2023 27,955 · 2024 25,113 · 2025 22,180 · 2026 13,472
-(through 2026-09-29; the buckets sum to the 271,712 in the table above, and the live sync appends).
+(through 2026-09-30; the buckets sum to the 271,744 in the table above, and the live sync appends).
 
 Two coverage numbers are the ones to watch, because they are the two the memory layer depends on. The
 taste model v21, confidence 0.9961 over 42,626 plays — that sample is the plays inside the profile's
@@ -281,7 +281,7 @@ script in this repository. The finding it acted on — 88,383 near-duplicate pai
 unique to the older export, so nothing unique was lost — is recorded rather than re-verified while
 writing this document.
 
-**The last 407 played tracks** have no features and no duration. This is not an import failure:
+**The last 414 played tracks** have no features and no duration. This is not an import failure:
 every one of them is written as the literal string `null` in all five `Missing AF Batch` exports, so
 the backfiller rejects them as incomplete (the target columns are NOT NULL). The gap is Spotify's
 own endpoint restriction (recorded in the import audit — not re-checked while writing this): with

@@ -181,7 +181,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Impact.** Vibe search, vibe-based pick scoring and any 128-d similarity feature are computed over
   408 tracks. A query like "dark rainy night drive" answers from a sample of the library, not the
   library.
-- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,115 distinct played tracks) as a
+- **Fix.** Roadmap **B-10**: batch-embed the played catalog (54,122 distinct played tracks) as a
   background job with a cost estimate before it runs. Landed 2026-09-27: the scheduled, resumable
   job exists (`src/spotify_ai/jobs/vibe_backfill.py`, `spotify-ai job vibe-backfill`) and reports
   its own coverage — on that date **408 of 54,068 played tracks, 0.7546 %**, against a 95 % bar, so
@@ -242,7 +242,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 ### KI-012 · Documentation has drifted from the database
 - **Evidence.** `docs/database-architecture.md` states `listening_history` = 294,095 rows,
   `artists` = 42,269, `conversation_memory` = 0 rows, `semantic_vibe_vectors` = 0 rows. Measured
-  2026-09-29: **271,712 / 20,223 / 106 / 497**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
+  2026-09-30: **271,744 / 20,223 / 106 / 497**. `ARCHITECTURE.md` claims "590+ unit tests across 59 files";
   the repository has **88** test files and the suite reports **1,225 passed**. It also documents a
   `user_playlists.owner` column that does not exist.
 - **Impact.** Every new reader (including a future agent) starts from wrong numbers.
@@ -427,7 +427,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   notices. The deployed half stays open with the rest of the campaign — nothing here was checked
   against the deployed revision.
 
-### KI-018 · 407 played tracks have no audio features — **consciously retired**
+### KI-018 · 414 played tracks have no audio features — **consciously retired**
 - **Evidence.** `track_features` covers 79,560 of 84,968 tracks (93.64 %); the gap that matters is
   the **407 distinct played** tracks with no features, since every feature-driven analysis skips
   them. Measured 2026-09-29 against the live database
@@ -460,7 +460,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 
 ### KI-019 · Docs claim a dataset end date that is no longer true
 - **Evidence.** `deploy/gcp/README.md` says the data "ends 2024-05-05"; the database ends
-  **2026-09-29** (`SELECT max(ts) FROM listening_history`).
+  **2026-09-30** (`SELECT max(ts) FROM listening_history`).
 - **Fix.** Roadmap **I-4** (doc freshness) covers it.
 
 ### KI-020 · Cold starts are unbounded at zero
@@ -784,4 +784,4 @@ the next item that touches the cover routes rather than given a wave of its own.
 | `GET /callback`, `/api/spotify/callback` → 422 | Correct: `code`/`state` are required. Public by design. |
 | `GET /api/insights/vibe-search` → 422 | Correct: `q` is required. |
 | All 13 pages load with no failed subresource and no console error | Verified in Chromium (see `docs/PROGRESS.md`). |
-| Postgres: 25 tables, 69 indexes, 4 matviews populated, extensions `plpgsql`+`vector`, 304 MB | Healthy. |
+| Postgres: 25 tables, 69 indexes, 4 matviews populated, extensions `plpgsql`+`vector`, 310 MB | Healthy. |

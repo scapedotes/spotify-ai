@@ -12,9 +12,31 @@ from spotify_ai.ai.memory.remote import RemoteMemoryStore
 def test_service_requires_token(monkeypatch):
     monkeypatch.setenv("SEMANTIC_MEMORY_TOKEN", "test-token")
     with TestClient(service.app) as client:
-        assert client.post("/recall", json={"session_id": "s", "query_text": "jazz"}).status_code == 401
-        assert client.post("/write", json={"session_id": "s", "memory_type": "preference", "content": "jazz"}).status_code == 401
-        assert client.post("/recall", headers={"Authorization": "Bearer test-token"}, json={"session_id": "s", "query_text": ""}).status_code == 422
+        assert (
+            client.post(
+                "/recall", json={"session_id": "s", "query_text": "jazz"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/write",
+                json={
+                    "session_id": "s",
+                    "memory_type": "preference",
+                    "content": "jazz",
+                },
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/recall",
+                headers={"Authorization": "Bearer test-token"},
+                json={"session_id": "s", "query_text": ""},
+            ).status_code
+            == 422
+        )
 
 
 def test_service_read_and_write(monkeypatch):
@@ -29,6 +51,7 @@ def test_service_read_and_write(monkeypatch):
     class Factory:
         async def __aenter__(self):
             return self
+
         async def __aexit__(self, *_):
             pass
 
@@ -42,8 +65,23 @@ def test_service_read_and_write(monkeypatch):
     monkeypatch.setattr(service, "MemoryWriteBack", lambda *_: Writer())
     with TestClient(service.app) as client:
         headers = {"Authorization": "Bearer test-token"}
-        assert client.post("/recall", headers=headers, json={"session_id": "s", "query_text": "jazz"}).json() == rows
-        assert client.post("/write", headers=headers, json={"session_id": "s", "memory_type": "preference", "content": "I like jazz"}).json() == {"id": 7}
+        assert (
+            client.post(
+                "/recall",
+                headers=headers,
+                json={"session_id": "s", "query_text": "jazz"},
+            ).json()
+            == rows
+        )
+        assert client.post(
+            "/write",
+            headers=headers,
+            json={
+                "session_id": "s",
+                "memory_type": "preference",
+                "content": "I like jazz",
+            },
+        ).json() == {"id": 7}
 
 
 def test_remote_failure_uses_local_hybrid(monkeypatch):
@@ -56,6 +94,13 @@ def test_remote_failure_uses_local_hybrid(monkeypatch):
         raise httpx.ConnectError("service down", request=request)
 
     original_client = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: original_client(transport=httpx.MockTransport(unavailable)))
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **_: original_client(transport=httpx.MockTransport(unavailable)),
+    )
     remote = RemoteMemoryStore(Local(), "https://memory.example", "test-token")
-    assert asyncio.run(remote.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"] == 9
+    assert (
+        asyncio.run(remote.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"]
+        == 9
+    )
