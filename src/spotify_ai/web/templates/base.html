@@ -389,10 +389,10 @@
         {# B-7 · the phone's copy of the theme toggle, beside the phone's copy of
            sign-out: the sidebar that carries it on a desktop is hidden here. #}
         {{ theme_toggle("section-theme", theme_resolved, request.url.path) }}
-        <a class="ui-btn ui-btn-secondary" href="/api/spotify/connect" data-testid="spotify-connect-mobile">Connect Spotify</a>
         {% endif %}
       </div>
       {% endif %}
+      <a class="ui-btn ui-btn-secondary spotify-connect-mobile" href="/api/spotify/connect" data-testid="spotify-connect-mobile">Connect Spotify</a>
       {# B-4 · the connection state, named on every page.  It sits above the
          ingest mark and the page's own content because it is a statement about
          *all* of them: while it says offline, everything below is as old as the
