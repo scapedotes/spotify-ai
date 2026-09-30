@@ -1653,7 +1653,9 @@ class TestLiveDatabase:
         assert 'data-release-overdue="10 min overdue"' in body
 
     def test_a_category_with_no_row_reads_as_never_ingested(self) -> None:
-        """The live store has no row for this category today, and says so."""
+        """An absent category reports never synced when the live store has no row."""
+        if _row_left_behind():
+            pytest.skip("live releases ingest exists; absence is covered by the offline test")
         page = _stored_and_read(
             {"stored": 0, "details": {}}, last_run_at=None, write_row=False
         )
@@ -1682,9 +1684,10 @@ class TestLiveDatabase:
         assert page.ingest.interval_seconds == health.interval_seconds
 
     def test_the_test_s_own_write_is_rolled_back(self) -> None:
+        before = _row_left_behind()
         summary, _, _, _ = _recorded_run()
         _stored_and_read(summary, last_run_at=NOW)
-        assert _row_left_behind() == 0
+        assert _row_left_behind() == before
 
     def test_the_page_renders_the_real_database(self) -> None:
         """The route, the two statements and the template, against the real store."""
