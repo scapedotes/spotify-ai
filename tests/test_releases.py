@@ -1034,16 +1034,15 @@ class TestTheRoute:
         assert "Results are not built yet" not in body
         assert 'data-testid="releases-window"' in body
 
-    def test_the_door_below_still_serves_the_items_that_have_not_landed(self) -> None:
+    def test_the_door_rejects_missing_items_without_shadowing_releases(self) -> None:
         app = FastAPI()
         app.state.db_available = False
         app.include_router(pages.router)
         door = TestClient(app, raise_server_exceptions=False)
-        # E-4 delivered the ``genres`` screen after this file was written, so the
-        # only card E-1's door still serves is the one whose item is unwritten.
-        for slug in ("unknown",):
-            body = door.get(f"/discover/{slug}").text
-            assert "Results are not built yet" in body, slug
+        # E-5 landed; nonexistent slugs now return a real 404, not a placeholder.
+        response = door.get("/discover/unlanded-item")
+        assert response.status_code == 404
+        assert response.json() == {"detail": "no discovery surface 'unlanded-item'"}
         assert "Results are not built yet" not in door.get(pages.RELEASES_PATH).text
 
     def test_the_screen_carries_the_card_s_own_sentence_and_item(self) -> None:
