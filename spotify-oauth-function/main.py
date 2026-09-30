@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
 SPOTIFY_API_BASE = "https://api.spotify.com/v1"
-SCOPES = "user-read-private user-read-email user-top-read user-read-recently-played playlist-read-private playlist-modify-public playlist-modify-private"
+SCOPES = "user-read-private user-read-email user-top-read user-read-recently-played playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-read user-library-modify user-follow-read user-follow-modify"
 
 DB_ID = "lunaclone"
 TOKENS_COLLECTION_ID = "spotify_tokens"
