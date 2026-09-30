@@ -432,10 +432,15 @@ def rank_picks(
         )
     ranked.sort(
         key=lambda item: (
-            -item["score"], item["track_id"],
-            str(item["artist_id"]), item["name"], item["artist"],
-            str(item["spotify_uri"]), item["played_before"],
-            str(item["energy"]), str(item["valence"]),
+            -item["score"],
+            item["track_id"],
+            str(item["artist_id"]),
+            item["name"],
+            item["artist"],
+            str(item["spotify_uri"]),
+            item["played_before"],
+            str(item["energy"]),
+            str(item["valence"]),
         )
     )
 
