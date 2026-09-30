@@ -350,6 +350,7 @@
             <span>Sign out</span>
           </button>
         </form>
+        <a class="ui-btn ui-btn-secondary" href="/api/spotify/connect" data-testid="spotify-connect" data-tooltip="Connect or reconnect your Spotify account">Connect Spotify</a>
         {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
         <span class="sidebar-version">v0.1.0</span>
       </div>
@@ -388,6 +389,7 @@
         {# B-7 · the phone's copy of the theme toggle, beside the phone's copy of
            sign-out: the sidebar that carries it on a desktop is hidden here. #}
         {{ theme_toggle("section-theme", theme_resolved, request.url.path) }}
+        <a class="ui-btn ui-btn-secondary" href="/api/spotify/connect" data-testid="spotify-connect-mobile">Connect Spotify</a>
         {% endif %}
       </div>
       {% endif %}
