@@ -337,6 +337,13 @@ class TestPkceExpiry:
         )
         assert module._get_pkce_state(AW, "pkce_states", "s") is None
 
+    def test_state_without_expiry_is_rejected(self) -> None:
+        module = _load()
+        stub = _AppwriteStub(module)
+        module._aw_get = lambda config, path: (200, {"code_verifier": "v"})
+        assert module._get_pkce_state(AW, "pkce_states", "s") is None
+        assert stub.find("DELETE")
+
     def test_fresh_state_is_returned(self) -> None:
         module = _load()
         _AppwriteStub(module)

@@ -286,7 +286,7 @@ def _get_pkce_state(aw: dict, col_id: str, state: str) -> str | None:
 
     inner = data.get("data") or {}
     expires_at = _parse_datetime(data.get("expires_at") or inner.get("expires_at"))
-    if expires_at is not None and datetime.now(timezone.utc) >= expires_at:
+    if expires_at is None or datetime.now(timezone.utc) >= expires_at:
         _delete_pkce_state(aw, col_id, state)
         return None
 
