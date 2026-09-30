@@ -97,12 +97,21 @@ restart also stalled at saved-tracks offset 4,950 and never resumed.
 Acceptance: the app answers `/health` and its first page within a stated bound regardless of sync
 size; two instances can run at once; a request during a sync is never a 500.
 
-### J-5 · Four worklog entries are blank (P2, hygiene)
+### J-5 · Blank worklog entries — DONE 2026-09-30
 
-`D-4`, `D-6`, `C-9` and `E-2` carry `status: done_local` with **empty notes and no commit** — the
-features work (verified live above), but the campaign's record of what was done and how it was
-proved is missing. Acceptance: each entry names its commit and the evidence, or the item is
-re-opened.
+The campaign's own record was empty for **thirteen** items, not the four first noticed:
+`D-4`, `D-6`, `C-9`, `E-2` and `B-2`, `B-5`, `B-6`, `C-10`, `C-11`, `C-12`, `C-13`, `E-3`, `F-5` —
+each `status: done_local` with no commit and no notes. That is how J-1's class of gap stays
+invisible: a feature can be broken in the live environment for weeks while its record says nothing
+about how it was proved.
+
+All thirteen now name their implementing commits. Where the image recheck actually exercised the
+surface, the entry says what was seen (`/time-machine` 200, `/year-in-review` 200,
+`/discover/discography` 200, the five tab labels, the dual-action row on three surfaces, six pages
+clean at 390×844) and where it did not, the entry says *that* instead — `C-13`'s entry records the
+commits and states that the audit did not re-read every chart's honesty line. Three of the thirteen
+(`B-2`, `B-5`, `B-6`) name no item id in any commit message, so their commits were found by the code
+they introduced rather than by grepping for the id. Zero blanks remain.
 
 ## Order of work
 
