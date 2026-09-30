@@ -178,6 +178,7 @@ class LearningScheduler:
             "vibe-backfill": self._job_vibe_backfill,
             "digest": self._job_digest,
             "discover": self._job_discover,
+            "drift-notify": self._job_drift_notify,
             "cost": self._job_cost,
             "memory-rebuild": self._job_memory_rebuild,
             "archive": self._job_archive,
@@ -572,6 +573,30 @@ class LearningScheduler:
 
             async with async_session_factory() as session:
                 return await DiscoverDailyJob(settings=self._settings).run(session)
+
+        return await _run()
+
+    async def _job_drift_notify(self) -> dict[str, Any]:
+        """Tell the owner when their listening drift crossed the threshold (G-5).
+
+        Same shape as ``_job_digest`` and for the same three reasons: the job
+        records its own ``learning_runs`` row (kind ``drift.notify``) so routing
+        it through ``_run_recorded`` would write a second, emptier row beside it;
+        it is not in :attr:`_jobs`, so it is scheduled by Cloud Scheduler
+        (``deploy/gcp/jobs.sh``, Mondays 08:00) rather than by this loop's
+        timers; and its delivery is G-4's channel, resolved inside the job.
+
+        A muted owner makes the run a ``success`` with ``notified=false`` and
+        ``reason='muted'``: silence is the desired outcome, not a failure, and
+        the job records that it deliberately did not touch a channel.
+        """
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.jobs.drift_notify import DriftNotifyJob
+
+            async with async_session_factory() as session:
+                return await DriftNotifyJob(settings=self._settings).run(session)
 
         return await _run()
 
