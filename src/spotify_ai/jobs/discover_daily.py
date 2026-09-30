@@ -430,7 +430,14 @@ def rank_picks(
                 "valence": _float(row.get("valence")),
             }
         )
-    ranked.sort(key=lambda item: (-item["score"], item["track_id"]))
+    ranked.sort(
+        key=lambda item: (
+            -item["score"], item["track_id"],
+            str(item["artist_id"]), item["name"], item["artist"],
+            str(item["spotify_uri"]), item["played_before"],
+            str(item["energy"]), str(item["valence"]),
+        )
+    )
 
     familiar = [item for item in ranked if item["played_before"]]
     fresh = [item for item in ranked if not item["played_before"]]
