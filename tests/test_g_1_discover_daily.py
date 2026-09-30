@@ -903,7 +903,7 @@ class TestAgainstTheLiveDatabase:
         from spotify_ai.db.session import async_session_factory
         from tests.conftest import run_live
 
-        async def _run_and_read() -> tuple[dict[str, Any], Any, Any, Any]:
+        async def _run_and_read() -> tuple[dict[str, Any], Any, Any, Any, Any]:
             async with async_session_factory() as session:
                 payload = await dd.DiscoverDailyJob().run(session)
             async with async_session_factory() as session:
@@ -915,9 +915,10 @@ class TestAgainstTheLiveDatabase:
                     ).isoformat(),
                 )
                 far_future = await dd.latest_list(session, list_date="2099-12-31")
-            return payload, today, yesterday, far_future
+                empty_past = await dd.latest_list(session, list_date="1970-01-01")
+            return payload, today, yesterday, far_future, empty_past
 
-        payload, today, yesterday, far_future = run_live(_run_and_read())
+        payload, today, yesterday, far_future, empty_past = run_live(_run_and_read())
         assert payload["status"] == "success"
         # The row the run just wrote is today's list, by fingerprint.
         assert today is not None
@@ -926,8 +927,20 @@ class TestAgainstTheLiveDatabase:
         # A date with no successful run returns nothing at all.  An unfiltered
         # "latest row" read would have answered today's row for both of these —
         # which is exactly the yesterday's-copy failure the item forbids.
-        assert yesterday is None
+        #
+        # The two dates are chosen so that *no run can have claimed them*: one
+        # before the app existed and one it will not reach for decades.  This test
+        # originally asserted the same thing about "yesterday", which was a claim
+        # about the world rather than about the code — the scheduled job is deployed
+        # and writes a row every day, so yesterday is empty only on some days, and
+        # the assertion failed on the others (measured 2026-09-30: it passed alone
+        # and failed in a suite run for exactly that reason).  A test that goes red
+        # when production works is a broken test.
+        assert empty_past is None
         assert far_future is None
+        # Yesterday stays as a probe, but only for what is actually true of it: if a
+        # row exists it must be yesterday's own — never a copy of today's.
+        assert yesterday is None or yesterday["list_date"] != today["list_date"]
 
     def test_a_ledger_row_is_written_for_every_run(self, live_engine: Any) -> None:
         """Two runs, two rows, and the read path answers with the newest."""
