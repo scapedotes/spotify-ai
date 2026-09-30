@@ -504,3 +504,59 @@ class TestToleratedDrift:
         assert any(
             "ordinal_position" in line or "memory_vector" in line for line in drift
         )
+
+
+class TestTheObjectGuard:
+    """J-2: the drift hash is ``public``-only, so it cannot see a missing schema.
+
+    Measured before this guard existed: ``covers``, ``studio`` and ``lyrics`` were
+    absent from the live database while ``--check-drift`` reported a match, and
+    F-4's lyrics pane answered 500.  These tests keep the second question — *does
+    every object the plan creates exist?* — asked, and prove the guard is not
+    vacuous by hiding an object and requiring the guard to name it.
+    """
+
+    def test_every_object_the_plan_creates_exists(self, live_engine: Any) -> None:
+        with live_engine.connect() as conn:
+            missing, foreign = apply_migrations.missing_objects(
+                conn, apply_migrations.migration_plan()
+            )
+        assert missing == [], missing
+        # 023 is not this database's to check, and says so by name rather than
+        # being silently skipped.
+        assert foreign == ["023_semantic_memory_service.sql"], foreign
+
+    def test_an_index_is_checked_under_its_own_name(self) -> None:
+        """The bug this guard shipped with: the ON target replaced the index name.
+
+        ``CREATE INDEX idx_x ON t`` must be checked as index ``idx_x``; reading the
+        ON clause as the name made every index in every migration look absent.
+        """
+        found = apply_migrations.created_objects(
+            ROOT / "migrations" / "002_memory_freshness_index.sql"
+        )
+        kinds = {(kind, name) for kind, _schema, name in found}
+        assert ("index", "idx_conversation_memory_freshness") in kinds, kinds
+
+    def test_the_guard_names_an_object_that_is_missing(
+        self, live_engine: Any, tmp_path: Path
+    ) -> None:
+        absent = tmp_path / "999_a_table_that_does_not_exist.sql"
+        absent.write_text("CREATE TABLE IF NOT EXISTS public.no_such_table_j2 (id int);")
+        with live_engine.connect() as conn:
+            missing, _foreign = apply_migrations.missing_objects(conn, [absent])
+        assert missing == [
+            "999_a_table_that_does_not_exist.sql: table public.no_such_table_j2"
+        ], missing
+
+    def test_a_migration_for_another_database_is_named_not_checked(
+        self, live_engine: Any, tmp_path: Path
+    ) -> None:
+        foreign_file = tmp_path / "998_elsewhere.sql"
+        foreign_file.write_text(
+            "-- Apply ONLY to otherdb\nCREATE TABLE IF NOT EXISTS public.j2_never (id int);"
+        )
+        with live_engine.connect() as conn:
+            missing, foreign = apply_migrations.missing_objects(conn, [foreign_file])
+        assert missing == [], missing
+        assert foreign == ["998_elsewhere.sql"]

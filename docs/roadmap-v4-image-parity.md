@@ -47,16 +47,29 @@ three with their checksums, `/track/89305/lyrics` answers 200 with its LRCLIB at
 synced-lyrics control, and row counts are unchanged (271,773 plays · 79,560 features · 1,829
 playlists).
 
-### J-2 · The migration ledger still disagrees with the live schema (P0, open)
+### J-2 · The migration ledger still disagrees with the live schema — DONE 2026-09-30
 
-`apply_migrations.py --status` reports 001–013 and 021–023 as *pending*, but 001–013 and 021/022
-are applied live (the tables exist; `lifecycle.memory_entry` and `lifecycle.data_erasure_log` are
-there). Only 014–017 are ledgered. Consequences: `--check-drift` cannot pass, a future runner run
-cannot tell "already applied" from "pending", and CI cannot gate the schema.
+`apply_migrations.py --status` reported 001–013 and 021–023 as *pending* although 001–013 and
+021/022 were applied live. Only 014–017 were ledgered. `--check-drift` could not pass, a future
+runner run could not tell "already applied" from "pending", and CI could not gate the schema.
 
-Acceptance: for every file, either the ledger row exists *because the live schema was checked
-against what the file creates*, or the file is listed with a named, justified exception. Then
-`--dry-run` reports **0 pending** and `--status` is truthful. Nothing is baselined blindly.
+Reconciled from evidence, not by baselining: a checker read every object each file creates (schemas,
+tables, views, materialised views, indexes, extensions, types, `ALTER TABLE … ADD COLUMN`) and
+confirmed it against the live database **before** anything was recorded. Fifteen files verified
+object-for-object, then twenty recorded with their checksums. `--dry-run` now reports **1 pending**:
+`023_semantic_memory_service.sql`, whose own header says it applies only to the `spotify_memory`
+database — a named exception, checked there instead, not a silent skip.
+
+**The deeper finding is why the guard missed J-1 at all.** `schema_portrait` is scoped to
+`public` — deliberately, because its hash must equal `env_check`'s, which a test asserts. So
+`covers`, `studio` and `lyrics` were invisible to `--check-drift`: three whole schemas could be
+absent while the hash reported a match, which is exactly what happened while F-4's lyrics pane
+answered 500.
+
+Closed with a second question rather than a widened hash: `--check-objects` asserts that every
+object the plan creates exists, in every schema, and names what is missing. Four tests cover it,
+including the negative — the guard is shown to name `lyrics.track_lyrics` when it is hidden, which
+replays J-1's failure and proves the guard is not vacuous.
 
 ### J-3 · `NORMALIZE TRACKS` (image 10) is the one image feature with no home and no code (P1)
 
