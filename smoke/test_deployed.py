@@ -115,7 +115,11 @@ def _sql_shape_ok(sql_text: str) -> bool:
     stripped = (sql_text or "").strip()
     if stripped.lower() in _EMPTY_SQL_MARKERS:
         return False
-    upper = stripped.upper()
+    # Collapse whitespace first: the deployed model writes its own query and
+    # puts a newline before ``FROM`` (``SELECT … \nFROM daily_listening;``),
+    # which a literal ``" FROM "`` search rejected as "names no source" — a
+    # false failure on a perfectly valid read.
+    upper = " ".join(stripped.split()).upper()
     return upper.startswith(("SELECT", "WITH")) and " FROM " in upper
 
 
@@ -294,8 +298,14 @@ class Smoke:
                 timeout=180.0,
             ) as response:
                 status_code = response.status_code
+                # A streaming response's ``.text`` raises ``ResponseNotRead``
+                # until the body has been read — and ``ResponseNotRead`` is a
+                # ``StreamError``, not an ``HTTPError``, so it escaped this
+                # handler entirely and failed the whole smoke run with a
+                # traceback instead of one named check.  Read, then parse.
+                response.read()
                 raw_text = response.text
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.StreamError) as exc:
             self.check("POST /api/chat/query answers", False, f"transport: {exc}")
             return
 
@@ -391,6 +401,15 @@ class Smoke:
                     ),
                 )
                 page = context.new_page()
+                if transport is None and self.token:
+                    # The service stays behind Cloud Run IAM: a browser that
+                    # sends no identity token is answered 403 at the edge and
+                    # renders nothing to measure (measured 2026-09-30).  The
+                    # HTTP checks above carry the same token, minted for this
+                    # same URL; the browser's requests carry it too.
+                    context.set_extra_http_headers(
+                        {"Authorization": f"Bearer {self.token}"}
+                    )
                 if transport is None:
                     response = page.goto(
                         f"{self.url}/dashboard", wait_until="load", timeout=60_000

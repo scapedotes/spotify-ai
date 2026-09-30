@@ -18,8 +18,20 @@ a released section is what marks that it shipped.
 
 ## Unreleased — no image tag yet
 
-Landed on `feat/personalization-learning-loop` since `app:24e3d6e`. Not deployed: the running
-revision is still `spotify-ai-00010-2ff`.
+Nothing has landed on `master` since `app:c7e4f35`; the running revision is `spotify-ai-00013-q27`.
+
+## app:c7e4f35 — 2026-09-30 · **currently deployed** (revision `spotify-ai-00013-q27`)
+
+The `master` merge commit (roadmap **I-2**). It carries everything that had accumulated on
+`feat/personalization-learning-loop` since `app:24e3d6e`, plus this session's work on the deploy
+itself: **A-5**'s `deploy/gcp/verify_deploy.sh`, run by `scripts/deploy.sh` on every deploy (the image
+tag must be `HEAD`'s short SHA, `/favicon.ico` must answer 307, the deployed `chat.js` must carry its
+fix marker) with the three defects that had kept the deploy's own smoke gate red fixed; and **A-13**'s
+measured cold start (4.1–5.3 s from zero, 0.13–0.30 s warm) with the decision to keep `minScale=0`.
+The deployed revision was built from this commit and its own assertions passed green — the output is
+in `docs/deployment-status.md` § A-5.
+
+Everything the branch had accumulated and this deploy ships:
 
 - **`F-7` — memory is reconstructible: the semantic index is rebuilt from `listening_history` +
   `chat_messages` + `feedback` alone.** `spotify_ai.ai.memory.rebuild` reads those three tables
@@ -167,7 +179,7 @@ revision is still `spotify-ai-00010-2ff`.
 - Tooling that no item owns: the campaign driver and its state files, the doc-reference checker, the
   Telegram milestone reporter.
 
-## app:24e3d6e — 2026-09-26 · **currently deployed** (revision `spotify-ai-00010-2ff`)
+## app:24e3d6e — 2026-09-26
 
 - **`P0-4`** — background work leaves the web process: four Cloud Run Jobs (`ingest`, `enrich`,
   `taste`, `learning`) plus Cloud Scheduler, and the scheduler flags turned off in the service env

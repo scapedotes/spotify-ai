@@ -53,6 +53,11 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   genre, export, allowlist and favicon fixes are all absent.
 - **Fix.** Roadmap **A-5**: rebuild and redeploy from the branch, tag the image with the commit
   SHA, and assert the tag matches `HEAD` after deploy.
+- **Status: fixed and asserted 2026-09-30.** The deployed tag is `HEAD`'s short SHA and
+  `deploy/gcp/verify_deploy.sh` — run by `scripts/deploy.sh` on every deploy, with no flag that
+  skips it — fails the deploy if the tag, the `/favicon.ico` 307 or the chat.js fix marker is ever
+  wrong again. Measured: `app:0454ec6` (35978-byte chat.js, 1 occurrence of the marker), against
+  `app:24e3d6e` which the same command caught as stale. See `docs/deployment-status.md` § A-5.
 
 ### KI-003 · There is no way for a human to use the deployed app
 - **Evidence.** `gcloud run services get-iam-policy spotify-ai` → `{"etag":"ACAB"}` (no invoker
@@ -459,9 +464,18 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
 - **Fix.** Roadmap **I-4** (doc freshness) covers it.
 
 ### KI-020 · Cold starts are unbounded at zero
+**Status: measured 2026-09-30 — 4.1–5.3 s from zero, 0.13–0.30 s warm; decision kept `minScale=0`.**
+
 - **Evidence.** `minScale` unset. The image bakes the fastembed ONNX model (deliberate, good), but a
   scale-to-zero instance still pays container start + DB pool warm-up.
 - **Fix.** Roadmap **A-13**: measure a real cold start, then decide min-instances vs. cost.
+- **Measured (2026-09-30).** Two cold starts on the deployed URL, each after a 21-minute idle window,
+  confirmed by Cloud Run's own `Starting new instance. Reason: AUTOSCALING` log line: **5.273 s** and
+  **4.108 s** (mean 4.7 s), against 0.130–0.304 s warm (10 samples). The cost of removing it
+  (`minScale=1`) is ≈ **$25/month** at the deployed shape, over the ≤ $20/month target on its own,
+  so the decision is to keep `minScale=0` and record the number. Method, commands and log excerpt:
+  `docs/deployment-status.md` § *A-13 · the measured cold start*; the price: `docs/cost-ladder.md`
+  § *A-13's decision and its monthly line*.
 
 ### KI-022 · A *hanging* database is indistinguishable from a slow page
 - **Evidence.** Found by the I-14 failure drill

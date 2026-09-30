@@ -441,7 +441,12 @@ def _shim_dir(bin_dir: Path, log: Path, *, uv_exit_code: int = 0) -> None:
 
 
 def _run_deploy(
-    git_repo: Path, tmp_path: Path, tag: str | None, *, uv_exit_code: int = 0
+    git_repo: Path,
+    tmp_path: Path,
+    tag: str | None,
+    *,
+    uv_exit_code: int = 0,
+    verify_exit_code: int = 0,
 ) -> subprocess.CompletedProcess[str]:
     """Run the probe's own copy of scripts/deploy.sh with every cloud call stubbed.
 
@@ -453,8 +458,9 @@ def _run_deploy(
     script's own pre-flight and smoke branch logic is exactly what runs.
 
     The shim's gcloud answers like Cloud Build and Cloud Run on the happy path
-    (build finishes, service reports Ready and serves the expected image), and
-    a stub ``deploy/gcp/jobs.sh`` stands in for the Cloud Run Jobs step, so no
+    (build finishes, service reports Ready and serves the expected image), a
+    stub ``deploy/gcp/verify_deploy.sh`` stands in for A-5's assertions, and a
+    stub ``deploy/gcp/jobs.sh`` stands in for the Cloud Run Jobs step, so no
     gcloud binary is ever invoked.
     """
     log = git_repo / "shim.log"
@@ -468,6 +474,8 @@ def _run_deploy(
         # What the shim's `gcloud run services describe` reports as the image
         # actually serving — by default the tag under test (the happy path).
         "FAKE_RUNNING_TAG": tag or "unknown-tag",
+        # A-5's assertion stub: 0 = the assertions pass (the deploy is green).
+        "FAKE_VERIFY_EXIT": str(verify_exit_code),
     }
     argv = ["bash", str(git_repo / "scripts" / "deploy.sh")]
     if tag is not None:
@@ -501,6 +509,15 @@ def git_repo(tmp_path: Path) -> Path:
     deploy_copy.chmod(0o755)
     (repo / "deploy" / "gcp" / "jobs.sh").write_text(
         '#!/usr/bin/env bash\necho "stub jobs.sh: $*"\n', encoding="utf-8"
+    )
+    # A-5's assertion script is stubbed too: this suite proves the deploy
+    # script's *wiring* (it runs unconditionally and a failure aborts the
+    # deploy); the assertions' own logic is pinned by
+    # tests/test_verify_deploy_assertions.py.
+    (repo / "deploy" / "gcp" / "verify_deploy.sh").write_text(
+        '#!/usr/bin/env bash\necho "stub verify_deploy.sh: $*"\n'
+        'exit "${FAKE_VERIFY_EXIT:-0}"\n',
+        encoding="utf-8",
     )
     (repo / "f.txt").write_text("x", encoding="utf-8")
 
@@ -593,3 +610,35 @@ def test_deploy_sh_surfaces_smoke_failure_exit_code(
     assert "FAIL: smoke/test_deployed.py reported failures" in result.stderr
     # And the jobs step must never run after a failed smoke test.
     assert "pointing the Cloud Run Jobs" not in result.stdout
+
+
+def test_deploy_sh_surfaces_a5_assertion_failure_and_stops(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """A-5's assertions failing makes the deploy exit non-zero, before the rest.
+
+    The assertion step has no skip flag, so the only way past it is passing it:
+    a failing ``deploy/gcp/verify_deploy.sh`` aborts the deploy before the smoke
+    run and before the Cloud Run Jobs are re-pointed at a revision nobody has
+    verified.
+    """
+    head = _head_short_sha(git_repo, tmp_path)
+    result = _run_deploy(git_repo, tmp_path, head, verify_exit_code=1)
+    assert result.returncode == 1
+    assert "FAIL: deploy/gcp/verify_deploy.sh's A-5 assertions failed" in result.stderr
+    assert "smoke test against" not in result.stdout
+    assert "pointing the Cloud Run Jobs" not in result.stdout
+
+
+def test_deploy_sh_runs_the_a5_assertions_before_the_smoke_run(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """On the happy path the A-5 assertions run, unconditionally, before smoke."""
+    head = _head_short_sha(git_repo, tmp_path)
+    result = _run_deploy(git_repo, tmp_path, head)
+    assert result.returncode == 0, result.stderr
+    assert "stub verify_deploy.sh:" in result.stdout
+    assert f"--tag {head}" in result.stdout
+    assert result.stdout.index("stub verify_deploy.sh:") < result.stdout.index(
+        "smoke test against"
+    )

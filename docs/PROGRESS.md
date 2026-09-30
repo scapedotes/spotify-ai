@@ -6,6 +6,46 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-09-30 · `A-5` + `A-13` — the deploy asserts itself, and the cold start has a number
+
+**What changed.** (Landed on `master` — roadmap **I-2**.) `deploy/gcp/verify_deploy.sh` (new) runs
+A-5's three assertions — the running image
+tag ends with `HEAD`'s short SHA, `GET /favicon.ico` answers 307, the deployed `/static/chat.js`
+carries its fix marker `failed to handle SSE event` — and `scripts/deploy.sh` calls it
+**unconditionally** after the revision reports Ready and before the Cloud Run Jobs are re-pointed, so
+the assertion cannot be skipped. Its checks are pinned offline against a loopback target with `gcloud`
+stubbed and the real `curl` (`tests/test_verify_deploy_assertions.py`), and the deploy's wiring is
+pinned by two new cases in `tests/test_deploy_smoke_assertions.py` (the assertions run before the
+smoke test; a failure aborts the deploy). Getting the deploy to exit 0 needed three fixes in
+`smoke/test_deployed.py`: the chat check read an httpx *streaming* response's `.text`
+(`ResponseNotRead` is a `StreamError`, not an `HTTPError`, so it escaped the handler and failed the
+whole run with a traceback); `_sql_shape_ok` demanded a literal `" FROM "` and rejected the model's own
+multi-line `SELECT …\nFROM …`; and the 380 px check navigated with no `Authorization` header, so the
+IAM-gated service answered 403 and that criterion could never pass. Each has a regression test that
+drives the real httpx client / a fake Playwright. A-13's number, method and decision are recorded in
+`docs/deployment-status.md`, `docs/cost-ladder.md` and `docs/known-issues.md` (KI-002, KI-020), and
+`playback.POLL_INTERVAL_SECONDS`'s docstring now cites the measurement instead of saying none exists.
+
+**Measured (all against the deployed URL).**
+`bash scripts/deploy.sh` on `0454ec6` exits **0**: all three A-5 assertions PASS, all eight smoke
+checks PASS, and nine Cloud Run Jobs re-pointed at `app:0454ec6`. `gcloud run services describe …
+--format='value(…image)'` → `…/spotify-ai/app:0454ec6` (= `git rev-parse --short HEAD`); the same
+assertion against the revision it replaced (`app:24e3d6e`) failed and named both tags.
+Cold start from `minScale=0` (2 samples, each after a 21-minute idle window, confirmed by Cloud Run's
+`Starting new instance. Reason: AUTOSCALING` log line): **5.273 s** and **4.108 s**, mean **4.7 s**,
+against **0.130–0.304 s** warm (10 samples). Decision: `minScale=0` stays — one warm instance is
+≈ **$25/month**, over the ≤ $20/month target on its own.
+
+**Unverified.** Nothing here is verified on a phone: the mobile criterion is a headless Chromium at
+380 px with the identity token, not the owner's handset, and no page budget yet bounds a cold start
+(`docs/performance-budget.md` says so explicitly), so A-13 records a number and names no threshold —
+the decision flips only when H-1 writes one. The Cloud Scheduler *schedules* were deliberately not
+re-pointed (`jobs.sh --skip-schedules`), so their cron definitions are unchanged from the last
+session that wrote them. `A-12`'s device-profile journey and `A-1`'s human login are still open, so
+the deployed app is still reachable only with an identity token.
+
+---
+
 ## 2026-09-28 · `E-3` — the artist discography: one artist's whole list, marked, ordered, and honest about its gaps
 
 **What changed.** E-1's "Artist discography" door now opens a real surface. `/discover/discography` is

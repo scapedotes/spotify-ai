@@ -24,7 +24,6 @@ otherwise.
 import asyncio
 from typing import Any
 
-import pytest
 
 from spotify_ai.jobs.archive_automations import (
     FAILURE_MARKER,

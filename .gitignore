@@ -35,6 +35,14 @@ node_modules/
 .claude-isolated/
 .mcp.json
 
+# Gemini CLI runtime state (keep .gemini/styleguide.md — the reviewer reads it)
+.gemini/settings.json
+.gemini/telemetry.log
+.gemini/context.json
+.gemini/tmp/
+GEMINI.md.bak
+gha-creds-*.json
+
 # Generated research artifacts (root level only)
 /generate_condensed_pdf.py
 /extracted_roadmap.txt
