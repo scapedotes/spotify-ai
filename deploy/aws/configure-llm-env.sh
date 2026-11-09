@@ -53,5 +53,10 @@ upsert LLM_FALLBACK_ENDPOINT https://opencode.ai/zen/go/v1/chat/completions
 upsert LLM_FALLBACK_API_KEY  "$OPENCODE_GO_KEY"
 upsert LLM_FALLBACK_MODEL    glm-5.3-flash
 
+# The chat panel's runtime model choice (llm.json) lives on the mounted volume,
+# owned by the image's uid 1000, so a container restart keeps it.
+install -d -m 0700 -o 1000 -g 1000 /var/lib/spotify-ai/runtime
+upsert RUNTIME_DIR /var/lib/spotify-ai/runtime
+
 echo "== /etc/spotify-ai/app.env LLM_* =="
 grep -E '^LLM_' "$ENV_FILE" | sed -E 's/^(LLM_[A-Z_]*KEY)=.*/\1=<redacted>/'
