@@ -39,8 +39,21 @@ CLI sets `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`.
 ## Operating it
 
 - Review every new PR automatically: open the PR (dispatch fires on `opened`).
-- Re-review on demand: comment `@gemini-cli review` (OWNER/MEMBER/COLLABORATOR only).
+- Re-review on demand: comment `@gemini-cli /review` (OWNER/MEMBER/COLLABORATOR only).
 - Ask for work: `@gemini-cli <instruction>` inside an issue or PR comment.
+
+## How a review runs
+
+1. `Collect the pull request diff` checks out the PR head and writes `pr.diff`
+   (`gh pr diff`) plus `pr.json` (`gh pr view --json`) **into the workspace** —
+   Gemini CLI refuses to read files outside it.
+2. `run-gemini-cli` reads those two files with `read_file` only (12 turns, no
+   shell) and returns the review as its final response.
+3. `Post the review` sends `steps.gemini_pr_review.outputs.summary` through
+   `gh pr review --comment --body-file`.
+
+Posting never depends on the model's tool use, so a chatty model cannot hang the
+job or forget to comment.
 
 ## Rotating the key
 

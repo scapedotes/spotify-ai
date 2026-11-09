@@ -46,10 +46,14 @@ jobs:
       - name: 'Collect the pull request diff'
         shell: 'bash'
         run: |-
-          gh pr diff "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" > "${RUNNER_TEMP}/pr.diff"
+          # Check out the PR head so read_file sees the branch, not the default branch
+          gh pr checkout "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" --force
+          # Keep both artefacts inside the workspace: Gemini CLI refuses paths outside it
+          gh pr diff "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" > pr.diff
           gh pr view "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" \
-            --json title,body,baseRefName,headRefName,files > "${RUNNER_TEMP}/pr.json"
-          echo "diff lines: $(wc -l < "${RUNNER_TEMP}/pr.diff"), bytes: $(wc -c < "${RUNNER_TEMP}/pr.diff")"
+            --json title,body,baseRefName,headRefName,files > pr.json
+          echo "diff lines: $(wc -l < pr.diff), bytes: $(wc -c < pr.diff)"
+          git log --oneline -1
         env:
           GITHUB_TOKEN: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
           REPOSITORY: '${{ github.repository }}'
@@ -68,8 +72,8 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
           GITHUB_TOKEN: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
           GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
-          PR_DIFF: '${{ runner.temp }}/pr.diff'
-          PR_META: '${{ runner.temp }}/pr.json'
+          PR_DIFF: '${{ github.workspace }}/pr.diff'
+          PR_META: '${{ github.workspace }}/pr.json'
         with:
           gcp_location: '${{ vars.GOOGLE_CLOUD_LOCATION }}'
           gcp_project_id: '${{ vars.GOOGLE_CLOUD_PROJECT }}'
@@ -88,6 +92,9 @@ jobs:
             {
               "model": {
                 "maxSessionTurns": 12
+              },
+              "fileFiltering": {
+                "respectGitIgnore": false
               },
               "tools": {
                 "core": [
