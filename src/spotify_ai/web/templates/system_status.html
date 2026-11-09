@@ -18,7 +18,7 @@
 
 <!-- Live Telemetry Stat Cards Grid -->
 <section class="dashboard-section">
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px;">
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px;">
     <div class="stat-card" style="padding: 20px; border-left: 4px solid #1db954;">
       <span class="stat-label">Cache Hit Ratio</span>
       <div class="stat-value" id="val-cache-ratio">0.0%</div>
@@ -43,7 +43,7 @@
 </section>
 
 <!-- Detailed Breakdown Tables -->
-<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px;">
+<section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px;">
   <div class="card">
     <div class="card-header">
       <h3 class="card-title">LLM & DB Latency Performance</h3>

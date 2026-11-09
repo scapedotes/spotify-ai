@@ -27,7 +27,7 @@
       <span class="badge" style="background: #8b5cf6; color: #fff; font-size: 0.9rem; padding: 6px 12px;">85% Cultural Alignment</span>
     </div>
     <div class="card-body">
-      <div id="ai-insights-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px;">
+      <div id="ai-insights-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px;">
         <div class="stat-card" style="padding: 16px;">
           <h4 style="color: #a78bfa; margin-bottom: 6px;">Billboard Hot 100 Sync</h4>
           <p style="font-size: 0.88rem; opacity: 0.85; margin: 0;">High alignment with weekly chart toppers including The Weeknd, Taylor Swift, and Kendrick Lamar.</p>
@@ -50,7 +50,7 @@
   <div class="card">
     <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
       <h2 class="card-title">Scraped Cultural References</h2>
-      <div class="segmented-control" style="display: flex; gap: 6px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px;">
+      <div class="segmented-control">
         <button class="btn btn-sm btn-secondary active" id="tab-all" onclick="filterSource('')">All Sources</button>
         <button class="btn btn-sm btn-secondary" id="tab-billboard" onclick="filterSource('billboard_chart')">Billboard</button>
         <button class="btn btn-sm btn-secondary" id="tab-pitchfork" onclick="filterSource('pitchfork_bnm')">Pitchfork BNM</button>
@@ -58,7 +58,7 @@
       </div>
     </div>
     <div class="card-body">
-      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
+      <div id="cultural-ref-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px;">
         <div style="text-align: center; padding: 40px; color: var(--text-secondary); grid-column: 1 / -1;">
           Loading cultural references...
         </div>

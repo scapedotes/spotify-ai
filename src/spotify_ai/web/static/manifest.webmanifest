@@ -1,0 +1,19 @@
+{
+  "name": "Spotify AI Analytics",
+  "short_name": "Spotify AI",
+  "description": "Personal listening analytics, exploration and an AI chat over your Spotify history.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#121212",
+  "theme_color": "#121212",
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Chat", "url": "/chat" },
+    { "name": "Explore", "url": "/explore" }
+  ]
+}

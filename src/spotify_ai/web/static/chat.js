@@ -615,7 +615,34 @@
     }
   });
 
-  // ── Initial focus ──────────────────────────────────────────────────────
+  // ── Mobile viewport / on-screen keyboard ───────────────────────────────
 
-  input.focus();
+  function syncViewport() {
+    const vv = window.visualViewport;
+    const root = document.documentElement;
+    if (!vv) return;
+    root.style.setProperty("--app-vh", vv.height + "px");
+    root.style.setProperty("--app-vv-top", Math.max(0, vv.offsetTop) + "px");
+    const keyboardOpen = vv.height < window.innerHeight * 0.75;
+    document.body.classList.toggle("kb-open", keyboardOpen);
+    root.style.setProperty(
+      "--app-chat-bottom", keyboardOpen ? "0px" : "var(--mobile-nav-h)"
+    );
+    if (keyboardOpen) messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  if (window.visualViewport) {
+    syncViewport();
+    window.visualViewport.addEventListener("resize", syncViewport);
+    window.visualViewport.addEventListener("scroll", syncViewport);
+  }
+  window.addEventListener("orientationchange", syncViewport);
+  window.addEventListener("resize", syncViewport);
+
+  // ── Initial focus ──────────────────────────────────────────────────────
+  // Don't pop the on-screen keyboard on phones; keep desktop autofocus.
+
+  if (window.matchMedia("(min-width: 769px)").matches) {
+    input.focus();
+  }
 })();
