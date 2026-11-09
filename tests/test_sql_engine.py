@@ -1,9 +1,15 @@
 """Tests for NaturalLanguageQueryEngine — NL-to-SQL pipeline."""
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anyio
+import pytest
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from spotify_ai.ai.sql_engine import (
+    DatabaseTimeoutError,
+    DatabaseUnavailableError,
     NaturalLanguageQueryEngine,
     _result_to_text,
     _strip_fences,
@@ -209,5 +215,120 @@ class TestNaturalLanguageQueryEngine:
         asyncio.run(run())
 
 
-# Need json for the truncation test
-import json  # noqa: E402
+
+
+
+class TestExecuteSQL:
+    """Directly exercise _execute_sql without mocking the method or bypassing anyio.fail_after."""
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_success_with_rows(self) -> None:
+        """Verify _execute_sql successfully executes query and maps row columns to dict."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = [("Bohemian Rhapsody", 150), ("Yesterday", 85)]
+        mock_result.keys.return_value = ["track_name", "play_count"]
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            rows = await engine._execute_sql("SELECT track_name, play_count FROM tracks LIMIT 2")
+
+        assert rows == [
+            {"track_name": "Bohemian Rhapsody", "play_count": 150},
+            {"track_name": "Yesterday", "play_count": 85},
+        ]
+        mock_session.execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_empty_results(self) -> None:
+        """Verify _execute_sql returns empty list when query yields no rows."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = []
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            rows = await engine._execute_sql("SELECT * FROM tracks WHERE 1=0")
+
+        assert rows == []
+        mock_session.execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_timeout_error_raises_database_timeout_error(self) -> None:
+        """Verify TimeoutError during execution raises DatabaseTimeoutError."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_session.execute.side_effect = TimeoutError("Simulated timeout during query execution")
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            with pytest.raises(DatabaseTimeoutError, match="Database timeout / service degraded"):
+                await engine._execute_sql("SELECT pg_sleep(30)")
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_anyio_cancel_scope_timeout(self) -> None:
+        """Verify real anyio.fail_after cancel scope expires on slow queries and triggers DatabaseTimeoutError."""
+        real_fail_after = anyio.fail_after
+
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+
+        async def slow_execute(*args, **kwargs):
+            await anyio.sleep(0.05)
+
+        mock_session.execute = slow_execute
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with (
+            patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory),
+            patch(
+                "spotify_ai.ai.sql_engine.anyio.fail_after",
+                side_effect=lambda _: real_fail_after(0.01),
+            ),
+            pytest.raises(DatabaseTimeoutError, match="Database timeout / service degraded"),
+        ):
+            await engine._execute_sql("SELECT pg_sleep(30)")
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_operational_error_raises_database_unavailable_error(self) -> None:
+        """Verify OperationalError (e.g. connection refused) raises DatabaseUnavailableError."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_session.execute.side_effect = OperationalError(
+            "could not connect to server", params=None, orig=Exception()
+        )
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            with pytest.raises(DatabaseUnavailableError, match="Database timeout / service degraded"):
+                await engine._execute_sql("SELECT 1")
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_dbapi_error_raises_database_unavailable_error(self) -> None:
+        """Verify DBAPIError raises DatabaseUnavailableError."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_session.execute.side_effect = DBAPIError(
+            "database interface error", params=None, orig=Exception()
+        )
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            with pytest.raises(DatabaseUnavailableError, match="Database timeout / service degraded"):
+                await engine._execute_sql("SELECT 1")

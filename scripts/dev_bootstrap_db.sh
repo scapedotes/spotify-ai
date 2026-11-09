@@ -24,9 +24,16 @@ for _ in $(seq 1 30); do
 done
 
 CONTAINER="$("$DK" ps --filter "name=spotify-ai.*db" --format "{{.Names}}" | head -n1)"
-echo "==> Initializing roles and extensions on container $CONTAINER..."
-"$DK" exec -i "$CONTAINER" psql -U spotify -d spotify <<'EOF' || \
-"$DK" exec -i "$CONTAINER" psql -U devuser -d spotify <<'EOF'
+echo "==> Initializing roles, databases, and extensions on container $CONTAINER..."
+INIT_SQL="$ROOT/deploy/local/init_db.sql"
+if [[ -f "$INIT_SQL" ]]; then
+    echo "==> Executing $INIT_SQL directly on container $CONTAINER..."
+    "$DK" exec -i "$CONTAINER" psql -U spotify -d spotify < "$INIT_SQL" || \
+    "$DK" exec -i "$CONTAINER" psql -U devuser -d spotify < "$INIT_SQL"
+else
+    echo "==> Falling back to inline role initialization..."
+    "$DK" exec -i "$CONTAINER" psql -U spotify -d spotify <<'EOF' || \
+    "$DK" exec -i "$CONTAINER" psql -U devuser -d spotify <<'EOF'
 CREATE EXTENSION IF NOT EXISTS vector;
 DO $$
 BEGIN
@@ -38,6 +45,7 @@ BEGIN
     END IF;
 END $$;
 EOF
+fi
 
 export CLOUD_PROVIDER=aws
 export RDS_HOST=127.0.0.1

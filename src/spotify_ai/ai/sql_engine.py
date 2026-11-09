@@ -259,7 +259,7 @@ class NaturalLanguageQueryEngine:
         Raises on execution failure.
         """
         try:
-            async with anyio.fail_after(15.0):
+            with anyio.fail_after(15.0):
                 async with async_session_factory() as session:
                     result = await session.execute(text(sql))
                     rows = result.fetchall()

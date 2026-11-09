@@ -24,6 +24,14 @@ INTENT_REQUIRED_SCOPES: dict[Intent, tuple[str, ...]] = {
 }
 
 
+def _extract_param(params: dict[str, Any], *keys: str) -> Any:
+    """Extract first non-None value for the provided keys from params."""
+    for key in keys:
+        if key in params and params[key] is not None:
+            return params[key]
+    return None
+
+
 class WaveGateValidator:
     """Validates gate criteria before allowing an AI workflow wave to advance.
 
@@ -63,21 +71,10 @@ class WaveGateValidator:
         )
 
         # 1. Token Existence Check
-        token = (
-            params.get("token")
-            or params.get("access_token")
-            or params.get("session_token")
-            or params.get("auth_token")
+        token = _extract_param(
+            params, "token", "access_token", "session_token", "auth_token"
         )
         require_auth = self.strict or bool(params.get("require_auth", False))
-
-        if require_auth and not token:
-            logger.warning(
-                "Gate validation rejected: missing token for session_id=%s, intent=%s",
-                session_id,
-                intent_result.intent.value,
-            )
-            return False
 
         if token is not None:
             if not isinstance(token, str) or not token.strip():
@@ -87,17 +84,29 @@ class WaveGateValidator:
                 )
                 return False
 
+        if require_auth and token is None:
+            logger.warning(
+                "Gate validation rejected: missing token for session_id=%s, intent=%s",
+                session_id,
+                intent_result.intent.value,
+            )
+            return False
+
         # 2. Session Expiration Timestamp Check against UTC Now
-        expires_at = (
-            params.get("expires_at")
-            or params.get("exp")
-            or params.get("session_expires_at")
+        expires_at = _extract_param(
+            params, "expires_at", "exp", "session_expires_at"
         )
         if expires_at is not None:
             now_utc = datetime.now(timezone.utc)
             exp_dt: datetime | None = None
 
-            if isinstance(expires_at, (int, float)):
+            if isinstance(expires_at, bool):
+                logger.warning(
+                    "Gate validation rejected: unsupported expires_at type: bool for session_id=%s",
+                    session_id,
+                )
+                return False
+            elif isinstance(expires_at, (int, float)):
                 exp_dt = datetime.fromtimestamp(expires_at, tz=timezone.utc)
             elif isinstance(expires_at, datetime):
                 exp_dt = (
@@ -138,7 +147,7 @@ class WaveGateValidator:
             INTENT_REQUIRED_SCOPES.get(intent_result.intent, ()),
         )
         if required_scopes:
-            granted_raw = params.get("scopes") or params.get("granted_scopes")
+            granted_raw = _extract_param(params, "scopes", "granted_scopes")
             if granted_raw is not None:
                 granted = parse_scopes(granted_raw) or frozenset()
                 missing = set(required_scopes) - granted

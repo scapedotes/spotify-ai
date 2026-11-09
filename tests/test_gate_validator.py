@@ -43,7 +43,117 @@ async def test_validate_require_auth_flag_requires_token(validator: WaveGateVali
 async def test_validate_empty_token_fails(validator: WaveGateValidator) -> None:
     intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
     assert (
-        await validator.validate(intent_res, {"token": "  "}, session_id="s1")
+        await validator.validate(intent_res, {"token": ""}, session_id="s1")
+        is False
+    )
+    assert (
+        await validator.validate(intent_res, {"token": "   "}, session_id="s1")
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_validate_epoch_zero_timestamp_fails(
+    validator: WaveGateValidator, strict_validator: WaveGateValidator
+) -> None:
+    intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
+    # Integer epoch 0 (1970-01-01T00:00:00+00:00)
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "expires_at": 0},
+            session_id="s1",
+        )
+        is False
+    )
+    assert (
+        await strict_validator.validate(
+            intent_res,
+            {
+                "token": "valid-token",
+                "expires_at": 0,
+                "scopes": ["user-read-playback-state"],
+            },
+            session_id="s1",
+        )
+        is False
+    )
+    # Float epoch 0.0
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "expires_at": 0.0},
+            session_id="s1",
+        )
+        is False
+    )
+    assert (
+        await strict_validator.validate(
+            intent_res,
+            {
+                "token": "valid-token",
+                "expires_at": 0.0,
+                "scopes": ["user-read-playback-state"],
+            },
+            session_id="s1",
+        )
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_validate_past_and_future_timestamp(
+    validator: WaveGateValidator,
+) -> None:
+    intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
+    past_ts = (datetime.now(timezone.utc) - timedelta(hours=1)).timestamp()
+    future_ts = (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()
+
+    # Expired past timestamp rejected
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "expires_at": past_ts},
+            session_id="s1",
+        )
+        is False
+    )
+
+    # Future timestamp with valid token approved
+    assert (
+        await validator.validate(
+            intent_res,
+            {
+                "token": "valid-token",
+                "expires_at": future_ts,
+                "scopes": ["user-read-playback-state"],
+            },
+            session_id="s1",
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_validate_token_and_scope_edge_cases(
+    validator: WaveGateValidator,
+) -> None:
+    intent_res = IntentResult(intent=Intent.QUEUE_CURATE, confidence=1.0, params={})
+    # Empty string scopes or empty list rejected when intent requires scopes
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "scopes": []},
+            session_id="s1",
+        )
+        is False
+    )
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "scopes": ""},
+            session_id="s1",
+        )
         is False
     )
 

@@ -12,6 +12,7 @@ services:
       - "127.0.0.1:${DEV_DB_PORT:-5433}:5432"
     volumes:
       - devdb_data:/var/lib/postgresql/data
+      - ./init_db.sql:/docker-entrypoint-initdb.d/init_db.sql:ro
     mem_limit: 512m
     memswap_limit: 768m
     healthcheck:
