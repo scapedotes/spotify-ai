@@ -32,8 +32,7 @@ if [[ -f "$INIT_SQL" ]]; then
     "$DK" exec -i "$CONTAINER" psql -U devuser -d spotify < "$INIT_SQL"
 else
     echo "==> Falling back to inline role initialization..."
-    "$DK" exec -i "$CONTAINER" psql -U spotify -d spotify <<'EOF' || \
-    "$DK" exec -i "$CONTAINER" psql -U devuser -d spotify <<'EOF'
+    INLINE_SQL=$(cat <<'EOF'
 CREATE EXTENSION IF NOT EXISTS vector;
 DO $$
 BEGIN
@@ -45,6 +44,9 @@ BEGIN
     END IF;
 END $$;
 EOF
+)
+    echo "$INLINE_SQL" | "$DK" exec -i "$CONTAINER" psql -U spotify -d spotify || \
+    echo "$INLINE_SQL" | "$DK" exec -i "$CONTAINER" psql -U devuser -d spotify
 fi
 
 export CLOUD_PROVIDER=aws

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
-from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import DBAPIError, DataError, OperationalError, ProgrammingError
 
 from spotify_ai.ai.sql_engine import (
     DatabaseTimeoutError,
@@ -332,3 +332,155 @@ class TestExecuteSQL:
         with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
             with pytest.raises(DatabaseUnavailableError, match="Database timeout / service degraded"):
                 await engine._execute_sql("SELECT 1")
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_programming_error_bubbles_without_mapping_to_unavailable(
+        self,
+    ) -> None:
+        """Verify ProgrammingError (SQL syntax/schema error) bubbles up directly to allow retry."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_session.execute.side_effect = ProgrammingError(
+            "SELECT bad_column FROM tracks",
+            params=None,
+            orig=Exception('column "bad_column" does not exist'),
+        )
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            with pytest.raises(ProgrammingError, match='column "bad_column" does not exist'):
+                await engine._execute_sql("SELECT bad_column FROM tracks")
+
+    @pytest.mark.asyncio
+    async def test_execute_sql_data_error_bubbles_without_mapping_to_unavailable(
+        self,
+    ) -> None:
+        """Verify DataError (e.g. division by zero) bubbles up directly to allow retry."""
+        engine = NaturalLanguageQueryEngine(llm=MagicMock())
+        mock_session = AsyncMock()
+        mock_session.execute.side_effect = DataError(
+            "SELECT 1/0",
+            params=None,
+            orig=Exception("division by zero"),
+        )
+
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            with pytest.raises(DataError, match="division by zero"):
+                await engine._execute_sql("SELECT 1/0")
+
+    @pytest.mark.asyncio
+    async def test_ask_retries_sql_on_programming_error_and_succeeds(self) -> None:
+        """Verify that when the initial query fails with ProgrammingError, ask() invokes _retry_sql and succeeds."""
+        mock_llm = MagicMock()
+        mock_llm.invoke = AsyncMock(
+            side_effect=[
+                "SELECT bad_col FROM tracks",  # Step 1: Initial query (fails)
+                "SELECT good_col FROM tracks",  # Step 2: _retry_sql corrected query (succeeds)
+                "Here are your tracks!",  # Step 3: _interpret_results
+            ]
+        )
+        engine = NaturalLanguageQueryEngine(llm=mock_llm)
+
+        mock_session = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = [("Bohemian Rhapsody",)]
+        mock_result.keys.return_value = ["good_col"]
+
+        mock_session.execute = AsyncMock(
+            side_effect=[
+                ProgrammingError(
+                    "SELECT bad_col FROM tracks",
+                    params=None,
+                    orig=Exception('column "bad_col" does not exist'),
+                ),
+                mock_result,
+            ]
+        )
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            result = await engine.ask("Show my tracks")
+
+        assert result == "Here are your tracks!"
+        assert mock_llm.invoke.await_count == 3
+        # Verify retry prompt contains the previous query and error message
+        retry_call_args = mock_llm.invoke.await_args_list[1]
+        retry_prompt = retry_call_args[0][1][0]["content"]
+        assert 'column "bad_col" does not exist' in retry_prompt
+        assert "SELECT bad_col FROM tracks" in retry_prompt
+
+    @pytest.mark.asyncio
+    async def test_ask_returns_error_message_when_retry_also_fails(self) -> None:
+        """Verify ask() returns a graceful error message when both initial query and retry fail."""
+        mock_llm = MagicMock()
+        mock_llm.invoke = AsyncMock(
+            side_effect=[
+                "SELECT bad_col_1 FROM tracks",
+                "SELECT bad_col_2 FROM tracks",
+            ]
+        )
+        engine = NaturalLanguageQueryEngine(llm=mock_llm)
+
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(
+            side_effect=[
+                ProgrammingError(
+                    "SELECT bad_col_1 FROM tracks",
+                    params=None,
+                    orig=Exception('column "bad_col_1" does not exist'),
+                ),
+                ProgrammingError(
+                    "SELECT bad_col_2 FROM tracks",
+                    params=None,
+                    orig=Exception('column "bad_col_2" does not exist'),
+                ),
+            ]
+        )
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            result = await engine.ask("Show my tracks")
+
+        assert "Query execution failed:" in result
+        assert "bad_col_2" in result
+
+    @pytest.mark.asyncio
+    async def test_ask_reraises_database_unavailable_during_retry(self) -> None:
+        """Verify DatabaseUnavailableError is re-raised if connection drops during retry."""
+        mock_llm = MagicMock()
+        mock_llm.invoke = AsyncMock(
+            side_effect=[
+                "SELECT bad_col_1 FROM tracks",
+                "SELECT good_col FROM tracks",
+            ]
+        )
+        engine = NaturalLanguageQueryEngine(llm=mock_llm)
+
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(
+            side_effect=[
+                ProgrammingError(
+                    "SELECT bad_col_1 FROM tracks",
+                    params=None,
+                    orig=Exception('column "bad_col_1" does not exist'),
+                ),
+                OperationalError(
+                    "could not connect to server",
+                    params=None,
+                    orig=Exception("connection refused"),
+                ),
+            ]
+        )
+        mock_factory = MagicMock()
+        mock_factory.return_value.__aenter__.return_value = mock_session
+
+        with patch("spotify_ai.ai.sql_engine.async_session_factory", mock_factory):
+            with pytest.raises(DatabaseUnavailableError):
+                await engine.ask("Show my tracks")

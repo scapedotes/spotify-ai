@@ -107,7 +107,14 @@ class WaveGateValidator:
                 )
                 return False
             elif isinstance(expires_at, (int, float)):
-                exp_dt = datetime.fromtimestamp(expires_at, tz=timezone.utc)
+                try:
+                    exp_dt = datetime.fromtimestamp(expires_at, tz=timezone.utc)
+                except (OverflowError, ValueError, OSError):
+                    logger.warning(
+                        "Gate validation rejected: invalid numeric timestamp for expires_at: %r",
+                        expires_at,
+                    )
+                    return False
             elif isinstance(expires_at, datetime):
                 exp_dt = (
                     expires_at

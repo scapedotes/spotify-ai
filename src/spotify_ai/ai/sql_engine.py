@@ -21,7 +21,7 @@ from typing import Any
 
 import anyio
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import DBAPIError, DataError, OperationalError, ProgrammingError
 
 from spotify_ai.ai.client import LLMClient
 from spotify_ai.db.schema_context import get_schema_context
@@ -270,6 +270,8 @@ class NaturalLanguageQueryEngine:
         except TimeoutError as exc:
             logger.error("SQL query execution exceeded 15.0s timeout: %s", sql[:100])
             raise DatabaseTimeoutError("Database timeout / service degraded") from exc
+        except (ProgrammingError, DataError):
+            raise
         except (OperationalError, DBAPIError) as exc:
             logger.error("Database unavailable during SQL execution: %s", exc)
             raise DatabaseUnavailableError("Database timeout / service degraded") from exc

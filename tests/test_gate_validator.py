@@ -278,3 +278,56 @@ async def test_validate_unsupported_timestamp_type(validator: WaveGateValidator)
         )
         is False
     )
+
+
+@pytest.mark.asyncio
+async def test_validate_extreme_and_special_numeric_timestamps(
+    validator: WaveGateValidator,
+) -> None:
+    """Extreme and non-finite numeric timestamps must not raise OverflowError or ValueError."""
+    intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
+
+    extreme_cases = [
+        10**25,  # Extreme positive integer timestamp -> OverflowError
+        -10**25,  # Extreme negative integer timestamp -> OverflowError
+        float("inf"),  # Positive infinity -> OverflowError
+        float("-inf"),  # Negative infinity -> OverflowError
+        float("nan"),  # NaN -> ValueError
+        1e30,  # Large float -> OverflowError
+        -1e30,  # Negative large float -> OverflowError
+    ]
+
+    for val in extreme_cases:
+        assert (
+            await validator.validate(
+                intent_res,
+                {"token": "valid-token", "expires_at": val},
+                session_id="s1",
+            )
+            is False
+        )
+
+
+@pytest.mark.asyncio
+async def test_validate_boolean_timestamp_rejected(
+    validator: WaveGateValidator,
+) -> None:
+    """Boolean timestamps must be rejected and not coerced to int epoch."""
+    intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "expires_at": True},
+            session_id="s1",
+        )
+        is False
+    )
+    assert (
+        await validator.validate(
+            intent_res,
+            {"token": "valid-token", "expires_at": False},
+            session_id="s1",
+        )
+        is False
+    )
+
