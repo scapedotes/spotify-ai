@@ -53,6 +53,17 @@ upsert LLM_FALLBACK_ENDPOINT https://opencode.ai/zen/go/v1/chat/completions
 upsert LLM_FALLBACK_API_KEY  "$OPENCODE_GO_KEY"
 upsert LLM_FALLBACK_MODEL    glm-5.3-flash
 
+# Background rail: memory extraction and other non-interactive LLM work.  It
+# must never default to the app itself — the settings default is
+# ``http://127.0.0.1:8000/v1/chat/completions``, and :8000 answers a 302 to the
+# HTML login page, so every extraction fails.  Nor may it point at the 9Router
+# host directly: that server binds loopback on a different machine.  Same
+# gateway as the chat, on the cheap alias.
+upsert LLM_BACKGROUND_PROVIDER openai_compatible
+upsert LLM_BACKGROUND_ENDPOINT http://127.0.0.1:4000/v1/chat/completions
+upsert LLM_BACKGROUND_API_KEY  "$LITELLM_MASTER_KEY"
+upsert LLM_BACKGROUND_MODEL    spotify-chat-cheap
+
 # The chat panel's runtime model choice (llm.json) lives on the mounted volume,
 # owned by the image's uid 1000, so a container restart keeps it.
 install -d -m 0700 -o 1000 -g 1000 /var/lib/spotify-ai/runtime

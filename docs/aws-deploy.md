@@ -49,6 +49,13 @@ Two further rail families are declared in the same config:
 | `spotify-vertex`, `vertex-gemini-3.7-flash`, `vertex-gemini-3.8-flash` | Vertex AI directly (`vertex_ai/…`, location `global`) | service account JSON at `/etc/spotify-ai/google.json`, project from `GCP_VERTEXAI_PROJECT_ID` |
 | `gemini-3.6-strict`, `gemini-3.7-strict`, `gemini-3.8-strict` | 9Router (`vx/gemini-*` behind an OpenAI-compatible endpoint) | `NINEROUTER_BASE_URL` + `NINEROUTER_API_KEY`, key in SSM `/spotify-ai/ninerouter-key` |
 
+The **background rail** (`LLM_BACKGROUND_*`, which runs memory extraction) must
+point at the local gateway on `spotify-chat-cheap`. Its settings default is
+`http://127.0.0.1:8000/v1/chat/completions` — the app itself, which answers a
+`302` to the HTML page, so extraction fails and nothing reaches memory.
+`configure-llm-env.sh` pins it; a blank or `:8000` value there is a bug, not a
+configuration choice.
+
 Both are optional: a missing 9Router key logs a warning and the strict rails fall
 back to Vertex, and Vertex failing falls back to `spotify-chat`, so the gateway
 always answers.

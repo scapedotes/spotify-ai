@@ -115,3 +115,30 @@ def test_dev_bootstrap_db_no_chained_heredocs() -> None:
     assert not re.search(r"<<'?EOF'?\s*\|\|\s*\\?\s*\n\s*.*<<'?EOF'?", content), (
         "scripts/dev_bootstrap_db.sh contains invalid consecutive heredoc chaining (<<'EOF' || \\)"
     )
+
+
+def test_configure_llm_env_background_rail_uses_the_gateway() -> None:
+    """The background rail must not point at the app or at a remote loopback.
+
+    Memory extraction runs on the background rail.  The settings default is
+    ``http://127.0.0.1:8000/v1/chat/completions`` — the app itself, which
+    answers ``302`` to its HTML page, so every extraction fails silently; and
+    9Router binds loopback on another machine, so its address is unreachable
+    from this host too.  The script has to pin the local gateway explicitly.
+    """
+    script = REPO_ROOT / "deploy" / "aws" / "configure-llm-env.sh"
+    content = script.read_text(encoding="utf-8")
+
+    assert re.search(
+        r"^upsert LLM_BACKGROUND_ENDPOINT\s+http://127\.0\.0\.1:4000/v1/chat/completions$",
+        content,
+        re.MULTILINE,
+    ), "background rail must be the local LiteLLM gateway, not the app on :8000"
+    assert re.search(r"^upsert LLM_BACKGROUND_MODEL\s+\S+$", content, re.MULTILINE), (
+        "background rail needs an explicit model alias"
+    )
+    assert not re.search(
+        r"^upsert LLM_BACKGROUND_ENDPOINT\s+http://127\.0\.0\.1:8000",
+        content,
+        re.MULTILINE,
+    )
