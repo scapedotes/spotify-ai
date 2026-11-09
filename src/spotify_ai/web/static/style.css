@@ -3150,3 +3150,428 @@ span.flatpickr-weekday {
     grid-template-columns: repeat(4, 1fr);
   }
 }
+
+/* =========================================================================
+   Mobile-first layer (2026-11-09)
+   Bottom tab bar, safe-area insets, fluid layout, 44px tap targets.
+   Desktop rules above are untouched; everything here is opt-in by width.
+   ========================================================================= */
+
+:root {
+  --mobile-topbar-h: calc(52px + env(safe-area-inset-top, 0px));
+  --mobile-nav-h: calc(58px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Touch ergonomics */
+a,
+button,
+input,
+textarea,
+select,
+[role="button"] {
+  -webkit-tap-highlight-color: rgba(29, 185, 84, 0.18);
+}
+
+button,
+.sidebar-link,
+.mobile-nav-link,
+.suggestion-chip {
+  touch-action: manipulation;
+}
+
+/* Media and long strings never push the layout wider than the viewport */
+img,
+canvas,
+video,
+iframe,
+svg {
+  max-width: 100%;
+}
+
+.main-content,
+.card,
+.card-body,
+.dashboard-section,
+.page-header,
+.page-header-left {
+  min-width: 0;
+}
+
+body {
+  overflow-wrap: anywhere;
+}
+
+pre,
+code {
+  overflow-wrap: anywhere;
+}
+
+pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+table {
+  max-width: 100%;
+}
+
+/* Segmented controls (visualizer / cultural) wrap instead of overflowing */
+.segmented-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 4px;
+  border-radius: 8px;
+  max-width: 100%;
+}
+
+.segmented-control button {
+  flex: 0 1 auto;
+  white-space: nowrap;
+}
+
+/* Theme toggle */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition);
+}
+
+.theme-toggle:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Light theme variables (data-theme is set by the inline theme script) */
+[data-theme="light"] {
+  --bg-primary: #f6f6f9;
+  --bg-secondary: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f0f0f5;
+  --bg-input: #ffffff;
+  --bg-sidebar: #ffffff;
+  --bg-sidebar-hover: #f0f0f5;
+  --text-primary: #12131a;
+  --text-secondary: #5c5f6b;
+  --text-muted: #8b8e99;
+  --accent: #0a7d3a;
+  --accent-hover: #06612d;
+  --accent-dim: rgba(10, 125, 58, 0.12);
+  --danger: #c0392b;
+  --warning: #b9770e;
+  --border-color: #e2e3ea;
+  --border-subtle: #eceef3;
+  --shadow: 0 2px 10px rgba(20, 22, 35, 0.08);
+}
+
+[data-theme="light"] body {
+  background: var(--bg-primary);
+}
+
+[data-theme="light"] .segmented-control {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+/* Mobile chrome is hidden by default (desktop) */
+.mobile-topbar,
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  body {
+    padding-bottom: calc(var(--mobile-nav-h) + 8px);
+    font-size: 16px;
+  }
+
+  /* Fixed top bar with safe-area padding */
+  .mobile-topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 150;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: var(--mobile-topbar-h);
+    padding: env(safe-area-inset-top, 0px)
+             max(14px, env(safe-area-inset-right, 0px))
+             0
+             max(14px, env(safe-area-inset-left, 0px));
+    background: var(--bg-sidebar);
+    background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
+    border-bottom: 1px solid var(--border-color);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
+    backdrop-filter: saturate(140%) blur(12px);
+  }
+
+  .mobile-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    color: var(--text-primary);
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .mobile-brand-logo {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+  }
+
+  .mobile-topbar .theme-toggle {
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+
+  /* The desktop sidebar is replaced by the bottom tab bar */
+  .sidebar {
+    display: none;
+  }
+
+  .app-layout {
+    display: block;
+    min-height: auto;
+  }
+
+  .main-content {
+    margin-left: 0;
+    width: 100%;
+    max-width: 100%;
+    min-height: calc(100dvh - var(--mobile-topbar-h));
+    padding: calc(var(--mobile-topbar-h) + 14px)
+             max(14px, env(safe-area-inset-right, 0px))
+             24px
+             max(14px, env(safe-area-inset-left, 0px));
+  }
+
+  /* Bottom tab bar */
+  .mobile-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 160;
+    display: flex;
+    align-items: stretch;
+    padding: 0 max(4px, env(safe-area-inset-right, 0px))
+             env(safe-area-inset-bottom, 0px)
+             max(4px, env(safe-area-inset-left, 0px));
+    background: var(--bg-sidebar);
+    background: color-mix(in srgb, var(--bg-sidebar) 96%, transparent);
+    border-top: 1px solid var(--border-color);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
+    backdrop-filter: saturate(140%) blur(12px);
+  }
+
+  .mobile-nav-link {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 44px;
+    min-height: 58px;
+    padding: 7px 2px 6px;
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.1;
+    text-align: center;
+    text-decoration: none;
+    transition: color var(--transition), background var(--transition);
+  }
+
+  .mobile-nav-link svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .mobile-nav-link:active {
+    background: var(--accent-dim);
+  }
+
+  .mobile-nav-link.active {
+    color: var(--accent);
+  }
+
+  .mobile-nav-link.active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 26px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--accent);
+    transform: translateX(-50%);
+  }
+
+  /* Fluid layout: every grid collapses to a single column unless it fits */
+  .stats-bar {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 10px;
+  }
+
+  .dashboard-grid-2,
+  .dashboard-grid-3,
+  .insight-metrics-grid,
+  .heatmap-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .insight-metrics-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+
+  .page-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .page-header-right {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .card-body {
+    padding: 14px;
+  }
+
+  table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* 16px inputs prevent iOS auto-zoom; 44px minimum tap size */
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select,
+  .chat-input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  select,
+  .btn,
+  .btn-primary,
+  .btn-secondary,
+  .btn-icon,
+  .suggestion-chip {
+    min-height: 44px;
+  }
+
+  .btn-icon {
+    min-width: 44px;
+  }
+
+  /* Chat: fixed shell between header and tab bar, composer above keyboard */
+  .chat-layout {
+    position: fixed;
+    top: calc(var(--mobile-topbar-h) + var(--app-vv-top, 0px));
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: calc(var(--app-vh, 100dvh) - var(--mobile-topbar-h) - var(--app-chat-bottom, var(--mobile-nav-h)));
+    margin: 0;
+    max-width: 100%;
+  }
+
+  .chat-messages {
+    padding: 14px max(14px, env(safe-area-inset-right, 0px)) 8px
+             max(14px, env(safe-area-inset-left, 0px));
+  }
+
+  .chat-msg {
+    max-width: 85%;
+  }
+
+  .chat-msg.user {
+    align-self: flex-end;
+  }
+
+  .chat-msg-role {
+    font-size: 0.7rem;
+  }
+
+  .chat-input-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    flex-shrink: 0;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px))
+             calc(8px + env(safe-area-inset-bottom, 0px))
+             max(12px, env(safe-area-inset-left, 0px));
+    background: var(--bg-primary);
+    border-top: 1px solid var(--border-color);
+  }
+
+  .chat-input {
+    padding: 11px 14px;
+  }
+
+  .chat-send-btn {
+    min-width: 46px;
+    min-height: 46px;
+  }
+
+  /* While the on-screen keyboard is open the tab bar steps aside */
+  body.kb-open .mobile-nav {
+    display: none;
+  }
+
+  body.kb-open {
+    padding-bottom: 0;
+  }
+
+  .chat-welcome {
+    padding: 32px 12px 24px;
+  }
+
+  .chat-welcome h2 {
+    font-size: 1.2rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .mobile-nav-link {
+    font-size: 0.62rem;
+  }
+
+  .mobile-topbar {
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+}

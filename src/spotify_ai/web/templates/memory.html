@@ -82,6 +82,8 @@
 
   async function loadMemories() {
     const list = document.getElementById('memory-list');
+    // The list is not rendered when the DB is offline (degraded banner instead).
+    if (!list) return;
     const loading = document.getElementById('memory-loading');
     if (loading) loading.style.display = 'block';
 
