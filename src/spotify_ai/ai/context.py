@@ -1,63 +1,78 @@
-"""Conversation history manager for the AI chat system.
+"""Conversation history manager for the AI chat system with PostgreSQL persistence.
 
-Provides an in-memory session store that maintains a list of (question, answer)
-turns per session.  This is designed as an initial implementation; a persistent
-DB-backed store should replace it for production use.
+Provides an in-memory session cache that maintains a list of (question, answer)
+turns per session, backed by PostgreSQL `chat_sessions` and `chat_messages` tables.
+Gracefully degrades to purely in-memory storage if PostgreSQL is offline or unreachable.
 """
 
 from collections import defaultdict
-from typing import Any
+import logging
+from typing import Any, Callable, Optional
+
+from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError, OperationalError
+
+from spotify_ai.db.models import ChatMessage
+
+logger = logging.getLogger(__name__)
 
 
 class ConversationManager:
-    """In-memory conversation history per session.
+    """Conversation history per session with PostgreSQL persistence and in-memory fallback.
 
     Each session stores a chronological list of message dicts compatible with
-    the Anthropic Messages API format::
+    the Anthropic Messages API format:
 
         {"role": "user", "content": "..."}
         {"role": "assistant", "content": "..."}
 
-    Usage::
+    Usage (synchronous / in-memory):
 
         manager = ConversationManager()
         manager.add_turn("session-1", "What is my top artist?", "Your top artist is ...")
         context = manager.get_context("session-1", n_last=5)
+
+    Usage (async / persistent with DB fallback):
+
+        manager = ConversationManager()
+        await manager.add_turn_async("session-1", "What is my top artist?", "Your top artist is ...")
+        context = await manager.get_context_async("session-1", n_last=5)
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        session_factory: Optional[Callable[[], Any]] = None,
+        enable_persistence: bool = True,
+    ) -> None:
         self._sessions: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self._session_factory = session_factory
+        self._enable_persistence = enable_persistence
+
+    def _get_session_factory(self) -> Callable[[], Any]:
+        """Lazy load async_session_factory from spotify_ai.db.session."""
+        if self._session_factory is not None:
+            return self._session_factory
+        from spotify_ai.db.session import async_session_factory
+
+        return async_session_factory
+
+    # -----------------------------------------------------------------------
+    # Synchronous API (preserves full backwards compatibility)
+    # -----------------------------------------------------------------------
 
     def get_context(
         self,
         session_id: str,
         n_last: int = 10,
     ) -> list[dict[str, Any]]:
-        """Return the last *n_last* turns for a session.
-
-        Args:
-            session_id: Unique session identifier.
-            n_last: Maximum number of recent message pairs to include.
-                Pass ``0`` or a negative value to return the full history.
-
-        Returns:
-            A list of ``{"role": …, "content": …}`` dicts suitable for
-            inclusion in the LLM ``messages`` array.  Returns an empty list
-            when the session has no history.
-        """
+        """Return the last *n_last* turns for a session from in-memory cache."""
         history = self._sessions.get(session_id, [])
         if n_last <= 0:
             return list(history)
         return history[-n_last * 2 :]  # each turn = 2 messages
 
     def add_turn(self, session_id: str, question: str, answer: str) -> None:
-        """Record a user question and the assistant answer for a session.
-
-        Args:
-            session_id: Unique session identifier.
-            question: The user's natural-language question.
-            answer: The assistant's response text.
-        """
+        """Record a user question and the assistant answer in memory."""
         self._sessions[session_id].append({"role": "user", "content": question})
         self._sessions[session_id].append({"role": "assistant", "content": answer})
 
@@ -66,19 +81,7 @@ class ConversationManager:
         session_id: str,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        """Return conversation history as an ordered list of turn summaries.
-
-        Each entry contains the question and answer for a single turn::
-
-            {"question": "…", "answer": "…", "turn": 1}
-
-        Args:
-            session_id: Unique session identifier.
-            limit: Maximum number of turns to return.
-
-        Returns:
-            A list of turn dicts, oldest first, up to *limit* entries.
-        """
+        """Return conversation history as ordered list of turn summaries from memory."""
         history = self._sessions.get(session_id, [])
         pairs: list[dict[str, Any]] = []
         for i in range(0, len(history), 2):
@@ -96,14 +99,141 @@ class ConversationManager:
         return pairs
 
     def clear(self, session_id: str) -> None:
-        """Remove all history for a session.
-
-        Args:
-            session_id: Unique session identifier.
-        """
+        """Remove in-memory history for a session."""
         self._sessions.pop(session_id, None)
 
     @property
     def active_sessions(self) -> list[str]:
-        """Return a list of session IDs that have stored history."""
+        """Return a list of session IDs that have stored in-memory history."""
         return list(self._sessions.keys())
+
+    # -----------------------------------------------------------------------
+    # Asynchronous Persistent API (PostgreSQL backed with graceful fallback)
+    # -----------------------------------------------------------------------
+
+    async def get_context_async(
+        self,
+        session_id: str,
+        n_last: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Return context turns, querying PostgreSQL if not cached in memory.
+
+        If the database is unavailable, logs a warning and returns from in-memory.
+        """
+        # If already cached in memory, return immediately
+        if session_id in self._sessions and self._sessions[session_id]:
+            return self.get_context(session_id, n_last=n_last)
+
+        if not self._enable_persistence:
+            return self.get_context(session_id, n_last=n_last)
+
+        # Attempt to load recent messages from PostgreSQL
+        try:
+            factory = self._get_session_factory()
+            async with factory() as db:
+                limit = (n_last * 2) if n_last > 0 else 50
+                stmt = (
+                    select(ChatMessage)
+                    .where(ChatMessage.session_id == session_id)
+                    .order_by(ChatMessage.id.desc())
+                    .limit(limit)
+                )
+                result = await db.execute(stmt)
+                rows = list(result.scalars().all())
+                if rows:
+                    # Rows are newest first; reverse for chronological order
+                    cached = [
+                        {"role": r.role, "content": r.content}
+                        for r in reversed(rows)
+                    ]
+                    self._sessions[session_id] = cached
+                    return self.get_context(session_id, n_last=n_last)
+        except (OperationalError, DBAPIError, Exception) as exc:
+            logger.warning(
+                "Database unavailable for chat context retrieval for session %s (%s); "
+                "degrading to in-memory store",
+                session_id,
+                exc,
+            )
+
+        return self.get_context(session_id, n_last=n_last)
+
+    async def add_turn_async(
+        self,
+        session_id: str,
+        question: str,
+        answer: str,
+        intent: Optional[str] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        tool_calls: Optional[list] = None,
+        sources: Optional[list] = None,
+    ) -> None:
+        """Record turn in in-memory cache and persist to PostgreSQL.
+
+        If PostgreSQL is offline or unreachable, degradation is automatic and
+        the exception is caught and logged.
+        """
+        # Always update memory first (zero latency, zero-risk fallback)
+        self.add_turn(session_id, question, answer)
+
+        if not self._enable_persistence:
+            return
+
+        try:
+            from spotify_ai.services.chat_store import ChatStore
+
+            await ChatStore.ensure_session(session_id)
+            await ChatStore.append_turn(
+                session_id,
+                question,
+                answer,
+                intent=intent,
+                provider=provider,
+                model=model,
+                tool_calls=tool_calls or [],
+                sources=sources or [],
+            )
+        except (OperationalError, DBAPIError, Exception) as exc:
+            logger.warning(
+                "Database unavailable for chat turn persistence for session %s (%s); "
+                "degraded to in-memory store",
+                session_id,
+                exc,
+            )
+
+    async def get_history_async(
+        self,
+        session_id: str,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Return turn history from PostgreSQL, falling back to in-memory on error."""
+        if self._enable_persistence:
+            try:
+                from spotify_ai.services.chat_store import ChatStore
+
+                stored = await ChatStore.history(session_id, limit=limit)
+                if stored:
+                    return stored
+            except (OperationalError, DBAPIError, Exception) as exc:
+                logger.warning(
+                    "Database unavailable for chat history retrieval for %s (%s); "
+                    "falling back to in-memory",
+                    session_id,
+                    exc,
+                )
+
+        return self.get_history(session_id, limit=limit)
+
+    async def clear_async(self, session_id: str) -> None:
+        """Clear session in-memory and in PostgreSQL if available."""
+        self.clear(session_id)
+        if self._enable_persistence:
+            try:
+                from spotify_ai.services.chat_store import ChatStore
+
+                await ChatStore.delete(session_id)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to delete chat session %s in DB: %s", session_id, exc
+                )

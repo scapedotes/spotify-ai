@@ -1,0 +1,33 @@
+name: spotify-ai-local
+
+services:
+  db:
+    image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+    container_name: spotify-ai-local-db
+    environment:
+      POSTGRES_DB: spotify
+      POSTGRES_USER: spotify
+      POSTGRES_PASSWORD: spotify
+    ports:
+      - "127.0.0.1:${DEV_DB_PORT:-5433}:5432"
+    volumes:
+      - devdb_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    memswap_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spotify -d spotify"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    container_name: spotify-ai-local-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 384m
+
+volumes:
+  devdb_data:

@@ -51,6 +51,10 @@ def test_get_system_status_api(client):
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "ok"
+    assert "llm_provider" in data
+    assert "llm_model" in data
+    assert "db_connected" in data
+    assert isinstance(data["db_connected"], bool)
     assert "telemetry" in data
     assert "cache" in data
 

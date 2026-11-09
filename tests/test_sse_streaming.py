@@ -512,3 +512,90 @@ class TestSSEStreamIntegration:
                         text_events.append(payload["content"])
 
         assert any("Direct answer from handler" in t for t in text_events)
+
+    def test_stream_db_timeout_emits_error(self, client, mock_services):
+        """When database query stalls > 15s or raises DatabaseTimeoutError,
+        emit event: error with {"error": "Database timeout / service degraded"}
+        and terminate stream cleanly."""
+        from spotify_ai.ai.routes import DatabaseTimeoutError
+
+        mock_services.router.route = AsyncMock(
+            side_effect=DatabaseTimeoutError("Database timeout / service degraded")
+        )
+
+        resp = client.post(
+            "/api/chat/query",
+            json={"question": "top tracks"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
+
+        # Check raw SSE frame
+        assert "event: error" in resp.text
+        assert 'data: {"error": "Database timeout / service degraded"}' in resp.text
+
+        # Verify clean termination (no done or text events emitted after error)
+        assert '"type": "done"' not in resp.text
+        assert '"type": "text"' not in resp.text
+
+    def test_stream_db_unavailable_emits_error(self, client, mock_services):
+        """When database is offline or unreachable (OperationalError / DatabaseUnavailableError),
+        emit event: error with {"error": "Database timeout / service degraded"} and terminate cleanly."""
+        from sqlalchemy.exc import OperationalError
+
+        mock_services.router.route = AsyncMock(
+            side_effect=OperationalError(
+                "could not connect to server", params=None, orig=Exception()
+            )
+        )
+
+        resp = client.post(
+            "/api/chat/query",
+            json={"question": "top tracks"},
+        )
+        assert resp.status_code == 200
+        assert "event: error" in resp.text
+        assert 'data: {"error": "Database timeout / service degraded"}' in resp.text
+        assert '"type": "done"' not in resp.text
+
+    def test_get_chat_stream_endpoint(self, client, mock_services):
+        """GET /api/chat/stream streams events for browser EventSource compatibility."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "data"},
+                    answer="Results from GET stream.",
+                ),
+            )
+        )
+
+        resp = client.get("/api/chat/stream?question=my+top+artists")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
+        assert "Results from GET stream." in resp.text
+        assert '"type": "done"' in resp.text
+
+    def test_post_chat_stream_endpoint(self, client, mock_services):
+        """POST /api/chat/stream behaves as an alias for POST /api/chat/query."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "data"},
+                    answer="Results from POST stream.",
+                ),
+            )
+        )
+
+        resp = client.post("/api/chat/stream", json={"question": "my top artists"})
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
+        assert "Results from POST stream." in resp.text
+

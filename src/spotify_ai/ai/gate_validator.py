@@ -1,19 +1,44 @@
 """Wave Gate Validator for validating gate criteria before advancing waves."""
 
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
-from spotify_ai.ai.handlers import IntentResult
+from spotify_ai.ai.handlers import Intent, IntentResult
+from spotify_ai.services.spotify_scopes import parse_scopes
 
 logger = logging.getLogger(__name__)
 
+#: Default required scopes per intent for gate access control
+INTENT_REQUIRED_SCOPES: dict[Intent, tuple[str, ...]] = {
+    Intent.QUEUE_CURATE: ("user-modify-playback-state",),
+    Intent.QUERY_DB: ("user-read-playback-state",),
+    Intent.STORE_MEMORY: ("user-read-private",),
+    Intent.RECALL_MEMORY: ("user-read-private",),
+    Intent.RECOMMEND: ("user-read-private",),
+    Intent.AGENTIC_RECOMMEND: ("user-read-private",),
+    Intent.DISCOVER: ("user-read-private",),
+    Intent.TASTE: ("user-read-playback-state",),
+    Intent.NOSTALGIA: ("user-read-playback-state",),
+    Intent.GAP_ANALYSIS: ("user-read-playback-state",),
+}
+
 
 class WaveGateValidator:
-    """Validates gate criteria before allowing a wave to advance.
+    """Validates gate criteria before allowing an AI workflow wave to advance.
 
-    This class serves as a placeholder for implementing security and
-    access control logic.
+    Enforces token existence, session expiration timestamp against UTC now,
+    and required scopes for the requested intent.
     """
+
+    def __init__(self, strict: bool = False) -> None:
+        """Initialise the validator.
+
+        Args:
+            strict: If True, reject requests lacking tokens even in default/test sessions.
+                    If False (default), allow unauthenticated fallback when no token is supplied.
+        """
+        self.strict = strict
 
     async def validate(
         self,
@@ -21,15 +46,15 @@ class WaveGateValidator:
         params: dict[str, Any],
         session_id: str,
     ) -> bool:
-        """Validate the gate criteria for the given intent and parameters.
+        """Validate gate criteria for the given intent and parameters.
 
         Args:
             intent_result: The classified intent result.
-            params: The parameters for the handler execution.
-            session_id: The current session ID.
+            params: Parameters for the handler execution.
+            session_id: Current session identifier.
 
         Returns:
-            True if the gate criteria are met, False otherwise.
+            True if all gate criteria pass, False otherwise.
         """
         logger.info(
             "Validating gate criteria for intent=%s, session_id=%s",
@@ -37,12 +62,103 @@ class WaveGateValidator:
             session_id,
         )
 
-        # TODO: Implement actual gate criteria validation logic here.
-        # This could involve:
-        # - Checking user permissions based on session_id.
-        # - Validating the content of params against security policies.
-        # - Consulting external security services.
-        # - Implementing rate limiting or abuse prevention.
+        # 1. Token Existence Check
+        token = (
+            params.get("token")
+            or params.get("access_token")
+            or params.get("session_token")
+            or params.get("auth_token")
+        )
+        require_auth = self.strict or bool(params.get("require_auth", False))
 
-        # For now, always return True to allow all operations.
+        if require_auth and not token:
+            logger.warning(
+                "Gate validation rejected: missing token for session_id=%s, intent=%s",
+                session_id,
+                intent_result.intent.value,
+            )
+            return False
+
+        if token is not None:
+            if not isinstance(token, str) or not token.strip():
+                logger.warning(
+                    "Gate validation rejected: token is empty or invalid for session_id=%s",
+                    session_id,
+                )
+                return False
+
+        # 2. Session Expiration Timestamp Check against UTC Now
+        expires_at = (
+            params.get("expires_at")
+            or params.get("exp")
+            or params.get("session_expires_at")
+        )
+        if expires_at is not None:
+            now_utc = datetime.now(timezone.utc)
+            exp_dt: datetime | None = None
+
+            if isinstance(expires_at, (int, float)):
+                exp_dt = datetime.fromtimestamp(expires_at, tz=timezone.utc)
+            elif isinstance(expires_at, datetime):
+                exp_dt = (
+                    expires_at
+                    if expires_at.tzinfo is not None
+                    else expires_at.replace(tzinfo=timezone.utc)
+                )
+            elif isinstance(expires_at, str):
+                try:
+                    exp_dt = datetime.fromisoformat(expires_at)
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    logger.warning(
+                        "Gate validation rejected: invalid ISO timestamp for expires_at: %r",
+                        expires_at,
+                    )
+                    return False
+            else:
+                logger.warning(
+                    "Gate validation rejected: unsupported expires_at type: %s",
+                    type(expires_at),
+                )
+                return False
+
+            if exp_dt <= now_utc:
+                logger.warning(
+                    "Gate validation rejected: session expired at %s (UTC now is %s) for session_id=%s",
+                    exp_dt.isoformat(),
+                    now_utc.isoformat(),
+                    session_id,
+                )
+                return False
+
+        # 3. Required Scopes Check
+        required_scopes = params.get(
+            "required_scopes",
+            INTENT_REQUIRED_SCOPES.get(intent_result.intent, ()),
+        )
+        if required_scopes:
+            granted_raw = params.get("scopes") or params.get("granted_scopes")
+            if granted_raw is not None:
+                granted = parse_scopes(granted_raw) or frozenset()
+                missing = set(required_scopes) - granted
+                if missing:
+                    logger.warning(
+                        "Gate validation rejected: missing required scopes %s for intent %s",
+                        sorted(missing),
+                        intent_result.intent.value,
+                    )
+                    return False
+            elif require_auth:
+                logger.warning(
+                    "Gate validation rejected: no scopes provided when auth is required for intent %s",
+                    intent_result.intent.value,
+                )
+                return False
+
+        logger.info(
+            "Gate validation passed for intent=%s, session_id=%s",
+            intent_result.intent.value,
+            session_id,
+        )
         return True

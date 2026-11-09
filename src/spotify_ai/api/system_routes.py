@@ -50,8 +50,46 @@ async def get_system_status(request: Request) -> dict[str, Any]:
         else {"enabled": False, "running": False}
     )
 
+    # Resolve active LLM provider and model metadata from runtime rail or settings
+    llm_provider = "unknown"
+    llm_model = "unknown"
+    chat_services = getattr(request.app.state, "chat_services", None)
+    if chat_services is not None and hasattr(chat_services, "llm"):
+        try:
+            info = chat_services.llm._provider_info()
+            llm_provider = info.get("provider", "unknown")
+            llm_model = info.get("model", "unknown")
+        except Exception:
+            pass
+
+    if llm_provider == "unknown" or llm_model == "unknown":
+        settings = getattr(request.app.state, "session_settings", None)
+        if settings is None:
+            try:
+                from spotify_ai.config.settings import Settings
+
+                settings = Settings()
+            except Exception:
+                settings = None
+        if settings is not None:
+            llm_provider = getattr(settings, "llm_provider", "unknown")
+            try:
+                cfg = settings.get_llm_config()
+                llm_model = (
+                    cfg.get("model")
+                    or cfg.get("model_id")
+                    or getattr(settings, "llm_model", "unknown")
+                )
+            except Exception:
+                llm_model = getattr(settings, "llm_model", "unknown")
+
+    db_connected = bool(getattr(request.app.state, "db_available", False))
+
     return {
         "status": "ok",
+        "llm_provider": llm_provider,
+        "llm_model": llm_model,
+        "db_connected": db_connected,
         "telemetry": telemetry_summary,
         "streams": stream_connections.snapshot(),
         "cache": cache_summary,

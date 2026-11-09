@@ -19,13 +19,24 @@ import logging
 import re
 from typing import Any
 
+import anyio
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from spotify_ai.ai.client import LLMClient
 from spotify_ai.db.schema_context import get_schema_context
 from spotify_ai.db.session import async_session_factory
 
 logger = logging.getLogger(__name__)
+
+
+class DatabaseTimeoutError(RuntimeError):
+    """Raised when a database query exceeds the stall timeout (15s)."""
+
+
+class DatabaseUnavailableError(RuntimeError):
+    """Raised when the database is offline or unreachable."""
+
 
 # ---------------------------------------------------------------------------
 # SQL generation prompt template
@@ -161,6 +172,8 @@ class NaturalLanguageQueryEngine:
 
         try:
             rows = await self._execute_sql(sql)
+        except (DatabaseTimeoutError, DatabaseUnavailableError):
+            raise
         except Exception as exc:
             logger.warning("SQL execution failed (attempt 1): %s", exc)
             # Retry once with the error fed back to the LLM
@@ -170,6 +183,8 @@ class NaturalLanguageQueryEngine:
                 return {"answer": msg, "sql": sql or ""} if show_sql else msg
             try:
                 rows = await self._execute_sql(sql)
+            except (DatabaseTimeoutError, DatabaseUnavailableError):
+                raise
             except Exception as exc2:
                 msg = f"Query execution failed: {exc2}"
                 return {"answer": msg, "sql": sql} if show_sql else msg
@@ -243,13 +258,21 @@ class NaturalLanguageQueryEngine:
         Returns a list of dicts (column name -> value) for each result row.
         Raises on execution failure.
         """
-        async with async_session_factory() as session:
-            result = await session.execute(text(sql))
-            rows = result.fetchall()
-            if not rows:
-                return []
-            columns = list(result.keys())
-            return [dict(zip(columns, row, strict=False)) for row in rows]
+        try:
+            async with anyio.fail_after(15.0):
+                async with async_session_factory() as session:
+                    result = await session.execute(text(sql))
+                    rows = result.fetchall()
+                    if not rows:
+                        return []
+                    columns = list(result.keys())
+                    return [dict(zip(columns, row, strict=False)) for row in rows]
+        except TimeoutError as exc:
+            logger.error("SQL query execution exceeded 15.0s timeout: %s", sql[:100])
+            raise DatabaseTimeoutError("Database timeout / service degraded") from exc
+        except (OperationalError, DBAPIError) as exc:
+            logger.error("Database unavailable during SQL execution: %s", exc)
+            raise DatabaseUnavailableError("Database timeout / service degraded") from exc
 
     async def _interpret_results(
         self,

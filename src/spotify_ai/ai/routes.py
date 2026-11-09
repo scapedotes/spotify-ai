@@ -27,6 +27,7 @@ from typing import Any
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sse_starlette.sse import EventSourceResponse
 
 from spotify_ai.ai.client import LLMClient, build_background_client
@@ -36,7 +37,11 @@ from spotify_ai.ai.memory import MemoryExtractor, MemoryInjector, MemoryStore
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
-from spotify_ai.ai.sql_engine import NaturalLanguageQueryEngine
+from spotify_ai.ai.sql_engine import (
+    DatabaseTimeoutError,
+    DatabaseUnavailableError,
+    NaturalLanguageQueryEngine,
+)
 from spotify_ai.ai.surface_context import SurfaceContext, resolve_question
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.api.streaming import (
@@ -357,7 +362,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 return
 
             with anyio.fail_after(lifecycle.seconds_remaining()):
-                context = conversation.get_context(body.session_id, n_last=5)
+                context = await conversation.get_context_async(body.session_id, n_last=5)
 
                 # F-2 · what the owner is looking at pins the question's deictic
                 # references ("this playlist") to the entity the sheet's chip
@@ -419,27 +424,18 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 yield _sse_event("text", answer)
 
                 # Record the turn in memory (prompt context) and durably (history UI)
-                conversation.add_turn(body.session_id, body.question, answer)
-                try:
-                    from spotify_ai.services.chat_store import ChatStore
-
-                    active_provider = getattr(svc.llm, "_active_provider", None)
-                    active_model = getattr(svc.llm, "_active_model", None)
-                    await ChatStore.ensure_session(body.session_id)
-                    await ChatStore.append_turn(
-                        body.session_id,
-                        body.question,
-                        answer,
-                        intent=intent_result.intent.value,
-                        provider=active_provider,
-                        model=active_model,
-                        tool_calls=handler_result.tool_calls or [],
-                        sources=handler_result.memory_entries or [],
-                    )
-                except Exception:  # noqa: BLE001 — persistence must never break a reply
-                    logger.warning(
-                        "Failed to persist chat turn for %s", body.session_id
-                    )
+                active_provider = getattr(svc.llm, "_active_provider", None)
+                active_model = getattr(svc.llm, "_active_model", None)
+                await conversation.add_turn_async(
+                    body.session_id,
+                    body.question,
+                    answer,
+                    intent=intent_result.intent.value,
+                    provider=active_provider,
+                    model=active_model,
+                    tool_calls=handler_result.tool_calls or [],
+                    sources=handler_result.memory_entries or [],
+                )
 
                 # Extract and persist memories from this turn.  F-9: the write
                 # now carries provenance (source=chat, the turn's observed_at,
@@ -461,6 +457,28 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             lifecycle.record_message()
             global_telemetry.track_sse_message()
             yield _sse_event("done")
+
+        except (
+            DatabaseTimeoutError,
+            DatabaseUnavailableError,
+            OperationalError,
+            DBAPIError,
+        ) as exc:
+            close_reason = REASON_ERROR
+            turn.set_status(STATUS_ERROR)
+            turn.set_attribute("error", type(exc).__name__)
+            logger.warning(
+                "Database stall or unavailable during chat stream session=%s: %s",
+                body.session_id,
+                exc,
+            )
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
+            yield {
+                "event": "error",
+                "data": json.dumps({"error": "Database timeout / service degraded"}),
+            }
+            return
 
         except TimeoutError:
             # The deadline, not the platform, ends the stream — and the client is
@@ -508,6 +526,29 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
         ping_message_factory=lifecycle.ping,
         client_close_handler_callable=lifecycle.on_client_close,
     )
+
+
+@router.get("/stream")
+async def chat_stream_get(
+    request: Request,
+    question: str = Query(..., min_length=1, description="Natural language question"),
+    session_id: str = Query("default", description="Session identifier"),
+    show_sql: bool = Query(False, description="Include generated SQL"),
+) -> EventSourceResponse:
+    """SSE chat stream (GET) compatible with browser EventSource."""
+    body = ChatQueryRequest(
+        question=question, session_id=session_id, show_sql=show_sql
+    )
+    return await chat_query(request, body)
+
+
+@router.post("/stream")
+async def chat_stream_post(
+    request: Request,
+    body: ChatQueryRequest,
+) -> EventSourceResponse:
+    """SSE chat stream (POST) alias for /api/chat/query."""
+    return await chat_query(request, body)
 
 
 # ---------------------------------------------------------------------------
