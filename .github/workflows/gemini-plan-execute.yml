@@ -97,7 +97,10 @@ jobs:
           settings: |-
             {
               "model": {
-                "maxSessionTurns": 25
+                "maxSessionTurns": 40
+              },
+              "fileFiltering": {
+                "respectGitIgnore": false
               },
               "telemetry": {
                 "enabled": true,
