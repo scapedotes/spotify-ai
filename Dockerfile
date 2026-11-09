@@ -16,8 +16,10 @@ WORKDIR /app
 # Copy dependency metadata first (cache-friendly)
 COPY pyproject.toml uv.lock ./
 
-# Install project dependencies (no dev, no all-extras — add per provider)
-RUN uv sync --frozen --no-dev --extra aws
+# Install project dependencies (no dev, no all-extras — add per provider).
+# --no-install-project is required: this is a src-layout project, so building
+# the package would need src/ which is deliberately not in this stage.
+RUN uv sync --frozen --no-dev --no-install-project --extra aws
 
 # ── Stage 2: Runtime image ───────────────────────────────────────────
 FROM python:3.14-slim-bookworm AS runtime
@@ -32,8 +34,10 @@ COPY src/ ./src/
 COPY migrations/ ./migrations/
 COPY .env.example ./.env.example
 
-# Use the venv python directly
+# Use the venv python directly; the package is imported from ./src rather than
+# installed into the venv (see --no-install-project above).
 ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/src" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 

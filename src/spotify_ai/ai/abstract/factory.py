@@ -13,6 +13,7 @@ from spotify_ai.ai.abstract.google_vertexai import (
     GoogleVertexAIClient,
     GoogleVertexAIConfig,
 )
+from spotify_ai.ai.abstract.openai_compat import OpenAICompatibleClient
 
 
 class LLMClientFactory:
@@ -75,6 +76,9 @@ class LLMClientFactory:
                 location=config_dict.get("location", "us-central1"),
                 model_id=config_dict.get("model_id", "gemini-1.5-pro"),
             )
+        elif provider == "openai_compatible":
+            # The client consumes the raw rail dict; no dataclass in between.
+            return config_dict
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")
 
@@ -92,5 +96,7 @@ class LLMClientFactory:
             return AzureOpenAIClient(config_dict)
         elif provider == "google":
             return GoogleVertexAIClient(config_dict)
+        elif provider == "openai_compatible":
+            return OpenAICompatibleClient(config_dict)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")

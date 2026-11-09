@@ -5,11 +5,15 @@ env-file naming convention as the original ``RDS_*`` fields; new cloud-provider
 fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
 """
 
+import json
+import logging
 from datetime import date
 from typing import Any, Optional
 
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -101,6 +105,74 @@ class Settings(BaseSettings):
     proxy_endpoint: str = "http://localhost:4000/v1/chat/completions"
     proxy_token: str = ""
     proxy_model: str = "gemini-2.5-flash"
+
+    # ── OpenAI-compatible rails (self-hosted LiteLLM + OpenCode Go) ─────────
+    # ``llm_provider="openai_compatible"`` talks plain OpenAI /v1 to these two
+    # rails in order: LLM_* first (the LiteLLM gateway on the app host), then
+    # LLM_FALLBACK_* (OpenCode Go direct) when the gateway errors or is down.
+    llm_base_url: str = "http://127.0.0.1:4000/v1"
+    llm_endpoint: str = ""  # full .../v1/chat/completions URL; wins over llm_base_url
+    llm_api_key: str = ""
+    llm_model: str = "spotify-chat"
+    llm_session_id: str = "spotify-ai"
+    llm_headers: str = ""  # JSON object, merged into the primary rail headers
+    llm_fallback_base_url: str = ""
+    llm_fallback_endpoint: str = ""
+    llm_fallback_api_key: str = ""
+    llm_fallback_model: str = ""
+    llm_fallback_headers: str = ""  # JSON object for the fallback rail
+
+    @staticmethod
+    def _to_base_url(url: str) -> str:
+        """Strip a trailing ``/chat/completions`` so both spellings work."""
+        cleaned = (url or "").strip().rstrip("/")
+        for suffix in ("/chat/completions", "/completions", "/chat"):
+            if cleaned.endswith(suffix):
+                return cleaned[: -len(suffix)]
+        return cleaned
+
+    @property
+    def llm_resolved_base_url(self) -> str:
+        """Primary rail base URL, accepting the full-endpoint spelling."""
+        return self._to_base_url(self.llm_endpoint or self.llm_base_url)
+
+    @property
+    def llm_resolved_fallback_base_url(self) -> str:
+        """Fallback rail base URL, accepting the full-endpoint spelling."""
+        return self._to_base_url(self.llm_fallback_endpoint or self.llm_fallback_base_url)
+
+
+    @property
+    def llm_extra_headers(self) -> dict[str, str]:
+        """Extra headers for the primary rail (OpenCode Go wants a session id)."""
+        headers: dict[str, str] = {}
+        if self.llm_headers:
+            try:
+                parsed = json.loads(self.llm_headers)
+                if isinstance(parsed, dict):
+                    headers.update({str(k): str(v) for k, v in parsed.items()})
+            except json.JSONDecodeError:
+                logger.warning("LLM_HEADERS is not valid JSON; ignoring")
+        if self.llm_session_id:
+            headers.setdefault("x-opencode-session", self.llm_session_id)
+        return headers
+
+    @property
+    def llm_fallback_extra_headers(self) -> dict[str, str]:
+        """Extra headers for the fallback rail."""
+        if not self.llm_resolved_fallback_base_url:
+            return {}
+        headers: dict[str, str] = {}
+        if self.llm_fallback_headers:
+            try:
+                parsed = json.loads(self.llm_fallback_headers)
+                if isinstance(parsed, dict):
+                    headers.update({str(k): str(v) for k, v in parsed.items()})
+            except json.JSONDecodeError:
+                logger.warning("LLM_FALLBACK_HEADERS is not valid JSON; ignoring")
+        headers.setdefault("x-opencode-session", self.llm_session_id or "spotify-ai")
+        return headers
+
 
     # ── OpenAI compatibility (LiteLLM / proxy auth) ─────────────────────────
     openai_api_key: str = ""
@@ -319,6 +391,19 @@ class Settings(BaseSettings):
                 "endpoint": self.proxy_endpoint,
                 "token": self.proxy_token,
                 "model": self.proxy_model,
+            }
+        if provider == "openai_compatible":
+            return {
+                "base_url": self.llm_resolved_base_url,
+                "api_key": self.llm_api_key,
+                "model": self.llm_model,
+                "extra_headers": dict(self.llm_extra_headers),
+                "label": "litellm",
+                "fallback_base_url": self.llm_resolved_fallback_base_url,
+                "fallback_api_key": self.llm_fallback_api_key,
+                "fallback_model": self.llm_fallback_model,
+                "fallback_extra_headers": dict(self.llm_fallback_extra_headers),
+                "fallback_label": "opencode-go",
             }
         if provider == "bedrock":
             return {

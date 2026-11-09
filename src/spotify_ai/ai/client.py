@@ -27,6 +27,7 @@ import tenacity
 
 from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockClient
 from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
+from spotify_ai.ai.abstract.openai_compat import OpenAICompatibleClient
 from spotify_ai.ai.abstract.service import UniversalLLMService
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.config.settings import Settings
@@ -67,6 +68,7 @@ class LLMClient:
         self._http_client = http_client
         self._aws_bedrock_client: AWSBedrockClient | None = None
         self._universal_service: UniversalLLMService | None = None
+        self._compat_client: OpenAICompatibleClient | None = None
         self._active_provider: str = ""  # populated during invoke for transparency
         self._active_model: str = ""
 
@@ -89,6 +91,14 @@ class LLMClient:
             }
             self._aws_bedrock_client = AWSBedrockClient(bedrock_config)
         return self._aws_bedrock_client
+
+    def _ensure_compat_client(self) -> OpenAICompatibleClient:
+        """Lazy-init the OpenAI-compatible client (LiteLLM → OpenCode Go)."""
+        if self._compat_client is None:
+            self._compat_client = OpenAICompatibleClient(
+                self.settings.get_llm_config()
+            )
+        return self._compat_client
 
     def _ensure_universal_service(self) -> UniversalLLMService:
         """Lazy-init a UniversalLLMService for non-proxy/bedrock providers."""
@@ -118,6 +128,9 @@ class LLMClient:
             ``True`` when the provider responds successfully,
             ``False`` otherwise.
         """
+        if self.settings.llm_provider == "openai_compatible":
+            return await self._ensure_compat_client().health_check()
+
         if self.settings.llm_provider == "proxy":
             client = await self._ensure_http_client()
             models_url = self.settings.proxy_endpoint.replace(
@@ -159,6 +172,11 @@ class LLMClient:
         Does not reflect runtime fallback decisions — use the return value of
         :meth:`invoke` (via ``_provider_info``) for that.
         """
+        if self.settings.llm_provider == "openai_compatible":
+            return {
+                "provider": self._active_provider or "openai_compatible",
+                "model": self._active_model or self.settings.llm_model,
+            }
         if self.settings.llm_provider == "proxy":
             return {"provider": "proxy", "model": self.settings.proxy_model}
         if self.settings.llm_provider == "bedrock":
@@ -208,6 +226,25 @@ class LLMClient:
             If no text block is present, falls back to thinking content.
         """
         kwargs.setdefault("thinking", {"type": "disabled"})
+
+        if self.settings.llm_provider == "openai_compatible":
+            t0 = time.monotonic()
+            compat = self._ensure_compat_client()
+            text = await compat.invoke(system_prompt, messages, max_tokens, **kwargs)
+            self._active_provider = compat._active_provider or "openai_compatible"
+            self._active_model = compat._active_model or self.settings.llm_model
+            global_telemetry.record_llm_call(
+                prompt_tokens=0,
+                completion_tokens=max(1, len(text) // 4),
+                latency_ms=(time.monotonic() - t0) * 1000,
+                model=self._active_model,
+            )
+            logger.info(
+                "LLM invoke via openai_compatible rail %s (%s)",
+                self._active_provider,
+                self._active_model,
+            )
+            return text
 
         if self.settings.llm_provider == "proxy":
             self._active_provider = "proxy"
@@ -350,6 +387,15 @@ class LLMClient:
         """
         kwargs.setdefault("thinking", {"type": "disabled"})
 
+        if self.settings.llm_provider == "openai_compatible":
+            compat = self._ensure_compat_client()
+            result = await compat.invoke_with_tools(
+                system_prompt, messages, tools, max_tokens, **kwargs
+            )
+            self._active_provider = compat._active_provider or "openai_compatible"
+            self._active_model = compat._active_model or self.settings.llm_model
+            return result
+
         if self.settings.llm_provider == "proxy":
             return await self._invoke_proxy_tools(
                 system_prompt,
@@ -401,6 +447,16 @@ class LLMClient:
         Yields:
             Text string chunks as produced by the model.
         """
+        if self.settings.llm_provider == "openai_compatible":
+            compat = self._ensure_compat_client()
+            async for chunk in compat.stream(
+                system_prompt, messages, max_tokens, **kwargs
+            ):
+                yield chunk
+            self._active_provider = compat._active_provider or "openai_compatible"
+            self._active_model = compat._active_model or self.settings.llm_model
+            return
+
         if self.settings.llm_provider == "bedrock":
             # Non-streaming fallback via Bedrock Converse — yield the complete
             # response as a single chunk since the Bedrock SDK does not provide
