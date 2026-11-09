@@ -394,6 +394,11 @@
   left: var(--space-sm);
   top: calc(-1 * var(--space-3xl));
   z-index: var(--z-overlay);
+  /* M3 · Android tap-target floor: the skip link is a real control, so it
+     honours the same >= 44px hit area as every other interactive element. */
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
   padding: var(--space-xs) var(--space-md);
   border-radius: var(--radius-md);
   background-color: var(--color-accent);
