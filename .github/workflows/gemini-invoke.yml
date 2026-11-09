@@ -138,4 +138,29 @@ jobs:
                 "core": ["read_file", "search_file_content", "glob", "list_directory", "run_shell_command"]
               }
             }
-          prompt: '/gemini-invoke'
+          prompt: |-
+            You are Gemini, answering a request that was sent to this repository.
+
+            The request from the maintainer (may be empty):
+            ${{ inputs.additional_context }}
+
+            `.gemini/context.json` holds the issue or pull request it was posted on — it names the
+            title, body, number and event. Read it first, then read whatever repository files the
+            request needs. Answer in the language of the request, concisely (under 300 words), and
+            prefer concrete file paths and commands over general advice.
+
+            Your final response IS the answer: markdown only. A separate step posts it as a comment,
+            so do not try to post it yourself.
+
+      - name: 'Post the answer'
+        if: |-
+          ${{ steps.run_gemini.outputs.summary != '' }}
+        shell: 'bash'
+        run: |-
+          printf '%s\n' "${SUMMARY}" > answer.md
+          gh issue comment "${ISSUE_NUMBER}" --repo "${REPOSITORY}" --body-file answer.md
+        env:
+          SUMMARY: '${{ steps.run_gemini.outputs.summary }}'
+          GITHUB_TOKEN: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
+          REPOSITORY: '${{ github.repository }}'
+          ISSUE_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
