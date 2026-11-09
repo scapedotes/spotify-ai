@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spotify AI — AWS vs Google Cloud, $120 credit each</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121821; --line:#1f2a37; --txt:#e6edf5; --dim:#8b9bb0;
+    --aws:#ff9900; --gcp:#4285f4; --bad:#e5484d; --good:#30a46c; --neutral:#6e7681;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:28px 32px 40px}
+  h1{font-size:20px;margin:0 0 4px;font-weight:650;letter-spacing:-.01em}
+  .sub{color:var(--dim);font-size:12.5px;margin-bottom:22px}
+  .grid{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 14px;font-weight:600}
+  .row{display:grid;grid-template-columns:132px 1fr 62px;align-items:center;gap:10px;margin-bottom:9px}
+  .lbl{font-size:12.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .track{height:14px;background:#0a0e13;border-radius:7px;overflow:hidden;display:flex}
+  .seg{height:100%}
+  .val{font-variant-numeric:tabular-nums;font-size:12.5px;text-align:right;color:var(--txt)}
+  .tot{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);display:flex;justify-content:space-between;font-size:13px}
+  .tot b{font-weight:650}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:14px;font-size:11.5px;color:var(--dim)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{text-align:left;color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:0 0 8px}
+  td{padding:7px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+  td.n{text-align:right}
+  .pos{color:var(--good)} .neg{color:var(--bad)}
+  .note{color:var(--dim);font-size:11.5px;margin-top:12px}
+  .pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10.5px;letter-spacing:.03em}
+  .measured{background:rgba(48,163,108,.15);color:#59d499;border:1px solid rgba(48,163,108,.35)}
+  .est{background:rgba(255,153,0,.12);color:#ffb84d;border:1px solid rgba(255,153,0,.3)}
+</style>
+</head>
+<body>
+  <h1>Same app, two clouds — $120 credit each</h1>
+  <div class="sub">Spotify AI analytics (FastAPI + Postgres/pgvector, live on both). AWS line = measured invoice, Oct 2026. GCP line = live resource shape × Stockholm SKU prices read from the Cloud Billing Catalog today.</div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Monthly burn &nbsp;<span class="pill measured">AWS measured</span> <span class="pill est">GCP estimate</span></h2>
+
+      <div class="row">
+        <div class="lbl" style="color:var(--gcp)">GCP app stack</div>
+        <div class="track">
+          <div class="seg" style="width:29.7%;background:var(--gcp)"></div>
+          <div class="seg" style="width:8.5%;background:#1a73e8"></div>
+          <div class="seg" style="width:4.6%;background:#669df6"></div>
+        </div>
+        <div class="val">$13.29</div>
+      </div>
+      <div class="row" style="margin-top:-2px">
+        <div class="lbl"></div>
+        <div style="font-size:11px;color:var(--dim)">Cloud SQL $11.54 · Cloud Run $1.50 · rest $0.25</div>
+        <div></div>
+      </div>
+
+      <div class="row">
+        <div class="lbl" style="color:var(--aws)">AWS app stack</div>
+        <div class="track">
+          <div class="seg" style="width:26.5%;background:#c77800"></div>
+          <div class="seg" style="width:5.3%;background:#9a5c00"></div>
+          <div class="seg" style="width:8.3%;background:#ffb84d"></div>
+          <div class="seg" style="width:5.6%;background:#5c3d00"></div>
+          <div class="seg" style="width:0.6%;background:#8a6a2f"></div>
+        </div>
+        <div class="val">$20.53</div>
+      </div>
+      <div class="row" style="margin-top:-2px">
+        <div class="lbl"></div>
+        <div style="font-size:11px;color:var(--dim)">RDS $14.25 · IPv4 $3.71 · EBS $2.50 · EC2 compute $0.00</div>
+        <div></div>
+      </div>
+
+      <div class="row">
+        <div class="lbl" style="color:var(--bad)">us-east-1 leftovers</div>
+        <div class="track">
+          <div class="seg" style="width:34.7%;background:#b3383c"></div>
+          <div class="seg" style="width:26.6%;background:#8f2c2f"></div>
+          <div class="seg" style="width:16.6%;background:#6d2224"></div>
+          <div class="seg" style="width:8.0%;background:#4e191b"></div>
+        </div>
+        <div class="val" style="color:var(--bad)">$38.75</div>
+      </div>
+      <div class="row" style="margin-top:-2px">
+        <div class="lbl"></div>
+        <div style="font-size:11px;color:var(--dim)">2× t3.micro $15.46 · RDS MySQL $14.17 · 2× IPv4 $7.43 · EBS $1.28 — idle since 1 Oct</div>
+        <div></div>
+      </div>
+
+      <div class="legend">
+        <span><span class="dot" style="background:var(--gcp)"></span>GCP</span>
+        <span><span class="dot" style="background:var(--aws)"></span>AWS (Spotify)</span>
+        <span><span class="dot" style="background:var(--bad)"></span>AWS waste</span>
+        <span><span class="dot" style="background:var(--neutral)"></span>Lightsail VPS $17.21 = Hermes failover, not this app</span>
+      </div>
+
+      <div class="tot"><span>Measured AWS invoice, Oct 2026</span><b>$76.50</b></div>
+      <div class="tot" style="border-top:none;padding-top:4px"><span>…of which the Spotify app is</span><b style="color:var(--aws)">$20.53</b></div>
+    </div>
+
+    <div class="card">
+      <h2>What $120 per provider buys</h2>
+      <table>
+        <tr><th>Path</th><th class="n">$/mo</th><th class="n">Runs out</th><th class="n">Left @ 6 mo</th></tr>
+        <tr><td>GCP as built</td><td class="n">13.29</td><td class="n">9.0 mo</td><td class="n pos">+$40.26</td></tr>
+        <tr><td>AWS as built</td><td class="n">20.53</td><td class="n">5.8 mo</td><td class="n neg">−$3.17</td></tr>
+        <tr><td>AWS, free-plan compute lapses</td><td class="n">33.09</td><td class="n">3.6 mo</td><td class="n neg">−$78.53</td></tr>
+        <tr><td>Both clouds left running</td><td class="n">33.82</td><td class="n">3.5 mo</td><td class="n neg">−$82.91</td></tr>
+      </table>
+      <div class="note">GCP leaves <b style="color:var(--good)">$43 more</b> credit at six months — roughly double, because it already ran out and then some. The gap is two lines: RDS bills 1.55× Cloud SQL's f1-micro, and Cloud Run bills nothing while idle.</div>
+
+      <h2 style="margin-top:22px">The real lever is not the cloud</h2>
+      <table>
+        <tr><th>Action</th><th class="n">$/mo back</th><th class="n">Extra credit / 3 mo</th></tr>
+        <tr><td>Delete the us-east-1 leftovers</td><td class="n pos">+38.75</td><td class="n pos">+$116</td></tr>
+        <tr><td>Pick one cloud, stop the other</td><td class="n pos">+13.29</td><td class="n pos">+$40</td></tr>
+        <tr><td>Keep both</td><td class="n">0</td><td class="n">0</td></tr>
+      </table>
+      <div class="note">$38.75/mo of idle us-east-1 capacity costs <b>1.9× the entire live Spotify stack</b>. Killing it restores the AWS credit faster than any migration.</div>
+    </div>
+  </div>
+</body>
+</html>
