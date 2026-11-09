@@ -2,13 +2,23 @@
 #
 # Purpose: give the app *one* stable OpenAI-compatible endpoint (`/v1`) whose
 # model aliases can be re-pointed at any upstream without redeploying the app.
-# Today every alias proxies the OpenCode Go API; adding Vertex/Bedrock/Azure
-# later is a config edit, not a code change.
 #
-# The app talks to this gateway on 127.0.0.1:4000 and falls back to OpenCode Go
-# directly (LLM_FALLBACK_*) when the gateway is down.
+# Three rails are exposed behind that one endpoint:
+#
+#   * OpenCode Go    — the deployment default (`spotify-chat` and friends);
+#   * Vertex AI      — the project's own service account (`spotify-vertex`,
+#                      `vertex-gemini-*`), used when the OpenCode rail fails;
+#   * 9Router        — the rotating Gemini pool (`gemini-*-strict`), proxied
+#                      through the operator's 9Router instance when one is
+#                      reachable.  No key ⇒ those aliases fail and the router's
+#                      fallbacks take the request to Vertex instead.
+#
+# Every credential is read from the environment.  Nothing in this file is a
+# secret: `install-litellm.sh` writes /etc/spotify-ai/litellm.env (0600) and
+# mounts the Vertex service account read-only.
 
 model_list:
+  # ── OpenCode Go ─────────────────────────────────────────────────────────
   - model_name: spotify-chat            # default alias used by the chat panel
     litellm_params:
       model: openai/deepseek-v4.1-flash
@@ -48,12 +58,101 @@ model_list:
     model_info:
       mode: chat
 
+  # ── Vertex AI ───────────────────────────────────────────────────────────
+  # The service account mounted at $VERTEX_CREDENTIALS carries the permissions;
+  # no API key is involved.  `spotify-vertex` is the alias the chat panel uses
+  # when the operator picks Vertex with the LiteLLM provider.
+  - model_name: spotify-vertex
+    litellm_params:
+      model: vertex_ai/gemini-3.7-flash
+      vertex_credentials: os.environ/VERTEX_CREDENTIALS
+      vertex_project: os.environ/VERTEX_PROJECT
+      vertex_location: os.environ/VERTEX_LOCATION
+      timeout: 60
+      stream_timeout: 55
+      rpm: 600
+    model_info:
+      mode: chat
+
+  - model_name: vertex-gemini-3.7-flash
+    litellm_params:
+      model: vertex_ai/gemini-3.7-flash
+      vertex_credentials: os.environ/VERTEX_CREDENTIALS
+      vertex_project: os.environ/VERTEX_PROJECT
+      vertex_location: os.environ/VERTEX_LOCATION
+      timeout: 60
+      stream_timeout: 55
+      rpm: 600
+    model_info:
+      mode: chat
+
+  - model_name: vertex-gemini-3.8-flash
+    litellm_params:
+      model: vertex_ai/gemini-3.8-flash
+      vertex_credentials: os.environ/VERTEX_CREDENTIALS
+      vertex_project: os.environ/VERTEX_PROJECT
+      vertex_location: os.environ/VERTEX_LOCATION
+      timeout: 60
+      stream_timeout: 55
+      rpm: 600
+    model_info:
+      mode: chat
+
+  # ── 9Router · strict Gemini pool ────────────────────────────────────────
+  # `openai/…` is deliberate: 9Router speaks the OpenAI dialect, and `vx/`
+  # names the passthrough provider on the router side.  The base URL is
+  # NINEROUTER_BASE_URL because the router usually lives on the operator's own
+  # host, not inside this container.
+  - model_name: gemini-3.6-strict
+    litellm_params:
+      model: openai/vx/gemini-3.6-flash
+      api_base: os.environ/NINEROUTER_BASE_URL
+      api_key: os.environ/NINEROUTER_API_KEY
+      rpm: 120
+      tpm: 2000000
+      timeout: 20
+      stream_timeout: 18
+    model_info:
+      mode: chat
+
+  - model_name: gemini-3.7-strict
+    litellm_params:
+      model: openai/vx/gemini-3.7-flash
+      api_base: os.environ/NINEROUTER_BASE_URL
+      api_key: os.environ/NINEROUTER_API_KEY
+      rpm: 120
+      tpm: 2000000
+      timeout: 20
+      stream_timeout: 18
+    model_info:
+      mode: chat
+
+  - model_name: gemini-3.8-strict
+    litellm_params:
+      model: openai/vx/gemini-3.8-flash
+      api_base: os.environ/NINEROUTER_BASE_URL
+      api_key: os.environ/NINEROUTER_API_KEY
+      rpm: 120
+      tpm: 2000000
+      timeout: 20
+      stream_timeout: 18
+    model_info:
+      mode: chat
+
 router_settings:
-  # A failed primary retries once, then degrades to the cheap tier instead of
-  # surfacing a 5xx to the browser.
+  # A failed primary retries once, then degrades along the chain instead of
+  # surfacing a 5xx to the browser.  The strict rails end at Vertex because a
+  # pool outage should not take the chat surface down with it.
   fallbacks:
-    - spotify-chat: [spotify-chat-cheap]
+    - spotify-chat: [spotify-chat-cheap, spotify-vertex]
+    - spotify-chat-cheap: [spotify-vertex]
     - spotify-chat-pro: [spotify-chat]
+    - spotify-vertex: [spotify-chat]
+    - vertex-gemini-3.7-flash: [spotify-vertex]
+    - vertex-gemini-3.8-flash: [vertex-gemini-3.7-flash]
+    - gemini-3.8-strict: [gemini-3.7-strict, vertex-gemini-3.8-flash]
+    - gemini-3.7-strict: [gemini-3.6-strict, vertex-gemini-3.7-flash]
+    - gemini-3.6-strict: [vertex-gemini-3.7-flash]
   num_retries: 1
   timeout: 60
 
@@ -65,4 +164,4 @@ litellm_settings:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   # No database: the gateway is stateless here (no spend tracking, no virtual
-  # keys) which keeps the container under ~350 MB on a 2 GB instance.
+  # keys) which keeps the container small on the shared instance.
