@@ -43,6 +43,55 @@
 
   var QUERY_URL = "/api/chat/query";
 
+  // LLM-1 · the chat's model is a runtime choice, not a deploy.  The server is
+  // authoritative (``llm.json`` under the runtime dir, mode 0600); this module
+  // keeps the one in-page copy so every surface on the document agrees, and
+  // attaches the choice to each turn as ``provider``/``model``.
+  var LLM_URL = "/api/system/llm";
+  var LLM_TEST_URL = "/api/system/llm/test";
+  var LLM_CLEAR_KEY_URL = "/api/system/llm/key/clear";
+
+  var runtimeModel = null; // the active selection, or null for the env rail
+  var providerRegistry = null; // GET /api/system/llm → providers
+  var defaultModel = ""; // the deployment's model, for the "no choice" label
+  var modelWatchers = [];
+
+  /** Register a callback fired whenever the active selection changes. */
+  function watchModel(fn) {
+    modelWatchers.push(fn);
+    fn(runtimeModel);
+  }
+
+  /** Publish a selection to every bound surface. */
+  function announceModel(selection) {
+    runtimeModel = selection || null;
+    modelWatchers.forEach(function (fn) {
+      try {
+        fn(runtimeModel);
+      } catch (err) {
+        console.error("chat: model watcher failed", err);
+      }
+    });
+  }
+
+  /** Human label for a registry key, falling back to the key itself. */
+  function providerLabel(provider) {
+    var list = providerRegistry || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].provider === provider) return list[i].label;
+    }
+    return provider || "";
+  }
+
+  /** The registry entry for a provider key, or null. */
+  function providerSpec(provider) {
+    var list = providerRegistry || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].provider === provider) return list[i];
+    }
+    return null;
+  }
+
   // ── Small helpers ──────────────────────────────────────────────────────
 
   /** A named part of a surface. */
@@ -201,6 +250,17 @@
     // F-2 · the entity the page named, and the control that clears it.
     var contextEl = role(root, "context");
     var contextClear = role(root, "context-clear");
+    // LLM-1 · the model panel (``partials/_chat_model.html``).
+    var modelPanel = role(root, "model-panel");
+    var modelForm = role(root, "model-form");
+    var modelProvider = role(root, "model-provider");
+    var modelIdEl = role(root, "model-id");
+    var modelKeyEl = role(root, "model-key");
+    var modelCurrentEl = role(root, "model-current");
+    var modelStatusEl = role(root, "model-status");
+    var modelTestBtn = role(root, "model-test");
+    var modelClearKeyBtn = role(root, "model-clear-key");
+    var modelResetBtn = role(root, "model-reset");
 
     var urls = {
       query: root.getAttribute("data-chat-query-url") || QUERY_URL,
@@ -223,6 +283,8 @@
       // F-2 · the entity this page named, read out of this document and
       // nowhere else (``readContext`` below); ``null`` once it is cleared.
       context: readContext(),
+      // LLM-1 · the provider list is fetched once per surface, on activation.
+      modelLoaded: false,
     };
     // The surface states its own context, so a test (or the console) can read
     // it off the element instead of guessing at the chip's attributes.
@@ -542,6 +604,224 @@
       if (current && current.bubble === bubble) current = null;
     }
 
+    // ── Runtime model (LLM-1) ────────────────────────────────────────────
+    //
+    // The panel is a form because that is what a screen reader and the Enter
+    // key expect; the buttons that are not "save" are ``type="button"`` so
+    // Enter on the model id never probes the rail by accident.
+
+    function setModelStatus(message, tone) {
+      if (!modelStatusEl) return;
+      modelStatusEl.textContent = message || "";
+      if (tone) modelStatusEl.setAttribute("data-tone", tone);
+      else modelStatusEl.removeAttribute("data-tone");
+    }
+
+    function fillProviders(providers) {
+      if (!modelProvider) return;
+      modelProvider.innerHTML = "";
+      (providers || []).forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = item.provider;
+        option.textContent = item.label + (item.has_key ? " · key set" : "");
+        modelProvider.appendChild(option);
+      });
+    }
+
+    function syncModelControls() {
+      var selection = runtimeModel;
+      var label = selection
+        ? providerLabel(selection.provider) + " · " + selection.model
+        : "deployment default" + (defaultModel ? " · " + defaultModel : "");
+      if (modelCurrentEl) modelCurrentEl.textContent = label;
+      if (selection && modelProvider) modelProvider.value = selection.provider;
+      if (selection && modelIdEl) modelIdEl.value = selection.model;
+      if (modelKeyEl) {
+        modelKeyEl.value = "";
+        modelKeyEl.placeholder =
+          selection && selection.has_key
+            ? "a key is stored — paste a new one to replace it"
+            : "paste a key — stored, never shown again";
+      }
+      root.setAttribute(
+        "data-chat-model",
+        selection ? selection.provider : ""
+      );
+    }
+
+    /** Load the registry and the persisted choice, then paint the panel. */
+    function loadModelConfig() {
+      if (!modelPanel) return Promise.resolve(null);
+      return fetch(LLM_URL, { headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (data) {
+          providerRegistry = data.providers || [];
+          defaultModel = (data.default && data.default.model) || "";
+          fillProviders(providerRegistry);
+          var picked = data.selection
+            ? data.selection.provider
+            : (data.default && data.default.provider) || "";
+          var spec = providerSpec(picked);
+          if (modelProvider && picked) modelProvider.value = picked;
+          if (modelIdEl && !data.selection && spec) {
+            modelIdEl.value = spec.default_model || "";
+          }
+          announceModel(data.selection);
+          syncModelControls();
+          return data;
+        })
+        .catch(function (err) {
+          setModelStatus("Could not load providers: " + err.message, "error");
+          return null;
+        });
+    }
+
+    function onProviderChange() {
+      var provider = modelProvider ? modelProvider.value : "";
+      var spec = providerSpec(provider);
+      if (spec) {
+        if (modelIdEl) modelIdEl.value = spec.default_model || "";
+        if (modelKeyEl) {
+          modelKeyEl.placeholder = spec.has_key
+            ? "a key is stored — paste a new one to replace it"
+            : "paste a key — stored, never shown again";
+        }
+        setModelStatus(spec.note || "");
+      }
+    }
+
+    function saveModel(event) {
+      if (event) event.preventDefault();
+      if (!modelProvider || !modelIdEl) return;
+      var provider = modelProvider.value;
+      var model = (modelIdEl.value || "").trim();
+      if (!provider || !model) {
+        setModelStatus("Pick a provider and a model id.", "error");
+        return;
+      }
+      var body = { provider: provider, model: model };
+      // An empty key leaves the stored one alone, so re-saving a model does
+      // not force the owner to paste the same secret again.
+      if (modelKeyEl && modelKeyEl.value) body.api_key = modelKeyEl.value;
+      setModelStatus("Saving…");
+      fetch(LLM_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+        .then(function (response) {
+          return response
+            .json()
+            .catch(function () {
+              return {};
+            })
+            .then(function (data) {
+              if (!response.ok) {
+                throw new Error(data.detail || "HTTP " + response.status);
+              }
+              return data;
+            });
+        })
+        .then(function () {
+          if (modelKeyEl) modelKeyEl.value = "";
+          return loadModelConfig().then(function () {
+            setModelStatus(
+              "Using " + providerLabel(provider) + " · " + model + ".",
+              "ok"
+            );
+          });
+        })
+        .catch(function (err) {
+          setModelStatus("Save failed: " + err.message, "error");
+        });
+    }
+
+    function testModel() {
+      setModelStatus("Testing…");
+      fetch(LLM_TEST_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+        .then(function (response) {
+          return response
+            .json()
+            .catch(function () {
+              return {};
+            })
+            .then(function (data) {
+              if (!response.ok) {
+                throw new Error(data.detail || "HTTP " + response.status);
+              }
+              return data;
+            });
+        })
+        .then(function (data) {
+          if (data.ok) {
+            setModelStatus(
+              "OK · " +
+                data.model +
+                " · " +
+                data.latency_ms +
+                " ms" +
+                (data.reply ? " · " + data.reply : ""),
+              "ok"
+            );
+          } else {
+            setModelStatus(
+              "Test failed · " + (data.error || "unknown error"),
+              "error"
+            );
+          }
+        })
+        .catch(function (err) {
+          setModelStatus("Test failed: " + err.message, "error");
+        });
+    }
+
+    function clearModelKey() {
+      var provider = modelProvider ? modelProvider.value : "";
+      if (!provider) return;
+      setModelStatus("Clearing key…");
+      fetch(LLM_CLEAR_KEY_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: provider }),
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function () {
+          return loadModelConfig().then(function () {
+            setModelStatus("Key cleared for " + providerLabel(provider) + ".", "ok");
+          });
+        })
+        .catch(function (err) {
+          setModelStatus("Clear failed: " + err.message, "error");
+        });
+    }
+
+    function resetModel() {
+      setModelStatus("Resetting…");
+      fetch(LLM_URL, { method: "DELETE" })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function () {
+          return loadModelConfig().then(function () {
+            setModelStatus("Back to the deployment default.", "ok");
+          });
+        })
+        .catch(function (err) {
+          setModelStatus("Reset failed: " + err.message, "error");
+        });
+    }
+
     /** Ask a question and stream the answer into a new assistant bubble. */
     function ask(question) {
       var trimmed = (question || "").trim();
@@ -590,6 +870,12 @@
       // request carries no context at all, and the server then routes the
       // question exactly as it was typed.
       if (state.context) payload.context = state.context;
+      // LLM-1 · the model this surface is set to.  Both halves travel
+      // together; a provider with no model is not a choice the server takes.
+      if (runtimeModel && runtimeModel.provider && runtimeModel.model) {
+        payload.provider = runtimeModel.provider;
+        payload.model = runtimeModel.model;
+      }
 
       var request = {
         method: "POST",
@@ -802,6 +1088,20 @@
 
     // ── Composer wiring ──────────────────────────────────────────────────
 
+    // LLM-1 · the model panel shares the composer's surface; bind it even when
+    // the panel is absent (older markup, or a page that opts out) so nothing
+    // below has to guard each control again.
+    if (modelForm) modelForm.addEventListener("submit", saveModel);
+    if (modelProvider) modelProvider.addEventListener("change", onProviderChange);
+    if (modelTestBtn) modelTestBtn.addEventListener("click", testModel);
+    if (modelClearKeyBtn) {
+      modelClearKeyBtn.addEventListener("click", clearModelKey);
+    }
+    if (modelResetBtn) modelResetBtn.addEventListener("click", resetModel);
+    if (modelPanel) watchModel(function () {
+      syncModelControls();
+    });
+
     function updateInputHeight() {
       if (!input) return;
       input.style.height = "auto";
@@ -900,6 +1200,10 @@
           resume();
         }
         if (threadList && !state.threadsLoaded) loadThreads();
+        if (modelPanel && !state.modelLoaded) {
+          state.modelLoaded = true;
+          loadModelConfig();
+        }
         if (input) input.focus();
         return api;
       },
@@ -916,6 +1220,10 @@
       /** F-2 · the entity this surface is asking about, or null. */
       context: function () {
         return state.context;
+      },
+      /** LLM-1 · the runtime model this surface asks with, or null. */
+      model: function () {
+        return runtimeModel;
       },
       clearContext: clearContext,
       resume: resume,

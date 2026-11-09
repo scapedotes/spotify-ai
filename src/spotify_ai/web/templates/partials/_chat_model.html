@@ -1,0 +1,62 @@
+{# =========================================================================
+   Runtime model selector (LLM-1)
+   =========================================================================
+   Every chat surface can switch the model it talks to without a redeploy: the
+   owner picks a provider, types a model id, and pastes that provider's API key.
+   ``/api/system/llm`` persists the choice (``llm.json``, mode 0600) and the key
+   is write-only — it is never sent back to the browser, so the panel only ever
+   learns whether one is stored.
+
+   Included by ``chat.html`` and ``partials/_chat_sheet.html``; ``chat.js`` binds
+   per ``[data-chat-surface]``, so both surfaces share this markup verbatim.  It
+   ships collapsed (a ``<details>``): the composer stays the page, and opening
+   the panel is one gesture.
+   ========================================================================= #}
+<details
+  class="ui-chat-model"
+  data-chat-role="model-panel"
+  data-testid="chat-model-panel"
+>
+  <summary class="ui-chat-model-summary">
+    <span class="ui-chat-model-label">Model</span>
+    <span class="ui-chat-model-current" data-chat-role="model-current" data-testid="chat-model-current">loading…</span>
+  </summary>
+  <form class="ui-chat-model-form" data-chat-role="model-form" autocomplete="off">
+    <label class="ui-chat-model-field">
+      <span class="ui-chat-model-field-label">Provider</span>
+      <select class="ui-select" data-chat-role="model-provider" data-testid="chat-model-provider">
+        <option value="">Loading providers…</option>
+      </select>
+    </label>
+    <label class="ui-chat-model-field">
+      <span class="ui-chat-model-field-label">Model id</span>
+      <input
+        class="ui-input"
+        type="text"
+        data-chat-role="model-id"
+        data-testid="chat-model-id"
+        placeholder="e.g. deepseek-v4.1-flash"
+        spellcheck="false"
+      >
+    </label>
+    <label class="ui-chat-model-field">
+      <span class="ui-chat-model-field-label">API key</span>
+      <input
+        class="ui-input"
+        type="password"
+        data-chat-role="model-key"
+        data-testid="chat-model-key"
+        placeholder="paste a key — stored, never shown again"
+        autocomplete="off"
+        spellcheck="false"
+      >
+    </label>
+    <div class="ui-chat-model-actions">
+      <button type="submit" class="ui-btn ui-btn-primary" data-chat-role="model-save" data-testid="chat-model-save">Use this model</button>
+      <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="model-test" data-testid="chat-model-test">Test</button>
+      <button type="button" class="ui-btn ui-btn-ghost" data-chat-role="model-clear-key" data-testid="chat-model-clear-key">Clear key</button>
+      <button type="button" class="ui-btn ui-btn-ghost" data-chat-role="model-reset" data-testid="chat-model-reset">Reset</button>
+    </div>
+    <p class="ui-chat-model-status" data-chat-role="model-status" data-testid="chat-model-status" role="status" aria-live="polite"></p>
+  </form>
+</details>

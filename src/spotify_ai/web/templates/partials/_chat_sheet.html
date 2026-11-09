@@ -141,6 +141,9 @@
     >&times;</button>
   </div>
 
+  {# LLM-1 · switch the model this sheet talks to without leaving the page. #}
+  {% include "partials/_chat_model.html" %}
+
   <div class="ui-chat-sheet-input">
     <form class="chat-input-form ui-chat-form" data-chat-role="form" autocomplete="off">
       <textarea

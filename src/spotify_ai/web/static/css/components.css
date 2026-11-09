@@ -564,6 +564,78 @@
   border-top: var(--hairline) solid var(--border-subtle);
 }
 
+/* ── LLM-1 · the runtime model panel ─────────────────────────────────────
+   One collapsible block above the composer, on both surfaces.  Collapsed it
+   is a single line — what is answering right now — so it costs the transcript
+   no room until someone opens it. */
+.ui-chat-model {
+  margin: 0 var(--space-md) var(--space-xs);
+  border: var(--hairline) solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.ui-chat-model[open] {
+  padding-bottom: var(--space-xs);
+}
+
+.ui-chat-model-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: var(--tap-min);
+  padding: 0 var(--space-xs);
+  cursor: pointer;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.ui-chat-model-label {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.ui-chat-model-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-chat-model-form {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-xs);
+  border-top: var(--hairline) solid var(--border-subtle);
+}
+
+.ui-chat-model-field {
+  display: grid;
+  gap: var(--space-3xs);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+}
+
+.ui-chat-model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.ui-chat-model-status {
+  min-block-size: var(--space-md);
+  margin: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+}
+
+.ui-chat-model-status[data-tone="ok"] {
+  color: var(--color-success);
+}
+
+.ui-chat-model-status[data-tone="error"] {
+  color: var(--color-danger);
+}
+
 .ui-chat-stop {
   align-self: flex-end;
 }

@@ -65,6 +65,9 @@ UI_API_PREFIXES = (
 #: still key-protected for every other caller.
 UI_ACTION_API_PATHS = (
     "/api/system/cache/flush",  # system_status.html — "Flush cache" button
+    "/api/system/llm",  # chat.html — save provider/model/key (POST, DELETE)
+    "/api/system/llm/test",  # chat.html — probe the chosen rail
+    "/api/system/llm/key/clear",  # chat.html — forget a stored key
 )
 
 
@@ -96,6 +99,7 @@ UI_READONLY_API_PATHS = (
     "/api/system/status",
     "/api/system/scheduler",
     "/api/system/learning",
+    "/api/system/llm",  # chat.html — the provider registry + active choice
 )
 
 

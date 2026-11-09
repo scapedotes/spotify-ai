@@ -45,6 +45,7 @@ from spotify_ai.ai.sql_engine import (
 )
 from spotify_ai.ai.surface_context import SurfaceContext, resolve_question
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.ai import runtime_llm
 from spotify_ai.config.settings import Settings
 from spotify_ai.api.streaming import (
     CLOUD_RUN_MAX_REQUEST_SECONDS,
@@ -221,6 +222,19 @@ class ChatQueryRequest(BaseModel):
             "question reaches the router exactly as it was typed."
         ),
     )
+    provider: str = Field(
+        "",
+        max_length=64,
+        description=(
+            "Runtime provider override for this turn (see /api/system/llm). "
+            "Empty uses the persisted selection, or the deployment's rail."
+        ),
+    )
+    model: str = Field(
+        "",
+        max_length=255,
+        description="Runtime model override for this turn; empty as above.",
+    )
 
 
 class ChatQueryResponse(BaseModel):
@@ -362,6 +376,17 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 yield event
 
     async def _event_stream_inner(turn: SpanHandle) -> AsyncGenerator[Any]:
+        # Runtime model selection is per-request state, never shared state: the
+        # ContextVar override is set here (the request's own context) and reset
+        # in the finally below.  Only the chat rail reads it, so the
+        # background/enrichment rails stay pinned to the deployment model.
+        override_token = runtime_llm.set_override(
+            runtime_llm.selection_from_request(
+                svc.llm.settings,
+                provider=body.provider or None,
+                model=body.model or None,
+            )
+        )
         lifecycle.open_connection()
         global_telemetry.track_sse_connect()
         close_reason = REASON_COMPLETE
@@ -536,6 +561,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             # abort (the generator is cancelled) — always exactly once, so the
             # active-connection count cannot leak.  Nothing is yielded here: a
             # cancelled generator cannot write to a client that is gone.
+            runtime_llm.reset_override(override_token)
             lifecycle.close(close_reason)
             global_telemetry.track_sse_disconnect()
 

@@ -66,6 +66,9 @@
     <button class="chat-error-dismiss" id="chat-error-dismiss" data-chat-role="error-dismiss" aria-label="Dismiss error">&times;</button>
   </div>
 
+  {# LLM-1 · pick the model this surface talks to, and store its key. #}
+  {% include "partials/_chat_model.html" %}
+
   <!-- Input bar -->
   <div class="chat-input-bar">
     <form class="chat-input-form" id="chat-form" data-chat-role="form" autocomplete="off">

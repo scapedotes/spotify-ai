@@ -30,6 +30,7 @@ from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.abstract.openai_compat import OpenAICompatibleClient
 from spotify_ai.ai.abstract.service import UniversalLLMService
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.ai import runtime_llm
 from spotify_ai.config.settings import Settings
 from spotify_ai.observability.instruments import llm_span
 
@@ -75,6 +76,8 @@ class LLMClient:
         self._aws_bedrock_client: AWSBedrockClient | None = None
         self._universal_service: UniversalLLMService | None = None
         self._compat_client: OpenAICompatibleClient | None = None
+        self._compat_signature = ""
+        self._universal_signature = ""
         self._active_provider: str = ""  # populated during invoke for transparency
         self._active_model: str = ""
 
@@ -83,14 +86,32 @@ class LLMClient:
     @property
     def _rail_provider(self) -> str:
         """Return the provider name for this client's rail."""
+        selection = self._runtime_selection
+        if selection is not None:
+            return selection.kind
         if self.rail == "chat":
             return self.settings.llm_provider
         return str(self.settings.get_llm_config(self.rail).get("provider", ""))
 
     @property
+    def _runtime_selection(self) -> runtime_llm.RuntimeSelection | None:
+        """The runtime override for the chat rail, if one is installed.
+
+        Only the interactive rail honours it: background/enrichment work is
+        intentionally pinned to the deployment's configured model.
+        """
+        if self.rail != "chat":
+            return None
+        return runtime_llm.current_selection(self.settings)
+
+    @property
     def _rail_config(self) -> dict[str, Any]:
         """Return the provider config dict for this client's rail."""
-        return self.settings.get_llm_config(self.rail)
+        config = self.settings.get_llm_config(self.rail)
+        selection = self._runtime_selection
+        if selection is not None:
+            config = runtime_llm.apply_to_config(selection, config, self.settings)
+        return config
 
     # ── Internal: transport helpers ─────────────────────────────────────────
 
@@ -114,17 +135,21 @@ class LLMClient:
 
     def _ensure_compat_client(self) -> OpenAICompatibleClient:
         """Lazy-init the OpenAI-compatible client (LiteLLM → OpenCode Go)."""
-        if self._compat_client is None:
-            self._compat_client = OpenAICompatibleClient(
-                self.settings.get_llm_config()
-            )
+        signature = runtime_llm.config_signature(self._runtime_selection)
+        if self._compat_client is None or signature != self._compat_signature:
+            self._compat_client = OpenAICompatibleClient(self._rail_config)
+            self._compat_signature = signature
         return self._compat_client
 
     def _ensure_universal_service(self) -> UniversalLLMService:
         """Lazy-init a UniversalLLMService for the client's rail provider."""
-        if self._universal_service is None:
+        signature = (
+            runtime_llm.config_signature(self._runtime_selection) or f"rail:{self.rail}"
+        )
+        if self._universal_service is None or signature != self._universal_signature:
             provider = self._rail_provider
             self._universal_service = UniversalLLMService(provider, self._rail_config)
+            self._universal_signature = signature
         return self._universal_service
 
     # ── Connectivity check ──────────────────────────────────────────────────
@@ -191,9 +216,13 @@ class LLMClient:
         :meth:`invoke` (via ``_provider_info``) for that.
         """
         if self.settings.llm_provider == "openai_compatible":
+            selection = self._runtime_selection
+            default_model = (
+                selection.model if selection is not None else self.settings.llm_model
+            )
             return {
                 "provider": self._active_provider or "openai_compatible",
-                "model": self._active_model or self.settings.llm_model,
+                "model": self._active_model or default_model,
             }
         if self.settings.llm_provider == "proxy":
             return {"provider": "proxy", "model": self.settings.proxy_model}

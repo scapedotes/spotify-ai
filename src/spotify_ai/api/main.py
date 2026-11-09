@@ -30,6 +30,7 @@ from spotify_ai.api.cultural_routes import router as cultural_router
 from spotify_ai.api.enrich_routes import router as enrich_router
 from spotify_ai.api.gdpr_routes import router as gdpr_router
 from spotify_ai.api.insight_routes import router as insight_router
+from spotify_ai.api.llm_routes import router as llm_router
 from spotify_ai.api.quiz_routes import router as quiz_router
 from spotify_ai.api.recommend_routes import router as recommend_router
 
@@ -319,6 +320,9 @@ def create_app() -> FastAPI:
     # GET /api/system/trace/{correlation_id} — the observability router.
     app.include_router(observability_router)
     app.include_router(system_router)
+    # Runtime provider/model selection for the chat surface — the UI persists a
+    # choice (and an API key) here instead of a redeploy changing the rail.
+    app.include_router(llm_router)
     app.include_router(taste_router)
     app.include_router(ui_router)
     app.include_router(visualizer_router)

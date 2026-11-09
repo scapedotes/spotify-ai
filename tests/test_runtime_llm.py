@@ -1,0 +1,329 @@
+"""Tests for the runtime LLM provider selection (LLM-1).
+
+Two layers are covered: the storage/translation module
+(``spotify_ai.ai.runtime_llm``) and the HTTP surface the chat page calls
+(``spotify_ai.api.llm_routes``).  The contract that matters most is that an API
+key goes in and never comes back out.
+"""
+
+import json
+import stat
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from spotify_ai.ai import runtime_llm
+from spotify_ai.api.llm_routes import router as llm_router
+from spotify_ai.config.settings import Settings
+
+
+@pytest.fixture()
+def settings(tmp_path) -> Settings:
+    """Settings pointed at a throwaway runtime dir so real state is untouched."""
+    return Settings(
+        runtime_dir=str(tmp_path),
+        llm_provider="proxy",
+        llm_model="spotify-chat",
+        gcp_vertexai_project_id="test-project",
+        gcp_vertexai_location="us-central1",
+    )
+
+
+@pytest.fixture()
+def client(settings: Settings) -> TestClient:
+    app = FastAPI()
+    app.state.session_settings = settings
+    app.include_router(llm_router)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+class TestRuntimeSelection:
+    """Persistence, key handling, and request-local overrides."""
+
+    def test_no_selection_until_one_is_saved(self, settings: Settings) -> None:
+        assert runtime_llm.get_selection(settings) is None
+
+    def test_set_and_get_roundtrip(self, settings: Settings) -> None:
+        saved = runtime_llm.set_selection(
+            settings, provider="opencode_go", model="deepseek-v4.1-flash"
+        )
+
+        assert saved.provider == "opencode_go"
+        assert saved.model == "deepseek-v4.1-flash"
+        # The registry default is applied when no base URL is given.
+        assert saved.base_url == "https://opencode.ai/zen/go/v1"
+
+        loaded = runtime_llm.get_selection(settings)
+        assert loaded is not None
+        assert (loaded.provider, loaded.model, loaded.base_url) == (
+            "opencode_go",
+            "deepseek-v4.1-flash",
+            "https://opencode.ai/zen/go/v1",
+        )
+
+    def test_state_file_is_private(self, settings: Settings) -> None:
+        runtime_llm.set_selection(
+            settings,
+            provider="openai",
+            model="gpt-5-mini",
+            api_key="sk-secret",
+        )
+
+        path = runtime_llm._state_path(settings)
+        mode = stat.S_IMODE(path.stat().st_mode)
+        assert mode == 0o600
+
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        assert raw["keys"]["openai"] == "sk-secret"
+
+    def test_key_is_never_part_of_the_public_selection(
+        self, settings: Settings
+    ) -> None:
+        selection = runtime_llm.set_selection(
+            settings,
+            provider="openai",
+            model="gpt-5-mini",
+            api_key="sk-secret",
+        )
+
+        public = selection.as_public()
+        assert "sk-secret" not in json.dumps(public)
+        assert public["has_key"] is True
+
+    def test_empty_key_leaves_the_stored_one_alone(self, settings: Settings) -> None:
+        runtime_llm.set_selection(
+            settings, provider="openai", model="gpt-5-mini", api_key="sk-keep"
+        )
+        runtime_llm.set_selection(settings, provider="openai", model="gpt-5.1")
+
+        loaded = runtime_llm.get_selection(settings)
+        assert loaded is not None
+        assert loaded.api_key == "sk-keep"
+
+    def test_clear_key_and_selection(self, settings: Settings) -> None:
+        runtime_llm.set_selection(
+            settings, provider="openai", model="gpt-5-mini", api_key="sk-secret"
+        )
+        runtime_llm.clear_key(settings, "openai")
+        loaded = runtime_llm.get_selection(settings)
+        assert loaded is not None
+        assert loaded.api_key == ""
+
+        runtime_llm.clear_selection(settings)
+        assert runtime_llm.get_selection(settings) is None
+
+    def test_unknown_provider_and_empty_model_are_rejected(
+        self, settings: Settings
+    ) -> None:
+        with pytest.raises(ValueError, match="Unknown provider"):
+            runtime_llm.set_selection(settings, provider="nope", model="m")
+        with pytest.raises(ValueError, match="model id is required"):
+            runtime_llm.set_selection(settings, provider="openai", model="   ")
+
+    def test_env_key_is_used_and_reported(
+        self, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENCODE_GO_API_KEY", "env-key")
+        rows = {row["provider"]: row for row in runtime_llm.list_providers(settings)}
+        assert rows["opencode_go"]["has_key"] is True
+        assert "env-key" not in json.dumps(rows)
+
+        selection = runtime_llm.set_selection(
+            settings, provider="opencode_go", model="deepseek-v4.1-flash"
+        )
+        assert selection.api_key == "env-key"
+
+    def test_override_wins_for_one_request(self, settings: Settings) -> None:
+        runtime_llm.set_selection(settings, provider="openai", model="gpt-5-mini")
+        override = runtime_llm.RuntimeSelection(provider="opencode_go", model="x")
+        token = runtime_llm.set_override(override)
+        try:
+            current = runtime_llm.current_selection(settings)
+            assert current is not None
+            assert current.provider == "opencode_go"
+        finally:
+            runtime_llm.reset_override(token)
+        current = runtime_llm.current_selection(settings)
+        assert current is not None
+        assert current.provider == "openai"
+
+    def test_selection_from_request_supplies_the_key_from_the_store(
+        self, settings: Settings
+    ) -> None:
+        runtime_llm.set_selection(
+            settings, provider="openai", model="gpt-5-mini", api_key="sk-store"
+        )
+
+        selection = runtime_llm.selection_from_request(
+            settings, provider=None, model=None
+        )
+        assert selection is None  # nothing named in the request
+
+        selection = runtime_llm.selection_from_request(
+            settings, provider="openai", model=None
+        )
+        assert selection is not None
+        assert selection.model == "gpt-5-mini"
+        assert selection.api_key == "sk-store"
+
+    def test_apply_to_config_targets_the_openai_compatible_rail(
+        self, settings: Settings
+    ) -> None:
+        selection = runtime_llm.RuntimeSelection(
+            provider="9router",
+            model="gemini-3.6-strict",
+            base_url="http://127.0.0.1:20128/v1",
+            api_key="router-key",
+        )
+        merged = runtime_llm.apply_to_config(selection, {}, settings)
+        assert merged["provider"] == "openai_compatible"
+        assert merged["model"] == "gemini-3.6-strict"
+        assert merged["endpoint"] == "http://127.0.0.1:20128/v1/chat/completions"
+        assert merged["api_key"] == "router-key"
+
+    def test_apply_to_config_targets_vertex(self, settings: Settings) -> None:
+        selection = runtime_llm.RuntimeSelection(
+            provider="vertex_ai", model="gemini-3.7-flash"
+        )
+        merged = runtime_llm.apply_to_config(selection, {}, settings)
+        assert merged["provider"] == "google_vertexai"
+        assert merged["project_id"] == "test-project"
+        assert merged["location"] == "us-central1"
+        assert merged["model_id"] == "gemini-3.7-flash"
+
+    def test_config_signature_changes_with_the_selection(self) -> None:
+        first = runtime_llm.RuntimeSelection(provider="openai", model="a")
+        second = runtime_llm.RuntimeSelection(provider="openai", model="b")
+        assert runtime_llm.config_signature(None) == ""
+        assert runtime_llm.config_signature(first) != runtime_llm.config_signature(
+            second
+        )
+
+
+class TestLLMRoutes:
+    """The HTTP surface the chat panel drives."""
+
+    def test_get_lists_providers_and_reports_no_secret(
+        self, client: TestClient, settings: Settings
+    ) -> None:
+        runtime_llm.set_selection(
+            settings, provider="openai", model="gpt-5-mini", api_key="sk-secret"
+        )
+
+        resp = client.get("/api/system/llm")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["default"] == {"provider": "proxy", "model": "spotify-chat"}
+        providers = {row["provider"] for row in data["providers"]}
+        assert {"opencode_go", "litellm", "9router", "google", "openai"} <= providers
+        assert data["selection"]["provider"] == "openai"
+        assert data["selection"]["has_key"] is True
+        assert "sk-secret" not in resp.text
+
+    def test_post_persists_and_returns_the_public_selection(
+        self, client: TestClient, settings: Settings
+    ) -> None:
+        resp = client.post(
+            "/api/system/llm",
+            json={
+                "provider": "opencode_go",
+                "model": "deepseek-v4.1-flash",
+                "api_key": "sk-live",
+            },
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["selection"]["provider"] == "opencode_go"
+        assert resp.json()["selection"]["has_key"] is True
+        assert "sk-live" not in resp.text
+
+        stored = runtime_llm.get_selection(settings)
+        assert stored is not None
+        assert stored.api_key == "sk-live"
+
+    def test_post_rejects_a_bad_provider(self, client: TestClient) -> None:
+        resp = client.post(
+            "/api/system/llm", json={"provider": "nope", "model": "whatever"}
+        )
+        assert resp.status_code == 400
+        assert "Unknown provider" in resp.json()["detail"]
+
+    def test_clear_key_endpoint(self, client: TestClient, settings: Settings) -> None:
+        runtime_llm.set_selection(
+            settings, provider="openai", model="gpt-5-mini", api_key="sk-secret"
+        )
+
+        resp = client.post("/api/system/llm/key/clear", json={"provider": "openai"})
+
+        assert resp.status_code == 200
+        assert resp.json() == {"cleared": "openai"}
+        loaded = runtime_llm.get_selection(settings)
+        assert loaded is not None
+        assert loaded.api_key == ""
+
+    def test_delete_drops_the_selection(
+        self, client: TestClient, settings: Settings
+    ) -> None:
+        runtime_llm.set_selection(settings, provider="openai", model="gpt-5-mini")
+
+        resp = client.delete("/api/system/llm")
+
+        assert resp.status_code == 200
+        assert resp.json() == {"selection": None}
+        assert runtime_llm.get_selection(settings) is None
+
+    def test_test_endpoint_requires_a_selection(self, client: TestClient) -> None:
+        resp = client.post("/api/system/llm/test")
+        assert resp.status_code == 400
+
+    def test_test_endpoint_reports_the_probe(
+        self,
+        client: TestClient,
+        settings: Settings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        runtime_llm.set_selection(settings, provider="openai", model="gpt-5-mini")
+
+        class FakeClient:
+            def __init__(self, settings: Settings) -> None:
+                self._active_provider = "openai"
+                self._active_model = "gpt-5-mini"
+
+            async def invoke(self, *_args, **_kwargs) -> str:
+                return "OK"
+
+        monkeypatch.setattr("spotify_ai.api.llm_routes.LLMClient", FakeClient)
+
+        resp = client.post("/api/system/llm/test")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ok"] is True
+        assert data["model"] == "gpt-5-mini"
+        assert data["reply"] == "OK"
+
+    def test_test_endpoint_reports_a_failure_without_a_500(
+        self,
+        client: TestClient,
+        settings: Settings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        runtime_llm.set_selection(settings, provider="openai", model="gpt-5-mini")
+
+        class FailingClient:
+            def __init__(self, settings: Settings) -> None:
+                pass
+
+            async def invoke(self, *_args, **_kwargs) -> str:
+                raise RuntimeError("upstream refused")
+
+        monkeypatch.setattr("spotify_ai.api.llm_routes.LLMClient", FailingClient)
+
+        resp = client.post("/api/system/llm/test")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ok"] is False
+        assert "upstream refused" in data["error"]
