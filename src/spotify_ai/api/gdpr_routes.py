@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -122,13 +123,18 @@ async def export_gdpr_data() -> JSONResponse:
                 export[table] = []
 
     total_rows = sum(len(rows) for rows in export.values())
+    # Rows come back from SQLAlchemy with real ``datetime``/``Decimal``/UUID
+    # values; Starlette's JSONResponse can only encode JSON primitives, so the
+    # export 500'd with "Object of type datetime is not JSON serializable".
     return JSONResponse(
-        content={
-            "exported_at": datetime.now(UTC).isoformat(),
-            "total_rows": total_rows,
-            "tables_included": len([t for t, r in export.items() if r]),
-            "data": export,
-        }
+        content=jsonable_encoder(
+            {
+                "exported_at": datetime.now(UTC).isoformat(),
+                "total_rows": total_rows,
+                "tables_included": len([t for t, r in export.items() if r]),
+                "data": export,
+            }
+        )
     )
 
 

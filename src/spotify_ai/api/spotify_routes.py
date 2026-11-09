@@ -137,6 +137,21 @@ async def _refresh_access_token(refresh_token: str) -> dict:
         return resp.json()
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    """Return ``value`` as a timezone-aware UTC datetime.
+
+    The OAuth rows are *written* as naive UTC (``_compute_expires_at``), but a
+    ``TIMESTAMP WITH TIME ZONE`` column hands them back aware.  Comparing the
+    two raises ``TypeError: can't compare offset-naive and offset-aware``, which
+    surfaced as a 500 on ``/api/spotify/me``.  Normalise before comparing.
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _compute_expires_at(expires_in: int | None) -> datetime | None:
     """Convert Spotify *expires_in* seconds to an absolute UTC datetime."""
     if expires_in is None:
@@ -264,8 +279,9 @@ async def spotify_callback(
         )
 
     # Enforce expiration
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if pkce_row.expires_at and now >= pkce_row.expires_at:
+    now = datetime.now(timezone.utc)
+    pkce_expires = _as_utc(pkce_row.expires_at)
+    if pkce_expires and now >= pkce_expires:
         await db.delete(pkce_row)
         await db.commit()
         raise HTTPException(
@@ -362,8 +378,9 @@ async def spotify_me(
         )
 
     # Auto-refresh if the token is expired and a refresh token exists.
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if stored.expires_at and now >= stored.expires_at:
+    now = datetime.now(timezone.utc)
+    expires_at = _as_utc(stored.expires_at)
+    if expires_at and now >= expires_at:
         if not stored.refresh_token:
             raise HTTPException(
                 status_code=401,
