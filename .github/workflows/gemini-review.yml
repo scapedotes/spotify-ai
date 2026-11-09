@@ -19,7 +19,7 @@ defaults:
 jobs:
   review:
     runs-on: 'ubuntu-latest'
-    timeout-minutes: 7
+    timeout-minutes: 12
     permissions:
       contents: 'read'
       id-token: 'write'
@@ -43,19 +43,17 @@ jobs:
         with:
           persist-credentials: 'false'
 
-      - name: 'Prepare prompt context'
+      - name: 'Collect the pull request diff'
         shell: 'bash'
         run: |-
-          mkdir -p .gemini
-          jq -n \
-            --arg repo "${REPOSITORY}" \
-            --arg pr "${PULL_REQUEST_NUMBER}" \
-            --arg context "${ADDITIONAL_CONTEXT}" \
-            '{repository: $repo, pull_request_number: $pr, additional_context: $context}' > .gemini/context.json
+          gh pr diff "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" > "${RUNNER_TEMP}/pr.diff"
+          gh pr view "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" \
+            --json title,body,baseRefName,headRefName,files > "${RUNNER_TEMP}/pr.json"
+          echo "diff lines: $(wc -l < "${RUNNER_TEMP}/pr.diff"), bytes: $(wc -c < "${RUNNER_TEMP}/pr.diff")"
         env:
+          GITHUB_TOKEN: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
           REPOSITORY: '${{ github.repository }}'
           PULL_REQUEST_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
-          ADDITIONAL_CONTEXT: '${{ inputs.additional_context }}'
 
       - name: 'Authenticate to Google Cloud'
         id: 'google_auth'
@@ -70,6 +68,8 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
           GITHUB_TOKEN: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
           GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
+          PR_DIFF: '${{ runner.temp }}/pr.diff'
+          PR_META: '${{ runner.temp }}/pr.json'
         with:
           gcp_location: '${{ vars.GOOGLE_CLOUD_LOCATION }}'
           gcp_project_id: '${{ vars.GOOGLE_CLOUD_PROJECT }}'
@@ -83,52 +83,49 @@ jobs:
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-review'
           # Explicitly set the PR number to handle `issue_comment` triggers (which GitHub treats as issues, not PRs)
-          github_pr_number: '${{ github.event.pull_request.number }}'
+          github_pr_number: '${{ github.event.pull_request.number || github.event.issue.number }}'
           settings: |-
             {
               "model": {
-                "maxSessionTurns": 25
-              },
-              "telemetry": {
-                "enabled": true,
-                "target": "local",
-                "outfile": ".gemini/telemetry.log"
-              },
-              "mcpServers": {
-                "github": {
-                  "command": "docker",
-                  "args": [
-                    "run",
-                    "-i",
-                    "--rm",
-                    "-e",
-                    "GITHUB_PERSONAL_ACCESS_TOKEN",
-                    "ghcr.io/github/github-mcp-server:v0.27.0"
-                  ],
-                  "includeTools": [
-                    "add_comment_to_pending_review",
-                    "pull_request_read",
-                    "pull_request_review_write"
-                  ],
-                  "env": {
-                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
-                  }
-                }
+                "maxSessionTurns": 12
               },
               "tools": {
-                "core": ["read_file", "search_file_content", "glob", "list_directory"]
+                "core": [
+                  "read_file",
+                  "search_file_content",
+                  "glob",
+                  "list_directory"
+                ]
               }
             }
-          extensions: |
-            [
-              "https://github.com/gemini-cli-extensions/code-review"
-            ]
-          prompt: |
-            /pr-code-review
+          prompt: |-
+            You are reviewing pull request #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }}.
 
-            Apply the review contract in `.gemini/styleguide.md` and the project rulebook in `GEMINI.md`
-            (identical to `AGENTS.md` and `CLAUDE.md`). Prefix every finding with its severity label:
-            [BLOCKER], [MAJOR], [MINOR] or [QUESTION]. Cite `path:line`, describe the concrete failure
-            (input that produces wrong behaviour), and give the minimal fix. Do not comment on
-            formatting or lint — ruff and CI enforce those. If the change is sound, say so in one line
-            and stop.
+            The pull request's diff and metadata are already on disk — read them with `read_file`:
+              - diff: the file named by the environment variable $PR_DIFF
+              - title, body and changed files: the file named by $PR_META
+
+            Apply the review contract in `.gemini/styleguide.md` and the project rulebook in
+            `GEMINI.md` (identical to `AGENTS.md` and `CLAUDE.md`). Every finding gets a severity
+            label — [BLOCKER], [MAJOR], [MINOR] or [QUESTION] — plus `path:line`, the concrete failure
+            (the input that produces the wrong behaviour) and the minimal fix. Do not mention
+            formatting or lint; ruff and CI enforce those. If the change is sound, say so in one line.
+
+            Your final response IS the review body: markdown only, no preamble, no code fences around
+            the whole answer, under 600 words. A separate step posts it to the pull request, so do not
+            try to post it yourself and do not run shell commands.
+
+            Requester note (may be empty): ${{ inputs.additional_context }}
+
+      - name: 'Post the review'
+        if: |-
+          ${{ steps.gemini_pr_review.outputs.summary != '' }}
+        shell: 'bash'
+        run: |-
+          printf '%s\n' "${SUMMARY}" > review-body.md
+          gh pr review "${PULL_REQUEST_NUMBER}" --repo "${REPOSITORY}" --comment --body-file review-body.md
+        env:
+          SUMMARY: '${{ steps.gemini_pr_review.outputs.summary }}'
+          GITHUB_TOKEN: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
+          REPOSITORY: '${{ github.repository }}'
+          PULL_REQUEST_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
