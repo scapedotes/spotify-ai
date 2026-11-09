@@ -294,6 +294,18 @@ class Settings(BaseSettings):
     # One of: proxy, bedrock, oracle_genai, alibaba_tongyi, azure_openai, google_vertexai
     llm_provider: str = "proxy"
 
+    # ── Hindsight memory (F-6b) ─────────────────────────────────────────────
+    # When ``HINDSIGHT_URL`` is set the chat recall path answers from the local
+    # Hindsight service and mirrors every Postgres write into it; unset keeps
+    # the pre-Hindsight behaviour untouched.
+    hindsight_url: str = ""
+    hindsight_bank: str = "spotify-ai"
+
+    # ── Runtime settings (per-request model selection) ──────────────────────
+    # JSON file where the UI persists the provider/model/key chosen at runtime.
+    # Defaults to the user config dir; on AWS it points at the mounted volume.
+    runtime_dir: str = "~/.config/spotify-ai"
+
     # ── LLM Provider: Proxy (LiteLLM) ────────────────────────────────────────
     proxy_endpoint: str = "http://localhost:4000/v1/chat/completions"
     proxy_token: str = ""
@@ -332,8 +344,9 @@ class Settings(BaseSettings):
     @property
     def llm_resolved_fallback_base_url(self) -> str:
         """Fallback rail base URL, accepting the full-endpoint spelling."""
-        return self._to_base_url(self.llm_fallback_endpoint or self.llm_fallback_base_url)
-
+        return self._to_base_url(
+            self.llm_fallback_endpoint or self.llm_fallback_base_url
+        )
 
     @property
     def llm_extra_headers(self) -> dict[str, str]:
@@ -365,7 +378,6 @@ class Settings(BaseSettings):
                 logger.warning("LLM_FALLBACK_HEADERS is not valid JSON; ignoring")
         headers.setdefault("x-opencode-session", self.llm_session_id or "spotify-ai")
         return headers
-
 
     # ── OpenAI compatibility (LiteLLM / proxy auth) ─────────────────────────
     openai_api_key: str = ""

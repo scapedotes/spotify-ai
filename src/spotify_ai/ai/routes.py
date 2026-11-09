@@ -35,6 +35,7 @@ from spotify_ai.ai.context import ConversationManager
 from spotify_ai.ai.embedding import EmbeddingService
 from spotify_ai.ai.memory import MemoryExtractor, MemoryInjector, MemoryStore
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
+from spotify_ai.ai.memory.hindsight import HindsightMemoryStore
 from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
 from spotify_ai.ai.sql_engine import (
@@ -44,6 +45,7 @@ from spotify_ai.ai.sql_engine import (
 )
 from spotify_ai.ai.surface_context import SurfaceContext, resolve_question
 from spotify_ai.analytics.telemetry import global_telemetry
+from spotify_ai.config.settings import Settings
 from spotify_ai.api.streaming import (
     CLOUD_RUN_MAX_REQUEST_SECONDS,
     REASON_CLIENT_ABORT,
@@ -94,7 +96,7 @@ class ChatServices:
     recommender: HybridRecommender
     conversation: ConversationManager
     router: Router
-    memory_store: MemoryStore
+    memory_store: MemoryStore | HindsightMemoryStore
     memory_extractor: MemoryExtractor
     memory_injector: MemoryInjector
 
@@ -131,7 +133,22 @@ def create_chat_services() -> ChatServices:
     conversation = ConversationManager()
 
     embed_service = EmbeddingService()
-    memory_store = MemoryStore(embed_service=embed_service)
+    local_store = MemoryStore(embed_service=embed_service)
+    # Hindsight answers recall and mirrors writes when it is configured; with
+    # ``HINDSIGHT_URL`` unset this is the plain Postgres store.
+    settings = Settings()
+    memory_store: MemoryStore | HindsightMemoryStore = local_store
+    if settings.hindsight_url.strip():
+        memory_store = HindsightMemoryStore(
+            local_store,
+            url=settings.hindsight_url,
+            bank=settings.hindsight_bank,
+        )
+        logger.info(
+            "hindsight memory enabled (url=%s bank=%s)",
+            settings.hindsight_url,
+            settings.hindsight_bank,
+        )
     # Memory extraction is bulk, post-turn work — it belongs on the background
     # rail so it never competes with the interactive chat model.
     memory_extractor = MemoryExtractor(
@@ -144,7 +161,7 @@ def create_chat_services() -> ChatServices:
 
     engine = NaturalLanguageQueryEngine(llm=llm)
     recommender = HybridRecommender(llm=llm)
-    router_inst = Router(llm=llm)
+    router_inst = Router(llm=llm, memory_store=memory_store)
     router_inst.post_process = memory_extractor.extract
 
     return ChatServices(
@@ -362,7 +379,9 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 return
 
             with anyio.fail_after(lifecycle.seconds_remaining()):
-                context = await conversation.get_context_async(body.session_id, n_last=5)
+                context = await conversation.get_context_async(
+                    body.session_id, n_last=5
+                )
 
                 # F-2 · what the owner is looking at pins the question's deictic
                 # references ("this playlist") to the entity the sheet's chip
@@ -536,9 +555,7 @@ async def chat_stream_get(
     show_sql: bool = Query(False, description="Include generated SQL"),
 ) -> EventSourceResponse:
     """SSE chat stream (GET) compatible with browser EventSource."""
-    body = ChatQueryRequest(
-        question=question, session_id=session_id, show_sql=show_sql
-    )
+    body = ChatQueryRequest(question=question, session_id=session_id, show_sql=show_sql)
     return await chat_query(request, body)
 
 

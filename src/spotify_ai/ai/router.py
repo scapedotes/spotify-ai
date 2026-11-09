@@ -54,14 +54,19 @@ class Router:
         response = await router.generate_response(handler_result)
     """
 
-    def __init__(self, llm: LLMClient) -> None:
+    def __init__(self, llm: LLMClient, memory_store: Any = None) -> None:
         """Initialise the router.
 
         Args:
             llm: The LLM client used by the classifier, all handlers,
                 and the response generator.
+            memory_store: The shared memory store (Postgres, or the Hindsight
+                wrapper when configured).  Passed to ``MemoryHandler`` so the
+                explicit remember/recall intents go through the same backend as
+                automatic extraction.
         """
         self.llm = llm
+        self.memory_store = memory_store
         self.classifier = IntentClassifier(llm=llm)
         self.gate_validator = WaveGateValidator()  # Instantiate the validator
         self._handlers: dict[Intent, HandlerBase] = {}
@@ -195,5 +200,10 @@ class Router:
         """
         if intent not in self._handlers:
             handler_cls = _INTENT_TO_HANDLER.get(intent, FallbackHandler)
-            self._handlers[intent] = handler_cls(llm=self.llm)
+            if handler_cls is MemoryHandler:
+                self._handlers[intent] = handler_cls(
+                    llm=self.llm, memory_store=self.memory_store
+                )
+            else:
+                self._handlers[intent] = handler_cls(llm=self.llm)
         return self._handlers[intent]

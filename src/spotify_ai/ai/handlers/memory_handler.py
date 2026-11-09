@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from spotify_ai.ai.client import LLMClient
 from spotify_ai.ai.handlers import HandlerBase, HandlerResult, Intent
+from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.scorer import score_memory_text
 from spotify_ai.db.session import async_session_factory
 
@@ -19,8 +20,9 @@ class MemoryHandler(HandlerBase):
     action to take.
     """
 
-    def __init__(self, llm: LLMClient) -> None:
+    def __init__(self, llm: LLMClient, memory_store: Any | None = None) -> None:
         super().__init__(llm)
+        self.memory_store = memory_store
 
     async def execute(self, params: dict[str, Any]) -> HandlerResult:
         """Execute a memory operation based on ``_intent``.
@@ -48,24 +50,43 @@ class MemoryHandler(HandlerBase):
 
         sentiment_score, mood_tag = score_memory_text(content)
 
-        async with async_session_factory() as session:
-            await session.execute(
-                text("""
-                    INSERT INTO conversation_memory
-                        (session_id, memory_type, memory_text, created_at,
-                         sentiment_score, mood_tag)
-                    VALUES (:sid, :mtype, :text, :now, :score, :mood)
-                """),
-                {
-                    "sid": session_id,
-                    "mtype": memory_type,
-                    "text": content,
-                    "now": datetime.now(UTC),
-                    "score": sentiment_score,
-                    "mood": mood_tag,
-                },
+        if self.memory_store is not None:
+            observed_at = datetime.now(UTC)
+            await self.memory_store.store_memory(
+                session_id,
+                memory_type,
+                content,
+                provenance=MemoryProvenance(
+                    source=MemorySource.CHAT,
+                    observed_at=observed_at,
+                    confidence=0.9,
+                    rule="explicit remember intent",
+                    note="The owner explicitly asked the assistant to remember this.",
+                ),
+                sentiment_score=sentiment_score,
+                mood_tag=mood_tag,
             )
-            await session.commit()
+        else:
+            # Backward-compatible path for a standalone handler in tests and
+            # deployments that have not installed a shared memory backend.
+            async with async_session_factory() as session:
+                await session.execute(
+                    text("""
+                        INSERT INTO conversation_memory
+                            (session_id, memory_type, memory_text, created_at,
+                             sentiment_score, mood_tag)
+                        VALUES (:sid, :mtype, :text, :now, :score, :mood)
+                    """),
+                    {
+                        "sid": session_id,
+                        "mtype": memory_type,
+                        "text": content,
+                        "now": datetime.now(UTC),
+                        "score": sentiment_score,
+                        "mood": mood_tag,
+                    },
+                )
+                await session.commit()
 
         return HandlerResult(
             intent=Intent.STORE_MEMORY,
@@ -91,21 +112,38 @@ class MemoryHandler(HandlerBase):
         """Recall stored memories for a session."""
         session_id = params.get("session_id", "default")
 
-        async with async_session_factory() as session:
-            result = await session.execute(
-                text("""
-                    SELECT memory_text, memory_type, created_at
-                    FROM conversation_memory
-                    WHERE session_id = :sid
-                    ORDER BY created_at DESC
-                    LIMIT 10
-                """),
-                {"sid": session_id},
+        if self.memory_store is not None:
+            question = (
+                params.get("question") or params.get("content") or "recent memories"
+            )
+            rows = await self.memory_store.recall_hybrid(
+                session_id=session_id, query_text=question, top_k=10
             )
             memories = [
-                {"text": row[0], "type": row[1], "created": str(row[2])}
-                for row in result.fetchall()
+                {
+                    "text": row.get("memory_text") or row.get("content", ""),
+                    "type": row.get("memory_type")
+                    or row.get("category", "observation"),
+                    "created": str(row.get("created_at") or ""),
+                }
+                for row in rows
             ]
+        else:
+            async with async_session_factory() as session:
+                result = await session.execute(
+                    text("""
+                        SELECT memory_text, memory_type, created_at
+                        FROM conversation_memory
+                        WHERE session_id = :sid
+                        ORDER BY created_at DESC
+                        LIMIT 10
+                    """),
+                    {"sid": session_id},
+                )
+                memories = [
+                    {"text": row[0], "type": row[1], "created": str(row[2])}
+                    for row in result.fetchall()
+                ]
 
         return HandlerResult(
             intent=Intent.RECALL_MEMORY,

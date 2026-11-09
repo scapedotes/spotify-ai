@@ -8,6 +8,7 @@ re-exported here so callers have one import.
 """
 
 from spotify_ai.ai.memory.extractor import MemoryExtractor
+from spotify_ai.ai.memory.hindsight import HindsightMemoryStore
 from spotify_ai.ai.memory.injector import MemoryInjector
 from spotify_ai.ai.memory.provenance import (
     GLOBAL_SESSION_ID,
@@ -39,6 +40,7 @@ __all__ = [
     "HIT_AT_3_BAR",
     "MEMORY_SIGNAL",
     "Candidate",
+    "HindsightMemoryStore",
     "HybridRetriever",
     "MemoryExtractor",
     "MemoryInjector",
