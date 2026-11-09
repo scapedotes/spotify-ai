@@ -1,0 +1,44 @@
+# Reverse tunnel: the operator's 9Router (127.0.0.1:20128) → the AWS app host.
+#
+# The 9Router instance is a Node server bound to loopback on the VPS, so the
+# AWS LiteLLM gateway cannot reach it directly.  This unit keeps an SSH reverse
+# tunnel open: every connection the gateway makes to 127.0.0.1:20130 on the AWS
+# box is forwarded back here to 9Router's OpenAI-compatible /v1 endpoint.
+#
+# Install on the VPS (the machine that runs 9Router):
+#
+#   sudo cp deploy/aws/9router-tunnel.service /etc/systemd/system/
+#   sudo systemctl enable --now 9router-tunnel
+#
+# Prerequisites (one-time, already done for the current pair):
+#   * `ssh-keygen -t ed25519 -N '' -f ~/.ssh/aws-tunnel` as the tunnel user,
+#     with the public half appended to ec2-user's authorized_keys on the app
+#     host, and the app host in ~/.ssh/known_hosts;
+#   * the AWS side then sets NINEROUTER_BASE_URL=http://127.0.0.1:20130/v1 and
+#     stores the 9Router gateway key at SSM /spotify-ai/ninerouter-key.
+#
+# 20130 rather than 20128 on the remote side so the AWS host never confuses the
+# tunnel with a local 9Router it does not run.
+[Unit]
+Description=9Router reverse tunnel to the Spotify AI app host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hoffe
+ExecStart=/usr/bin/ssh -N -T \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=15 \
+  -o ServerAliveCountMax=4 \
+  -o TCPKeepAlive=yes \
+  -o StrictHostKeyChecking=accept-new \
+  -i /home/hoffe/.ssh/aws-tunnel \
+  -R 127.0.0.1:20130:127.0.0.1:20128 \
+  ec2-user@13.61.87.11
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

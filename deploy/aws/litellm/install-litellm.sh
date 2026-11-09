@@ -78,10 +78,15 @@ fi
 # from the same values the app itself uses), environment variables override.
 vertex_project="${VERTEX_PROJECT:-}"
 vertex_location="${VERTEX_LOCATION:-}"
+# The strict rails' base URL is also deployment-specific (a loopback 9Router, or
+# the reverse tunnel at 127.0.0.1:20130), so app.env/SSM wins over the default.
+ninerouter_base="${NINEROUTER_BASE_URL:-}"
 if [[ -f $APP_ENV ]]; then
   [[ -n "$vertex_project" ]] || vertex_project="$(grep '^GCP_VERTEXAI_PROJECT_ID=' "$APP_ENV" | cut -d= -f2- || true)"
   [[ -n "$vertex_location" ]] || vertex_location="$(grep '^GCP_VERTEXAI_LOCATION=' "$APP_ENV" | cut -d= -f2- || true)"
+  [[ -n "$ninerouter_base" ]] || ninerouter_base="$(grep '^NINEROUTER_BASE_URL=' "$APP_ENV" | cut -d= -f2- || true)"
 fi
+ninerouter_base="${ninerouter_base:-http://127.0.0.1:20128/v1}"
 if [[ -z "$vertex_project" || -z "$vertex_location" ]]; then
   echo "missing Vertex project/location: set GCP_VERTEXAI_* in $APP_ENV" >&2
   exit 1
@@ -104,7 +109,7 @@ cat > "$ENV_FILE" <<EOF
 OPENCODE_GO_KEY=$ocg_key
 LITELLM_MASTER_KEY=$master
 NINEROUTER_API_KEY=$ninerouter_key
-NINEROUTER_BASE_URL=${NINEROUTER_BASE_URL:-http://127.0.0.1:20128/v1}
+NINEROUTER_BASE_URL=$ninerouter_base
 VERTEX_CREDENTIALS=$VERTEX_CREDENTIALS_IN_CONTAINER
 VERTEX_PROJECT=$vertex_project
 VERTEX_LOCATION=$vertex_location
