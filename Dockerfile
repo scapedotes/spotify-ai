@@ -56,8 +56,10 @@ COPY src/ ./src/
 COPY migrations/ ./migrations/
 COPY .env.example ./.env.example
 
-# Use the venv python directly
+# Use the venv python directly; the package is imported from ./src rather than
+# installed into the venv (see --no-install-project above).
 ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/src" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 

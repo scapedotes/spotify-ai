@@ -1,0 +1,68 @@
+# LiteLLM gateway for the Spotify AI app (runs next to the app on the AWS host).
+#
+# Purpose: give the app *one* stable OpenAI-compatible endpoint (`/v1`) whose
+# model aliases can be re-pointed at any upstream without redeploying the app.
+# Today every alias proxies the OpenCode Go API; adding Vertex/Bedrock/Azure
+# later is a config edit, not a code change.
+#
+# The app talks to this gateway on 127.0.0.1:4000 and falls back to OpenCode Go
+# directly (LLM_FALLBACK_*) when the gateway is down.
+
+model_list:
+  - model_name: spotify-chat            # default alias used by the chat panel
+    litellm_params:
+      model: openai/deepseek-v4.1-flash
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_KEY
+      timeout: 60
+      stream_timeout: 55
+      extra_headers:
+        x-opencode-session: spotify-ai
+        User-Agent: curl/8.5.0
+    model_info:
+      mode: chat
+
+  - model_name: spotify-chat-cheap      # fallback: cheaper/faster tier
+    litellm_params:
+      model: openai/glm-5.3-flash
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_KEY
+      timeout: 45
+      stream_timeout: 40
+      extra_headers:
+        x-opencode-session: spotify-ai
+        User-Agent: curl/8.5.0
+    model_info:
+      mode: chat
+
+  - model_name: spotify-chat-pro        # long-context / harder reasoning
+    litellm_params:
+      model: openai/deepseek-v4-pro
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_KEY
+      timeout: 120
+      stream_timeout: 110
+      extra_headers:
+        x-opencode-session: spotify-ai
+        User-Agent: curl/8.5.0
+    model_info:
+      mode: chat
+
+router_settings:
+  # A failed primary retries once, then degrades to the cheap tier instead of
+  # surfacing a 5xx to the browser.
+  fallbacks:
+    - spotify-chat: [spotify-chat-cheap]
+    - spotify-chat-pro: [spotify-chat]
+  num_retries: 1
+  timeout: 60
+
+litellm_settings:
+  drop_params: true          # ignore OpenAI-only knobs the upstream rejects
+  set_verbose: false
+  request_timeout: 60
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # No database: the gateway is stateless here (no spend tracking, no virtual
+  # keys) which keeps the container under ~350 MB on a 2 GB instance.

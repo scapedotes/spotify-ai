@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.memory.provenance import MEMORY_SIGNAL
+from spotify_ai.api.degrade_policy import degrade
 from spotify_ai.db.models import AppFeedback, ConversationMemory, Track
 from spotify_ai.db.session import get_db
 
@@ -309,6 +310,7 @@ def _confidence_column() -> Any:
 
 
 @router.get("/memory", response_model=MemoryListResponse)
+@degrade(backend_name="memory")
 async def list_memories(
     db: AsyncSession = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
@@ -554,6 +556,7 @@ async def feedback_summary(
 
 
 @router.get("/ui/recommend/tracks")
+@degrade(backend_name="recommendations")
 async def seed_tracks(
     request: Request,
     query: str = Query("", min_length=0, max_length=200),

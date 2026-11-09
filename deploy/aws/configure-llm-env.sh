@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Point the app at the local LiteLLM gateway, with OpenCode Go as the fallback
+# rail.  Idempotent; run as root on the app instance:
+#
+#   sudo deploy/aws/configure-llm-env.sh
+#
+# Reads the gateway master key and the OpenCode Go key from
+# /etc/spotify-ai/litellm.env (written by litellm/install-litellm.sh) and
+# upserts the LLM_* keys in /etc/spotify-ai/app.env.  Restart the app
+# afterwards (systemctl restart spotify-ai) — this script does not restart it.
+set -euo pipefail
+
+ENV_FILE="${ENV_FILE:-/etc/spotify-ai/app.env}"
+LITELLM_ENV="${LITELLM_ENV:-/etc/spotify-ai/litellm.env}"
+
+if [[ $EUID -ne 0 ]]; then echo "run as root (sudo)" >&2; exit 1; fi
+if [[ ! -f $LITELLM_ENV ]]; then
+  echo "missing $LITELLM_ENV — run litellm/install-litellm.sh first" >&2
+  exit 1
+fi
+
+set -a
+# shellcheck disable=SC1090
+. "$LITELLM_ENV"
+set +a
+
+: "${LITELLM_MASTER_KEY:?litellm master key missing}"
+: "${OPENCODE_GO_KEY:?opencode go key missing}"
+
+touch "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+
+upsert() {
+  local key="$1" value="$2"
+  if grep -qE "^${key}=" "$ENV_FILE"; then
+    # Use a delimiter the values never contain.
+    sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+  fi
+}
+
+# Primary rail: the local LiteLLM gateway (model aliases live in its config).
+upsert LLM_PROVIDER           openai_compatible
+upsert LLM_ENDPOINT          http://127.0.0.1:4000/v1/chat/completions
+upsert LLM_API_KEY           "$LITELLM_MASTER_KEY"
+upsert LLM_MODEL             spotify-chat
+upsert LLM_SESSION_ID        spotify-ai
+
+# Secondary rail: OpenCode Go directly, so a gateway outage does not take the
+# assistant down.
+upsert LLM_FALLBACK_ENDPOINT https://opencode.ai/zen/go/v1/chat/completions
+upsert LLM_FALLBACK_API_KEY  "$OPENCODE_GO_KEY"
+upsert LLM_FALLBACK_MODEL    glm-5.3-flash
+
+echo "== /etc/spotify-ai/app.env LLM_* =="
+grep -E '^LLM_' "$ENV_FILE" | sed -E 's/^(LLM_[A-Z_]*KEY)=.*/\1=<redacted>/'

@@ -77,3 +77,6 @@ screenshots/
 # itself is rebuilt by ops/agentic/seed_plan.py)
 ops/agentic/state/
 ops/agentic/plan.json
+
+# Local-only deploy scratch / secrets
+deploy/local/
