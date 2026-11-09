@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.api.degrade_policy import degrade
 from spotify_ai.db.models import ConversationMemory, Track
 from spotify_ai.db.session import get_db
 
@@ -164,6 +165,7 @@ async def track_feedback(
 
 
 @router.get("/memory", response_model=MemoryListResponse)
+@degrade(backend_name="memory")
 async def list_memories(
     db: AsyncSession = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
@@ -268,6 +270,7 @@ async def recommend_feedback(request: Request, body: FeedbackRequest) -> dict[st
 
 
 @router.get("/ui/recommend/tracks")
+@degrade(backend_name="recommendations")
 async def seed_tracks(
     request: Request,
     query: str = Query("", min_length=0, max_length=200),
