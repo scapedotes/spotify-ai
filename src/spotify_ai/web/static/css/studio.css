@@ -1993,3 +1993,28 @@ body .ui-chat-model-summary {
 body .sidebar-link {
   min-block-size: var(--tap-min);
 }
+
+/* The stale-ingest banner is one row at every width.  Its sentence stacked under
+   the head on a desktop (74px) while the phone folded it away (54px) — same
+   component, two shapes, and the tall one competed with the page title for the
+   first glance.  One row: head, sentence (ellipsised when narrow), disclosure. */
+body .ui-banner-warning {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+body .ui-banner-warning > p {
+  margin: 0;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body .ui-banner-warning .ui-banner-head,
+body .ui-banner-warning .ui-banner-details {
+  flex: 0 0 auto;
+}
