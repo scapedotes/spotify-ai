@@ -1120,6 +1120,26 @@ async def page_dashboard(
         _EMPTY_TOTAL_STATS,
         what="stats_bar",
     )
+    # C-21 · the ranked lists are windowed too.  They came out of the memoised
+    # summary, which measures a fixed 30 days, so a page at ``?period=7d`` showed
+    # a four-play hero above a track with five plays — two different windows on
+    # one page, and the second one unlabelled.
+    windowed_artists = await _safe(
+        request,
+        lambda: service.top_artists(period_days=period_ctx["period"], limit=10),
+        None,
+        what="top_artists",
+    )
+    windowed_tracks = await _safe(
+        request,
+        lambda: service.top_tracks(period_days=period_ctx["period"], limit=10),
+        None,
+        what="top_tracks",
+    )
+    if windowed_artists is not None and windowed_tracks is not None:
+        data = data.model_copy(
+            update={"top_artists": windowed_artists, "top_tracks": windowed_tracks}
+        )
     return _render(
         request,
         "dashboard.html",

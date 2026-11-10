@@ -1267,60 +1267,18 @@ body {
 
 /* ── Ask FAB ──────────────────────────────────────────────────────────── */
 
-.ui-chat-fab {
-  position: fixed;
-  inset-inline-end: var(--space-md);
-  bottom: calc(var(--tabbar-height) + var(--space-lg) + env(safe-area-inset-bottom));
-  /* Must clear the cards: glass surfaces create their own stacking contexts,
-     so a raised (10) FAB loses to whichever card paints last in the DOM. */
-  z-index: var(--z-sticky);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2xs);
-  min-block-size: var(--tap-comfortable);
-  padding-inline: var(--space-md);
-  border-radius: var(--radius-full);
-  box-shadow: var(--shadow-float);
-  transition:
-    opacity var(--transition),
-    transform var(--transition-ease-out);
+/* The header's Ask button: the sheet's only opener, in a slot that owns its
+   own space.  It sat at the bottom-right as a floating action button until the
+   audit showed it covering content and stealing taps (a memory card's menu, the
+   Clear-key button); nothing floats over the page any more. */
+.app-header-ask {
+  flex: 0 0 auto;
 }
 
-/* Scrolling down tucks it away; scrolling up brings it back. */
-body.is-scrolling-down .ui-chat-fab {
-  opacity: 0;
-  transform: translateY(var(--space-sm)) scale(0.92);
-  pointer-events: none;
-}
-
-body[data-chat-sheet="open"] .ui-chat-fab {
+body[data-chat-page="true"] .app-header-ask,
+body[data-settings-page="true"] .app-header-ask,
+body[data-chat-sheet="open"] .app-header-ask {
   display: none;
-}
-
-/* On a phone the button is the icon alone, so it stops covering the row it
-   floats over; the accessible name lives on the button. */
-@media (max-width: 767px) {
-  .ui-chat-fab {
-    inline-size: var(--tap-comfortable);
-    padding-inline: 0;
-  }
-
-  .ui-chat-fab > span {
-    display: none;
-  }
-}
-
-/* On the chat surface the composer is the affordance — no second one. */
-body[data-chat-page="true"] .ui-chat-fab {
-  display: none;
-}
-
-@media (min-width: 768px) {
-  .ui-chat-fab {
-    bottom: var(--space-lg);
-    inset-inline-end: var(--space-xl);
-  }
 }
 
 /* ── Forms ────────────────────────────────────────────────────────────── */
@@ -1853,10 +1811,9 @@ body .stat-label {
   --font-size-xs: max(12px, 0.75rem);
 }
 
-/* Settings is a page of form controls: the floating Ask button sat on top of the
-   "Clear key" action at 1440 and on the retention controls at 390.  It is the
-   one place the button has nothing to ask about, so it steps aside entirely. */
-body[data-settings-page="true"] .ui-chat-fab {
+/* Settings is a page of form controls and the one place the Ask button has
+   nothing to ask about, so the header's copy steps aside too. */
+body[data-settings-page="true"] .app-header-ask {
   display: none;
 }
 

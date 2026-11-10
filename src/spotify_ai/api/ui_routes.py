@@ -359,7 +359,11 @@ async def list_memories(
     if cutoff is not None:
         base_q = base_q.where(ConversationMemory.created_at >= cutoff)
     if min_confidence is not None:
-        base_q = base_q.where(confidence_col >= min_confidence)
+        # The stored value is a float32: a row shown as "0.70 conf" is really
+        # 0.699999988, which a strict >= 0.7 comparison drops.  The filter asks
+        # the same question the badge answers, so it compares at the precision
+        # the badge prints — two decimals — not at float32's.
+        base_q = base_q.where(confidence_col >= min_confidence - 0.005)
 
     count_q = select(func.count()).select_from(base_q.subquery())
     total_result = await db.execute(count_q)

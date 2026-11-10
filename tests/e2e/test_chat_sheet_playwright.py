@@ -359,7 +359,13 @@ class TestClosingItRestoresTheScroll:
         self, page: Page, layer_server: str
     ) -> None:
         _Api(page)
-        page.goto(layer_server + "/history")
+        # The harness serves no /api routes, so the fragments the shell asks for
+        # fail and collapse after first paint: the page is ~3000px tall at load
+        # and ~1100px once it settles.  Wait for it to settle before scrolling,
+        # or "where the page was" is measured against a document that no longer
+        # exists by the time the sheet opens.
+        page.goto(layer_server + "/history", wait_until="networkidle")
+        page.wait_for_timeout(500)
         # The transcript scrolls; the page behind must not.
         page.evaluate("window.scrollTo(0, 600)")
         before = page.evaluate("window.scrollY")

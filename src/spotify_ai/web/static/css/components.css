@@ -669,29 +669,11 @@
   min-block-size: var(--tap-min);
 }
 
-/* The one gesture, on every page.  Above the tab bar on a phone (the bar owns
-   the bottom edge below the phone breakpoint), in the corner on a desktop,
-   and out of the way while the sheet is open. */
+/* The sheet's opener is the header's Ask button (see studio.css).  The old
+   fixed bottom-right button lived over the page's own controls, so its rules
+   are gone; this is the one remaining hook for anything that still asks. */
 .ui-chat-fab {
-  position: fixed;
-  right: var(--space-md);
-  bottom: var(--space-md);
-  z-index: var(--z-sticky);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  min-block-size: var(--tap-min);
-  box-shadow: var(--shadow-accent);
-}
-
-body[data-chat-sheet="open"] .ui-chat-fab {
   display: none;
-}
-
-@media (max-width: 768px) {
-  .ui-chat-fab {
-    bottom: calc(var(--tap-comfortable) + var(--space-lg));
-  }
 }
 
 @media (min-width: 768px) {

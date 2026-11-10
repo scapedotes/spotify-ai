@@ -402,6 +402,26 @@
                 hx-get="/ingest-health/pill"
                 hx-trigger="load, every 60s"
                 hx-swap="innerHTML"></span>
+          {#
+            C-21 · "Ask" lives in the header rather than floating over the page.
+            A fixed button at the bottom-right sat on top of whatever scrolled
+            under it — on /memory it stole the tap meant for a card menu, on
+            /settings it covered the Clear-key button — so the affordance moved
+            to a slot that owns its own space at every width.  The sheet, the
+            keyboard shortcut and the swipe all still open through this hook.
+          #}
+          <button type="button"
+                  class="app-icon-btn app-header-ask"
+                  id="chat-sheet-open"
+                  data-testid="chat-open"
+                  data-chat-open
+                  aria-label="Ask about your music"
+                  aria-controls="chat-sheet"
+                  aria-expanded="false"
+                  aria-haspopup="dialog"
+                  title="Ask about your music">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </button>
           <a class="app-icon-btn{% if path == '/settings' %} is-active{% endif %}"
              href="/settings" data-testid="settings-link"
              aria-label="Settings" title="Settings">
