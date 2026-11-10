@@ -168,9 +168,7 @@ class TestThePlan:
         assert planned[0].new_uris == DW.uris
 
     def test_a_source_spotify_has_emptied_plans_no_write(self) -> None:
-        empty = SourceRead(
-            key="daylist", label="Daylist", spotify_id="sp-dl", uris=()
-        )
+        empty = SourceRead(key="daylist", label="Daylist", spotify_id="sp-dl", uris=())
         planned = plan_captures(
             [empty], {"daylist": archive(name="Daylist Archive", uris=("a",))}, {}
         )
@@ -239,7 +237,9 @@ class _FakePort:
     async def previous(self) -> dict[str, Any]:
         return dict(self._previous)
 
-    async def record(self, *, status: Any, captures: Any, details: Any, error: Any = None) -> None:
+    async def record(
+        self, *, status: Any, captures: Any, details: Any, error: Any = None
+    ) -> None:
         self.recorded.append(
             {
                 "status": status,
@@ -318,7 +318,9 @@ class TestTheJob:
         assert port.recorded and port.recorded[-1]["status"] == STATUS_ERROR
 
     def test_a_dry_run_reads_and_plans_but_writes_nothing(self) -> None:
-        port = _FakePort(archives={"discover-weekly": archive(uris=("spotify:track:a",))})
+        port = _FakePort(
+            archives={"discover-weekly": archive(uris=("spotify:track:a",))}
+        )
         report = asyncio.run(ArchiveAutomationJob(port, dry_run=True).run())
 
         assert report.archive_items == 0
@@ -383,7 +385,9 @@ class TestTheRotationCount:
 
     def test_two_runs_of_the_same_rotation_count_once(self) -> None:
         """The point of the counter: a same-content re-run is not a second rotation."""
-        port = _FakePort(archives={"discover-weekly": archive(uris=("spotify:track:a",))})
+        port = _FakePort(
+            archives={"discover-weekly": archive(uris=("spotify:track:a",))}
+        )
         asyncio.run(ArchiveAutomationJob(port).run())
         details = port.recorded[-1]["details"]
         assert rotations_captured(details)["discover-weekly"] == 1
@@ -396,7 +400,9 @@ class TestTheRotationCount:
         assert rotations_captured(port.recorded[-1]["details"])["discover-weekly"] == 1
 
     def test_a_new_rotation_counts_again(self) -> None:
-        port = _FakePort(archives={"discover-weekly": archive(uris=("spotify:track:a",))})
+        port = _FakePort(
+            archives={"discover-weekly": archive(uris=("spotify:track:a",))}
+        )
         asyncio.run(ArchiveAutomationJob(port).run())
         port._previous = port.recorded[-1]["details"]
         port._archives["discover-weekly"] = archive(uris=DW.uris)

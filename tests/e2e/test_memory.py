@@ -97,7 +97,9 @@ class TestMemoryPage:
         expect(page_label).to_be_visible()
         assert "Page" in page_label.text_content()
 
-    def test_every_filter_group_offers_its_own_reset(self, page: Page, server: None) -> None:
+    def test_every_filter_group_offers_its_own_reset(
+        self, page: Page, server: None
+    ) -> None:
         """Clearing is per group now: type, window and confidence each have All.
 
         The redesign replaced the single "Clear filter" button with the filter
@@ -105,9 +107,7 @@ class TestMemoryPage:
         present and always link back to the unfiltered view.
         """
         page.goto(f"{BASE_URL}/memory", wait_until="domcontentloaded")
-        resets = page.locator(
-            "#tab-observation, #period-all, #confidence-any"
-        )
+        resets = page.locator("#tab-observation, #period-all, #confidence-any")
         assert resets.count() == 3, "a filter group lost its reset pill"
         for i in range(3):
             expect(resets.nth(i)).to_be_visible()

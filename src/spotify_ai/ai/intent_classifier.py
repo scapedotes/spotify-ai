@@ -15,7 +15,43 @@ logger = logging.getLogger(__name__)
 
 # Keyword-to-intent mapping: (pattern, intent, param_key)
 # Order matters — more specific patterns are checked first.
+#
+# S3's two tools come first, and that placement is the item: the existing rules
+# are greedy over exactly these words ("playlist" is matched by
+# ``AGENTIC_RECOMMEND``, "play next" by ``QUEUE_CURATE``), so a transport command
+# or a write request that was checked later would be swallowed by a read-only
+# intent and never reach the tool.  A phrase rule still wins over the LLM
+# fallback, which is why these are deterministic rather than prompt-only.
 _KEYWORD_RULES: list[tuple[re.Pattern, Intent, str]] = [
+    (
+        # "make me a playlist for the gym", "build a rainy-day mix",
+        # "playlist named Sunday Slow" — a *write*, not a recommendation.
+        re.compile(
+            r"(?:\b(?:make|build|create|generate|put together|whip up)\b[^.?!]{0,60}?"
+            r"\b(?:playlist|mix)\b)"
+            r"|(?:\bplaylist\s+(?:named|called)\b)",
+            re.IGNORECASE,
+        ),
+        Intent.CREATE_PLAYLIST,
+        "question",
+    ),
+    (
+        # A transport command, anchored at the sentence's start so a question
+        # *about* playback ("why did pause not work") is not one.  "play" alone
+        # cannot match "playlist" — the word boundary after ``play`` is what
+        # keeps the two rules apart.
+        re.compile(
+            r"^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+|could you\s+|can you\s+)*"
+            r"(?:pause|resume|unpause|skip|next track|previous track|go back|"
+            r"turn (?:it )?(?:up|down)|volume (?:up|down)|louder|quieter|"
+            r"transfer(?: playback)?|queue(?:\s+(?:this|that|it))?|"
+            r"stop(?: the music| playback)?|"
+            r"play(?:\s+(?:it|this|that|some\s+music|my\s+music))?(?:\s+again)?)\b",
+            re.IGNORECASE,
+        ),
+        Intent.PLAYBACK_CONTROL,
+        "question",
+    ),
     (
         re.compile(
             r"(?:my taste|taste profile|what do i like|what kind of music|why.*recommend|"
@@ -146,12 +182,49 @@ Intents:
 - agentic_recommend: Building curated playlists or queues based on a vibe/mood request
 - discover: Asking about new music, what's trending, exploring new releases
 - queue_curate: Curating a listening queue or what to play next based on mood/time/context
+- playback_control: Controlling playback right now (play, pause, skip, queue a track, volume, transfer to a device)
+- create_playlist: Writing a new playlist to Spotify ("make me a playlist for…", "playlist named …")
 - unknown: General chat, greetings, anything that doesn't fit
 
 Respond with JSON only:
 {"intent": "intent_name", "confidence": 0.95, "params": {"key": "value"}}
 
 Include relevant params extracted from the message."""
+
+
+def _params_for(intent: Intent, text: str, param_key: str) -> dict[str, Any]:
+    """The params a matched rule hands its handler.
+
+    A plain keyword rule passes the sentence under one key (unchanged
+    behaviour).  The two S3 tools need more: the transport handler wants an
+    ``action`` it can act on, and the playlist handler wants the name and the
+    vibe separately — both derived by the handler module that consumes them, so
+    the classifier and the tool cannot disagree about what "pause" or
+    "playlist named X" means.
+
+    The imports are local on purpose: the classifier is imported by the router
+    and by tests that have no business loading the Spotify client.
+    """
+    if intent is Intent.PLAYBACK_CONTROL:
+        try:
+            from spotify_ai.ai.handlers.playback_handler import action_from_text
+
+            action = action_from_text(text)
+        except Exception:  # noqa: BLE001 — classification must never raise
+            action = None
+        params: dict[str, Any] = {"question": text}
+        if action:
+            params["action"] = action
+        return params
+    if intent is Intent.CREATE_PLAYLIST:
+        try:
+            from spotify_ai.ai.handlers.playlist_handler import parse_request
+
+            name, vibe = parse_request(text)
+        except Exception:  # noqa: BLE001 — classification must never raise
+            name, vibe = "", text
+        return {"question": text, "name": name, "vibe": vibe}
+    return {param_key: text}
 
 
 class IntentClassifier:
@@ -186,7 +259,7 @@ class IntentClassifier:
                 return IntentResult(
                     intent=intent,
                     confidence=0.7,
-                    params={param_key: text},
+                    params=_params_for(intent, text, param_key),
                 )
 
         # LLM fallback when available

@@ -80,3 +80,14 @@ ops/agentic/plan.json
 
 # Local-only deploy scratch / secrets
 deploy/local/
+
+# Agent / workspace scratch & backup files (never commit)
+.agents/
+.codegraph/
+.swarm/
+.tmp/
+.verify_passed
+.env.bak*
+*.bak*
+*.previous-pass*
+PROGRESS_STATE.json

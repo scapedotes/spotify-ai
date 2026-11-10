@@ -1,0 +1,58 @@
+{#
+  S3 · the in-chat playlist card.
+
+  One inert ``<template>``: ``static/js/chat-playlist-card.js`` clones it and
+  fills it from the ``playlist`` SSE payload, so the markup lives in a template
+  (where a designer can read it) and never in a JS string.
+
+  The card is a *web app* object, not a link: every row's ▶ and ＋ call the
+  in-page player (``window.HermesPlayer``) rather than navigating away, and
+  "Open in Spotify" is the deep-link escape hatch beside them.  When the player
+  is not on the page the two call-to-play buttons render disabled with a reason
+  in their title, because a button that does nothing is worse than one that says
+  why.
+
+  Classes are the component layer's vocabulary already in ``chat.css``
+  (``.ui-btn``, ``.ui-btn-primary``); everything card-specific is
+  ``.chat-playlist-*``.
+#}
+<template id="chat-playlist-card-template">
+  <article class="chat-playlist-card" data-chat-role="playlist-card">
+    <div class="chat-playlist-head">
+      <div class="chat-playlist-covers" data-role="covers" aria-hidden="true"></div>
+      <div class="chat-playlist-meta">
+        <p class="chat-playlist-kicker">Spotify playlist</p>
+        <h3 class="chat-playlist-title" data-role="title"></h3>
+        <p class="chat-playlist-sub" data-role="subtitle"></p>
+        <p class="chat-playlist-count" data-role="count"></p>
+      </div>
+    </div>
+    <p class="chat-playlist-reason" data-role="reason" hidden></p>
+    <ol class="chat-playlist-tracks" data-role="tracks"></ol>
+    <div class="chat-playlist-actions">
+      <button
+        type="button"
+        class="ui-btn ui-btn-primary chat-playlist-action"
+        data-role="play-all"
+        data-needs-player="true"
+      >Play entire playlist here</button>
+      <button
+        type="button"
+        class="ui-btn ui-btn-secondary chat-playlist-action"
+        data-role="viewer"
+      >Open viewer</button>
+      <button
+        type="button"
+        class="ui-btn ui-btn-secondary chat-playlist-action"
+        data-role="share"
+      >Share</button>
+      <a
+        class="ui-btn ui-btn-secondary chat-playlist-action"
+        data-role="open-spotify"
+        href="#"
+        target="_blank"
+        rel="noopener noreferrer"
+      >Open in Spotify</a>
+    </div>
+  </article>
+</template>

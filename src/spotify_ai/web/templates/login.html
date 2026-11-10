@@ -7,7 +7,72 @@
   <meta name="robots" content="noindex">
   <title>Sign in · Spotify AI</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/css/design-tokens.css">
   <link rel="stylesheet" href="/static/style.css">
+  <style>
+    /* Scoped to this page: the sign-in screen owns its own layout and reads only
+       the design tokens, so it cannot drift from the rest of the app — and it
+       adds no literal spacing or colour to the B-1 restyling debt. */
+    .login-spotify {
+      display: flex; align-items: center; justify-content: center;
+      gap: var(--space-sm);
+      width: 100%;
+      padding: var(--space-md) var(--space-lg);
+      margin: var(--space-lg) 0 var(--space-xs);
+      border: 0; border-radius: var(--radius-full); cursor: pointer;
+      background: var(--color-accent); color: var(--color-on-accent);
+      font: inherit; font-weight: var(--font-weight-semibold);
+      font-size: var(--font-size-md);
+      text-decoration: none;
+    }
+    .login-spotify:hover { background: var(--color-accent-hover); }
+    .login-spotify[aria-disabled="true"] {
+      background: var(--color-surface-input); color: var(--color-text-muted);
+      cursor: not-allowed;
+    }
+    .login-spotify svg {
+      width: var(--space-lg); height: var(--space-lg); flex: none;
+    }
+    .login-status {
+      margin: var(--space-xs) 0 0;
+      padding: var(--space-sm);
+      border-radius: var(--radius-md);
+      background: var(--color-surface-raised);
+      border-style: solid; border-width: thin;
+      border-color: var(--border-subtle);
+      font-size: var(--font-size-sm); line-height: var(--line-height-normal);
+      color: var(--color-text-secondary);
+    }
+    .login-status strong {
+      color: var(--color-text); font-weight: var(--font-weight-semibold);
+    }
+    .login-status[data-state="blocked"] {
+      border-color: var(--color-warning); background: var(--color-warning-dim);
+    }
+    .login-status[data-state="ok"] {
+      border-color: var(--color-success); background: var(--color-accent-dim);
+    }
+    .login-why {
+      margin: var(--space-lg) 0 0;
+      font-size: var(--font-size-xs); color: var(--color-text-muted);
+    }
+    .login-why summary {
+      cursor: pointer; color: var(--color-text);
+      font-weight: var(--font-weight-semibold);
+    }
+    .login-why ul { margin: var(--space-sm) 0 0; padding-left: var(--space-lg); }
+    .login-why li { margin: var(--space-2xs) 0; }
+    .login-why code { color: var(--color-text-secondary); }
+    .login-owner { margin: var(--space-lg) 0 0; }
+    .login-owner summary {
+      cursor: pointer; font-size: var(--font-size-xs); color: var(--color-text-muted);
+    }
+    .login-owner .login-form { margin-top: var(--space-sm); }
+    .login-note {
+      margin: var(--space-2xs) 0 0;
+      font-size: var(--font-size-xs); color: var(--color-text-muted);
+    }
+  </style>
 </head>
 <body class="login-body">
   <main class="login-card">
@@ -18,28 +83,142 @@
     </svg>
     <h1 class="login-title">Spotify AI</h1>
     <p class="login-subtitle">
-      Personal listening companion. One password, one owner, and a session that
-      lasts 90 days — it survives deploys, restarts and long absences.
+      Your own listening companion. Sign in with the Spotify account whose data
+      this app should read — one tap, and the session lasts 90 days.
     </p>
 
     {% if error %}
     <p class="login-error" role="alert">{{ error }}</p>
     {% endif %}
 
-    <form class="login-form" method="post" action="/api/session/login">
-      <input type="hidden" name="next" value="{{ next }}">
-      <label class="login-label" for="password">Password</label>
-      <input
-        class="login-input"
-        id="password"
-        name="password"
-        type="password"
-        autocomplete="current-password"
-        autofocus
-        required
-      >
-      <button class="login-submit" type="submit">Sign in</button>
-    </form>
+    {# ── Spotify first ──────────────────────────────────────────────────────
+       The button is a plain link, never a redirect on load: nothing leaves this
+       page until it is pressed, so the owner can read what is being asked for
+       before Spotify is involved.  When a precondition is missing the button is
+       disabled *and* the reason is printed underneath — no silent dead end. #}
+    {% if spotify.ready %}
+    <a class="login-spotify"
+       href="/api/spotify/login?next={{ next | urlencode }}"
+       data-testid="spotify-login-button">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 14.4a.8.8 0 0 1-1.1.3c-3-1.8-6.7-2.2-11.1-1.2a.8.8 0 0 1-.3-1.5c4.8-1.1 8.9-.6 12.2 1.3.4.2.5.7.3 1.1Zm1.2-2.8a1 1 0 0 1-1.3.3c-3.4-2.1-8.6-2.7-12.6-1.5a1 1 0 1 1-.6-1.9c4.6-1.4 10.3-.7 14.2 1.7.5.3.6.9.3 1.4Zm.1-2.9C14 8.3 7.9 8.1 4.1 9.2a1.2 1.2 0 1 1-.7-2.3C7.8 5.7 14.5 6 18.9 8.6a1.2 1.2 0 0 1-1.2 2.1Z"/>
+      </svg>
+      Continue with Spotify
+    </a>
+    {% else %}
+    <span class="login-spotify" aria-disabled="true" data-testid="spotify-login-unavailable">
+      Continue with Spotify
+    </span>
+    {% endif %}
+
+    <p class="login-status"
+       data-state="{{ 'ok' if spotify.ready else 'blocked' }}"
+       data-testid="spotify-status">
+      {% if not spotify.ready %}
+      <strong>Not available yet —</strong> {{ spotify.reason }}
+      {% else %}
+      <span data-connection-line>
+        <strong>Ready.</strong> Pressing the button opens Spotify's consent
+        screen; this page checks whether a token is already stored.
+      </span>
+      {% endif %}
+    </p>
+    <noscript>
+      <p class="login-note">
+        The connection check needs JavaScript. The button above still works without it.
+      </p>
+    </noscript>
+    <p class="login-note" data-connection-detail hidden></p>
+
+    <details class="login-why">
+      <summary>What the permissions are for</summary>
+      <p class="login-note">
+        Spotify asks for {% if spotify.scopes %}{{ spotify.scopes | length }}{% else %}each{% endif %}
+        permission by name. Every one below is asked for in a single consent
+        screen, and each is used only for what it says here.
+      </p>
+      <ul>
+        <li><code>user-read-private</code> / <code>user-read-email</code> — who the token belongs to (the name and image on this page).</li>
+        <li><code>user-top-read</code> / <code>user-read-recently-played</code> — your top artists and tracks, and what you played last.</li>
+        <li><code>user-library-read</code> / <code>user-follow-read</code> — your saved tracks and the artists you follow.</li>
+        <li><code>user-library-modify</code> / <code>user-follow-modify</code> — saving a track or following an artist from inside this app.</li>
+        <li><code>user-read-playback-state</code> / <code>user-read-currently-playing</code> — the now-playing strip, and which device is active.</li>
+        <li><code>user-modify-playback-state</code> — play, pause, skip and set the volume from the player.</li>
+        <li><code>streaming</code> — the in-browser player itself (Spotify requires it before any audio plays in a page).</li>
+        <li><code>playlist-read-private</code> / <code>playlist-read-collaborative</code> — reading your playlists, including private and shared ones.</li>
+        <li><code>playlist-modify-public</code> / <code>playlist-modify-private</code> — creating and editing playlists this app generates.</li>
+      </ul>
+      <p class="login-note">
+        Playback permissions only work on a Premium account; a free account
+        still gets every reading feature. Nothing is written back to Spotify
+        unless you press a button that writes.
+      </p>
+    </details>
+
+    {# ── The owner fallback, demoted on purpose ────────────────────────────
+       The password is for this app's own gate, not Spotify. It stays below the
+       Spotify button because the Spotify login is the ordinary way in. #}
+    <details class="login-owner">
+      <summary>Owner password (fallback, no Spotify account)</summary>
+      <form class="login-form" method="post" action="/api/session/login">
+        <input type="hidden" name="next" value="{{ next }}">
+        <label class="login-label" for="password">Password</label>
+        <input
+          class="login-input"
+          id="password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          required
+        >
+        <button class="login-submit" type="submit">Sign in</button>
+      </form>
+      <p class="login-note">
+        This signs you into the app without connecting a Spotify account. The
+        data pages then show what is already stored, and nothing live.
+      </p>
+    </details>
   </main>
+
+  {% if spotify.ready %}
+  <script>
+    // The live half of the status line.  It is a *read*: if the app's session
+    // gate is on and this browser is signed out, the endpoint answers 401 and
+    // the page says exactly that rather than pretending the connection is fine.
+    (function () {
+      var line = document.querySelector("[data-connection-line]");
+      var detail = document.querySelector("[data-connection-detail]");
+      if (!line || !window.fetch) return;
+      fetch("/api/spotify/connection", { credentials: "same-origin" })
+        .then(function (res) {
+          if (res.status === 401) {
+            line.innerHTML = "<strong>Signed out.</strong> Sign in with Spotify to connect an account.";
+            return null;
+          }
+          if (!res.ok) {
+            line.innerHTML = "<strong>Could not read the connection</strong> — the app answered HTTP " + res.status + ".";
+            return null;
+          }
+          return res.json();
+        })
+        .then(function (state) {
+          if (!state) return;
+          if (state.connected && state.account) {
+            var name = state.account.display_name || state.account.id || "an account";
+            var product = state.account.product ? " (" + state.account.product + ")" : "";
+            line.innerHTML = "<strong>Connected as " + name + product + ".</strong> Signing in again re-consents to the same account.";
+            return;
+          }
+          if (state.reason) {
+            line.innerHTML = "<strong>No account connected —</strong> " + state.reason;
+            if (detail) { detail.hidden = false; detail.textContent = "Reported by /api/spotify/connection."; }
+          }
+        })
+        .catch(function () {
+          line.innerHTML = "<strong>Could not read the connection</strong> — the request failed.";
+        });
+    })();
+  </script>
+  {% endif %}
 </body>
 </html>

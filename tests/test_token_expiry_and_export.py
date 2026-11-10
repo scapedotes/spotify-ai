@@ -68,7 +68,9 @@ def test_as_utc_normalises_both_spellings():
     assert spotify_routes._as_utc(None) is None
     # A non-UTC aware value is converted, not relabelled.
     stockholm = timezone(timedelta(hours=1))
-    assert spotify_routes._as_utc(datetime(2026, 11, 9, 13, 0, tzinfo=stockholm)) == aware
+    assert (
+        spotify_routes._as_utc(datetime(2026, 11, 9, 13, 0, tzinfo=stockholm)) == aware
+    )
 
 
 # ── 2. GDPR export serialisation ────────────────────────────────────────────

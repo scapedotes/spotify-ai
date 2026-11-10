@@ -115,11 +115,20 @@
     <div class="chat-welcome ui-chat-welcome">
       <h3 class="ui-chat-welcome-title">The assistant, anywhere</h3>
       <p>Ask about your listening history without leaving the page you are on.</p>
-      <div class="chat-suggestions">
-        <button class="suggestion-chip" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
-        <button class="suggestion-chip" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
-        <button class="suggestion-chip" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
+      {# L2 · derived starters: ``chat.js`` replaces this no-script fallback with
+         ``GET /api/chat/suggestions?surface=sheet`` — chips named after what
+         the owner actually played, each carrying the data behind it. #}
+      <div
+        class="chat-suggestions"
+        data-chat-role="suggestions"
+        data-suggestions-state="server"
+        aria-label="Suggested questions"
+      >
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
       </div>
+      <p class="chat-suggestions-note" data-chat-role="suggestions-note" hidden></p>
     </div>
   </div>
 
@@ -144,33 +153,80 @@
   {# LLM-1 · switch the model this sheet talks to without leaving the page. #}
   {% include "partials/_chat_model.html" %}
 
+  {# L3 · the play system above the sheet's composer — same element, same
+     state as the chat page's copy. #}
+  {% include "partials/_chat_player.html" %}
+
   <div class="ui-chat-sheet-input">
-    <form class="chat-input-form ui-chat-form" data-chat-role="form" autocomplete="off">
-      <textarea
-        class="chat-input ui-chat-input"
-        data-chat-role="input"
-        rows="1"
-        placeholder="Ask about your listening history..."
-        aria-label="Message to the assistant"
-        enterkeyhint="send"
-      ></textarea>
-      {# U-6 · stop: the streaming turn is abortable, not something to wait out. #}
-      <button
-        type="button"
-        class="ui-btn ui-btn-secondary ui-chat-stop"
-        data-chat-role="stop"
-        data-testid="chat-stop"
-        hidden
-      >Stop</button>
-      <button
-        type="submit"
-        class="chat-send-btn ui-chat-send"
-        data-chat-role="send"
-        aria-label="Send message"
-        disabled
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-      </button>
+    {# L2 · the same glass dock as the page: one progress strip, the + menu,
+       the growing field, command chips and the model pill. #}
+    <div class="chat-progress" data-chat-role="progress" role="status" aria-live="polite" hidden>
+      <span class="chat-progress-dot" aria-hidden="true"></span>
+      <span class="chat-progress-label" data-chat-role="progress-label">Thinking…</span>
+    </div>
+    <form class="chat-input-form ui-chat-form chat-composer" data-chat-role="form" autocomplete="off">
+      <div class="chat-composer-row">
+        <div class="chat-plus" data-chat-role="plus">
+          <button
+            type="button"
+            class="chat-plus-btn"
+            data-chat-role="plus-toggle"
+            aria-expanded="false"
+            aria-controls="chat-sheet-plus-menu"
+            aria-label="More ways to ask"
+          >+</button>
+          <div class="chat-plus-menu" id="chat-sheet-plus-menu" data-chat-role="plus-menu" role="menu" hidden>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="create-playlist">Create playlist</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="play-something">Play something</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="paste-link">Paste a Spotify link</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="switch-model">Switch model</button>
+          </div>
+        </div>
+        <div class="chat-composer-field">
+          <textarea
+            class="chat-input ui-chat-input"
+            data-chat-role="input"
+            rows="1"
+            placeholder="Ask about your listening history..."
+            aria-label="Message to the assistant"
+            enterkeyhint="send"
+          ></textarea>
+          {# U-6 · stop: the streaming turn is abortable, not something to wait
+             out.  L2 swaps the slot's visible control without moving a role. #}
+          <button
+            type="button"
+            class="ui-btn ui-btn-secondary ui-chat-stop"
+            data-chat-role="stop"
+            data-testid="chat-stop"
+            hidden
+          >Stop</button>
+          <button
+            type="submit"
+            class="chat-send-btn ui-chat-send"
+            data-chat-role="send"
+            aria-label="Send message"
+            disabled
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="chat-composer-tools">
+        <div class="chat-command-chips" data-chat-role="command-chips" aria-label="Commands">
+          <button type="button" class="chat-command-chip" data-command="play" data-query="Play something for me">Play</button>
+          <button type="button" class="chat-command-chip" data-command="pause" data-query="Pause my music">Pause</button>
+          <button type="button" class="chat-command-chip" data-command="queue" data-query="Queue something I have not played in a while">Queue</button>
+          <button type="button" class="chat-command-chip" data-command="create_playlist" data-query="Create a playlist from what I listened to this month">Create playlist</button>
+        </div>
+        <button
+          type="button"
+          class="chat-composer-model"
+          data-chat-role="model-pill"
+          data-testid="chat-model-pill"
+          aria-label="Change the model answering this chat"
+        >deployment default</button>
+      </div>
+      <p class="chat-composer-hint" data-chat-role="kbd-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</p>
     </form>
   </div>
 </div>

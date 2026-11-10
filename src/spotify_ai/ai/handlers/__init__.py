@@ -22,6 +22,14 @@ class Intent(StrEnum):
     DISCOVER = "discover"
     QUEUE_CURATE = "queue_curate"
     TASTE = "taste"
+    #: S3 · a transport command aimed at the owner's Spotify Connect device
+    #: ("pause", "next", "turn it up").  Distinct from QUEUE_CURATE, which
+    #: *chooses* tracks; this one acts on what is already playing.
+    PLAYBACK_CONTROL = "playback_control"
+    #: S3 · write a curated playlist back to Spotify (the tool
+    #: ``create_spotify_playlist``).  Distinct from AGENTIC_RECOMMEND, which
+    #: answers with a list of tracks and writes nothing.
+    CREATE_PLAYLIST = "create_playlist"
     UNKNOWN = "unknown"
 
 
@@ -52,6 +60,12 @@ class HandlerResult:
     answer: str | None = None
     tool_calls: list[dict[str, Any]] | None = None
     memory_entries: list[dict[str, Any]] | None = None
+    #: A structured artifact the chat renders as UI rather than prose (S3).
+    #: ``{"type": "playlist", ...card...}`` or ``{"type": "player", ...}``; the
+    #: stream reads it *after* the handler and *before* the text event, and the
+    #: browser ignores a type it does not know — so a new artifact can ship
+    #: without a matching client, and a client can ship ahead of the server.
+    artifact: dict[str, Any] | None = None
 
 
 class HandlerBase(ABC):

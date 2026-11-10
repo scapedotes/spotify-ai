@@ -231,9 +231,7 @@ async def cover_candidates(
     )
     rows = await session.execute(stmt)
     return [
-        CoverCandidate(
-            album_id=int(album_id), album_name=name or "", tracks=int(count)
-        )
+        CoverCandidate(album_id=int(album_id), album_name=name or "", tracks=int(count))
         for album_id, name, count in rows.all()
     ]
 
@@ -298,9 +296,7 @@ async def cover_image_bytes(
 # ---------------------------------------------------------------------------
 
 
-async def is_candidate(
-    session: AsyncSession, playlist_id: int, album_id: int
-) -> bool:
+async def is_candidate(session: AsyncSession, playlist_id: int, album_id: int) -> bool:
     """Whether *album_id* is artwork this playlist already holds.
 
     This is the acceptance line's own invariant, enforced rather than assumed:

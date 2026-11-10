@@ -107,7 +107,14 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
     ),
     "discover": ("/discover", "/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
-    "you": ("/memory", "/compatibility", "/system-status", "/digest", "/jobs", "/settings"),
+    "you": (
+        "/memory",
+        "/compatibility",
+        "/system-status",
+        "/digest",
+        "/jobs",
+        "/settings",
+    ),
 }
 
 #: The breakpoint query style.css is allowed to name: design-tokens.css tells

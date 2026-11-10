@@ -24,6 +24,7 @@ Never log or return token values; only presence/expiry metadata.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -35,6 +36,52 @@ logger = logging.getLogger(__name__)
 
 # Refresh this many seconds before the token is actually considered expired.
 REFRESH_BUFFER_SECONDS = 120
+
+#: The root causes the ingest rail reports.  These strings are the contract the
+#: ingest-health surfaces (banner ``data-root-cause``, table, sync-now JSON)
+#: print, so they are stable identifiers, not prose: ``broker_http_402`` is what
+#: a reader sees when Appwrite is over quota.
+ROOT_CAUSE_BROKER_UNCONFIGURED = "broker_not_configured"
+ROOT_CAUSE_BROKER_UNREACHABLE = "broker_unreachable"
+ROOT_CAUSE_BROKER_HTTP_402 = "broker_http_402"
+ROOT_CAUSE_BROKER_HTTP_ERROR = "broker_http_error"
+ROOT_CAUSE_BROKER_NO_TOKEN = "broker_no_token"
+ROOT_CAUSE_BROKER_BAD_RESPONSE = "broker_bad_response"
+ROOT_CAUSE_TOKEN_EXPIRED = "token_expired"
+ROOT_CAUSE_TOKEN_REJECTED = "token_rejected"
+ROOT_CAUSE_SCOPE_MISSING = "scope_missing"
+ROOT_CAUSE_RATE_LIMITED = "rate_limited"
+ROOT_CAUSE_NO_TOKEN_ROW = "no_token_row"
+ROOT_CAUSE_SPOTIFY_ERROR = "spotify_error"
+
+
+class BrokerError(Exception):
+    """A typed, token-free failure from the Appwrite broker.
+
+    ``status_code`` is the HTTP status the broker (or the Appwrite API) answered
+    with, or ``None`` when the call never reached it.  ``code`` is one of the
+    ``ROOT_CAUSE_*`` identifiers above; ``detail`` is the sentence a human reads,
+    and it never contains a token value — only the status and a short body.
+    """
+
+    def __init__(self, code: str, detail: str, status_code: int | None = None) -> None:
+        self.code = code
+        self.detail = detail
+        self.status_code = status_code
+        super().__init__(detail)
+
+    def __str__(self) -> str:
+        """The diagnosis sentence, without the exception type prefix."""
+        return self.detail
+
+
+@dataclass(frozen=True)
+class BrokerTokenResult:
+    """What one resolve attempt yielded: a token, or the reason there is none."""
+
+    token: str | None = None
+    error: BrokerError | None = None
+    document: dict[str, Any] | None = None
 
 
 def _parse_expiry(value: Any) -> datetime | None:
@@ -72,6 +119,10 @@ class AppwriteSpotifyBroker:
         #: passes a small budget: a cold start must not wait on a broker that is
         #: slow to answer, because the app can serve with the scopes hidden.
         self._timeout = timeout
+        #: The last typed failure this client saw, or ``None``.  Callers that
+        #: want the reason (the ingest rail does) read it after a failed call
+        #: instead of re-probing the broker and logging a second warning.
+        self.last_error: BrokerError | None = None
 
     # ── Configuration ────────────────────────────────────────────────────
 
@@ -130,23 +181,111 @@ class AppwriteSpotifyBroker:
 
     # ── Broker operations ────────────────────────────────────────────────
 
-    def fetch_token_document(self) -> dict[str, Any] | None:
-        """Return the stored token document, or None when missing/unreachable."""
+    def _fail(self, exc: BrokerError) -> BrokerError:
+        """Record *exc* as this client's last failure and hand it back."""
+        self.last_error = exc
+        return exc
+
+    def _document_or_raise(self) -> dict[str, Any]:
+        """Read the token document, or raise :class:`BrokerError` with the reason.
+
+        One warning per non-200 answer: a diagnosis that logs the same status
+        from three call sites is noise, and the sentence this raises already
+        carries the status and endpoint, so no token value is ever needed.
+        """
         if not self.configured:
-            return None
+            raise self._fail(
+                BrokerError(
+                    ROOT_CAUSE_BROKER_UNCONFIGURED,
+                    "Appwrite broker is not configured (APPWRITE_ENDPOINT, "
+                    "APPWRITE_PROJECT_ID, APPWRITE_API_KEY and SPOTIFY_BROKER_URL "
+                    "must all be set) — no Spotify credential can be read.",
+                )
+            )
         try:
             resp = self._http().get(self.document_url, headers=self._headers())
         except httpx.HTTPError as exc:
-            logger.warning("Appwrite token fetch failed (%s).", exc)
-            return None
+            raise self._fail(
+                BrokerError(
+                    ROOT_CAUSE_BROKER_UNREACHABLE,
+                    f"Appwrite broker is unreachable ({type(exc).__name__}) — "
+                    f"check the network path to {self.document_url}.",
+                )
+            ) from exc
         if resp.status_code != 200:
+            code = (
+                ROOT_CAUSE_BROKER_HTTP_402
+                if resp.status_code == 402
+                else ROOT_CAUSE_BROKER_HTTP_ERROR
+            )
+            body = (resp.text or "").strip()[:200]
             logger.warning("Appwrite token fetch returned HTTP %s.", resp.status_code)
-            return None
+            raise self._fail(
+                BrokerError(
+                    code,
+                    f"Appwrite broker answered HTTP {resp.status_code} for "
+                    f"{self.document_url}" + (f": {body}" if body else ""),
+                    status_code=resp.status_code,
+                )
+            )
         try:
             payload = resp.json()
-        except ValueError:
-            return None
+        except ValueError as exc:
+            raise self._fail(
+                BrokerError(
+                    ROOT_CAUSE_BROKER_BAD_RESPONSE,
+                    "Appwrite broker answered HTTP 200 with a body that is not JSON.",
+                    status_code=resp.status_code,
+                )
+            ) from exc
         return _unwrap_document(payload if isinstance(payload, dict) else {})
+
+    def fetch_token_document(self) -> dict[str, Any] | None:
+        """Return the stored token document, or None when missing/unreachable.
+
+        The legacy, non-raising shape: the reason is kept on
+        :attr:`last_error` for a caller that wants it.
+        """
+        try:
+            return self._document_or_raise()
+        except BrokerError:
+            return None
+
+    def _refresh_or_raise(self) -> None:
+        """Ask the broker to refresh, or raise :class:`BrokerError`."""
+        if not self.configured:
+            raise self._fail(
+                BrokerError(
+                    ROOT_CAUSE_BROKER_UNCONFIGURED,
+                    "Appwrite broker is not configured, so it cannot refresh the token.",
+                )
+            )
+        try:
+            resp = self._http().post(self.refresh_url)
+        except httpx.HTTPError as exc:
+            raise self._fail(
+                BrokerError(
+                    ROOT_CAUSE_BROKER_UNREACHABLE,
+                    f"Appwrite broker refresh is unreachable ({type(exc).__name__}) "
+                    f"— check the network path to {self.refresh_url}.",
+                )
+            ) from exc
+        if resp.status_code != 200:
+            code = (
+                ROOT_CAUSE_BROKER_HTTP_402
+                if resp.status_code == 402
+                else ROOT_CAUSE_BROKER_HTTP_ERROR
+            )
+            body = (resp.text or "").strip()[:200]
+            logger.warning("Broker refresh returned HTTP %s.", resp.status_code)
+            raise self._fail(
+                BrokerError(
+                    code,
+                    f"Appwrite broker refresh answered HTTP {resp.status_code} for "
+                    f"{self.refresh_url}" + (f": {body}" if body else ""),
+                    status_code=resp.status_code,
+                )
+            )
 
     def refresh(self) -> bool:
         """Ask the broker to refresh the stored token pair.
@@ -154,15 +293,9 @@ class AppwriteSpotifyBroker:
         The broker holds the Spotify refresh token and client credentials, so a
         successful call means the document now holds a fresh access token.
         """
-        if not self.configured:
-            return False
         try:
-            resp = self._http().post(self.refresh_url)
-        except httpx.HTTPError as exc:
-            logger.warning("Broker refresh failed (%s).", exc)
-            return False
-        if resp.status_code != 200:
-            logger.warning("Broker refresh returned HTTP %s.", resp.status_code)
+            self._refresh_or_raise()
+        except BrokerError:
             return False
         return True
 
@@ -175,33 +308,36 @@ class AppwriteSpotifyBroker:
         now = datetime.now(UTC)
         return now >= (expires_at - timedelta(seconds=REFRESH_BUFFER_SECONDS))
 
-    def get_valid_access_token(self, force_refresh: bool = False) -> str | None:
-        """Return a usable Spotify access token from the broker.
+    def resolve(self, force_refresh: bool = False) -> BrokerTokenResult:
+        """Resolve a usable token, and say why when there is none.
 
-        Refreshes once when the stored token is expired, then re-reads the
-        document.  Returns None when the broker is unconfigured or unreachable.
+        This is the entry point the ingest rail uses: unlike
+        :meth:`get_valid_access_token` it never hides the failure, so a 402 from
+        Appwrite reaches ``sync_state.last_error`` instead of becoming a bare
+        ``no_token``.  A refresh that fails does not discard an unexpired token
+        the broker already holds — it is still worth trying.
         """
-        if not self.configured:
-            return None
+        self.last_error = None
+        try:
+            document = self._document_or_raise()
+        except BrokerError as exc:
+            return BrokerTokenResult(error=exc)
 
-        document = self.fetch_token_document()
-        if document is None:
-            return None
-
-        needs_refresh = force_refresh or self.is_expiring(document)
-        if needs_refresh:
+        refresh_error: BrokerError | None = None
+        if force_refresh or self.is_expiring(document):
             stale_token = document.get("access_token")
-            if not self.refresh():
-                logger.warning("Broker refresh unsuccessful; using stored token.")
+            try:
+                self._refresh_or_raise()
+            except BrokerError as exc:
+                refresh_error = exc
+                logger.warning(
+                    "Broker refresh unsuccessful; using the stored token if it is still valid."
+                )
             else:
                 refreshed = self.fetch_token_document()
                 if refreshed is not None:
                     document = refreshed
                 if document.get("access_token") == stale_token and not force_refresh:
-                    # The broker reported success but the stored token did not
-                    # move: its persist step failed (Appwrite returns 409 when
-                    # re-creating the fixed 'current' document).  The token
-                    # returned here may still be expired.
                     logger.warning(
                         "Broker refreshed but the stored token is unchanged; "
                         "the broker could not persist the new token."
@@ -209,8 +345,22 @@ class AppwriteSpotifyBroker:
 
         token = document.get("access_token")
         if not isinstance(token, str) or not token:
-            return None
-        return token
+            error = refresh_error or BrokerError(
+                ROOT_CAUSE_BROKER_NO_TOKEN,
+                "The Appwrite broker answered with a token document that holds "
+                "no access_token — re-run the broker login to store one.",
+            )
+            self.last_error = error
+            return BrokerTokenResult(error=error, document=document)
+        return BrokerTokenResult(token=token, document=document)
+
+    def get_valid_access_token(self, force_refresh: bool = False) -> str | None:
+        """Return a usable Spotify access token from the broker, or None.
+
+        Kept for the callers that only need the string; :meth:`resolve` is the
+        shape that carries the diagnosis.
+        """
+        return self.resolve(force_refresh=force_refresh).token
 
     def token_expiry(self) -> datetime | None:
         """Return the stored token's expiry (metadata only, never the token)."""
@@ -244,5 +394,19 @@ def get_broker_token() -> str | None:
     broker = AppwriteSpotifyBroker()
     try:
         return broker.get_valid_access_token()
+    finally:
+        broker.close()
+
+
+def probe_broker_token(settings: Settings | None = None) -> BrokerTokenResult:
+    """Probe the broker once and return the token or the typed reason.
+
+    The ingest-health surfaces call this when ``sync_state`` has no recorded
+    error — a category that never ran still deserves the real cause, and that
+    cause lives upstream of the worker.
+    """
+    broker = AppwriteSpotifyBroker(settings, timeout=3.0)
+    try:
+        return broker.resolve()
     finally:
         broker.close()

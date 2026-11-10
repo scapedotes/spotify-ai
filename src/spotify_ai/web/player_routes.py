@@ -198,9 +198,7 @@ async def seed_track_id(db: AsyncSession, spotify_id: str | None) -> int | None:
     uri = track_uri(spotify_id)
     if uri is None:
         return None
-    result = await db.execute(
-        select(Track.id).where(Track.spotify_uri == uri).limit(1)
-    )
+    result = await db.execute(select(Track.id).where(Track.spotify_uri == uri).limit(1))
     return result.scalar_one_or_none()
 
 
@@ -295,7 +293,9 @@ async def now_playing_command(
     """
     wanted = playback.CONTROL_BY_KEY.get(control)
     if wanted is None:
-        raise HTTPException(status_code=404, detail=f"no such playback control: {control}")
+        raise HTTPException(
+            status_code=404, detail=f"no such playback control: {control}"
+        )
     if not session.access.transport.enabled:
         raise HTTPException(
             status_code=403,
@@ -304,7 +304,8 @@ async def now_playing_command(
     client = session.client
     if client is None:
         raise HTTPException(
-            status_code=503, detail="no Spotify token is available to control playback with"
+            status_code=503,
+            detail="no Spotify token is available to control playback with",
         )
 
     # The rule, applied before anything is sent: what the state allows is what
@@ -316,8 +317,7 @@ async def now_playing_command(
         raise HTTPException(
             status_code=409,
             detail=(
-                f"{control} needs an active Connect device; "
-                f"{playback.NO_DEVICE_REASON}"
+                f"{control} needs an active Connect device; {playback.NO_DEVICE_REASON}"
             ),
         )
     target = device_id or (state.device.id if state.device else None)

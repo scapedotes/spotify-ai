@@ -1,0 +1,173 @@
+{# ============================================================================
+   S2 · the live player: a mini bar above the tab bar, and a full-screen drawer.
+
+   base.html includes this on every page, so it must be *inert* until
+   ``js/player.js`` fills it in: the bar starts ``hidden`` and the drawer starts
+   closed and ``hidden``.  Nothing here states a colour or a spacing literal —
+   every value is a token from design-tokens.css, because this file is under the
+   B-1 ratchet.
+
+   The markup owns no behaviour of its own: every button carries a stable ``id``
+   or ``data-*`` hook that player.js binds to.  That is deliberate — the same
+   hooks are what a test (or a future script) can drive without a framework.
+
+   Every state the API can report has somewhere to be said here: the reason line
+   (``#pd-reason``) is where "no Spotify token", "missing scope", "no active
+   device" and "audio features unavailable" land, word for word.
+   ============================================================================ #}
+
+<aside class="mini-player" id="mini-player" data-testid="mini-player"
+       aria-label="Player" hidden>
+  <div class="mini-player-progress" aria-hidden="true">
+    <span class="mini-player-progress-fill" id="mp-progress-fill"></span>
+  </div>
+  <div class="mini-player-row">
+    <button class="mini-player-open" id="mp-open" type="button"
+            aria-label="Open the player" aria-expanded="false"
+            aria-controls="player-drawer">
+      <span class="mini-player-art-frame" aria-hidden="true">
+        <img class="mini-player-art" id="mp-art" alt="" width="48" height="48" hidden>
+        <span class="mini-player-art-fallback" id="mp-art-fallback">&#9834;</span>
+      </span>
+      <span class="mini-player-meta">
+        <span class="mini-player-title" id="mp-title">Nothing playing</span>
+        <span class="mini-player-artist" id="mp-artist">No active Spotify device</span>
+      </span>
+    </button>
+    <div class="mini-player-controls" role="group" aria-label="Mini player transport">
+      <button class="mini-player-btn" id="mp-prev" type="button" aria-label="Previous track">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zM20 6v12l-9-6z"/></svg>
+      </button>
+      <button class="mini-player-btn mini-player-btn--primary" id="mp-play" type="button"
+              aria-label="Play" data-playing="false">
+        <svg class="icon-play" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="icon-pause" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+      </button>
+      <button class="mini-player-btn" id="mp-next" type="button" aria-label="Next track">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6h2v12h-2zM4 6l9 6-9 6z"/></svg>
+      </button>
+    </div>
+    <button class="mini-player-chevron" id="mp-expand" type="button"
+            aria-label="Expand the player" aria-expanded="false"
+            aria-controls="player-drawer">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 15 12 9 18 15"/>
+      </svg>
+    </button>
+  </div>
+</aside>
+
+<div class="player-drawer" id="player-drawer" role="dialog" aria-modal="true"
+     aria-label="Player" data-testid="player-drawer" hidden>
+  <div class="player-drawer-panel">
+    {# A `div`, not a `header`: a second unnamed header landmark on every page
+       would fail the shell's landmark-unique check. #}
+    <div class="player-drawer-head">
+      <p class="player-drawer-kicker">Now playing</p>
+      <button class="player-drawer-close" id="pd-collapse" type="button"
+              aria-label="Collapse the player" aria-expanded="true"
+              aria-controls="player-drawer">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="player-hero">
+      <span class="player-hero-art-frame">
+        <img class="player-hero-art" id="pd-art" alt="" width="320" height="320" hidden>
+        <span class="player-hero-fallback" id="pd-art-fallback" aria-hidden="true">&#9834;</span>
+      </span>
+      <div class="player-hero-meta">
+        <h2 class="player-hero-title" id="pd-title">Nothing playing</h2>
+        <p class="player-hero-artist" id="pd-artist">&mdash;</p>
+        <p class="player-hero-album" id="pd-album"></p>
+        <p class="player-hero-device" id="pd-device"></p>
+      </div>
+    </div>
+
+    <div class="player-seek">
+      <input class="player-range" type="range" id="pd-seek" min="0" max="1000" step="1"
+             value="0" aria-label="Seek within the track" disabled>
+      <div class="player-times">
+        <span id="pd-elapsed">0:00</span>
+        <span id="pd-duration">0:00</span>
+      </div>
+    </div>
+
+    <div class="player-transport" role="group" aria-label="Drawer transport">
+      <button class="player-transport-btn" id="pd-prev" type="button" aria-label="Previous track">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zM20 6v12l-9-6z"/></svg>
+      </button>
+      <button class="player-transport-btn player-transport-btn--primary" id="pd-play"
+              type="button" aria-label="Play" data-playing="false">
+        <svg class="icon-play" width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="icon-pause" width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+      </button>
+      <button class="player-transport-btn" id="pd-next" type="button" aria-label="Next track">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6h2v12h-2zM4 6l9 6-9 6z"/></svg>
+      </button>
+    </div>
+
+    <div class="player-toggles" role="group" aria-label="Playback modes">
+      <button class="player-toggle" id="pd-shuffle" type="button" aria-pressed="false">
+        Shuffle
+      </button>
+      <button class="player-toggle" id="pd-repeat" type="button" aria-pressed="false"
+              data-repeat="off">
+        Repeat: off
+      </button>
+    </div>
+
+    <label class="player-volume">
+      <span class="player-volume-label">Volume</span>
+      <input class="player-range" type="range" id="pd-volume" min="0" max="100" step="1"
+             value="0" aria-label="Volume" disabled>
+      <span class="player-volume-value" id="pd-volume-value">&mdash;</span>
+    </label>
+
+    <div class="player-devices">
+      <h3 class="player-section-title" id="pd-devices-heading">Play on</h3>
+      <ul class="player-device-list" id="pd-devices">
+        <li class="player-note" id="pd-devices-empty">Reading the account&rsquo;s devices&hellip;</li>
+      </ul>
+    </div>
+
+    <div class="player-sound">
+      <h3 class="player-section-title" id="pd-sound-heading">Sound</h3>
+      {# The radar: five spokes (energy, valence, danceability, acousticness,
+         tempo), a static grid, and one <polyline> player.js rewrites.  The
+         labels are outside the SVG so they stay selectable and legible. #}
+      <div class="player-radar">
+        <svg class="player-radar-svg" id="pd-radar" viewBox="0 0 100 100" role="img"
+             aria-label="Audio-feature radar: energy, valence, danceability, acousticness, tempo">
+          <polygon class="player-radar-grid" points="50,10 88,38 73,88 27,88 12,38"/>
+          <polygon class="player-radar-grid player-radar-grid--inner" points="50,30 69,44 61,69 39,69 31,44"/>
+          <line class="player-radar-spoke" x1="50" y1="50" x2="50" y2="10"/>
+          <line class="player-radar-spoke" x1="50" y1="50" x2="88" y2="38"/>
+          <line class="player-radar-spoke" x1="50" y1="50" x2="73" y2="88"/>
+          <line class="player-radar-spoke" x1="50" y1="50" x2="27" y2="88"/>
+          <line class="player-radar-spoke" x1="50" y1="50" x2="12" y2="38"/>
+          <polyline class="player-radar-shape" id="pd-radar-shape" points=""></polyline>
+        </svg>
+        <ul class="player-radar-labels">
+          <li>Energy</li>
+          <li>Valence</li>
+          <li>Danceability</li>
+          <li>Acousticness</li>
+          <li>Tempo</li>
+        </ul>
+      </div>
+      <p class="player-note" id="pd-radar-note">Audio features are read from this library&rsquo;s own table.</p>
+    </div>
+
+    <p class="player-note player-note--warn" id="pd-reason" role="status" hidden></p>
+    <p class="player-note" id="pd-sdk" hidden></p>
+    <p class="player-note player-note--meta" id="pd-footnote">
+      Playback is controlled on a Spotify Connect device. This page never pretends a
+      command landed: every button is followed by a read of the device&rsquo;s own state.
+    </p>
+  </div>
+</div>

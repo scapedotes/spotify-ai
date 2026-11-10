@@ -64,6 +64,16 @@
         <span class="ui-text-muted">({{ entry.interval_label }})</span>
         {% if entry.stale %}
         <span class="ui-text-muted" data-testid="ingest-reason-{{ entry.source }}">— {{ entry.overdue_label }}</span>
+        {% if entry.reason %}
+        <p class="ui-text-secondary" data-testid="ingest-why-{{ entry.source }}"
+           data-root-cause="{{ entry.root_cause or 'unknown' }}">
+          Why: {{ entry.reason }}
+        </p>
+        <details class="ui-banner-details">
+          <summary>Read more</summary>
+          <p class="ui-text-muted">{{ entry.remediation }}</p>
+        </details>
+        {% endif %}
         {% endif %}
       </div>
       {% endfor %}

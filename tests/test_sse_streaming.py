@@ -598,4 +598,3 @@ class TestSSEStreamIntegration:
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
         assert "Results from POST stream." in resp.text
-

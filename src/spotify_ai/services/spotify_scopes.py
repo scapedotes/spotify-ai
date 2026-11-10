@@ -190,6 +190,23 @@ RECONSENT_SCOPES: tuple[str, ...] = (
     "playlist-modify-private",
 )
 
+#: The Web Playback SDK's own scope.  It is deliberately *not* one of the eleven
+#: required scopes: it grants nothing this app can use server-side (a browser
+#: page is the only thing that can spend it), and adding it to
+#: :data:`CAPABILITIES` would move the count every scope test pins.  It is read
+#: through :meth:`ScopeReport.grants_raw` instead.
+STREAMING_SCOPE = "streaming"
+
+#: What the SDK needs before a page may call ``getOAuthToken`` at all — the
+#: transport and read scopes plus ``streaming``.  Used to answer "may this page
+#: stream?" honestly, and to name what is missing when it may not.
+SDK_SCOPES: tuple[str, ...] = (
+    "user-read-playback-state",
+    "user-modify-playback-state",
+    "user-read-private",
+    STREAMING_SCOPE,
+)
+
 #: Reason printed when the capability is hidden because nobody has measured the
 #: token — never dressed up as "the token lacks it".
 UNMEASURED_REASON = (
@@ -301,6 +318,11 @@ class ScopeReport:
     source: str
     checked_at: datetime
     probe: ProbeSummary | None = None
+    #: Every scope the token actually carries, *including* the ones this module
+    #: does not require (``streaming`` above all): the Web Playback SDK is
+    #: granted by a scope that is not one of the eleven, so a report that only
+    #: kept the required ones could never answer "may this page stream?".
+    raw: frozenset[str] = frozenset()
 
     # ── the per-scope table ─────────────────────────────────────────────
 
@@ -354,6 +376,14 @@ class ScopeReport:
         """True only when the capability's scopes were *measured* and are present."""
         return self.capability(key).enabled
 
+    def grants_raw(self, scope: str) -> bool:
+        """True when the token carries *scope* — required scope or not.
+
+        Measured-only, like :meth:`grants`: an unmeasured report grants nothing,
+        so a missing token can never be read as "streaming is allowed".
+        """
+        return self.measured and scope in self.raw
+
     # ── the explicit plan degrade ───────────────────────────────────────
 
     def degrade(self) -> dict[str, Any]:
@@ -404,6 +434,7 @@ class ScopeReport:
             "checked_at": self.checked_at.isoformat(),
             "required_scopes": list(REQUIRED_SCOPES),
             "granted_scopes": sorted(self.granted),
+            "granted_raw_scopes": sorted(self.raw),
             "missing_scopes": list(self.missing),
             "scope_rows": self.scope_rows(),
             "capabilities": {s.key: s.as_dict() for s in self.capabilities()},
@@ -420,16 +451,17 @@ def build_report(
     probe: ProbeSummary | None = None,
 ) -> ScopeReport:
     """Build the report for a measured scope string (``None`` = not measured)."""
-    granted = parse_scopes(scope_value)
-    measured = granted is not None
-    granted = granted or frozenset()
+    raw = parse_scopes(scope_value)
+    measured = raw is not None
+    raw = raw or frozenset()
     return ScopeReport(
-        granted=frozenset(scope for scope in granted if scope in REQUIRED_SCOPES),
-        missing=tuple(scope for scope in REQUIRED_SCOPES if scope not in granted),
+        granted=frozenset(scope for scope in raw if scope in REQUIRED_SCOPES),
+        missing=tuple(scope for scope in REQUIRED_SCOPES if scope not in raw),
         measured=measured,
         source=source,
         checked_at=checked_at or datetime.now(UTC),
         probe=probe,
+        raw=frozenset(raw),
     )
 
 

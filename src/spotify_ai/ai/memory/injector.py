@@ -10,12 +10,78 @@ path stays reachable as the always-available fallback F-6 is built against.
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from typing import Any
 
 from spotify_ai.ai.memory.lifecycle import filter_unretired
 
 logger = logging.getLogger(__name__)
+
+#: Which memories the *last* :meth:`MemoryInjector.inject` actually put in front
+#: of the model, in the shape the chat surface publishes (A11).
+#:
+#: A ``ContextVar`` rather than an attribute on the injector: the injector is a
+#: singleton shared by every turn in the process, so an attribute would let one
+#: conversation's recall leak into another's answer.  A context variable is
+#: copied per task, which is exactly the scope of one turn, and it survives the
+#: ``await`` chain inside ``ai/routes.py`` because that code runs in the same
+#: task that called ``inject``.
+#:
+#: Empty until a recall actually happens: "no memories shaped this answer" is
+#: the honest reading before then, and a stale list would be a lie.
+used: ContextVar[tuple[dict[str, Any], ...]] = ContextVar("memory_used", default=())
+
+
+def reset_used() -> None:
+    """Forget the last turn's recall — called at the top of every injection."""
+    used.set(())
+
+
+def note_used(memories: list[Mapping[str, Any]]) -> None:
+    """Record the memories that were handed to the model.
+
+    Only what this turn really injected belongs here: the caller passes the
+    post-retirement list, not the raw recall, so a retired memory can never
+    appear in an answer's provenance.
+    """
+    used.set(tuple(_payload(memory) for memory in memories if memory))
+
+
+def used_memories() -> list[dict[str, Any]]:
+    """The memories the last injection used, as ``{id, text, category, confidence}``.
+
+    A copy, so a caller cannot mutate the record of what happened.  ``confidence``
+    is the memory's stored provenance confidence when the store supplies one and
+    ``None`` when it does not — unknown is a state, not a zero.
+    """
+    return _snapshot()
+
+
+def _snapshot() -> list[dict[str, Any]]:
+    """The current turn's record, copied — the one body the reader calls."""
+    return [dict(memory) for memory in used.get()]
+
+
+def _payload(memory: Mapping[str, Any]) -> dict[str, Any]:
+    """One recalled memory in the display shape, taking either key vocabulary.
+
+    ``memory_text``/``memory_type`` are ``MemoryStore``'s column names;
+    ``text``/``category`` are what retrieval rows carry alongside them.  Accepting
+    both keeps the record honest for a store that was never taught the new keys.
+    """
+    confidence = memory.get("confidence")
+    return {
+        "id": memory.get("id"),
+        "text": memory.get("text") or memory.get("memory_text") or "",
+        "category": memory.get("category") or memory.get("memory_type"),
+        "confidence": (
+            round(float(confidence), 4)
+            if isinstance(confidence, (int, float))
+            else None
+        ),
+    }
+
 
 #: Retrieval strategies this injector can be built with.
 RETRIEVAL_MODES = frozenset({"hybrid", "vector"})
@@ -63,6 +129,16 @@ class MemoryInjector:
         self._store = memory_store
         self._retirement = retirement
         self._retrieval = retrieval
+
+    def used_memories(self) -> list[dict[str, Any]]:
+        """What this turn injected, for the chat's ``memory_used`` payload (A11).
+
+        The record itself lives in a module-level :class:`~contextvars.ContextVar`
+        — one turn's recall must not leak into another's reply — and this method is
+        how a caller holding the injector reads it.  ``ai/routes.py`` asks the
+        instance, so both access paths have to exist and both have to agree.
+        """
+        return _snapshot()
 
     async def _without_retired(
         self, memories: list[dict[str, Any]]
@@ -155,6 +231,9 @@ class MemoryInjector:
             A new context list with a ``system`` message prepended
             if memories were found; the original *context* otherwise.
         """
+        # A fresh turn starts with no memories used: a previous turn's list must
+        # never be read as this answer's provenance (A11).
+        reset_used()
         try:
             if mood_filter:
                 memories = await self._store.recall_by_mood(
@@ -191,6 +270,10 @@ class MemoryInjector:
         memories = await self._without_retired(memories)
         if not memories:
             return context
+
+        # What is recorded is exactly what the prompt gets below — after the
+        # retirement filter and before formatting.
+        note_used(memories)
 
         formatted = self._format_memories(memories)
         # ``system``, not a bespoke role: this entry travels into the LLM's

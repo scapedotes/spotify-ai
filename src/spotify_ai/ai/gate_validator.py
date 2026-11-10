@@ -93,9 +93,7 @@ class WaveGateValidator:
             return False
 
         # 2. Session Expiration Timestamp Check against UTC Now
-        expires_at = _extract_param(
-            params, "expires_at", "exp", "session_expires_at"
-        )
+        expires_at = _extract_param(params, "expires_at", "exp", "session_expires_at")
         if expires_at is not None:
             now_utc = datetime.now(timezone.utc)
             exp_dt: datetime | None = None
@@ -109,7 +107,7 @@ class WaveGateValidator:
             elif isinstance(expires_at, (int, float)):
                 try:
                     exp_dt = datetime.fromtimestamp(expires_at, tz=timezone.utc)
-                except (OverflowError, ValueError, OSError):
+                except OverflowError, ValueError, OSError:
                     logger.warning(
                         "Gate validation rejected: invalid numeric timestamp for expires_at: %r",
                         expires_at,

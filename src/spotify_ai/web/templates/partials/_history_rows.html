@@ -16,6 +16,7 @@
    rather than carrying a placeholder that looks like data.
    ========================================================================= #}
 {% from "_macros.html" import track_actions with context %}
+{% from "partials/_play_button.html" import play_pause_button, card_transport with context %}
 {% from "_macros.html" import surface_state, surface_state_block with context %}
 {# B-4 · the surface's own state.  The rows and the cursor are one surface, so
    the state lives on the ``#history-more`` element BOTH renders emit — the
@@ -36,6 +37,9 @@
       {% if play.skipped %}<span class="ui-badge ui-badge-warning">skipped</span>{% endif %}
     </span>
     {{ track_actions(play) }}
+    {# S2 · the transport on the row it plays. #}
+    {{ card_transport(play.spotify_uri, play.artist_name, play.name,
+                      spotify_id=play.spotify_id, queue=false) }}
   </div>
 </li>
 {% endfor %}

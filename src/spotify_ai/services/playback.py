@@ -37,7 +37,7 @@ measured 4–5 s, the answer is warmth, not a shorter interval.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -145,6 +145,11 @@ class PlaybackState:
     progress_ms: int | None = None
     repeat_state: str = "off"
     shuffle_state: bool = False
+    #: The playing item's length, in ms — ``progress_ms``'s denominator.
+    duration_ms: int | None = None
+    #: The actions this state allows (``available_actions``, filled on read), so
+    #: the API's payload and the endpoint's enforcement cannot disagree.
+    controls: tuple[str, ...] = ()
     error: str | None = None
     read_at: datetime | None = None
 
@@ -154,7 +159,9 @@ class PlaybackState:
         return self.device is not None
 
 
-def _device_from_payload(payload: Any, *, active: bool = False) -> PlaybackDevice | None:
+def _device_from_payload(
+    payload: Any, *, active: bool = False
+) -> PlaybackDevice | None:
     """One device, or ``None`` when the payload has no usable id."""
     if not isinstance(payload, dict):
         return None
@@ -195,7 +202,8 @@ def _track_from_payload(payload: Any) -> TrackInfo | None:
         image_url = _text(images[0].get("url"))
     duration = payload.get("duration_ms")
     return TrackInfo(
-        spotify_id=spotify_track_id(payload.get("id")) or spotify_track_id(payload.get("uri")),
+        spotify_id=spotify_track_id(payload.get("id"))
+        or spotify_track_id(payload.get("uri")),
         uri=_text(payload.get("uri")),
         name=name,
         artists=artists or "Unknown artist",
@@ -205,7 +213,9 @@ def _track_from_payload(payload: Any) -> TrackInfo | None:
     )
 
 
-def state_from_payload(payload: Any, *, read_at: datetime | None = None) -> PlaybackState:
+def state_from_payload(
+    payload: Any, *, read_at: datetime | None = None
+) -> PlaybackState:
     """The state a ``200`` from ``GET /me/player`` describes.
 
     A ``200`` with ``device: null`` and no item is Spotify saying "the account
@@ -220,14 +230,16 @@ def state_from_payload(payload: Any, *, read_at: datetime | None = None) -> Play
         )
     device = _device_from_payload(payload.get("device"), active=True)
     progress = payload.get("progress_ms")
+    track = _track_from_payload(payload.get("item"))
     return PlaybackState(
         available=True,
         is_playing=bool(payload.get("is_playing")),
         device=device,
-        track=_track_from_payload(payload.get("item")),
+        track=track,
         progress_ms=progress if isinstance(progress, int) else None,
         repeat_state=_text(payload.get("repeat_state")) or "off",
         shuffle_state=bool(payload.get("shuffle_state")),
+        duration_ms=track.duration_ms if track else None,
         read_at=read_at,
     )
 
@@ -272,15 +284,63 @@ VOLUME = Control("volume", "Volume", "PUT", f"{PLAYER_PATH}/volume")
 #: ``PUT /me/player`` — the transfer call.  It is the one control that is not
 #: aimed *through* an active device: its body names the device to move to, which
 #: is why it is the only control available when none is active.
-TRANSFER = Control(TRANSFER_KEY, "Transfer playback", "PUT", PLAYER_PATH, needs_device=False)
+TRANSFER = Control(
+    TRANSFER_KEY, "Transfer playback", "PUT", PLAYER_PATH, needs_device=False
+)
 
 #: Every control, in the order the strip shows them.
 CONTROLS: tuple[Control, ...] = (PLAY, PAUSE, NEXT, PREVIOUS, SEEK, VOLUME, TRANSFER)
 
+#: S2 · the queue action — ``POST /me/player/queue?uri=``.  It appends one item
+#: and answers ``204``; nothing about the queue is readable back, which is why
+#: :func:`_verdict` reports it as unverifiable rather than as success.
+QUEUE = Control("queue", "Add to queue", "POST", f"{PLAYER_PATH}/queue")
+
+#: S2 · shuffle and repeat are device *settings*, and both are readable back in
+#: ``GET /me/player`` (``shuffle_state`` / ``repeat_state``), so their verdict is
+#: a real comparison rather than an assumption.
+SHUFFLE = Control("shuffle", "Shuffle", "PUT", f"{PLAYER_PATH}/shuffle")
+REPEAT = Control("repeat", "Repeat", "PUT", f"{PLAYER_PATH}/repeat")
+
+#: S2 · play *something*, now: a track becomes ``{"uris": [...]}`` and a context
+#: (album, playlist, artist) becomes ``{"context_uri": ...}`` on ``PUT /play``.
+PLAY_URI = Control("play_uri", "Play", "PUT", f"{PLAYER_PATH}/play")
+
+#: The actions the JSON player API (``api/player_api.py``) adds on top of the
+#: strip's set.  They stay out of :data:`CONTROLS` on purpose: that tuple is the
+#: strip's rendered transport row, and its order is a contract the strip's own
+#: tests pin.  The player API offers the union (:data:`ALL_CONTROLS`).
+EXTRA_CONTROLS: tuple[Control, ...] = (QUEUE, SHUFFLE, REPEAT, PLAY_URI)
+
+#: Every control this module can issue, in the order the API lists them.
+ALL_CONTROLS: tuple[Control, ...] = CONTROLS + EXTRA_CONTROLS
+
+#: Every control, by key — the JSON API validates an action name against this,
+#: so an unknown action is a stated refusal rather than a ``KeyError``.
+#: Every control, by key — exactly the strip's set.  ``web/player_routes.py``
+#: validates a form control against *this*, so an action only the JSON API
+#: offers (``shuffle``, ``repeat``, ``queue``, ``play_uri``) is still a 404 on the
+#: strip's own HTML endpoint, which never offered it.
 CONTROL_BY_KEY: dict[str, Control] = {control.key: control for control in CONTROLS}
+
+#: Every action, by key — what the JSON player API validates an action name
+#: against, so an unknown action is a stated 422 rather than a ``KeyError``.
+ACTION_BY_KEY: dict[str, Control] = {control.key: control for control in ALL_CONTROLS}
 
 #: Offered when nothing is active: transfer, and nothing else.
 TRANSFER_ONLY: tuple[str, ...] = (TRANSFER_KEY,)
+
+
+def available_actions(state: PlaybackState) -> tuple[str, ...]:
+    """Every action the JSON player API accepts for this device state.
+
+    Same rule as :func:`available_controls` — no active Connect device means
+    nothing to aim at — but over the full set, so a card's play button and a
+    chat tool see the same list the endpoint enforces.
+    """
+    if not state.available or not state.has_device:
+        return TRANSFER_ONLY
+    return tuple(control.key for control in ALL_CONTROLS)
 
 
 def available_controls(state: PlaybackState) -> tuple[str, ...]:
@@ -324,6 +384,34 @@ class TransportResult:
     state: PlaybackState
 
 
+#: The document a repeat command may name.  Spotify refuses anything else with a
+#: 400, so the set is checked here and the refusal is a stated 422 at the edge.
+REPEAT_STATES: tuple[str, ...] = ("off", "context", "track")
+
+
+def _play_body(
+    *, uri: str | None, context_uri: str | None, position_ms: int | None
+) -> dict[str, Any] | None:
+    """``PUT /play``'s body: a track list, or a context to start playing.
+
+    A ``spotify:track:`` URI is one item (``uris``); every other URI
+    (``spotify:album:``, ``spotify:playlist:``, ``spotify:artist:``) is a context
+    (``context_uri``).  No target at all means *resume*, which is a body-less
+    ``PUT /play`` — the same call the strip's play button makes.
+    """
+    target = context_uri or uri
+    if not target:
+        return None
+    body: dict[str, Any] = (
+        {"uris": [target]}
+        if target.startswith("spotify:track:")
+        else {"context_uri": target}
+    )
+    if position_ms is not None:
+        body["position_ms"] = int(position_ms)
+    return body
+
+
 def _request_parts(
     control: Control,
     *,
@@ -331,6 +419,10 @@ def _request_parts(
     position_ms: int | None,
     volume_percent: int | None,
     start_playing: bool,
+    uri: str | None = None,
+    context_uri: str | None = None,
+    shuffle: bool | None = None,
+    repeat_state: str | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The query parameters and body one control's modify call carries."""
     if control.key == TRANSFER_KEY:
@@ -348,7 +440,25 @@ def _request_parts(
         if volume_percent is None:
             raise ValueError("volume needs volume_percent")
         params["volume_percent"] = int(volume_percent)
+    if control.key == "queue":
+        if not uri:
+            raise ValueError("queue needs the uri of the item to enqueue")
+        params["uri"] = uri
+    if control.key == "shuffle":
+        if shuffle is None:
+            raise ValueError("shuffle needs state (true or false)")
+        params["state"] = "true" if shuffle else "false"
+    if control.key == "repeat":
+        if repeat_state not in REPEAT_STATES:
+            raise ValueError(
+                f"repeat needs one of {', '.join(REPEAT_STATES)}; got {repeat_state!r}"
+            )
+        params["state"] = repeat_state
     body = None
+    if control.key in ("play", "play_uri"):
+        body = _play_body(uri=uri, context_uri=context_uri, position_ms=position_ms)
+        if control.key == "play_uri" and body is None:
+            raise ValueError("play_uri needs a uri or a context_uri to play")
     return params or None, body
 
 
@@ -359,6 +469,10 @@ def _verdict(
     device_id: str | None,
     position_ms: int | None,
     volume_percent: int | None,
+    uri: str | None = None,
+    context_uri: str | None = None,
+    shuffle: bool | None = None,
+    repeat_state: str | None = None,
 ) -> tuple[bool | None, str]:
     """Whether the device state after the call matches what the call asked for.
 
@@ -372,7 +486,7 @@ def _verdict(
         return None, "the device state could not be read back, so nothing is claimed"
     if control.key == "pause":
         return (not after.is_playing), f"the device reports playing={after.is_playing}"
-    if control.key == "play":
+    if control.key == "play" and not (uri or context_uri):
         return after.is_playing, f"the device reports playing={after.is_playing}"
     if control.key == TRANSFER_KEY:
         observed = after.device.id if after.device else None
@@ -383,7 +497,9 @@ def _verdict(
         observed = after.device.volume_percent if after.device else None
         if observed is None or volume_percent is None:
             return None, "the device does not report a volume to compare"
-        return abs(observed - int(volume_percent)) <= 1, f"the device reports {observed}%"
+        return abs(
+            observed - int(volume_percent)
+        ) <= 1, f"the device reports {observed}%"
     if control.key == "seek":
         # A read-back position can only be compared loosely: playback advances
         # between the modify call and the read, so equality is not the test.
@@ -393,6 +509,38 @@ def _verdict(
         return observed >= int(position_ms), (
             f"the device reports {observed} ms; the read is at read time, so it is "
             "not compared for equality"
+        )
+    if control.key == "shuffle":
+        if shuffle is None:
+            return None, "the device does not report a shuffle state to compare"
+        return after.shuffle_state == bool(shuffle), (
+            f"the device reports shuffle={str(after.shuffle_state).lower()}"
+        )
+    if control.key == "repeat":
+        if repeat_state is None:
+            return None, "the device does not report a repeat state to compare"
+        return after.repeat_state == repeat_state, (
+            f"the device reports repeat={after.repeat_state}"
+        )
+    if control.key in ("play", "play_uri") and (uri or context_uri):
+        target = context_uri or uri
+        observed_uri = after.track.uri if after.track else None
+        if target and target.startswith("spotify:track:"):
+            return observed_uri == target, (
+                f"the device reports {observed_uri or 'no track'}"
+            )
+        # A context has no single item to compare: the album/playlist is a
+        # container, and what is playing is one track inside it.
+        return None, (
+            f"a context has no single item to compare; the device reports "
+            f"{after.track.name if after.track else 'no track'}"
+        )
+    if control.key == "queue":
+        # Spotify answers 204 and reads nothing back about the queue, so the
+        # read is reported as an observation and never as a match.
+        return None, (
+            "Spotify reports nothing about the queue, so the read-back is the "
+            "device state, not a confirmation that the item was enqueued"
         )
     return None, "a skip has no target to compare the read-back against"
 
@@ -448,9 +596,7 @@ class ConnectPlaybackClient:
             logger.warning("Connect devices read failed (%s).", exc)
             return ()
         if response.status_code != 200:
-            logger.info(
-                "Connect devices read answered %s.", response.status_code
-            )
+            logger.info("Connect devices read answered %s.", response.status_code)
             return ()
         return devices_from_payload(response.json())
 
@@ -473,6 +619,7 @@ class ConnectPlaybackClient:
             return PlaybackState(
                 available=True,
                 devices=self.read_devices(),
+                controls=TRANSFER_ONLY,
                 read_at=read_at,
             )
         if response.status_code != 200:
@@ -491,9 +638,14 @@ class ConnectPlaybackClient:
                 progress_ms=state.progress_ms,
                 repeat_state=state.repeat_state,
                 shuffle_state=state.shuffle_state,
+                duration_ms=state.duration_ms,
                 read_at=read_at,
             )
-        return state
+        if not state.available:
+            return state
+        # The actions are a function of the state that was just read, filled in
+        # one place so the API's payload and its enforcement agree.
+        return replace(state, controls=available_actions(state))
 
     def command(
         self,
@@ -503,6 +655,10 @@ class ConnectPlaybackClient:
         position_ms: int | None = None,
         volume_percent: int | None = None,
         start_playing: bool = False,
+        uri: str | None = None,
+        context_uri: str | None = None,
+        shuffle: bool | None = None,
+        repeat_state: str | None = None,
     ) -> TransportResult:
         """Issue one modify call and then read the device state back.
 
@@ -510,16 +666,22 @@ class ConnectPlaybackClient:
         A rejected modify still reads back — the point of the pair is that the
         strip shows what the device did, whether or not it did what was asked.
         """
-        control = CONTROL_BY_KEY[key]
+        control = ACTION_BY_KEY[key]
         params, body = _request_parts(
             control,
             device_id=device_id,
             position_ms=position_ms,
             volume_percent=volume_percent,
             start_playing=start_playing,
+            uri=uri,
+            context_uri=context_uri,
+            shuffle=shuffle,
+            repeat_state=repeat_state,
         )
         try:
-            response = self._request(control.method, control.path, params=params, json=body)
+            response = self._request(
+                control.method, control.path, params=params, json=body
+            )
             status_code: int | None = response.status_code
             accepted = status_code in (200, 202, 204)
             failure = None if accepted else f"answered {status_code}"
@@ -535,6 +697,10 @@ class ConnectPlaybackClient:
             device_id=device_id,
             position_ms=position_ms,
             volume_percent=volume_percent,
+            uri=uri,
+            context_uri=context_uri,
+            shuffle=shuffle,
+            repeat_state=repeat_state,
         )
         asked = f"{control.method} {control.path}"
         detail = (
@@ -694,9 +860,7 @@ def build_strip(
         transport_reason = TRANSPORT_HIDDEN_REASON
     else:
         allowed = available_controls(state)
-        controls = tuple(
-            control for control in CONTROLS if control.key in allowed
-        )
+        controls = tuple(control for control in CONTROLS if control.key in allowed)
         if state.is_playing:
             primary = PAUSE if "pause" in allowed else None
         else:

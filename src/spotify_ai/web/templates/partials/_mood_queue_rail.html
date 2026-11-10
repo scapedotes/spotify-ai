@@ -1,0 +1,60 @@
+{# S5 · one-click mood queues on Discover.
+
+   Four chips, each a context the owner actually asks for (late night, focus,
+   commute, gym).  They are *disabled until proven otherwise*: the chips only
+   become pressable after ``GET /api/spotify/player/state`` answers 2xx, because
+   the queue endpoint belongs to the player rail (S2) and a press before it
+   exists would be a button that does nothing.  With the player API absent the
+   tooltip says exactly that — "player API not ready" — instead of inventing a
+   queue or pretending one was pushed.
+
+   A press asks the player rail to queue the mood's tracks one at a time
+   (``POST /api/spotify/player/command`` with ``action: "queue"``), and reports
+   the outcome in the toast below the chips. #}
+{# The four contexts are the rail's own vocabulary, not a query: discover.html
+   passes none, and a caller (a test, a future server-side ranker) may pass its
+   own list. #}
+{% set chips = mood_chips if mood_chips is defined else [
+  {"slug": "late_night", "label": "Late night"},
+  {"slug": "focus", "label": "Focus"},
+  {"slug": "commute", "label": "Commute"},
+  {"slug": "gym", "label": "Gym"},
+] %}
+<section class="mood-queue-rail" data-testid="mood-queue-rail" aria-labelledby="mood-queue-title">
+  <div class="mood-queue-head">
+    <h2 class="card-title" id="mood-queue-title">Queue a mood</h2>
+    <p class="ui-text-muted mood-queue-status" data-testid="mood-queue-status">
+      Checking the player…
+    </p>
+  </div>
+  <div class="mood-queue-chips" role="group" aria-label="Mood queues">
+    {% for chip in chips %}
+    <button class="ui-btn ui-btn-secondary mood-queue-chip" type="button"
+            data-mood="{{ chip.slug }}"
+            data-label="{{ chip.label }}"
+            data-testid="mood-chip-{{ chip.slug }}"
+            disabled
+            title="player API not ready">{{ chip.label }}</button>
+    {% endfor %}
+  </div>
+  <p class="toast mood-queue-toast" role="status" aria-live="polite" hidden
+     data-testid="mood-queue-toast"></p>
+</section>
+<style>
+  .mood-queue-rail { margin-block: var(--space-md); }
+  .mood-queue-head { display: flex; align-items: baseline; gap: var(--space-sm); flex-wrap: wrap; }
+  .mood-queue-chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-block-start: var(--space-xs); }
+  .mood-queue-chip[disabled] { opacity: 0.55; cursor: not-allowed; }
+  .mood-queue-toast {
+    position: fixed;
+    inset-block-end: var(--space-lg);
+    inset-inline: 0;
+    margin-inline: auto;
+    inline-size: fit-content;
+    max-inline-size: min(90vw, 32rem);
+    padding: var(--space-sm) var(--space-md);
+    z-index: 60;
+  }
+  .mood-queue-toast[hidden] { display: none; }
+</style>
+<script src="/static/js/mood-queue.js" defer></script>

@@ -289,7 +289,7 @@
     if (_retiredOnly) {
       return Mem.states.empty(
         'Nothing is retired',
-        'Every memory the app holds is still in the recall set. Retiring one from its ⋯ menu moves it here, where it is kept but never recalled.');
+        'Every memory the app holds is still in the recall set. Retiring one from its actions sheet moves it here, where it is kept but never recalled.');
     }
     if (_type) {
       return Mem.states.empty(
@@ -345,6 +345,11 @@
       list.innerHTML = memories.length
         ? memories.map((m, i) => renderMemory(m, i)).join('')
         : emptyHtml();
+      // Micro-animation on every rebuild: the feed fades/slides in when the
+      // filter or the page changes, so the new rows read as new.
+      list.classList.remove('is-swapping');
+      void list.offsetWidth;
+      list.classList.add('is-swapping');
       // Synchronous on purpose: reading clientHeight flushes layout right away,
       // and a background tab may never fire its rAF callbacks at all.
       fitClamps();
@@ -429,45 +434,144 @@
     return bits.join(' · ');
   }
 
+  /* ── The card's inline drawer ────────────────────────────────────────────
+     One sheet per card, in the card's own flow: it slides open under the text
+     rather than floating over it, so a phone never chases a menu that escaped
+     its trigger, and there is exactly one open sheet at a time. */
+  function closeDrawer(card, returnFocus) {
+    if (!card) return;
+    const drawer = card.querySelector('.mem-drawer');
+    const btn = card.querySelector('.mem-drawer-btn');
+    if (!drawer || !btn) return;
+    drawer.classList.remove('is-open');
+    btn.setAttribute('aria-expanded', 'false');
+    card.classList.remove('is-open');
+    const hide = function () {
+      if (!drawer.classList.contains('is-open')) drawer.hidden = true;
+    };
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) hide();
+    else window.setTimeout(hide, 220);
+    if (returnFocus) btn.focus({ preventScroll: true });
+  }
+
+  function openDrawer(card) {
+    if (!card) return;
+    const open = document.querySelectorAll('.mem-card.is-open');
+    for (let i = 0; i < open.length; i++) {
+      if (open[i] !== card) closeDrawer(open[i], false);
+    }
+    const drawer = card.querySelector('.mem-drawer');
+    const btn = card.querySelector('.mem-drawer-btn');
+    if (!drawer || !btn) return;
+    drawer.hidden = false;
+    // A frame between "displayable" and "open" is what lets the transition run.
+    void drawer.offsetHeight;
+    drawer.classList.add('is-open');
+    card.classList.add('is-open');
+    btn.setAttribute('aria-expanded', 'true');
+    const first = drawer.querySelector('.mem-drawer-actions button');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function toggleDrawer(card) {
+    const btn = card && card.querySelector('.mem-drawer-btn');
+    if (!btn) return;
+    if (btn.getAttribute('aria-expanded') === 'true') closeDrawer(card, true);
+    else openDrawer(card);
+  }
+
+  // The one aria-live line a card owns: an action says what it is doing, and
+  // the answer — or the rollback — replaces it rather than being silent.
+  function status(id, message, tone) {
+    const box = document.getElementById('mem-status-' + id);
+    if (!box) return;
+    box.textContent = message || '';
+    box.hidden = !message;
+    if (tone) box.setAttribute('data-tone', tone);
+    else box.removeAttribute('data-tone');
+  }
+
+  function applyRetiredUi(card, retired) {
+    if (!card) return;
+    card.classList.toggle('is-retired', !!retired);
+    const badge = card.querySelector('.mem-badge-retired');
+    if (badge) badge.hidden = !retired;
+  }
+
+  // The page's retired total, moved without a reload.  The listing's own count
+  // is authoritative on the next load; this keeps the pill honest in between.
+  function bumpRetiredCount(delta) {
+    const badge = document.getElementById('retired-count');
+    if (!badge) return;
+    const match = String(badge.textContent || '').match(/(\d+)/);
+    if (!match) return;
+    badge.textContent = '(' + Math.max(0, Number(match[1]) + delta) + ')';
+  }
+
+  // Re-render one card in place from the row the page already holds.  A full
+  // loadMemories() would throw away the drawer the owner is standing in.
+  function refreshCard(id) {
+    const card = document.getElementById('mem-' + id);
+    const row = _byId.get(id);
+    if (!card || !row) return null;
+    const index = Number(card.getAttribute('data-index') || 0);
+    const holder = document.createElement('div');
+    holder.innerHTML = renderMemory(row, index);
+    const fresh = holder.firstElementChild;
+    card.replaceWith(fresh);
+    fitClamps();
+    return fresh;
+  }
+
   function renderMemory(m, index) {
     const badge = Mem.category(m.category);
     const retired = !!m.retired;
     const conf = (m.confidence === null || m.confidence === undefined) ? null : Number(m.confidence);
+    const sent = (m.sentiment_score === null || m.sentiment_score === undefined) ? null : Number(m.sentiment_score);
     const hasText = String(m.content || '').trim() !== '';
     const id = m.id;
 
-    const actions = retired
-      ? '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="restore" data-id="' + id + '">Restore</button>'
-      : [
-          '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="edit" data-id="' + id + '">Edit</button>',
-          '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="retire" data-id="' + id + '">Retire</button>',
-          '<button class="mem-menu-item mem-menu-item-danger" type="button" role="menuitem" data-mem-action="delete" data-id="' + id + '">Delete</button>',
-        ].join('');
+    const actions = [
+      '<button class="mem-menu-item" type="button" data-mem-action="edit" data-id="' + id + '">Edit</button>',
+      retired
+        ? '<button class="mem-menu-item" type="button" data-mem-action="restore" data-id="' + id + '">Restore</button>'
+        : '<button class="mem-menu-item" type="button" data-mem-action="retire" data-id="' + id + '">Retire</button>',
+      '<button class="mem-menu-item mem-menu-item-danger" type="button" data-mem-action="delete" data-id="' + id + '">Delete</button>',
+    ].join('');
 
     return [
-      '<article class="mem-card' + (retired ? ' is-retired' : '') + '" id="mem-' + id + '" data-id="' + id + '" style="--i:' + index + '">',
+      '<article class="mem-card hindsight-card' + (retired ? ' is-retired' : '') + '" id="mem-' + id + '"',
+      ' data-id="' + id + '" data-index="' + index + '" data-testid="hindsight-card" style="--i:' + index + '">',
       '<div class="mem-card-head">',
       '<span class="ui-badge mem-badge mem-badge--' + badge.kind + '">' + Mem.esc(badge.label) + '</span>',
       m.mood_tag ? '<span class="ui-badge mem-mood">mood: ' + Mem.esc(m.mood_tag) + '</span>' : '',
-      retired ? '<span class="ui-badge mem-badge-retired">Retired</span>' : '',
-      '<button class="mem-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false"',
-      ' aria-controls="mem-menu-' + id + '" aria-label="Actions for this memory" title="Memory actions">',
-      '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">',
-      '<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
+      '<span class="ui-badge mem-badge-retired"' + (retired ? '' : ' hidden') + '>Retired</span>',
+      '<span class="mem-head-spacer"></span>',
+      '<span class="mem-rings">',
+      Mem.ring(conf),
+      Mem.halfRing(sent),
+      '</span>',
+      '<button class="mem-drawer-btn" type="button" aria-expanded="false"',
+      ' aria-controls="mem-drawer-' + id + '" aria-label="Actions for this memory" title="Memory actions">',
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"',
+      ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">',
+      '<path d="M6 9l6 6 6-6"/></svg>',
       '</button>',
       '</div>',
       '<p class="mem-text' + (hasText ? '' : ' is-empty') + '" id="mem-text-' + id + '">' + (hasText ? Mem.esc(m.content) : 'No text was written for this memory.') + '</p>',
-      '<div class="mem-meter' + (conf === null ? ' is-unknown' : '') + '" role="img" aria-label="' + Mem.esc(confidenceText(conf)) + '">',
-      '<span class="mem-meter-fill" style="--mem-conf:' + (conf === null ? 0 : conf) + '"></span>',
-      '</div>',
       '<div class="mem-meta">',
-      m.created_at ? '<time class="mem-when" datetime="' + Mem.esc(m.created_at) + '" title="' + Mem.esc(m.created_at) + '">' + Mem.esc(Mem.abs(m.created_at)) + '</time>' : '',
-      m.created_at ? '<span class="mem-sep" aria-hidden="true">·</span><span class="mem-ago">' + Mem.esc(Mem.rel(m.created_at)) + '</span>' : '',
+      m.created_at ? '<time class="mem-ago" datetime="' + Mem.esc(m.created_at) + '" title="' + Mem.esc(Mem.abs(m.created_at)) + '">' + Mem.esc(Mem.ago(m.created_at)) + '</time>' : '',
       '<span class="mem-sep" aria-hidden="true">·</span><span class="mem-conf">' + Mem.esc(confidenceText(conf)) + '</span>',
       '</div>',
       '<p class="mem-prov">' + provenanceHtml(m) + '</p>',
-      '<div class="mem-menu" id="mem-menu-' + id + '" role="menu" aria-label="Memory actions" hidden>' + actions + '</div>',
+      '<div class="mem-drawer" id="mem-drawer-' + id + '" hidden>',
+      '<div class="mem-drawer-inner">',
+      '<p class="mem-drawer-status" id="mem-status-' + id + '" role="status" aria-live="polite" hidden></p>',
+      '<div class="mem-drawer-actions">' + actions + '</div>',
       '<div class="mem-editor-slot" id="mem-editor-slot-' + id + '"></div>',
+      '</div>',
+      '</div>',
       '</article>',
     ].join('');
   }
@@ -507,7 +611,8 @@
     const slot = document.getElementById('mem-editor-slot-' + id);
     if (!m || !slot) return;
     if (!slot.innerHTML.trim()) slot.innerHTML = editorHtml(m);
-    Mem.menu.close();
+    const host = document.getElementById('mem-' + id);
+    openDrawer(host);
     const field = document.getElementById('mem-content-' + id);
     if (field) field.focus({ preventScroll: false });
     const card = document.getElementById('mem-' + id);
@@ -527,7 +632,7 @@
     slot.innerHTML = '';
     if (card) {
       card.classList.remove('is-editing');
-      const trigger = card.querySelector('.mem-menu-btn');
+      const trigger = card.querySelector('.mem-drawer-btn');
       if (trigger) trigger.focus({ preventScroll: true });
     }
   }
@@ -550,6 +655,18 @@
     // An empty box means "leave it alone", not "set it to zero": the API writes
     // only the fields it is sent, and an omitted field is an untouched one.
     if (sentiment !== '') body.sentiment_score = Number(sentiment);
+
+    const row = _byId.get(id);
+    const before = row ? Object.assign({}, row) : null;
+    // Optimistic: the card shows the new text the moment Save is pressed, and
+    // the API's answer either confirms it or puts the old one back.
+    if (row) {
+      row.content = content;
+      row.category = body.category;
+      row.mood_tag = body.mood_tag;
+      if (body.sentiment_score !== undefined) row.sentiment_score = body.sentiment_score;
+    }
+    status(id, 'Saving…');
     try {
       const resp = await fetch('/api/memory/' + id, {
         method: 'PATCH',
@@ -558,81 +675,133 @@
       });
       if (!resp.ok) {
         const detail = await resp.text();
-        editorError(id, 'Not saved — the API answered ' + resp.status + '. ' + detail.substring(0, 160));
-        return;
+        throw new Error('the API answered ' + resp.status + ' — ' + detail.substring(0, 140));
       }
+      const saved = await resp.json().catch(function () { return null; });
+      if (saved && _byId.has(id)) Object.assign(_byId.get(id), saved);
+      toggleEditor(id, false);
+      refreshCard(id);
+      status(id, 'Saved');
       toast('Memory saved');
-      await loadMemories();
     } catch (e) {
+      if (before) _byId.set(id, before);
       editorError(id, 'Not saved — ' + e.message);
+      status(id, 'Not saved — ' + e.message, 'error');
     }
   }
 
   async function retireMemory(id) {
-    await memoryAction(id, 'retire', 'Memory retired — it is kept but never recalled again');
+    await memoryAction(id, 'retire', 'Retired — kept, never recalled again');
   }
 
   async function restoreMemory(id) {
     // Coming out of the Retired view should not strand the owner on an empty
     // list: restore returns to the full feed, where the row now lives again.
     if (_retiredOnly) setRetiredOnly(false);
-    else await memoryAction(id, 'restore', 'Memory restored to the recall set');
+    else await memoryAction(id, 'restore', 'Restored to the recall set');
   }
 
+  // Retire and restore are one shape: flip the card optimistically, tell the
+  // live region what is happening, and undo every bit of it if the API refuses.
   async function memoryAction(id, action, done) {
+    const card = document.getElementById('mem-' + id);
+    const row = _byId.get(id);
+    if (!card || !row) return;
+    const wasRetired = !!row.retired;
+    const willRetire = action === 'retire';
+
+    applyRetiredUi(card, willRetire);
+    row.retired = willRetire;
+    bumpRetiredCount(willRetire ? 1 : -1);
+    status(id, willRetire ? 'Retiring…' : 'Restoring…');
     try {
       const resp = await fetch('/api/memory/' + id + '/' + action, { method: 'POST' });
-      if (!resp.ok) {
-        toast('Could not ' + action + ' the memory (' + resp.status + ')');
-        return;
-      }
+      if (!resp.ok) throw new Error('the API answered ' + resp.status);
+      refreshCard(id);
+      status(id, done);
       toast(done);
-      // The header's retired count and the row's badge both changed.
-      await loadMemories();
     } catch (e) {
+      applyRetiredUi(card, wasRetired);
+      row.retired = wasRetired;
+      bumpRetiredCount(willRetire ? -1 : 1);
+      status(id, 'Not ' + (willRetire ? 'retired' : 'restored') + ' — ' + e.message, 'error');
       toast('Could not ' + action + ' the memory — ' + e.message);
     }
   }
 
+  // Delete removes the card first and asks the API second; a refusal puts the
+  // row back where it stood and restores the count with it.
   async function deleteMemory(id) {
+    const card = document.getElementById('mem-' + id);
+    const row = _byId.get(id);
+    if (!card || !row) return;
+    const index = Number(card.getAttribute('data-index') || _rows.length);
+    const parent = card.parentNode;
+    const next = card.nextElementSibling;
+    const beforeTotal = _total;
+    const beforeRows = _rows.slice();
+
+    card.classList.add('is-removing');
+    _byId.delete(id);
+    _rows = _rows.filter(function (m) { return m.id !== id; });
+    _total = Math.max(0, _total - 1);
+    const count = document.getElementById('memory-count');
+    if (count) count.textContent = countLabel(_total);
+    updatePager();
+    // Held, not fired and forgotten: a refused delete has to cancel the
+    // removal that is already scheduled or the rollback puts a card back into a
+    // node the timer then deletes anyway.
+    const removal = window.setTimeout(function () { if (card.parentNode) card.remove(); }, 200);
+
     try {
       const resp = await fetch('/api/memory/' + id, { method: 'DELETE' });
-      if (!resp.ok) {
-        toast('Could not delete the memory (' + resp.status + ')');
-        return;
-      }
+      if (!resp.ok) throw new Error('the API answered ' + resp.status);
       toast('Memory deleted');
-      // Reload rather than just dropping the row: the count and the paging
-      // buttons are derived from the server's total, which just changed.
-      await loadMemories();
+      // The server's total is the one the pager believes; settle it if the page
+      // is now empty, so an empty page never renders under a non-zero count.
+      if (_rows.length === 0) await loadMemories();
     } catch (e) {
+      window.clearTimeout(removal);
+      card.classList.remove('is-removing');
+      _byId.set(id, row);
+      _rows = beforeRows;
+      _total = beforeTotal;
+      if (!card.parentNode && parent) {
+        parent.insertBefore(card, next && next.parentNode === parent ? next : null);
+      }
+      if (count) count.textContent = countLabel(_total);
+      updatePager();
+      status(id, 'Not deleted — ' + e.message, 'error');
       toast('Could not delete the memory — ' + e.message);
     }
   }
 
-  // Destructive actions ask once, inside the menu that offered them — never a
+  // Destructive actions ask once, inside the sheet that offered them — never a
   // browser dialog, which on a phone covers the memory being decided about.
   function askDelete(id) {
-    const menu = document.getElementById('mem-menu-' + id);
-    if (!menu) return;
-    if (!menu.dataset.original) menu.dataset.original = menu.innerHTML;
-    menu.innerHTML = [
-      '<p class="mem-menu-note">Delete this memory for good?</p>',
-      '<button class="mem-menu-item mem-menu-item-danger" type="button" role="menuitem" data-mem-action="delete-yes" data-id="' + id + '">Delete it</button>',
-      '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="delete-no" data-id="' + id + '">Keep it</button>',
+    const drawer = document.getElementById('mem-drawer-' + id);
+    const box = drawer && drawer.querySelector('.mem-drawer-actions');
+    if (!box || box.dataset.confirming) return;
+    box.dataset.original = box.innerHTML;
+    box.dataset.confirming = '1';
+    box.innerHTML = [
+      '<p class="mem-drawer-note">Delete this memory for good?</p>',
+      '<button class="mem-menu-item mem-menu-item-danger" type="button" data-mem-action="delete-yes" data-id="' + id + '">Delete it</button>',
+      '<button class="mem-menu-item" type="button" data-mem-action="delete-no" data-id="' + id + '">Keep it</button>',
     ].join('');
-    const first = menu.querySelector('[role="menuitem"]');
+    const first = box.querySelector('button');
     if (first) first.focus({ preventScroll: true });
+    status(id, 'Delete this memory for good?');
   }
 
   function cancelDelete(id) {
-    const menu = document.getElementById('mem-menu-' + id);
-    if (!menu || !menu.dataset.original) return;
-    menu.innerHTML = menu.dataset.original;
-    delete menu.dataset.original;
-    const trigger = document.querySelector('.mem-menu-btn[aria-controls="mem-menu-' + id + '"]');
-    Mem.menu.close();
-    if (trigger) trigger.focus({ preventScroll: true });
+    const drawer = document.getElementById('mem-drawer-' + id);
+    const box = drawer && drawer.querySelector('.mem-drawer-actions');
+    if (!box || !box.dataset.original) return;
+    box.innerHTML = box.dataset.original;
+    delete box.dataset.original;
+    delete box.dataset.confirming;
+    status(id, '');
   }
 
   function toggleExpand(button) {
@@ -666,19 +835,24 @@
     const list = document.getElementById('memory-list');
     if (!list) return;
     list.addEventListener('click', function (event) {
+      const drawerBtn = event.target.closest('.mem-drawer-btn');
+      if (drawerBtn) {
+        event.preventDefault();
+        toggleDrawer(drawerBtn.closest('.mem-card'));
+        return;
+      }
       const action = event.target.closest('[data-mem-action]');
       if (action) {
-        // The menu rewrites itself in place (Delete asks once), so the click's
-        // own target may not outlive this handler; the document's outside-click
-        // closer must not see a detached node and close the menu underneath it.
+        // The sheet rewrites itself in place (Delete asks once), so the click's
+        // own target may not outlive this handler.
         event.stopPropagation();
         const id = Number(action.getAttribute('data-id'));
         const name = action.getAttribute('data-mem-action');
-        if (name === 'edit') { Mem.menu.close(); toggleEditor(id, true); }
-        else if (name === 'retire') { Mem.menu.close(); retireMemory(id); }
-        else if (name === 'restore') { Mem.menu.close(); restoreMemory(id); }
+        if (name === 'edit') toggleEditor(id, true);
+        else if (name === 'retire') retireMemory(id);
+        else if (name === 'restore') restoreMemory(id);
         else if (name === 'delete') askDelete(id);
-        else if (name === 'delete-yes') { Mem.menu.close(); deleteMemory(id); }
+        else if (name === 'delete-yes') { cancelDelete(id); deleteMemory(id); }
         else if (name === 'delete-no') cancelDelete(id);
         return;
       }
@@ -688,6 +862,22 @@
       }
       const expand = event.target.closest('.mem-expand');
       if (expand) toggleExpand(expand);
+    });
+  }
+
+  // Escape closes what is open and puts focus back on the button that opened
+  // it.  The editor goes first, because it is the innermost thing open.
+  function wireDrawerKeys() {
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      const card = document.querySelector('.mem-card.is-open');
+      if (!card) return;
+      event.preventDefault();
+      if (card.querySelector('.mem-editor')) {
+        toggleEditor(Number(card.getAttribute('data-id')), false);
+        return;
+      }
+      closeDrawer(card, true);
     });
   }
 
@@ -726,7 +916,7 @@
   }
 
   function wireControls() {
-    Mem.menu.init();
+    wireDrawerKeys();
     wireFeed();
     const input = document.getElementById('memory-search');
     if (input) {

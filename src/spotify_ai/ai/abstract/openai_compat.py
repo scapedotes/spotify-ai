@@ -135,7 +135,13 @@ class OpenAICompatibleClient(LLMClient):
         }
         # Only forward scalars the OpenAI wire understands; internal kwargs such
         # as ``thinking`` would be rejected by strict relays.
-        for key in ("temperature", "top_p", "stop", "presence_penalty", "frequency_penalty"):
+        for key in (
+            "temperature",
+            "top_p",
+            "stop",
+            "presence_penalty",
+            "frequency_penalty",
+        ):
             if kwargs.get(key) is not None:
                 body[key] = kwargs[key]
         return body
@@ -170,7 +176,9 @@ class OpenAICompatibleClient(LLMClient):
                     **kwargs,
                 )
                 if response.status_code >= 400:
-                    errors.append(f"{rail.label}: HTTP {response.status_code} {response.text[:200]}")
+                    errors.append(
+                        f"{rail.label}: HTTP {response.status_code} {response.text[:200]}"
+                    )
                     continue
                 return response.json(), rail
             except (httpx.HTTPError, ValueError) as exc:
@@ -189,14 +197,18 @@ class OpenAICompatibleClient(LLMClient):
     ) -> str:
         """Send a chat completion and return the assistant text."""
         data, rail = await self._post_with_fallback(
-            lambda rail: self._body(rail, system_prompt, messages, max_tokens, False, **kwargs)
+            lambda rail: self._body(
+                rail, system_prompt, messages, max_tokens, False, **kwargs
+            )
         )
         self._active_provider = rail.label
         self._active_model = rail.model
         text = self._extract_text(data)
         if not text:
             finish = (data.get("choices") or [{}])[0].get("finish_reason")
-            logger.warning("Empty LLM text from %s (finish_reason=%s)", rail.label, finish)
+            logger.warning(
+                "Empty LLM text from %s (finish_reason=%s)", rail.label, finish
+            )
         return text
 
     async def invoke_with_tools(
@@ -210,7 +222,9 @@ class OpenAICompatibleClient(LLMClient):
         """Send a chat completion with OpenAI-style function tools."""
 
         def payload(rail: OpenAICompatibleConfig) -> Dict[str, Any]:
-            body = self._body(rail, system_prompt, messages, max_tokens, False, **kwargs)
+            body = self._body(
+                rail, system_prompt, messages, max_tokens, False, **kwargs
+            )
             if tools:
                 body["tools"] = tools
             return body
@@ -272,7 +286,7 @@ class OpenAICompatibleClient(LLMClient):
                             return
                         try:
                             delta = json.loads(chunk)["choices"][0].get("delta") or {}
-                        except (json.JSONDecodeError, KeyError, IndexError):
+                        except json.JSONDecodeError, KeyError, IndexError:
                             continue
                         piece = delta.get("content") or ""
                         if piece:
@@ -293,7 +307,9 @@ class OpenAICompatibleClient(LLMClient):
         for rail in self._rails():
             try:
                 response = await self._http().get(
-                    rail.models_url(), headers=rail.headers(), timeout=httpx.Timeout(8.0)
+                    rail.models_url(),
+                    headers=rail.headers(),
+                    timeout=httpx.Timeout(8.0),
                 )
                 if response.status_code < 400:
                     return True

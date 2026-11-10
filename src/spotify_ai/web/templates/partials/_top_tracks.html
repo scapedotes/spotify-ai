@@ -10,6 +10,7 @@
 {% set _state = surface_state(tracks, db_offline) %}
 <div class="card-body" data-surface="top-tracks" data-surface-state="{{ _state }}">
   {% from "_macros.html" import track_actions with context %}
+{% from "partials/_play_button.html" import play_pause_button, card_transport with context %}
   <span id="top-tracks-loading" class="htmx-indicator loading-spinner"></span>
   {% if _state == "ready" %}
   {% set peak = tracks | map(attribute="plays") | max %}
@@ -47,6 +48,10 @@
            laid out as a single scrollable strip so the ranking above it keeps
            its own line. #}
         {{ track_actions(track) }}
+        {# S2 · the transport, on the row it plays: ▶ sends play_uri and
+           becomes ⏸ while this row is the one the device reports. #}
+        {{ card_transport(track.spotify_uri, track.artist_name, track.name,
+                          spotify_id=track.spotify_id, queue=false) }}
       </span>
       <span class="ranked-metrics">
         <span class="ranked-plays">{{ track.plays }} play{{ "" if track.plays == 1 else "s" }}</span>

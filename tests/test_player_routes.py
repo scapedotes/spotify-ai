@@ -28,7 +28,11 @@ from spotify_ai.db.session import get_db
 from spotify_ai.services import playback as pb
 from spotify_ai.services import spotify_scopes
 from spotify_ai.web import pages, player_routes
-from spotify_ai.web.player_routes import PlaybackAccess, PlaybackSession, get_playback_session
+from spotify_ai.web.player_routes import (
+    PlaybackAccess,
+    PlaybackSession,
+    get_playback_session,
+)
 
 from tests.test_playback_service import DEVICES, FakeDevice
 
@@ -39,7 +43,9 @@ ALL_SCOPES = (
     "user-read-playback-state user-read-currently-playing "
     "user-modify-playback-state user-read-private"
 )
-READ_ONLY_SCOPES = "user-read-playback-state user-read-currently-playing user-read-private"
+READ_ONLY_SCOPES = (
+    "user-read-playback-state user-read-currently-playing user-read-private"
+)
 
 WEB_DIR = Path(pages.__file__).resolve().parent
 DASHBOARD = WEB_DIR / "templates" / "dashboard.html"
@@ -159,17 +165,15 @@ class TestTheStripFragment:
         assert "Playing" in body
         assert 'data-surface="now-playing"' in body
         assert 'data-playing-progress="12"' in body
-        assert 'data-playing-progress-label>0:41' in body
-        assert 'data-playing-duration-label>5:54' in body
+        assert "data-playing-progress-label>0:41" in body
+        assert "data-playing-duration-label>5:54" in body
 
     def test_the_full_transport_row_is_offered_with_an_active_device(self) -> None:
         client, _, _ = _client()
 
         body = client.get(STRIP_URL).text
 
-        assert (
-            'data-controls="play,pause,next,previous,seek,volume,transfer"' in body
-        )
+        assert 'data-controls="play,pause,next,previous,seek,volume,transfer"' in body
         for key in ("pause", "previous", "next", "seek", "volume", "transfer"):
             assert f'data-control="{key}"' in body, key
         # The toggle is Pause while the device is playing.
@@ -316,15 +320,16 @@ class TestTheTransportControls:
             pb.CONTROL_BY_KEY[key].method,
             f"/v1/me/player/{key}",
         )
-        assert fake.requests[-2:] == [fake.modifys[-1], ("GET", "/v1/me/player", "", "")]
+        assert fake.requests[-2:] == [
+            fake.modifys[-1],
+            ("GET", "/v1/me/player", "", ""),
+        ]
         assert len(fake.requests) == 3  # the gate read, the modify, the read-back
 
     def test_the_answer_carries_the_read_back_not_the_press(self) -> None:
         client, fake, _ = _client()
 
-        body = client.post(
-            f"{STRIP_URL}/pause", headers={"HX-Request": "true"}
-        ).text
+        body = client.post(f"{STRIP_URL}/pause", headers={"HX-Request": "true"}).text
 
         assert 'data-command="pause"' in body
         assert 'data-command-accepted="True"' in body
@@ -338,9 +343,7 @@ class TestTheTransportControls:
     def test_a_device_that_ignores_the_command_is_reported_as_ignoring_it(self) -> None:
         client, fake, _ = _client(fake=FakeDevice(obeys=False))
 
-        body = client.post(
-            f"{STRIP_URL}/pause", headers={"HX-Request": "true"}
-        ).text
+        body = client.post(f"{STRIP_URL}/pause", headers={"HX-Request": "true"}).text
 
         assert 'data-command-accepted="True"' in body
         assert 'data-command-agrees="False"' in body
@@ -441,7 +444,7 @@ class TestTheStripIsPolledOnItsStatedInterval:
         source = DASHBOARD.read_text(encoding="utf-8")
 
         assert 'hx-get="/dashboard/now-playing"' in source
-        assert "hx-trigger=\"load, every {{ now_playing_poll }}s" in source
+        assert 'hx-trigger="load, every {{ now_playing_poll }}s' in source
         # A-13's constraint: a hidden tab must not wake the instance.
         assert "document.visibilityState === 'visible'" in source
         # The card, not the fragment's root, carries the trigger — so `load`

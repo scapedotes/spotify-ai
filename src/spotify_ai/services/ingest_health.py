@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
-from spotify_ai.services.ingest_service import SOURCE_INTERVALS
+from spotify_ai.services.ingest_service import SOURCE_INTERVALS, remediation_for
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +128,9 @@ class SourceHealth:
     last_error: str | None
     age_seconds: int | None
     stale: bool
+    #: The ``sync_state.details`` payload, so the surfaces can read the
+    #: ``root_cause`` the runner recorded without a second query.
+    details: dict[str, Any] | None = None
 
     @property
     def interval_label(self) -> str:
@@ -138,6 +141,36 @@ class SourceHealth:
     def fresh(self) -> bool:
         """Whether the category is current — the inverse of :attr:`stale`."""
         return not self.stale
+
+    @property
+    def root_cause(self) -> str | None:
+        """The stable code for why this category is behind, when one is known."""
+        if isinstance(self.details, dict):
+            value = self.details.get("root_cause")
+            if isinstance(value, str) and value:
+                return value
+        return None
+
+    @property
+    def reason(self) -> str | None:
+        """The diagnosis sentence: ``last_error``, or the stored details reason.
+
+        ``last_error`` is written by the ingest on every failed run, so it is
+        almost always the answer; ``details.reason`` covers a row written by a
+        newer runner before ``last_error`` was populated.
+        """
+        if self.last_error:
+            return self.last_error
+        if isinstance(self.details, dict):
+            value = self.details.get("reason")
+            if isinstance(value, str) and value:
+                return value
+        return None
+
+    @property
+    def remediation(self) -> str:
+        """What to do about :attr:`root_cause`, for the disclosure body."""
+        return remediation_for(self.root_cause)
 
     @property
     def last_success_label(self) -> str:
@@ -172,6 +205,7 @@ def assess(
     last_status: str | None,
     last_error: str | None = None,
     now: datetime | None = None,
+    details: dict[str, Any] | None = None,
 ) -> SourceHealth:
     """Assess one category from its ``sync_state`` fields.
 
@@ -199,6 +233,7 @@ def assess(
         last_error=last_error,
         age_seconds=age,
         stale=stale,
+        details=details,
     )
 
 
@@ -229,6 +264,7 @@ def health_from_rows(
                 last_status=getattr(row, "last_status", None) if row else None,
                 last_error=getattr(row, "last_error", None) if row else None,
                 now=now,
+                details=getattr(row, "details", None) if row else None,
             )
         )
     return health
@@ -333,7 +369,7 @@ manual_sync_gate = ManualSyncGate()
 
 
 def execute_manual_sync() -> dict[str, Any]:
-    """Run every due ingest category once, under a cross-process advisory lock.
+    """Run every ingest category once, under a cross-process advisory lock.
 
     The lock is Postgres' session-scoped ``pg_try_advisory_lock``: it is taken
     on the session the sync runs on, so a second process (another worker, a
@@ -353,7 +389,9 @@ def execute_manual_sync() -> dict[str, Any]:
         if not got:
             return {"status": "already_running", "ran": []}
         try:
-            return SpotifyIngestService.run_due(db)
+            # A manual press asks for every category, not only the due ones:
+            # the point of the button is a diagnosis of the whole rail.
+            return SpotifyIngestService.run_due(db, force=True)
         finally:
             db.execute(
                 text("SELECT pg_advisory_unlock(:key)"),

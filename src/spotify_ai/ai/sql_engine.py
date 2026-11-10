@@ -172,7 +172,7 @@ class NaturalLanguageQueryEngine:
 
         try:
             rows = await self._execute_sql(sql)
-        except (DatabaseTimeoutError, DatabaseUnavailableError):
+        except DatabaseTimeoutError, DatabaseUnavailableError:
             raise
         except Exception as exc:
             logger.warning("SQL execution failed (attempt 1): %s", exc)
@@ -183,7 +183,7 @@ class NaturalLanguageQueryEngine:
                 return {"answer": msg, "sql": sql or ""} if show_sql else msg
             try:
                 rows = await self._execute_sql(sql)
-            except (DatabaseTimeoutError, DatabaseUnavailableError):
+            except DatabaseTimeoutError, DatabaseUnavailableError:
                 raise
             except Exception as exc2:
                 msg = f"Query execution failed: {exc2}"
@@ -270,11 +270,13 @@ class NaturalLanguageQueryEngine:
         except TimeoutError as exc:
             logger.error("SQL query execution exceeded 15.0s timeout: %s", sql[:100])
             raise DatabaseTimeoutError("Database timeout / service degraded") from exc
-        except (ProgrammingError, DataError):
+        except ProgrammingError, DataError:
             raise
         except (OperationalError, DBAPIError) as exc:
             logger.error("Database unavailable during SQL execution: %s", exc)
-            raise DatabaseUnavailableError("Database timeout / service degraded") from exc
+            raise DatabaseUnavailableError(
+                "Database timeout / service degraded"
+            ) from exc
 
     async def _interpret_results(
         self,

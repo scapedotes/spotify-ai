@@ -14,6 +14,7 @@ remember can never escape into the chat turn that triggered it.
 
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from spotify_ai.ai.memory.scorer import score_memory_text
@@ -118,6 +119,47 @@ class MemoryExtractor:
 
         return stored
 
+    async def extract_playback_session(
+        self,
+        session_id: str,
+        played: Sequence[Mapping[str, Any]],
+        *,
+        use_llm: bool = True,
+    ) -> list[dict[str, str]]:
+        """At most one memory for one playback session (S4-C).
+
+        The session, not the track, is the unit: a hundred plays that all point
+        the same way are one preference, and emitting a memory per track would
+        bury the journal in duplicates of the same fact.
+
+        The candidate is *returned*, not stored.  ``MemorySource`` has no
+        ``playback`` member yet and writing these as ``chat`` would mislabel the
+        provenance this module exists to keep honest, so persistence waits for a
+        write-back that can say ``playback``.  Nothing is invented along the way:
+        the pure reading comes from the plays that were actually fetched, and the
+        model's reading is validated before it is accepted.
+
+        Args:
+            session_id: The session the plays belong to (for the log line).
+            played: Track dicts as the playback history returns them — at least
+                ``artist``, optionally ``name``/``genre``.
+            use_llm: ``False`` forces the deterministic reading (the pure path).
+
+        Returns:
+            ``[]``, or one ``{"type", "content", "source": "playback"}`` dict.
+        """
+        if not played:
+            return []
+        insight: dict[str, str] | None
+        if use_llm and self.llm is not None:
+            insight = await extract_playback_insight(self.llm, played)
+        else:
+            insight = playback_memory(played)
+        if insight is None:
+            logger.debug("No playback insight for session %s", session_id)
+            return []
+        return [insight]
+
 
 async def extract_facts(
     llm: Any,
@@ -174,3 +216,166 @@ def parse_facts(raw: str) -> list[dict[str, str]]:
             continue
         facts.append({"type": mem_type, "content": content})
     return facts
+
+
+# ── Playback-session insight (S4-C) ──────────────────────────────────────────
+#
+# The chat extractor reads a turn; this reads a *session*.  "Nine of eleven plays
+# were the same artist" is something the row of plays says on its own, so the
+# deterministic reading is the default and the model is an optional second
+# opinion — a playback session should never need an LLM call to produce nothing.
+
+#: A session needs at least this many plays before a preference is a claim worth
+#: making: two tracks are a mood, three is a pattern.
+_PLAYBACK_MIN_PLAYS = 3
+
+#: And one artist (or genre) must carry at least this share of them.  Below it the
+#: session was varied, and "varied" is not a preference to remember.
+_PLAYBACK_SHARE = 0.6
+
+#: The model's sentence is a memory, not an essay; anything longer is a summary.
+_PLAYBACK_MAX_CHARS = 240
+
+_PLAYBACK_SYSTEM_PROMPT = (
+    "You read one listening session and state, in one sentence, what it says "
+    "about the listener's taste. Return ONLY JSON: "
+    '{"type": "preference" | "behavioral_pattern" | "observation", "content": "..."} '
+    "or null when the session says nothing in particular. "
+    "Rules:\n"
+    "- One sentence, at most 240 characters, about the listener — not a track list.\n"
+    "- Only what the plays support; never invent a reason or a feeling.\n"
+    "- Prefer the specific over the vague: name the artist or genre that dominated."
+)
+
+
+def playback_summary(played: Sequence[Mapping[str, Any]], limit: int = 40) -> str:
+    """The session as lines of ``artist — track (genre)``, capped for a prompt."""
+    lines: list[str] = []
+    for entry in played[:limit]:
+        artist = str(entry.get("artist") or "").strip()
+        if not artist:
+            continue
+        track = str(entry.get("name") or entry.get("track") or "").strip()
+        genre = str(entry.get("genre") or "").strip()
+        line = artist + (" — " + track if track else "")
+        if genre:
+            line += " (" + genre + ")"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _dominant(
+    played: Sequence[Mapping[str, Any]], key: str
+) -> tuple[str, int, int] | None:
+    """The most common value of *key*, its count and the session's total.
+
+    Case-insensitive counting with the first spelling kept: ``Radiohead`` and
+    ``radiohead`` are one artist, and the reader should see the name as it was
+    written.  Entries without the key are not plays for this purpose.
+    """
+    counts: dict[str, int] = {}
+    names: dict[str, str] = {}
+    total = 0
+    for entry in played:
+        value = str(entry.get(key) or "").strip()
+        if not value:
+            continue
+        total += 1
+        folded = value.casefold()
+        counts[folded] = counts.get(folded, 0) + 1
+        names.setdefault(folded, value)
+    if not counts:
+        return None
+    top = max(counts, key=lambda folded: (counts[folded], folded))
+    return names[top], counts[top], total
+
+
+def playback_memory(played: Sequence[Mapping[str, Any]]) -> dict[str, str] | None:
+    """One durable statement about a session, read from the plays alone.
+
+    Deterministic and pure — no client, no clock, no database — so a test can
+    assert it exactly, and the LLM path has something honest to fall back to.
+
+    The artist is checked before the genre because an artist is the more specific
+    claim: ``Beach House`` says more than ``dream pop``, and the two usually fire
+    together on the same session.
+    """
+    artist = _dominant(played, "artist")
+    if artist is not None:
+        name, count, total = artist
+        if (
+            total >= _PLAYBACK_MIN_PLAYS
+            and count >= _PLAYBACK_MIN_PLAYS
+            and count / total >= _PLAYBACK_SHARE
+        ):
+            times = "once" if count == 1 else f"{count} times"
+            return {
+                "type": "preference",
+                "content": f"Listened to {name} {times} in one session ({count} of {total} plays)",
+                "source": "playback",
+            }
+
+    genre = _dominant(played, "genre")
+    if genre is not None:
+        name, count, total = genre
+        if (
+            total >= _PLAYBACK_MIN_PLAYS
+            and count >= _PLAYBACK_MIN_PLAYS
+            and count / total >= _PLAYBACK_SHARE
+        ):
+            return {
+                "type": "behavioral_pattern",
+                "content": (
+                    f"A whole session stayed in {name} ({count} of {total} plays)"
+                ),
+                "source": "playback",
+            }
+    return None
+
+
+def parse_playback_insight(raw: str) -> dict[str, str] | None:
+    """The one valid insight in a model response, or ``None``.
+
+    A response that is not a JSON object, names a type this system does not store,
+    carries no sentence, or runs past the cap is not a memory — it is discarded
+    rather than trimmed into one.
+    """
+    try:
+        value = json.loads(raw.strip())
+    except json.JSONDecodeError, AttributeError:
+        logger.warning("Playback extractor received unusable JSON: %.200s", raw)
+        return None
+    if not isinstance(value, dict):
+        return None
+    mem_type = str(value.get("type") or "").strip()
+    content = str(value.get("content") or "").strip()
+    if mem_type not in _VALID_MEMORY_TYPES or not content:
+        return None
+    if len(content) > _PLAYBACK_MAX_CHARS:
+        return None
+    return {"type": mem_type, "content": content, "source": "playback"}
+
+
+async def extract_playback_insight(
+    llm: Any, played: Sequence[Mapping[str, Any]]
+) -> dict[str, str] | None:
+    """Ask the model what a session says; fall back to the deterministic reading.
+
+    The LLM path stays behind the caller's client — a fake client with an
+    ``invoke`` coroutine is all a test needs — and a failure or an unusable answer
+    degrades to :func:`playback_memory` rather than losing the insight.
+    """
+    summary = playback_summary(played)
+    if not summary:
+        return None
+    try:
+        raw = await llm.invoke(
+            _PLAYBACK_SYSTEM_PROMPT,
+            [{"role": "user", "content": summary}],
+            max_tokens=256,
+            temperature=0.1,
+        )
+    except Exception:  # noqa: BLE001 — the deterministic reading still stands
+        logger.exception("Playback insight LLM call failed")
+        return playback_memory(played)
+    return parse_playback_insight(raw) or playback_memory(played)

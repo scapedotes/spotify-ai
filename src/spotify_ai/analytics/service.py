@@ -766,7 +766,10 @@ class AnalyticsService:
         # for display; this fixes it for every surface, including /insights.
         merged_tracks: dict[tuple[str, str], TopTrackResponse] = {}
         for item in results:
-            tkey = (item.name.strip().casefold(), (item.artist_name or "").strip().casefold())
+            tkey = (
+                item.name.strip().casefold(),
+                (item.artist_name or "").strip().casefold(),
+            )
             kept = merged_tracks.get(tkey)
             if kept is None:
                 merged_tracks[tkey] = item
@@ -1362,7 +1365,9 @@ class AnalyticsService:
             to_date = _dt.date.fromisoformat(to_date)
         from_date = to_date - _dt.timedelta(days=window - 1)
 
-        key = self._cache_key("period_totals", period_days=window, to=to_date.isoformat())
+        key = self._cache_key(
+            "period_totals", period_days=window, to=to_date.isoformat()
+        )
         cached = global_query_cache.get(key)
         if cached is not None:
             return cached

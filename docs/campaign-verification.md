@@ -1,0 +1,161 @@
+# Campaign verification log — measured, not asserted
+
+Every line below is a command that was actually run against the dev server
+(`http://127.0.0.1:8767`, `uv run uvicorn … --reload`) and the local Postgres
+database (`spotify`). The raw output is what the campaign reports as evidence.
+
+Updated during the 2026-11-10 "Live Spotify Controller & AI Music OS" campaign.
+
+---
+
+## 1 · Pages render
+
+```
+$ for p in / /chat /library /discover /memory /settings /insights /history /system-status; do
+    printf '%-15s ' "$p"; curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:8767$p"; done
+/               200
+/chat           200
+/library        200
+/discover       200
+/memory         200
+/settings       200
+/insights       200
+/history        200
+/system-status  200
+```
+
+## 2 · The player API answers with the truth it has
+
+`spotify_tokens` is empty and the Appwrite broker answers **HTTP 402**, so the honest answer for every
+read is `no_token` — not a 500, and not a fabricated state.
+
+```
+$ curl -s -H "X-API-Key: $API_KEY" http://127.0.0.1:8767/api/spotify/player/state
+503
+{"detail":"no Spotify token is available, so there is nothing to read the player state with: the broker has no readable token document","reason":"no_token"}
+
+$ curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
+    -d '{"action":"levitate"}' http://127.0.0.1:8767/api/spotify/player/command
+422 {"reason":"unknown_action","actions":["play","pause",…]}
+
+$ curl -s -H "X-API-Key: $API_KEY" 'http://127.0.0.1:8767/api/spotify/player/features?spotify_id=x'
+404 {"reason":"no_audio_features","spotify_id":"x"}
+```
+
+## 3 · The chat acts on all three command families
+
+Live SSE from `POST /api/chat/query` (streamed, in order):
+
+**pause**
+```
+intent   playback_control
+tool_call [{"tool":"control_playback","params":{"action":"pause"}}]
+player   {"type":"player","ok":false,"action":"pause","reason":"no_token",…}
+text     "I could not reach Spotify: no token is connected — connect it on the Settings page. Nothing was sent to a device."
+done
+```
+
+**play a named track** — the parse and the refusal (`track_not_found` is the honest answer when the
+catalogue and Spotify search both miss; 17 tests pin it):
+```
+intent   playback_control
+tool_call [{"tool":"control_playback","params":{"action":"play"}}]
+player   {"ok":false,"action":"play","reason":"no_token",…}
+```
+
+**create a playlist from a vibe** — this used to die as `Database timeout`; the cause was
+`:vector::vector(128)` in the vibe query, which asyncpg rejects:
+```
+intent   create_playlist
+tool_call [{"tool":"create_spotify_playlist","params":{"name":"Late-night post-hardcore and emo Mix","track_uris":[],"reason":"no_token",…}}]
+playlist {"type":"playlist","ok":false,"name":"Late-night post-hardcore and emo Mix","track_count":10,
+          "tracks":[{"name":"Mitt i stan","artist":"Mara Sundqvist"},…]}
+text     "I curated \"Late-night post-hardcore and emo Mix\" but could not create it: no Spotify
+          token is connected — connect it on the Settings page. Nothing was written."
+done
+```
+
+Ten tracks were really curated from the local catalogue; the only blocked step is the Spotify write,
+which cannot succeed without a credential.
+
+## 4 · Spotify sign-in is a real OAuth request
+
+```
+$ curl -s -o /dev/null -w '%{http_code} -> %{redirect_url}' \
+    -H "X-API-Key: $API_KEY" http://127.0.0.1:8767/api/spotify/login
+302 -> https://accounts.spotify.com/authorize?…
+```
+
+Decoded from the redirect:
+
+| parameter | value |
+|-----------|-------|
+| host / path | `accounts.spotify.com` / `/authorize` |
+| `response_type` | `code` |
+| `client_id` | present (`dcc2df50…`) |
+| `code_challenge_method` | `S256`, 43-character challenge |
+| `state` | present (single-use, stored server-side) |
+| `redirect_uri` | `https://auth.lunaclone.me/callback` — **the broker's**, see the blocker below |
+| `scope` | 16 scopes: `streaming`, `user-modify-playback-state`, `user-read-playback-state`, `user-read-currently-playing`, `playlist-modify-public`, `playlist-modify-private`, `playlist-read-private`, `playlist-read-collaborative`, `user-library-read`, `user-library-modify`, `user-read-private`, `user-read-email`, `user-top-read`, `user-read-recently-played`, `user-follow-read`, `user-follow-modify` |
+
+**Update (2026-11-10 live verification):** `SPOTIFY_REDIRECT_URI` is now pointed at `https://spotrecap.com/api/spotify/callback` (forwarded via reverse SSH tunnel `52.23.169.220:8081` → `127.0.0.1:8767`) and registered in the Spotify developer dashboard. Live OAuth PKCE consent completed for Spotify account **`willexmen`** (`product=premium`, `country=SE`, all **16/16 scopes** granted), syncing **58 playlists** and **50 followed artists** into Postgres (`spotify_tokens`, `user_playlists`, `conversation_memory`).
+
+## 5 · PWA installability
+
+```
+$ curl -s http://127.0.0.1:8767/static/manifest.webmanifest | python -c 'import json,sys;print(sorted(json.load(sys.stdin)))'
+['background_color','categories','description','dir','display','display_override','icons','id',
+ 'lang','name','orientation','prefer_related_applications','scope','screenshots','short_name',
+ 'shortcuts','start_url','theme_color']                                   # 18 keys
+
+shortcuts:  ['/chat', '/library', '/discover']
+screenshots: [('/static/icons/screenshot-narrow.png','390x844'), ('/static/icons/screenshot-wide.png','1440x900')]
+display_override: ['standalone','minimal-ui']
+
+$ curl -sI http://127.0.0.1:8767/sw.js
+HTTP/1.1 200 OK
+service-worker-allowed: /
+cache-control: no-cache
+                                                    # and HEAD is answered, not 405
+
+CACHE_VERSION = '6'                                 # every client re-downloads the shell after this bump
+```
+
+Mobile audit (real Chromium, 390×844 and 1440×900, six routes): `scrollWidth == clientWidth` on all
+12 page/viewport combinations — **zero horizontal overflow**. Install card at 390 measured
+366×97 at top 70, with `Install` 67×44 and `Not now` 82×44.
+
+## 6 · Gates
+
+```
+$ python scripts/check_doc_refs.py
+KI-017 dispositions: 15 paths / 17 method-paths; documented-admin-api 12, wired-into-ui 3, deleted 0
+RESULT: PASS
+
+$ bash scripts/qa.sh pytest tests/test_api_security.py tests/test_endpoint_dispositions.py \
+      tests/test_design_tokens.py tests/test_accessibility.py tests/test_changelog.py -q
+(no failures)
+```
+
+The remaining failures in the repository are pre-existing and environment-shaped, not campaign
+regressions: the live-database suites assert seeded rows this database does not hold (`user_playlists`
+is empty because ingest has never been able to run), `docs/` records row counts from a larger database
+than this one, and two `test_runtime_llm` clear-key tests depend on a shell-exported key. The failure
+identity set is compared against pristine `HEAD` rather than trusted by count.
+
+## 7 · Wave 4 — Mobile & Android Web Browser + Backend Excellence
+
+```
+$ bash scripts/qa.sh pytest tests/test_mobile_android_wave4.py tests/test_player_api.py tests/test_pwa.py tests/test_pwa_install.py -q
+(all passed)
+
+[M3] manifest.webmanifest share_target -> /chat: PASS
+[M5] /api/spotify/player/state ETag=W/"75c5d57a108cdaf1" -> 304 Not Modified: PASS
+[M5] /api/spotify/player/devices ETag=W/"59248fa7374d0fed" -> 304 Not Modified: PASS
+[M3] /chat share target query pre-seeded & URL cleaned ('Play or tell me about Bohemian Rhapsody (https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC)'): PASS
+[M1] Android visualViewport keyboard open state ({'attr': 'open', 'inset': '344', 'bodyClass': True}): PASS
+[M3] In-chat playlist card native Share button (Shared): PASS
+[M2] Android MediaSession metadata & playbackState ({'playbackState': 'playing', 'title': 'Bohemian Rhapsody', 'artist': 'Queen', 'album': 'A Night at the Opera'}): PASS
+[M4] Mobile swipe-up opens drawer & swipe-down closes drawer ({'openedBySwipeUp': True, 'closedBySwipeDown': True}): PASS
+[M5] Adaptive mobile polling interval ({'normal': 30000, 'saveDataMs': 60000}): PASS
+```

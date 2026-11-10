@@ -113,6 +113,42 @@
   box-shadow: none;
 }
 
+/* Glass pills: the same segmented track, but each pill carries the card's own
+   material, and the active one is lit rather than merely bold — a filter you
+   cannot see is a filter you forget is on. */
+.mem-pills .period-btn {
+  background: var(--glass-bg);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition);
+}
+
+.mem-pills .period-btn:hover {
+  background: var(--surface-tint);
+}
+
+.mem-pills .period-btn.active {
+  background: var(--color-accent-dim);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+  color: var(--color-accent);
+  transform: translateY(calc(var(--space-3xs) * -1));
+}
+
+.mem-pills--quiet .period-btn {
+  background: transparent;
+  border-color: transparent;
+}
+
+.mem-pills--quiet .period-btn.active {
+  color: var(--color-accent);
+}
+
 .mem-filters {
   display: flex;
   flex-direction: column;
@@ -191,6 +227,21 @@
 
 .mem-card:hover {
   border-color: color-mix(in srgb, var(--color-accent) 22%, var(--glass-border));
+}
+
+.mem-card.is-open {
+  border-color: color-mix(in srgb, var(--color-accent) 30%, var(--glass-border));
+  background: var(--glass-bg-strong);
+}
+
+/* A card on its way out shrinks before it goes, so a delete does not make the
+   next card jump into place unannounced. */
+.mem-card.is-removing {
+  opacity: 0;
+  transform: scale(0.98);
+  transition:
+    opacity var(--transition-slow) var(--transition-ease-out),
+    transform var(--transition-slow) var(--transition-ease-out);
 }
 
 .mem-card.is-editing {
@@ -292,33 +343,89 @@
   color: var(--color-text);
 }
 
-/* ── Confidence: a thin meter, never a bare "Sentiment (0-1)" label ──────── */
+/* ── Two rings: confidence (full circle) and sentiment (half circle) ───────
+   One mechanic, two readings.  The geometry is fixed — r=28 in a 64-unit
+   viewBox — so the arc's length is a constant the script writes as a custom
+   property, and the stylesheet only animates it.  A percentage label sits in
+   the middle of the confidence ring, which is why there is no separate number
+   beside it to disagree with. */
 
-.mem-meter {
-  position: relative;
-  block-size: var(--space-2xs);
-  inline-size: 100%;
-  background: var(--meter-track);
-  border-radius: var(--radius-full);
-  overflow: hidden;
+.mem-rings {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  margin-inline-start: auto;
 }
 
-.mem-meter-fill {
-  display: block;
-  block-size: 100%;
-  inline-size: calc(var(--mem-conf, 0) * 100%);
-  border-radius: var(--radius-full);
-  background: linear-gradient(90deg, var(--color-accent), var(--color-accent-hover));
-  transition: inline-size var(--transition-slow);
+.mem-ring {
+  inline-size: var(--tap-min);
+  block-size: var(--tap-min);
+  flex: 0 0 auto;
+  overflow: visible;
 }
 
-.mem-meter.is-unknown {
-  background: transparent;
-  box-shadow: inset 0 0 0 var(--hairline) var(--meter-track);
+.mem-ring-track,
+.mem-sentiment-track {
+  fill: none;
+  stroke: var(--meter-track);
 }
 
-.mem-meter.is-unknown .mem-meter-fill {
-  inline-size: 0;
+.mem-ring-arc,
+.mem-sentiment-arc {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-dasharray: var(--dash-shell, 0);
+  stroke-dashoffset: var(--dash-offset, 0);
+  /* 600ms: long enough to read as a draw, short enough to finish before the
+     reader has looked away.  (A calc() duration is dropped by Chromium inside
+     the animation shorthand, which silently disabled this rule.) */
+  animation: mem-ring-draw 600ms var(--transition-ease-out) both;
+}
+
+.mem-sentiment {
+  inline-size: var(--tap-min);
+  block-size: calc(var(--tap-min) / 2);
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.mem-sentiment-arc {
+  stroke: var(--color-text-secondary);
+}
+
+.mem-sentiment.is-high .mem-sentiment-arc {
+  stroke: var(--color-success);
+}
+
+.mem-sentiment.is-low .mem-sentiment-arc {
+  stroke: var(--color-danger);
+}
+
+.mem-ring-label {
+  fill: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.mem-ring.is-unknown .mem-ring-label {
+  fill: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* The draw-in: the arc starts at its full length and closes to the value.  The
+   keyframes read the same custom property the element carries, so one rule
+   animates every card's ring without the script knowing about motion. */
+@keyframes mem-ring-draw {
+  from {
+    stroke-dashoffset: var(--dash-shell, 0);
+  }
+
+  to {
+    stroke-dashoffset: var(--dash-offset, 0);
+  }
 }
 
 /* ── The meta line: two stamps, a separator, a confidence ────────────────── */
@@ -333,9 +440,21 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mem-when {
+/* A timestamp badge: the compact relative reading ("2 d ago") in the badge
+   itself, the absolute stamp on its title, so hover and long-press both answer
+   "when exactly" without a second line of text. */
+.mem-ago {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2xs);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg);
   color: var(--color-text-secondary);
+  font-size: var(--font-size-2xs);
   font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .mem-sep {
@@ -352,6 +471,111 @@
   font-size: var(--font-size-2xs);
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* ── The inline drawer: one sheet that slides up inside its own card ──────
+   Opening it never leaves the card, so the control that opened it is still on
+   screen when the action finishes, and only one card is open at a time.
+   ``grid-template-rows`` animates to the content's real height without the
+   magic max-height a sheet usually needs. */
+
+.mem-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--transition-slow) var(--transition-ease-out),
+    opacity var(--transition) var(--transition-ease-out);
+}
+
+.mem-drawer[hidden] {
+  display: none;
+}
+
+.mem-drawer.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mem-drawer-inner {
+  display: grid;
+  gap: var(--space-xs);
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.mem-drawer.is-open .mem-drawer-inner {
+  padding-block-start: var(--space-2xs);
+}
+
+.mem-drawer-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2xs);
+}
+
+.mem-drawer-actions .mem-menu-item {
+  justify-content: center;
+  inline-size: 100%;
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+}
+
+.mem-drawer-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0 var(--space-2xs);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.mem-drawer-status {
+  margin: 0;
+  min-block-size: var(--space-md);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+}
+
+.mem-drawer-status[hidden] {
+  display: none;
+}
+
+.mem-drawer-status[data-tone="error"] {
+  color: var(--color-danger);
+}
+
+.mem-drawer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: var(--tap-min);
+  block-size: var(--tap-min);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.mem-drawer-btn:hover,
+.mem-drawer-btn:focus-visible,
+.mem-drawer-btn[aria-expanded="true"] {
+  background: var(--surface-tint);
+  color: var(--color-text);
+}
+
+.mem-drawer-btn svg {
+  transition: transform var(--transition);
+}
+
+.mem-drawer-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 /* ── The ⋯ menu ──────────────────────────────────────────────────────────── */
@@ -607,6 +831,23 @@
   }
 }
 
+/* Every rebuild of the feed — a filter, a search, a page — fades and slides in
+   as one, so a filtered list reads as a new list rather than a jump cut. */
+@keyframes mem-feed-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-2xs));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mem-feed.is-swapping {
+  animation: mem-feed-in var(--transition-slow) var(--transition-ease-out) both;
+}
+
 .mem-feed > .mem-card {
   animation: mem-card-rise var(--transition-slow) both;
   animation-delay: calc(var(--i, 0) * 40ms);
@@ -700,11 +941,170 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mem-feed > .mem-card,
-  .mem-toast {
+  .mem-feed.is-swapping,
+  .mem-toast,
+  .mem-ring-arc,
+  .mem-sentiment-arc {
     animation: none;
   }
 
-  .mem-meter-fill {
+  .mem-drawer,
+  .mem-drawer-btn svg,
+  .mem-card.is-removing,
+  .mem-pills .period-btn {
     transition: none;
+  }
+}
+
+
+/* ── The Hindsight pill under a chat reply (S4-B) ─────────────────────────
+   memory.css is linked by base.html on every page, so the pill's material lives
+   here with the cards' — one glass language, one file.  The popover is
+   position: fixed because it is appended to the body (a chat bubble scrolls and
+   clips), and it is placed above its pill when there is room. */
+
+.hindsight-pill-wrap {
+  display: flex;
+  margin-block-start: var(--space-2xs);
+}
+
+.hindsight-pill {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--space-xl);
+  padding: 0 var(--space-sm);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.hindsight-pill:hover,
+.hindsight-pill:focus-visible,
+.hindsight-pill[aria-expanded="true"] {
+  background: var(--color-accent-dim);
+  border-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
+  color: var(--color-accent);
+}
+
+.hindsight-popover {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: min(20rem, calc(100vw - var(--space-md)));
+  max-block-size: min(60vh, 24rem);
+  overflow-y: auto;
+  padding: var(--space-sm);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  animation: hindsight-pop var(--transition) var(--transition-ease-out) both;
+}
+
+.hindsight-popover[hidden] {
+  display: none;
+}
+
+@keyframes hindsight-pop {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-2xs));
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hindsight-popover-head {
+  margin: 0;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.hindsight-list {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hindsight-item {
+  display: grid;
+  gap: var(--space-3xs);
+  padding-block-end: var(--space-xs);
+  border-block-end: var(--hairline) solid var(--border-subtle);
+}
+
+.hindsight-item:last-child {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+.hindsight-text {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.hindsight-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hindsight-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2xs);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-2xs);
+}
+
+.hindsight-all {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-accent);
+  text-decoration: none;
+}
+
+.hindsight-all:hover {
+  text-decoration: underline;
+  text-underline-offset: var(--space-3xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hindsight-popover {
+    animation: none;
   }
 }

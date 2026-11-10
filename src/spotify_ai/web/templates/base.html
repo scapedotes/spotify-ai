@@ -75,6 +75,10 @@
        ceiling, so this file may not introduce one. -->
   <meta name="theme-color" content="">
   <link rel="manifest" href="/static/manifest.webmanifest">
+  {# L1 · everything the install prompt and the iOS home-screen shell need
+       (apple-touch icons, standalone flags, the install slot) lives in this one
+       partial so the shell's head stays readable. #}
+  {% include "partials/_pwa_head.html" %}
   <link rel="stylesheet" href="/static/css/design-tokens.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/style.css">
@@ -85,6 +89,13 @@
   <link rel="stylesheet" href="/static/css/memory.css">
   <link rel="stylesheet" href="/static/css/chat.css">
   <link rel="stylesheet" href="/static/css/settings.css">
+  {# Live player + debug console (campaign 2026-11-10).  Both are mounted at the
+     root shell so they survive every route change: the mini player sits above
+     the tab bar, and the console overlay floats above everything. #}
+  <link rel="stylesheet" href="/static/css/player.css">
+  <link rel="stylesheet" href="/static/css/debug.css">
+  <link rel="stylesheet" href="/static/css/pwa.css">
+  <link rel="stylesheet" href="/static/css/chat-player.css">
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   {# B-7 · the only thing the toggle needs a script for: remembering, in the
        ``spotify_theme`` cookie the server reads above, the choice the form
@@ -398,6 +409,19 @@
           </span>
         </a>
         <div class="app-header-actions">
+          {# The debug console's one permanent affordance.  It reflects the
+             persisted toggle (``localStorage`` wins on a cold start) and opens
+             the overlay without leaving the page you are on. #}
+          <button type="button"
+                  class="app-icon-btn app-header-debug"
+                  id="debug-toggle"
+                  data-testid="debug-toggle"
+                  aria-pressed="false"
+                  aria-controls="debug-console"
+                  aria-label="Toggle live debug console"
+                  title="Debug console">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 9l3 3-3 3"/><path d="M12 15h6"/></svg>
+          </button>
           <span id="app-ingest-pill" class="app-header-pill"
                 hx-get="/ingest-health/pill"
                 hx-trigger="load, every 60s"
@@ -523,6 +547,26 @@
     which endpoints — is in the partial.
   #}
   {% if not chat_page_surface %}{% include "partials/_chat_sheet.html" %}{% endif %}
+
+  {# ---------------------------------------------------------------------
+     Root-level surfaces.  Both are included *last* and outside the page
+     shell, so nothing a route renders can replace, re-mount or unmount them:
+     the mini player stays pinned above the tab bar, and the debug console
+     keeps streaming across every navigation (that is the whole requirement —
+     a console that dies on a route change is a console nobody uses).
+     --------------------------------------------------------------------- #}
+  {% include "partials/_mini_player.html" %}
+  {% include "partials/_debug_console.html" %}
+
+  {# Shared client state + the root behaviours, in dependency order:
+     store → player → debug console → memory pill → playlist card. #}
+  <script src="/static/js/store.js" defer></script>
+  <script src="/static/js/player.js" defer></script>
+  <script src="/static/js/debug-console.js" defer></script>
+  <script src="/static/js/memory-pill.js" defer></script>
+  <script src="/static/js/chat-playlist-card.js" defer></script>
+  <script src="/static/js/chat-player.js" defer></script>
+  <script src="/static/js/pwa.js" defer></script>
 
   {% block scripts %}{% endblock %}
 </body>

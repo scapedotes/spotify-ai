@@ -1,0 +1,75 @@
+{# S1 · the live debug console.
+
+   Mounted by base.html *outside* the page shell, so it survives every route
+   change: the panel is not re-created on navigation, and its rows (and the
+   paused/buffered state) belong to the browser session rather than the page.
+
+   The skeleton is server-rendered so a page that has never run the script
+   still has its tab strip and its row container; js/debug-console.js only
+   hydrates it (and rebuilds it if a mount point ever ships bare).  The panel
+   is a polite live region so a screen reader hears each row without being
+   interrupted; ``role="log"`` on the list keeps the reading order stable.
+
+   Category tabs map the five stored categories onto six tabs: *All* is every
+   row, and the other five are one-to-one with api / ai / spotify / hindsight /
+   error.  Test ids: debug-console (panel), debug-console-row (per row, added by
+   the script), debug-tab-<key> (one per tab). #}
+<section class="debug-console" id="debug-console" data-testid="debug-console"
+         role="region" aria-label="Live debug console" aria-live="polite"
+         aria-controls="debug-console-log" hidden data-open="false"
+         data-collapsed="false" data-expanded="false" data-paused="false"
+         data-times="true">
+  <div class="debug-console-header" data-debug-header>
+    <span class="debug-console-grip" aria-hidden="true"></span>
+    <div class="debug-console-ident">
+      <span class="debug-console-title">Debug</span>
+      <span class="debug-console-counts" data-debug-counts aria-label="Entries per category">
+        <span class="debug-count" data-debug-count="api" title="API/network entries">0</span>
+        <span class="debug-count" data-debug-count="ai" title="AI intent and SQL entries">0</span>
+        <span class="debug-count" data-debug-count="spotify" title="Spotify entries">0</span>
+        <span class="debug-count" data-debug-count="hindsight" title="Hindsight entries">0</span>
+        <span class="debug-count" data-debug-count="error" title="Error entries">0</span>
+      </span>
+    </div>
+    <div class="debug-console-actions">
+      <button class="debug-console-btn" type="button" data-debug-times
+              aria-pressed="true" aria-label="Show timestamps" title="Show timestamps">⏱</button>
+      <button class="debug-console-btn" type="button" data-debug-pause
+              aria-pressed="false" aria-label="Pause capture" title="Pause capture">Pause</button>
+      <button class="debug-console-btn" type="button" data-debug-clear
+              aria-label="Clear the console" title="Clear the console">Clear</button>
+      <button class="debug-console-btn" type="button" data-debug-copy
+              aria-label="Copy the visible rows" title="Copy the visible rows">Copy</button>
+      <button class="debug-console-btn" type="button" data-debug-maximise
+              aria-pressed="false" aria-label="Expand the console" title="Expand">⤢</button>
+      <button class="debug-console-btn" type="button" data-debug-minimise
+              aria-expanded="true" aria-controls="debug-console-log"
+              aria-label="Minimise the console" title="Minimise">–</button>
+      <button class="debug-console-btn" type="button" data-debug-close
+              aria-label="Turn the debug console off" title="Turn off (d)">×</button>
+    </div>
+  </div>
+
+  <div class="debug-console-tabs" role="tablist" data-debug-tabs aria-label="Debug categories">
+    <button class="debug-tab is-current" type="button" role="tab" data-debug-filter="all"
+            data-testid="debug-tab-all" aria-selected="true" aria-controls="debug-console-log">All</button>
+    <button class="debug-tab" type="button" role="tab" data-debug-filter="api"
+            data-testid="debug-tab-api" aria-selected="false" aria-controls="debug-console-log">API/Network</button>
+    <button class="debug-tab" type="button" role="tab" data-debug-filter="ai"
+            data-testid="debug-tab-ai" aria-selected="false" aria-controls="debug-console-log">AI Intent &amp; SQL</button>
+    <button class="debug-tab" type="button" role="tab" data-debug-filter="spotify"
+            data-testid="debug-tab-spotify" aria-selected="false" aria-controls="debug-console-log">Spotify SDK</button>
+    <button class="debug-tab" type="button" role="tab" data-debug-filter="hindsight"
+            data-testid="debug-tab-hindsight" aria-selected="false" aria-controls="debug-console-log">Hindsight</button>
+    <button class="debug-tab" type="button" role="tab" data-debug-filter="error"
+            data-testid="debug-tab-error" aria-selected="false" aria-controls="debug-console-log">Errors</button>
+  </div>
+
+  <div class="debug-console-log" id="debug-console-log" data-debug-log role="log"
+       aria-label="Debug entries"></div>
+
+  <p class="debug-console-empty" data-debug-empty>
+    Nothing yet — requests, chat events and player syncs appear here as they happen.
+  </p>
+  <p class="debug-console-status" data-debug-status role="status"></p>
+</section>

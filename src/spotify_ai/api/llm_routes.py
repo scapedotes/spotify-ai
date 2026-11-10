@@ -36,6 +36,30 @@ router = APIRouter(prefix="/api/system/llm", tags=["llm"])
 #: The rails the chat header offers, in display order.
 RAIL_PROVIDERS: tuple[str, ...] = ("litellm", "opencode_go", "9router")
 
+#: Extra model ids a rail serves that the registry's single ``default_model``
+#: does not name.  The picker's search box looks through these, so adding a model
+#: a rail gained is one entry here — not a schema change and not a UI change.
+#: The registry's ``default_model`` is always included, first.
+MODEL_CATALOG: dict[str, tuple[str, ...]] = {
+    "opencode_go": ("deepseek-v4.1-flash", "glm-5.3-flash", "deepseek-v4.1-pro"),
+    "litellm": ("gemini-3.8-flash", "gemini-3.6-strict", "gemini-3.7-flash"),
+    "9router": ("gemini-3.6-strict", "gemini-3.8-flash", "router9-fast"),
+    "google": ("gemini-3.7-flash", "gemini-3.8-flash"),
+    "vertex_ai": ("gemini-3.7-flash",),
+    "openai": ("gpt-5-mini", "gpt-5", "gpt-5-nano"),
+}
+
+
+def _models_for(row: dict[str, Any]) -> list[str]:
+    """The model ids the picker offers for one registry row, default first."""
+    provider = str(row.get("provider") or "")
+    ordered: list[str] = []
+    for model in (row.get("default_model"), *MODEL_CATALOG.get(provider, ())):
+        if isinstance(model, str) and model and model not in ordered:
+            ordered.append(model)
+    return ordered
+
+
 #: How long one probe result is reused.  A tooltip that is hovered repeatedly
 #: must not fan out three HTTP calls each time, and a rail that just failed
 #: should not be hammered.
@@ -49,6 +73,179 @@ _BASE_URL_ENV: dict[str, tuple[str, ...]] = {
 }
 
 _health_cache: dict[str, Any] = {"key": "", "at": 0.0, "payload": None}
+
+#: The error vocabulary ``POST /test`` reports.  One kind per failure family, so
+#: the Settings panel and the chat header can say *what* broke without parsing
+#: the provider's own message — and without ever echoing the API key, which some
+#: providers quote back inside the error body.
+LLM_ERROR_KINDS: tuple[str, ...] = (
+    "timeout",
+    "auth",
+    "unreachable",
+    "rate_limit",
+    "model_not_found",
+    "bad_request",
+    "upstream_error",
+    "error",
+)
+
+#: What to do about each kind, in one sentence.
+LLM_ERROR_HINTS: dict[str, str] = {
+    "timeout": "The endpoint accepted the connection but never answered — retry, or raise the request timeout.",
+    "auth": "The provider rejected the key — store a valid key for this provider in Settings → Model.",
+    "unreachable": "The endpoint could not be reached — check the base URL, DNS and the network path.",
+    "rate_limit": "The provider rate-limited the probe — wait a minute and test again.",
+    "model_not_found": "The provider does not know this model — pick a model its catalog lists.",
+    "bad_request": "The provider rejected the request itself — check the model and the rail's base URL.",
+    "upstream_error": "The provider returned a server error — this is on their side, not the key.",
+    "error": "The probe failed without a status — read the message above.",
+}
+
+#: Status → kind, shared by every provider family: the OpenAI SDK, the
+#: Anthropic SDK and a bare httpx call all expose a status one of these ways.
+_STATUS_KINDS: dict[int, str] = {
+    400: "bad_request",
+    401: "auth",
+    403: "auth",
+    404: "model_not_found",
+    408: "timeout",
+    422: "bad_request",
+    429: "rate_limit",
+}
+
+
+def _error_status(exc: BaseException) -> int | None:
+    """The HTTP status an SDK exception carries, however that SDK spells it."""
+    direct = getattr(exc, "status_code", None)
+    if isinstance(direct, int):
+        return direct
+    response = getattr(exc, "response", None)
+    code = getattr(response, "status_code", None)
+    if isinstance(code, int):
+        return code
+    return None
+
+
+def classify_llm_failure(exc: BaseException) -> str:
+    """Map a provider/SDK exception to one of :data:`LLM_ERROR_KINDS`.
+
+    A timeout is recognised by type first (``httpx.TimeoutException``,
+    ``asyncio.TimeoutError``, or an SDK class whose name says timeout), then by
+    the status the provider answered with, then by the message — the three
+    orders that actually occur across the LiteLLM / OpenAI-compatible /
+    9router rails.
+    """
+    if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError)):
+        return "timeout"
+    if isinstance(exc, (httpx.ConnectError, httpx.NetworkError, ConnectionError)):
+        return "unreachable"
+    name = type(exc).__name__.lower()
+    if "timeout" in name:
+        return "timeout"
+    if "connection" in name:
+        return "unreachable"
+    status = _error_status(exc)
+    if status is not None:
+        if status in _STATUS_KINDS:
+            return _STATUS_KINDS[status]
+        return "upstream_error" if status >= 500 else "bad_request"
+    message = str(exc).lower()
+    if "timed out" in message or "timeout" in message:
+        return "timeout"
+    if "401" in message or "unauthorized" in message or "invalid api key" in message:
+        return "auth"
+    if "429" in message or "rate limit" in message:
+        return "rate_limit"
+    if "404" in message or "model_not_found" in message or "does not exist" in message:
+        return "model_not_found"
+    if (
+        "connection" in message
+        or "unreachable" in message
+        or "name resolution" in message
+    ):
+        return "unreachable"
+    return "error"
+
+
+def redact_secrets(text: str, secrets: list[str | None]) -> str:
+    """Replace every known secret value in *text* with ``[redacted]``.
+
+    Providers sometimes quote the submitted key in a 401 body; the test route
+    returns an error string to the browser, so the key must not survive the trip.
+    """
+    cleaned = str(text or "")
+    for secret in secrets:
+        if isinstance(secret, str) and len(secret) >= 6:
+            cleaned = cleaned.replace(secret, "[redacted]")
+    return cleaned
+
+
+def describe_llm_failure(
+    exc: BaseException,
+    *,
+    provider: str,
+    model: str,
+    base_url: str = "",
+    secrets: list[str | None] | None = None,
+) -> dict[str, str]:
+    """Build the failed-probe payload: a kind, a sentence, the hint and detail.
+
+    ``error`` stays a plain human sentence (the chat header prints it verbatim)
+    and is redacted; ``detail`` keeps the exception's own message for a bug
+    report; ``error_kind`` is what the UI branches on.
+    """
+    kind = classify_llm_failure(exc)
+    detail = redact_secrets(f"{type(exc).__name__}: {exc}", secrets or [])
+    status = _error_status(exc)
+    if kind == "timeout":
+        error = f"Timed out waiting for {provider} — the endpoint accepted the connection but never answered."
+    elif kind == "auth":
+        error = (
+            f"{provider} rejected the credential"
+            + (f" (HTTP {status})" if status else "")
+            + " — store a valid key for this provider."
+        )
+    elif kind == "unreachable":
+        where = f" at {base_url}" if base_url else ""
+        error = f"Could not reach {provider}{where} — check the base URL and the network path."
+    elif kind == "rate_limit":
+        error = f"{provider} rate-limited the probe (HTTP 429) — retry in a minute."
+    elif kind == "model_not_found":
+        error = (
+            f"{provider} does not know model {model} — pick a model its catalog lists."
+        )
+    elif kind == "bad_request":
+        error = (
+            f"{provider} rejected the request"
+            + (f" (HTTP {status})" if status else "")
+            + " — check the model and the rail's base URL."
+        )
+    elif kind == "upstream_error":
+        error = (
+            f"{provider} returned a server error"
+            + (f" (HTTP {status})" if status else "")
+            + " — this is on the provider's side."
+        )
+    else:
+        error = detail
+    return {
+        "ok": "false",
+        "error_kind": kind,
+        "error": error,
+        "hint": LLM_ERROR_HINTS[kind],
+        "detail": detail,
+    }
+
+
+async def _invoke_probe(settings: Settings) -> tuple[str, LLMClient]:
+    """Run the one-token probe.  A seam: tests replace it with a fake transport."""
+    client = LLMClient(settings=settings)
+    text = await client.invoke(
+        "You are a connectivity probe. Answer with one word.",
+        [{"role": "user", "content": "Reply OK."}],
+        max_tokens=32,
+    )
+    return text, client
 
 
 def _strip_endpoint(url: str) -> str:
@@ -171,8 +368,13 @@ async def get_runtime_llm(request: Request) -> dict[str, Any]:
     """Return every selectable provider and which one is active."""
     settings = _settings(request)
     selection = runtime_llm.get_selection(settings)
+    providers = runtime_llm.list_providers(settings)
+    # S3 · the picker's searchable half: every row carries the model ids it
+    # serves, so the browser can offer a model without a second endpoint.
+    for row in providers:
+        row["models"] = _models_for(row)
     return {
-        "providers": runtime_llm.list_providers(settings),
+        "providers": providers,
         "selection": selection.as_public() if selection else None,
         "default": {
             "provider": settings.llm_provider,
@@ -282,7 +484,14 @@ async def set_runtime_llm(body: SelectionRequest, request: Request) -> dict[str,
 
 @router.post("/test", summary="Probe the selected LLM rail")
 async def test_runtime_llm(request: Request) -> dict[str, Any]:
-    """Send a one-token prompt through the selection and report the outcome."""
+    """Send a one-token prompt through the selection and report the outcome.
+
+    The failure shape is the contract: ``error_kind`` names the family
+    (``timeout``/``auth``/``unreachable``/``rate_limit``/``model_not_found``/
+    ``bad_request``/``upstream_error``/``error``), ``error`` is one redacted
+    sentence, and neither field can carry the API key.  Auth is unchanged —
+    the session guard is the router's, not this handler's.
+    """
     settings = _settings(request)
     selection = runtime_llm.get_selection(settings)
     if selection is None:
@@ -290,20 +499,29 @@ async def test_runtime_llm(request: Request) -> dict[str, Any]:
 
     token = runtime_llm.set_override(selection)
     started = time.monotonic()
+    secrets = [
+        runtime_llm.provider_key(settings, selection.provider),
+        settings.llm_api_key,
+    ]
     try:
-        client = LLMClient(settings=settings)
-        text = await client.invoke(
-            "You are a connectivity probe. Answer with one word.",
-            [{"role": "user", "content": "Reply OK."}],
-            max_tokens=32,
-        )
+        text, client = await _invoke_probe(settings)
     except Exception as exc:  # noqa: BLE001 - the point is to report the failure
+        failure = describe_llm_failure(
+            exc,
+            provider=selection.provider,
+            model=selection.model,
+            base_url=rail_base_url(selection.provider, settings, selection),
+            secrets=secrets,
+        )
         return {
             "ok": False,
             "provider": selection.provider,
             "model": selection.model,
             "latency_ms": round((time.monotonic() - started) * 1000, 1),
-            "error": f"{type(exc).__name__}: {exc}",
+            "error_kind": failure["error_kind"],
+            "error": failure["error"],
+            "hint": failure["hint"],
+            "detail": failure["detail"],
         }
     finally:
         runtime_llm.reset_override(token)
@@ -313,7 +531,7 @@ async def test_runtime_llm(request: Request) -> dict[str, Any]:
         "provider": client._active_provider or selection.provider,
         "model": client._active_model or selection.model,
         "latency_ms": round((time.monotonic() - started) * 1000, 1),
-        "reply": text.strip()[:200],
+        "reply": redact_secrets(text.strip()[:200], secrets),
     }
 
 

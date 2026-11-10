@@ -15,6 +15,7 @@
   data.
 #}
 {% from "_macros.html" import track_actions with context %}
+{% from "partials/_play_button.html" import play_pause_button, card_transport with context %}
 {% from "_macros.html" import surface_state, surface_state_block with context %}
 {% set _rows = similar.rows if similar else none %}
 {% set _state = surface_state(_rows, db_offline) %}
@@ -25,6 +26,9 @@
     <span class="ranked-sub">{{ track.artist_name }}</span>
     <span class="ui-text-muted similar-why" data-similar-why>{{ track.why }}</span>
     {{ track_actions(track) }}
+    {# S2 · the transport on the row it plays. #}
+    {{ card_transport(track.spotify_uri, track.artist_name, track.name,
+                      spotify_id=track.spotify_id, queue=false) }}
   </div>
 </li>
 {% endfor %}

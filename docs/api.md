@@ -136,6 +136,25 @@ complete: a key-only path that is neither in the disposition record nor here fai
 | `GET` `/api/system/trace/{correlation_id}` | `I-13` observability: one trace by correlation id |
 | `GET` `/api/system/cost` | `H-8` cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged — an operator/alerting read; the weekly digest renders its own cost line |
 
+## 5. The live player and the chat's action surface — 5 player paths
+
+The campaign that turned the app from a viewer into a controller. Every one of these is a **page
+surface** (`api/security.py`'s `UI_API_PREFIXES`), because the browser's own player, cards and chat
+are what call them; off a page they still need the API key.
+
+| method | path | what it answers |
+|--------|------|-----------------|
+| `GET` | `/api/spotify/player/state` | what the active Connect device reports: track, progress, duration, shuffle, repeat, device list, and the controls that can land. `503 {reason: no_token}` when no credential exists, `403 {missing_scopes}` when the token cannot read the player, `502 {reason: read_failed}` when Spotify refused. |
+| `GET` | `/api/spotify/player/devices` | the Connect devices plus `active_id`, so the UI can offer a transfer instead of a play that would target nothing. |
+| `POST` | `/api/spotify/player/command` | one transport action — `play`, `pause`, `next`, `previous`, `seek`, `volume`, `transfer`, `queue`, `play_uri`, `shuffle`, `repeat`. It issues the modify call and **then reads the device back**; the response's `agrees` is that read-back's verdict, so a UI built on it never draws a state the device did not enter. `422 {reason: unknown_action | bad_parameters}` for a request it cannot honour. |
+| `GET` | `/api/spotify/player/token` | the access token the Web Playback SDK needs, plus the granted-scope map and whether `streaming` is among them — the SDK is bootstrapped only when it is. |
+| `GET` | `/api/spotify/player/features?spotify_id=` | the local audio features for one track and the five radar values derived from them, or `404 {reason: no_audio_features}` — never an invented shape. |
+
+The chat reaches the same capability through its tools (`control_playback`, `create_spotify_playlist`,
+`find_tracks`) rather than through HTTP, and an in-chat playlist is created by
+`POST /v1/users/{user_id}/playlists` + chunked track insertion. A name that does not resolve is refused
+(`track_not_found`, `unresolved_tracks`), never substituted.
+
 ## Adding an endpoint: the rule E-11 leaves behind
 
 A new `/api/` method-path that needs the key and is called by no page must arrive with a verdict:

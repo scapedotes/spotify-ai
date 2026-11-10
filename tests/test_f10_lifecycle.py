@@ -426,7 +426,7 @@ class TestWhatCountsAsAMissingLedger:
         [
             'relation "lifecycle.memory_entry" does not exist',
             'schema "lifecycle" does not exist',
-            'asyncpg.exceptions.UndefinedTableError: relation '
+            "asyncpg.exceptions.UndefinedTableError: relation "
             '"lifecycle.memory_entry" does not exist',
             "undefinedtable: lifecycle",
             "undefined_object: lifecycle.memory_entry",
@@ -467,9 +467,7 @@ class TestWhatCountsAsAMissingLedger:
                 )
 
         session = _Violation()
-        store = MemoryStore(
-            embed_service=MagicMock(), session_factory=lambda: session
-        )
+        store = MemoryStore(embed_service=MagicMock(), session_factory=lambda: session)
         assert asyncio.run(store.find_by_key("preference:x")) == []
         assert store._merge_ledger_missing is False, (
             "a constraint violation latched merging off for the whole process"

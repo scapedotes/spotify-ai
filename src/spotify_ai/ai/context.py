@@ -143,8 +143,7 @@ class ConversationManager:
                 if rows:
                     # Rows are newest first; reverse for chronological order
                     cached = [
-                        {"role": r.role, "content": r.content}
-                        for r in reversed(rows)
+                        {"role": r.role, "content": r.content} for r in reversed(rows)
                     ]
                     self._sessions[session_id] = cached
                     return self.get_context(session_id, n_last=n_last)

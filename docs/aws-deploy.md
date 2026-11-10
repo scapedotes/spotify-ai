@@ -8,14 +8,32 @@ basic auth, plus the hindsight and memory containers.
 | --- | --- |
 | Instance | `i-0374d1820c39381ad` (`t4g.small`, Amazon Linux 2023) |
 | Elastic IP | `13.61.87.11` (`eipalloc-0dc170ce7a5be6f59`) |
-| Public URL | https://13-61-87-11.sslip.io (basic auth user `dapperman`) |
+| Public URL | https://13-61-87-11.sslip.io (basic auth user `hoffe`) |
 | SSH | `ssh -i ~/.ssh/id_ed25519 ec2-user@13.61.87.11` |
+| Hindsight control plane | `https://hindsight-13-61-87-11.sslip.io` (same `hoffe` basic auth; nginx vhost `/etc/nginx/conf.d/hindsight.conf` → `127.0.0.1:9999`), cert `hindsight-13-61-87-11.sslip.io` |
 | Code | `/opt/spotify-ai` (rsync'd, not a git checkout) |
 | App unit | `spotify-ai.service` → `docker run --rm` of `spotify-ai:local` on `:8000` |
 | App env | `/etc/spotify-ai/app.env` (0600 root) |
 | LLM gateway | `spotify-litellm` container, `127.0.0.1:4000`, config `/opt/spotify-ai/deploy/aws/litellm/config.yaml` |
 | Gateway env | `/etc/spotify-ai/litellm.env` (0600 root) |
 | Secrets | SSM Parameter Store `/spotify-ai/opencode-go-key` (SecureString) |
+
+### Hindsight sign-in
+
+One login only: nginx basic auth `hoffe` (password held by the operator). The control plane's
+own access-key gate stays **off** — `HINDSIGHT_CP_ACCESS_KEY` must remain unset in
+`/etc/spotify-ai/app.env`, because the CP middleware skips its auth when that variable is
+absent. Setting it re-enables the key prompt for every page and API call.
+
+
+| Code | `/opt/spotify-ai` (rsync'd, not a git checkout) |
+| App unit | `spotify-ai.service` → `docker run --rm` of `spotify-ai:local` on `:8000` |
+| App env | `/etc/spotify-ai/app.env` (0600 root) |
+| LLM gateway | `spotify-litellm` container, `127.0.0.1:4000`, config `/opt/spotify-ai/deploy/aws/litellm/config.yaml` |
+| Gateway env | `/etc/spotify-ai/litellm.env` (0600 root) |
+| Secrets | SSM Parameter Store `/spotify-ai/opencode-go-key` (SecureString) |
+
+
 
 ## Deploy the app
 

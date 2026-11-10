@@ -640,4 +640,13 @@ def _base_row(mapping: Any) -> dict[str, Any]:
         "vector_rank": None,
         "lexical_rank": None,
         "lanes": [],
+        # The display vocabulary the chat's Hindsight pill and ``/memory`` read
+        # (A11): the same values under the names the client contract uses, so one
+        # shape serves both surfaces instead of each translating for itself.
+        "text": mapping["memory_text"],
+        "category": mapping["memory_type"],
+        # Retrieval knows relevance, not the write-back's trust.  Leaving this
+        # None is the honest answer; ``score`` is a fused rank, not a confidence,
+        # and dressing it as one would be a number nobody measured.
+        "confidence": None,
     }

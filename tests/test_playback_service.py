@@ -353,6 +353,7 @@ class TestEveryControlReadsTheStateBack:
         self, device: FakeDevice
     ) -> None:
         """The read-back is what makes a refused call honest rather than silent."""
+
         def refuse(request: httpx.Request) -> httpx.Response:
             if request.method == "GET":
                 return device.handler(request)

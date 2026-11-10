@@ -47,6 +47,8 @@
   <a class="settings-subnav-link" href="#spotify">Spotify</a>
   <a class="settings-subnav-link" href="#memory">Memory</a>
   <a class="settings-subnav-link" href="#appearance">Appearance</a>
+  <a class="settings-subnav-link" href="#debug">Debug</a>
+  <a class="settings-subnav-link" href="#shortcuts">Keys</a>
 </nav>
 
 {% if db_offline %}
@@ -57,6 +59,19 @@
   </div>
 </div>
 {% endif %}
+
+{# Session continuity, stated rather than guessed: the shell's Store carries
+   ``surface`` (the page you were last on) and ``threadId`` (the chat thread you
+   were in).  settings.js wrote this page's own path *after* reading the stored
+   one, so the value below is where you came from — and the full set is re-seeded
+   on every load, so a reload here does not lose it. #}
+<p class="settings-resume" data-testid="settings-resume" aria-live="polite">
+  <span class="settings-resume-label">Where you left off</span>
+  <span class="settings-resume-body" data-settings-resume>
+    The shell has not recorded a surface yet — this is the first page it has
+    seen in this browser.
+  </span>
+</p>
 
 {# ────────────────────────── 1 · #models ───────────────────────────────── #}
 <section class="card settings-section" id="models" data-testid="settings-llm">
@@ -189,7 +204,313 @@
     </div>
   </div>
   <div class="card-body">
+<!-- spotify-account begins (owned by lane L4: sign-in + connection state) -->
+    {# L4 · the account behind the token, measured when this card loads.
+
+       Everything here comes from GET /api/spotify/connection, which reads the
+       token row decision (session → account, else newest row) and, on
+       ?verify=1, proves the token with a live /v1/me.  Nothing is pre-filled:
+       "not read yet" and "not connected" are different facts and the card says
+       which one it is.  The token value is never in that answer. #}
+    <div class="settings-account" data-testid="settings-spotify-account"
+         data-api-connection="/api/spotify/connection">
+      <div class="settings-account-head">
+        <span class="settings-account-avatar" data-account-avatar aria-hidden="true">&#9835;</span>
+        <div class="settings-account-id">
+          <h4 class="settings-subtitle" data-account-name>Reading the connection…</h4>
+          <p class="settings-hint" data-account-line>
+            Asking <code>GET /api/spotify/connection</code> for who this token
+            belongs to.
+          </p>
+        </div>
+      </div>
+
+      <p class="settings-hint" data-account-blocker hidden></p>
+
+      <dl class="settings-facts" data-account-facts hidden>
+        <div class="settings-fact">
+          <dt>Product</dt>
+          <dd data-fact-product>—</dd>
+        </div>
+        <div class="settings-fact">
+          <dt>Token expires</dt>
+          <dd data-fact-expiry>—</dd>
+        </div>
+        <div class="settings-fact">
+          <dt>Verified</dt>
+          <dd data-fact-verified>—</dd>
+        </div>
+        <div class="settings-fact">
+          <dt>Refresh</dt>
+          <dd data-fact-refresh>—</dd>
+        </div>
+      </dl>
+
+      <div class="settings-scope" data-account-scopes hidden>
+        <h4 class="settings-subtitle">Scopes on this token</h4>
+        <p class="settings-hint" data-scope-summary>—</p>
+        <table class="settings-scope-table" data-scope-table hidden>
+          <thead>
+            <tr><th scope="col">Scope</th><th scope="col">On the token</th></tr>
+          </thead>
+          <tbody data-scope-rows></tbody>
+        </table>
+      </div>
+
+      <div class="settings-account-actions">
+        <button class="ui-btn ui-btn-secondary" type="button" data-action="verify">
+          Re-verify
+        </button>
+        <a class="ui-btn ui-btn-secondary"
+           href="/api/spotify/login?show_dialog=1&next=/settings"
+           data-action="reconsent">
+          Re-consent
+        </a>
+        <button class="ui-btn ui-btn-danger" type="button" data-action="disconnect">
+          Disconnect
+        </button>
+      </div>
+      <p class="settings-hint" data-account-note>
+        Re-verify asks Spotify <code>/v1/me</code> whether the stored token still
+        works. Re-consent reopens Spotify's consent screen (it is the only way to
+        ask for a scope a token does not carry). Disconnect deletes the stored
+        token for the active account — the app keeps working, the Spotify-backed
+        features stop until you sign in again.
+      </p>
+      <p class="settings-hint" data-account-error hidden role="alert"></p>
+    </div>
+
+    <style>
+      /* Scoped to the card so the shell's stylesheet is not edited by this lane.
+         Tokens only: the B-1 ratchet counts literals, including inside a page. */
+      .settings-account {
+        margin: 0 0 var(--space-lg);
+        padding: var(--space-md) var(--space-md);
+        border-style: solid; border-width: thin;
+        border-color: var(--border-subtle);
+        border-radius: var(--radius-lg);
+        background: var(--color-surface-raised);
+      }
+      .settings-account-head {
+        display: flex; align-items: center; gap: var(--space-sm);
+      }
+      .settings-account-avatar {
+        width: var(--space-2xl); height: var(--space-2xl);
+        border-radius: var(--radius-full); flex: none;
+        display: grid; place-items: center; object-fit: cover;
+        background: var(--color-accent); color: var(--color-on-accent);
+        font-weight: var(--font-weight-semibold);
+      }
+      .settings-account-id h4 { margin: 0; }
+      .settings-account-id p { margin: var(--space-3xs) 0 0; }
+      .settings-account-actions {
+        display: flex; gap: var(--space-xs); flex-wrap: wrap;
+        margin: var(--space-sm) 0 var(--space-2xs);
+      }
+      .settings-scope-table {
+        width: 100%; border-collapse: collapse;
+        font-size: var(--font-size-xs); margin-top: var(--space-2xs);
+      }
+      .settings-scope-table th,
+      .settings-scope-table td {
+        text-align: left;
+        padding: var(--space-3xs) var(--space-2xs);
+        border-bottom-style: solid; border-bottom-width: thin;
+        border-bottom-color: var(--border-subtle);
+      }
+      .settings-scope-table td[data-granted="no"] { color: var(--color-warning); }
+      .settings-scope-table td[data-granted="yes"] { color: var(--color-success); }
+      [hidden] { display: none !important; }
+    </style>
+
+    <script>
+      (function () {
+        var root = document.querySelector(".settings-account");
+        if (!root) return;
+        var endpoint = root.getAttribute("data-api-connection");
+        var el = function (name) { return root.querySelector('[data-' + name + ']'); };
+        var errorBox = el("account-error");
+        var busy = false;
+
+        function fail(message) {
+          errorBox.hidden = false;
+          errorBox.textContent = message;
+        }
+
+        function clearError() { errorBox.hidden = true; errorBox.textContent = ""; }
+
+        function humanDuration(seconds) {
+          if (seconds === null || seconds === undefined) return "unknown";
+          if (seconds <= 0) return "expired";
+          var minutes = Math.floor(seconds / 60);
+          if (minutes < 60) return "in " + minutes + " min";
+          return "in " + Math.floor(minutes / 60) + " h " + (minutes % 60) + " min";
+        }
+
+        function render(state) {
+          clearError();
+          var name = el("account-name");
+          var line = el("account-line");
+          var blocker = el("account-blocker");
+          var facts = el("account-facts");
+          var scopes = el("account-scopes");
+          var avatar = el("account-avatar");
+
+          if (state.connected && state.account) {
+            name.textContent = state.account.display_name || state.account.id || "Connected account";
+            line.textContent = state.account.id ? "Spotify id " + state.account.id : "Spotify account";
+            if (state.account.avatar_url) {
+              avatar.outerHTML = '<img class="settings-account-avatar" alt="" src="' +
+                state.account.avatar_url.replace(/"/g, "&quot;") + '">';
+            }
+            blocker.hidden = true;
+            facts.hidden = false;
+            el("fact-product").textContent = (state.account.product || "unknown") +
+              (state.account.product && state.account.product !== "premium"
+                ? " — playback needs Premium" : "");
+            el("fact-expiry").textContent = state.expires_at
+              ? new Date(state.expires_at).toLocaleString() + " (" + humanDuration(state.expires_in_seconds) + ")"
+              : "unknown";
+            el("fact-verified").textContent = state.verified_at
+              ? "Verified " + new Date(state.verified_at).toLocaleTimeString() +
+                " (" + new Date(state.verified_at).toLocaleDateString() + ") by /v1/me"
+              : "not verified in this read — press Re-verify";
+            el("fact-refresh").textContent = state.refreshable
+              ? "yes — refreshed automatically before it expires" +
+                (state.refresher && state.refresher.running
+                  ? " (checked every " + Math.round(state.refresher.interval_seconds / 60) + " min)"
+                  : " (background check is not running)")
+              : "no refresh token — sign in again when it expires";
+          } else {
+            name.textContent = "No Spotify account connected";
+            line.textContent = "The app has no stored token, so nothing Spotify-backed can be read.";
+            blocker.hidden = !state.reason;
+            blocker.textContent = state.reason || "";
+            facts.hidden = true;
+          }
+
+          if (state.scopes) {
+            scopes.hidden = false;
+            var granted = state.scopes.granted || [];
+            var missing = state.scopes.missing || [];
+            el("scope-summary").textContent = state.scopes.measured
+              ? granted.length + " of " + granted.length + " + " + missing.length +
+                " measured — " + granted.length + " granted, " + missing.length + " missing"
+              : "not measured — this token carries no scope string";
+            var table = el("scope-table");
+            var rows = el("scope-rows");
+            rows.textContent = "";
+            if (state.scopes.measured) {
+              (state.scopes.required || []).forEach(function (scope) {
+                var tr = document.createElement("tr");
+                var th = document.createElement("td");
+                var cell = document.createElement("td");
+                var code = document.createElement("code");
+                code.textContent = scope;
+                th.appendChild(code);
+                var on = granted.indexOf(scope) !== -1;
+                cell.setAttribute("data-granted", on ? "yes" : "no");
+                cell.textContent = on ? "granted" : "missing";
+                tr.appendChild(th); tr.appendChild(cell);
+                rows.appendChild(tr);
+              });
+              table.hidden = false;
+            } else {
+              table.hidden = true;
+            }
+          }
+        }
+
+        function load(url) {
+          if (busy) return;
+          busy = true;
+          root.setAttribute("aria-busy", "true");
+          fetch(url, { credentials: "same-origin" })
+            .then(function (res) {
+              if (res.status === 401) {
+                fail("HTTP 401 Unauthorized — this browser has no session, so the " +
+                     "connection cannot be read. Sign in first.");
+                return null;
+              }
+              if (!res.ok) {
+                fail("The connection endpoint answered HTTP " + res.status + ".");
+                return null;
+              }
+              return res.json();
+            })
+            .then(function (state) { if (state) render(state); })
+            .catch(function (error) { fail("Could not read the connection: " + error.message); })
+            .then(function () {
+              busy = false;
+              root.removeAttribute("aria-busy");
+            });
+        }
+
+        root.addEventListener("click", function (event) {
+          var button = event.target.closest("[data-action]");
+          if (!button) return;
+          if (button.getAttribute("data-action") === "verify") {
+            load(endpoint + "?verify=1");
+            return;
+          }
+          if (button.getAttribute("data-action") !== "disconnect") return;
+          if (!window.confirm("Forget the stored Spotify token for this account?")) return;
+          button.disabled = true;
+          fetch("/api/spotify/disconnect", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" }
+          })
+            .then(function (res) {
+              if (res.status === 401) { fail("HTTP 401 Unauthorized — sign in first."); return null; }
+              if (!res.ok) { fail("Disconnect answered HTTP " + res.status + "."); return null; }
+              return res.json();
+            })
+            .then(function (state) { if (state) render(state); })
+            .catch(function (error) { fail("Disconnect failed: " + error.message); })
+            .then(function () { button.disabled = false; });
+        });
+
+        load(endpoint);
+      })();
+    </script>
+    <!-- spotify-account ends -->
     {% include "partials/_settings_spotify.html" %}
+
+    {# A-11 in the open: which of the required scopes the token actually
+       carries, and what each one unlocks.  The table is *measured* by the two
+       endpoints named below — this block ships a placeholder and settings.js
+       replaces it with the answer, or with the reason there is no answer.
+       Nothing is pre-filled: an unauthenticated session must read as
+       unauthenticated, not as an empty green table. #}
+    <div class="settings-scope" data-testid="settings-scope-section">
+      <h3 class="settings-subtitle">Scopes on the token</h3>
+      <p class="settings-section-lede">
+        Read from <code>GET /api/spotify/me</code> (who the token belongs to)
+        and <code>GET /api/spotify/capabilities</code> (the measured scope
+        report) when this page loads. A scope the token lacks is listed with
+        the feature it belongs to, because “missing scope” and “feature hidden”
+        are the same fact.
+      </p>
+      <div class="settings-scope-body" data-settings-scope-table
+           data-testid="settings-scope-table" aria-live="polite">
+        <p class="settings-hint" data-settings-scope-note>
+          Not read yet — the table is built from the API's answer, never from
+          this template.
+        </p>
+      </div>
+      <div class="settings-scope-actions">
+        <a class="ui-btn ui-btn-secondary" href="/api/spotify/connect"
+           data-testid="settings-reconsent" rel="nofollow">
+          Re-consent on Spotify
+        </a>
+        <p class="settings-hint">
+          This is the one route that starts consent again: it goes to the
+          Appwrite broker's consent page, and redirects to the app's own PKCE
+          login (<code>/api/spotify/login</code>) when no broker is configured.
+        </p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -289,6 +610,131 @@
       scheme.
     </p>
     {% endif %}
+  </div>
+</section>
+
+{# ────────────────────────── 6 · #debug ────────────────────────────────── #}
+<section class="card settings-section" id="debug" data-testid="settings-debug">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Debug &amp; verbose</h3>
+      <p class="settings-section-lede">
+        The live debug console records what the shell actually sent and
+        received — fetch and EventSource traffic, the AI intent/SQL events of a
+        chat turn, Spotify player syncs, Hindsight recalls and every failure —
+        in a panel that floats over every page. It is <strong>off by default</strong>
+        and records nothing at all while off; there is no background sampling to
+        switch away from.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="settings-switch-row">
+      <div class="settings-switch-copy">
+        <p class="settings-switch-label" id="settings-debug-label">Live debug console</p>
+        <p class="settings-hint">
+          The same switch as the header's bug button: both faces read one value
+          (<code>debugEnabled</code>) from the shell's Store, so they cannot
+          disagree.
+        </p>
+      </div>
+      <button class="settings-switch" type="button" role="switch"
+              aria-checked="false" aria-labelledby="settings-debug-label"
+              data-settings-debug-enabled data-testid="settings-debug-switch"
+              data-state="off">
+        <span class="settings-switch-track" aria-hidden="true">
+          <span class="settings-switch-thumb"></span>
+        </span>
+        <span class="settings-switch-text" data-settings-debug-state>Off</span>
+      </button>
+    </div>
+
+    <div class="settings-debug-filter">
+      <div class="ui-field">
+        <label class="ui-label" for="settings-debug-filter">Console filter</label>
+        <select class="ui-select" id="settings-debug-filter"
+                data-settings-debug-filter data-testid="settings-debug-filter">
+          <option value="all">All</option>
+          <option value="api">API/Network</option>
+          <option value="ai">AI Intent &amp; SQL</option>
+          <option value="spotify">Spotify SDK</option>
+          <option value="hindsight">Hindsight</option>
+          <option value="error">Errors</option>
+        </select>
+      </div>
+      <p class="settings-hint">
+        The tab the console opens on. Switching a tab never discards rows — the
+        panel keeps the newest 400 and drops the oldest. <strong>Pause</strong>
+        in the panel buffers new entries instead of dropping them, and
+        <strong>Clear</strong> starts the log over.
+      </p>
+    </div>
+
+    <p class="settings-hint" data-testid="settings-debug-persistence">
+      The console is mounted outside the page shell, so it survives page
+      changes: open it here, navigate to Chat or Library, and it is still open
+      with its rows intact. Its position and filter are stored as
+      <code>debugPosition</code> and <code>debugFilter</code>. Press
+      <kbd>d</kbd> anywhere to toggle it and <kbd>Esc</kbd> to collapse it.
+    </p>
+    <p class="settings-hint settings-debug-error" data-settings-debug-error
+       role="alert" data-testid="settings-debug-error"></p>
+  </div>
+</section>
+
+{# ────────────────────────── 7 · #shortcuts ────────────────────────────── #}
+<section class="card settings-section" id="shortcuts" data-testid="settings-shortcuts">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Keyboard shortcuts</h3>
+      <p class="settings-section-lede">
+        The player and shell keys that work without a mouse. They are ignored
+        while you are typing in a text field, so a message that contains
+        <kbd>s</kbd> is a message and not a shuffle.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    <table class="settings-keys" data-testid="settings-shortcuts-table">
+      <caption class="settings-keys-caption">Keys, and the action each one fires</caption>
+      <thead>
+        <tr>
+          <th scope="col">Key</th>
+          <th scope="col">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><kbd>Space</kbd></td>
+          <td>Play or pause the mini player</td>
+        </tr>
+        <tr>
+          <td><kbd>←</kbd> <kbd>→</kbd></td>
+          <td>Seek 10 seconds back or forward</td>
+        </tr>
+        <tr>
+          <td><kbd>s</kbd></td>
+          <td>Toggle shuffle</td>
+        </tr>
+        <tr>
+          <td><kbd>r</kbd></td>
+          <td>Cycle repeat off → context → track</td>
+        </tr>
+        <tr>
+          <td><kbd>d</kbd></td>
+          <td>Turn the debug console on or off</td>
+        </tr>
+        <tr>
+          <td><kbd>Esc</kbd></td>
+          <td>Collapse the debug console (again to close it)</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="settings-hint">
+      Player keys act on the mini player only when Spotify reports a device it
+      can control; when it does not, the player says so rather than pretending
+      the key did something.
+    </p>
   </div>
 </section>
 {% endblock %}

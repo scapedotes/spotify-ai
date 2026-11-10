@@ -1,0 +1,19 @@
+{#
+  ── The Hindsight popover skeleton (S4-B) ────────────────────────────────────
+  base.html loads ``static/js/memory-pill.js`` on every page, and that script
+  builds this same node the first time it is asked for a popover.  A page that
+  wants the popover in the initial HTML may include this partial once inside its
+  shell; the script then fills it instead of creating a second one.  Neither
+  half needs the other: the pill works with no partial, and the partial is inert
+  markup until a pill is opened.
+#}
+<div class="hindsight-popover"
+     id="hindsight-popover"
+     data-testid="hindsight-popover"
+     role="dialog"
+     aria-label="Memories that shaped this answer"
+     hidden>
+  <p class="hindsight-popover-head"><span aria-hidden="true">🧠</span> Hindsight</p>
+  <ul class="hindsight-list" id="hindsight-list"></ul>
+  <a class="hindsight-all" href="/memory">See all in /memory</a>
+</div>

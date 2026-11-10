@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex">
+  <title>Connected · Spotify AI</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/css/design-tokens.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    /* Self-contained: this page renders right after the OAuth redirect, before
+       the app shell has been asked for anything.  Tokens only — no literals. */
+    .connected-body {
+      min-height: 100vh; display: grid; place-items: center;
+      padding: var(--space-lg);
+      background: var(--color-surface); color: var(--color-text);
+      font: var(--font-size-md)/var(--line-height-normal) var(--font-sans);
+    }
+    .connected-card {
+      width: 100%; max-width: 72ch;
+      padding: var(--space-xl);
+      background: var(--color-surface-raised);
+      border-style: solid; border-width: thin; border-color: var(--border-subtle);
+      border-radius: var(--radius-lg);
+    }
+    .connected-head { display: flex; align-items: center; gap: var(--space-md); }
+    .connected-avatar {
+      width: var(--space-3xl); height: var(--space-3xl);
+      border-radius: var(--radius-full); flex: none; object-fit: cover;
+      background: var(--color-accent); color: var(--color-on-accent);
+      display: grid; place-items: center;
+      font-weight: var(--font-weight-semibold); font-size: var(--font-size-md);
+    }
+    h1 { margin: 0; font-size: var(--font-size-lg); }
+    .connected-sub {
+      margin: var(--space-2xs) 0 0;
+      color: var(--color-text-muted); font-size: var(--font-size-sm);
+    }
+    .connected-facts {
+      display: grid; grid-template-columns: max-content 1fr;
+      gap: var(--space-2xs) var(--space-md);
+      margin: var(--space-lg) 0 0; font-size: var(--font-size-sm);
+    }
+    .connected-facts dt { color: var(--color-text-muted); }
+    .connected-facts dd { margin: 0; color: var(--color-text-secondary); }
+    .connected-scopes { margin: var(--space-lg) 0 0; font-size: var(--font-size-sm); }
+    .connected-scopes h2 { font-size: var(--font-size-sm); margin: 0 0 var(--space-xs); }
+    .connected-scopes ul {
+      margin: 0; padding-left: var(--space-lg); color: var(--color-text-secondary);
+    }
+    .connected-scopes code { color: var(--color-text); }
+    .connected-actions {
+      display: flex; gap: var(--space-sm); flex-wrap: wrap;
+      margin-top: var(--space-lg);
+    }
+    .connected-btn {
+      padding: var(--space-xs) var(--space-md);
+      border-radius: var(--radius-full); text-decoration: none;
+      font-weight: var(--font-weight-semibold); font-size: var(--font-size-sm);
+      border-style: solid; border-width: thin; border-color: var(--border-strong);
+      color: var(--color-text);
+    }
+    .connected-btn--primary {
+      background: var(--color-accent); border-color: var(--color-accent);
+      color: var(--color-on-accent);
+    }
+    .connected-note {
+      margin: var(--space-xs) 0 0;
+      font-size: var(--font-size-xs); color: var(--color-text-muted);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="connected-body">
+  <main class="connected-card" data-testid="spotify-connected-page">
+    <div class="connected-head">
+      <span class="connected-avatar" data-account-avatar aria-hidden="true">&#9835;</span>
+      <div>
+        <h1 data-connected-headline>Spotify is connected</h1>
+        <p class="connected-sub" data-connected-sub>
+          The token is stored. This page reads it back to show you what Spotify
+          actually granted — not what we asked for.
+        </p>
+      </div>
+    </div>
+
+    <dl class="connected-facts" data-connected-facts hidden>
+      <dt>Account</dt><dd data-fact-account>—</dd>
+      <dt>Product</dt><dd data-fact-product>—</dd>
+      <dt>Token expires</dt><dd data-fact-expires>—</dd>
+      <dt>Verified</dt><dd data-fact-verified>—</dd>
+      <dt>Scopes</dt><dd data-fact-scopes>—</dd>
+    </dl>
+
+    <section class="connected-scopes" data-connected-missing hidden>
+      <h2>Not granted</h2>
+      <p class="connected-note">
+        These are on the app's list but not on the token, so the features built
+        on them stay hidden rather than failing when pressed:
+      </p>
+      <ul data-missing-list></ul>
+    </section>
+
+    <div class="connected-actions">
+      <a class="connected-btn connected-btn--primary" href="/chat">Open the app</a>
+      <a class="connected-btn" href="/settings#spotify">Review the connection</a>
+    </div>
+
+    <p class="connected-note" data-connected-error hidden></p>
+  </main>
+
+  <script>
+    (function () {
+      var facts = document.querySelector("[data-connected-facts]");
+      var err = document.querySelector("[data-connected-error]");
+      fetch("/api/spotify/connection?verify=1", { credentials: "same-origin" })
+        .then(function (res) {
+          if (res.status === 401) {
+            throw new Error("the app answered 401 — this browser has no session");
+          }
+          if (!res.ok) throw new Error("the app answered HTTP " + res.status);
+          return res.json();
+        })
+        .then(function (state) {
+          if (!state.connected) {
+            document.querySelector("[data-connected-headline]").textContent =
+              "Spotify did not confirm the token";
+            document.querySelector("[data-connected-sub]").textContent =
+              state.reason || "The token is stored but could not be proved.";
+            return;
+          }
+          facts.hidden = false;
+          var account = state.account || {};
+          document.querySelector("[data-connected-headline]").textContent =
+            "Connected as " + (account.display_name || account.id || "your account");
+          var avatar = document.querySelector("[data-account-avatar]");
+          if (account.avatar_url) {
+            avatar.outerHTML = '<img class="connected-avatar" alt="" src="' +
+              account.avatar_url.replace(/"/g, "&quot;") + '">';
+          }
+          document.querySelector("[data-fact-account]").textContent =
+            (account.display_name || "—") + (account.id ? " (" + account.id + ")" : "");
+          document.querySelector("[data-fact-product]").textContent =
+            (account.product || "unknown") +
+            (account.product === "premium" ? "" : " — playback needs Premium");
+          var expiry = state.expires_at ? new Date(state.expires_at) : null;
+          document.querySelector("[data-fact-expires]").textContent = expiry
+            ? expiry.toLocaleString() + " (in " + Math.max(0, Math.round((state.expires_in_seconds || 0) / 60)) + " min)"
+            : "unknown";
+          document.querySelector("[data-fact-verified]").textContent =
+            state.verified_at ? new Date(state.verified_at).toLocaleString() + " — proved by /v1/me" : "not verified";
+          var granted = (state.scopes && state.scopes.granted) || [];
+          var missing = (state.scopes && state.scopes.missing) || [];
+          document.querySelector("[data-fact-scopes]").textContent =
+            (state.scopes && state.scopes.measured)
+              ? granted.length + " granted, " + missing.length + " missing"
+              : "not measured — the token carries no scope string";
+          if (missing.length) {
+            document.querySelector("[data-connected-missing]").hidden = false;
+            var list = document.querySelector("[data-missing-list]");
+            missing.forEach(function (scope) {
+              var li = document.createElement("li");
+              var code = document.createElement("code");
+              code.textContent = scope;
+              li.appendChild(code);
+              list.appendChild(li);
+            });
+          }
+        })
+        .catch(function (error) {
+          err.hidden = false;
+          err.textContent = "Could not read the connection: " + error.message;
+        });
+    })();
+  </script>
+</body>
+</html>

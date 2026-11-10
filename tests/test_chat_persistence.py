@@ -84,9 +84,7 @@ class TestConversationManagerPersistence:
         with (
             patch(
                 "spotify_ai.services.chat_store.ChatStore.append_turn",
-                side_effect=DBAPIError(
-                    "write failed", params=None, orig=Exception()
-                ),
+                side_effect=DBAPIError("write failed", params=None, orig=Exception()),
             ),
             patch(
                 "spotify_ai.services.chat_store.ChatStore.ensure_session",

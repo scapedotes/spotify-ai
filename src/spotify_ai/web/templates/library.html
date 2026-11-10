@@ -27,6 +27,7 @@
 {% block title %}Library — Spotify AI Analytics{% endblock %}
 
 {% block content %}
+{% from "partials/_play_button.html" import play_pause_button, card_transport with context %}
 <style>
   .library-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-md); }
   .library-search { display: flex; align-items: center; gap: var(--space-xs); margin-inline-start: auto; }
@@ -76,7 +77,14 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .library-card-name a { color: var(--color-text); text-decoration: none; }
+  .library-card-name a {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: var(--tap-min);
+    min-block-size: var(--tap-min);
+    color: var(--color-text);
+    text-decoration: none;
+  }
   .library-card-name a:hover { color: var(--color-accent); }
   .library-card-meta {
     margin: 0;
@@ -92,6 +100,12 @@
     color: var(--color-text);
     font-size: var(--font-size-2xs);
     text-transform: uppercase;
+  }
+  .library-card-spotify {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: var(--tap-min);
+    min-block-size: var(--tap-min);
   }
   .library-empty { margin: var(--space-lg) 0; }
 </style>
@@ -163,6 +177,13 @@
          link, so the external destination is not lost, only demoted. #}
       <a href="/playlist/{{ card.id }}">{{ card.name }}</a>
     </p>
+    {# S2 · the card's transport: ▶ asks the active device to play this
+       playlist as a context.  A synthetic ``local:`` id (no spotify_url) has
+       no real URI, so the button renders disabled with that stated on it. #}
+    <div class="play-card play-card--library">
+      {{ play_pause_button(("spotify:playlist:" ~ card.id) if card.spotify_url else "",
+                           "", card.name, size="sm") }}
+    </div>
     <p class="library-card-meta">
       <span class="library-card-ownership">{{ card.ownership }}</span>
       <span data-testid="library-card-tracks">{{ '{:,}'.format(card.track_count) }} track{{ '' if card.track_count == 1 else 's' }}</span>

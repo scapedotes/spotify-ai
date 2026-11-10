@@ -1,0 +1,504 @@
+/**
+ * S3 · the in-chat playlist card and its full-screen viewer.
+ *
+ * The chat streams a ``playlist`` event (see ``ai/routes.py``) whose content is
+ * the card payload::
+ *
+ *   {type: "playlist", ok: true, id, name, description, url, uri,
+ *    track_count, duration_ms, cover_urls: [...],
+ *    tracks: [{name, artist, uri, duration_ms}]}
+ *
+ * ``window.ChatPlaylistCard.render(payload, mountEl)`` clones
+ * ``templates/partials/_playlist_card.html``'s ``<template>``, fills it, and
+ * mounts it — once.  The card is deliberately *not* a link: each track row's
+ * play/queue buttons call the in-page player (``window.HermesPlayer``), and
+ * "Open in Spotify" is the escape hatch beside them.  When the player is not on
+ * the page those two buttons render disabled with the reason in their title,
+ * because a button that does nothing is worse than one that says why.
+ *
+ * Two rules the file keeps:
+ *
+ * * **no invented data** — a missing field renders as absent, not as a guess;
+ *   a track with no ``uri`` gets no play/queue buttons at all;
+ * * **no dependency on the server** — a payload it does not understand, or a
+ *   card already mounted for the same payload, returns ``null`` and the caller
+ *   carries on.  The transcript never breaks because a card was unexpected.
+ */
+(function () {
+  "use strict";
+
+  var TEMPLATE_ID = "chat-playlist-card-template";
+
+  /* The same skeleton as the partial, for the surfaces whose template is not in
+     the document (the floating sheet's markup belongs to another lane, and
+     base.html is frozen).  Kept byte-for-byte equivalent in structure so the
+     CSS and the tests see one card. */
+  var FALLBACK_HTML =
+    '<article class="chat-playlist-card" data-chat-role="playlist-card">' +
+    '<div class="chat-playlist-head">' +
+    '<div class="chat-playlist-covers" data-role="covers" aria-hidden="true"></div>' +
+    '<div class="chat-playlist-meta">' +
+    '<p class="chat-playlist-kicker">Spotify playlist</p>' +
+    '<h3 class="chat-playlist-title" data-role="title"></h3>' +
+    '<p class="chat-playlist-sub" data-role="subtitle"></p>' +
+    '<p class="chat-playlist-count" data-role="count"></p>' +
+    "</div></div>" +
+    '<p class="chat-playlist-reason" data-role="reason" hidden></p>' +
+    '<ol class="chat-playlist-tracks" data-role="tracks"></ol>' +
+    '<div class="chat-playlist-actions">' +
+    '<button type="button" class="ui-btn ui-btn-primary chat-playlist-action" data-role="play-all" ' +
+    'data-needs-player="true">' +
+    "Play entire playlist here</button>" +
+    '<button type="button" class="ui-btn ui-btn-secondary chat-playlist-action" data-role="viewer">' +
+    "Open viewer</button>" +
+    '<button type="button" class="ui-btn ui-btn-secondary chat-playlist-action" data-role="share">' +
+    "Share</button>" +
+    '<a class="ui-btn ui-btn-secondary chat-playlist-action" data-role="open-spotify" href="#" ' +
+    'target="_blank" rel="noopener noreferrer">Open in Spotify</a>' +
+    "</div></article>";
+
+  var PLAYER_MISSING = "No player on this page — open Spotify to play this.";
+  var lastViewer = null;
+
+  // ── Small helpers ──────────────────────────────────────────────────────
+
+  function text(value) {
+    return value === null || value === undefined ? "" : String(value);
+  }
+
+  /** ``m:ss`` for a track, ``h:mm`` for a playlist — empty when unknown. */
+  function formatDuration(ms) {
+    if (typeof ms !== "number" || !isFinite(ms) || ms <= 0) return "";
+    var total = Math.round(ms / 1000);
+    var hours = Math.floor(total / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    var seconds = total % 60;
+    if (hours > 0) return hours + " h " + minutes + " min";
+    return minutes + ":" + (seconds < 10 ? "0" + seconds : String(seconds));
+  }
+
+  function plural(count, one, many) {
+    return count === 1 ? one : many;
+  }
+
+  function node(tag, className, value) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (value !== undefined && value !== null) el.textContent = String(value);
+    return el;
+  }
+
+  /** The card skeleton: the document's template when present, else the fallback. */
+  function skeleton() {
+    var template = document.getElementById(TEMPLATE_ID);
+    if (template && template.content && template.content.firstElementChild) {
+      return template.content.firstElementChild.cloneNode(true);
+    }
+    var holder = document.createElement("template");
+    holder.innerHTML = FALLBACK_HTML;
+    return holder.content.firstElementChild;
+  }
+
+  // ── The player ─────────────────────────────────────────────────────────
+
+  function player() {
+    var api = window.HermesPlayer;
+    return api && typeof api.command === "function" ? api : null;
+  }
+
+  /**
+   * Send one command to the in-page player, if there is one.
+   *
+   * @returns {boolean} whether the player took it — the caller uses this to
+   *   decide between "sent" and the disabled state's tooltip.
+   */
+  function playerCommand(name, payload) {
+    var api = player();
+    if (!api) return false;
+    try {
+      api.command(name, payload);
+      return true;
+    } catch (err) {
+      if (window.HermesDebug && window.HermesDebug.log) {
+        window.HermesDebug.log("Spotify SDK", "player command failed", {
+          name: name,
+          error: String(err && err.message ? err.message : err),
+        });
+      }
+      return false;
+    }
+  }
+
+  /** Paint the "no player" state on every player-dependent control of a card. */
+  function syncPlayerState(card) {
+    if (!card) return;
+    var enabled = !!player();
+    Array.prototype.forEach.call(
+      card.querySelectorAll('[data-needs-player="true"]'),
+      function (button) {
+        button.disabled = !enabled;
+        if (enabled) button.removeAttribute("title");
+        else button.setAttribute("title", PLAYER_MISSING);
+        button.setAttribute("aria-disabled", enabled ? "false" : "true");
+      }
+    );
+  }
+
+  /** Re-check every mounted card — a player that arrives late is still usable. */
+  function refreshPlayerState() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".chat-playlist-card"),
+      syncPlayerState
+    );
+  }
+
+  // ── Render ─────────────────────────────────────────────────────────────
+
+  function renderTrackRow(track, index) {
+    var item = node("li", "chat-playlist-track");
+    item.setAttribute("data-track-uri", text(track && track.uri));
+
+    var position = node("span", "chat-playlist-track-index", String(index + 1));
+    item.appendChild(position);
+
+    var meta = node("span", "chat-playlist-track-meta");
+    meta.appendChild(node("span", "chat-playlist-track-name", text(track && track.name) || "Untitled"));
+    meta.appendChild(node("span", "chat-playlist-track-artist", text(track && track.artist)));
+    item.appendChild(meta);
+
+    var duration = formatDuration(track && track.duration_ms);
+    if (duration) item.appendChild(node("span", "chat-playlist-track-time", duration));
+
+    var uri = track && track.uri;
+    if (uri) {
+      var actions = node("span", "chat-playlist-track-actions");
+
+      var play = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "▶");
+      play.type = "button";
+      play.setAttribute("data-track-action", "play");
+      play.setAttribute("data-needs-player", "true");
+      play.setAttribute("aria-label", "Play " + (track.name || "track"));
+      actions.appendChild(play);
+
+      var queue = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "＋");
+      queue.type = "button";
+      queue.setAttribute("data-track-action", "queue");
+      queue.setAttribute("data-needs-player", "true");
+      queue.setAttribute("aria-label", "Add " + (track.name || "track") + " to the queue");
+      actions.appendChild(queue);
+
+      item.appendChild(actions);
+    }
+    return item;
+  }
+
+  function fillCovers(container, payload) {
+    container.innerHTML = "";
+    var covers = (payload && payload.cover_urls) || [];
+    var seen = 0;
+    for (var i = 0; i < covers.length && seen < 4; i++) {
+      var url = covers[i];
+      if (!url) continue;
+      var img = document.createElement("img");
+      img.className = "chat-playlist-cover";
+      img.src = url;
+      img.alt = "";
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      container.appendChild(img);
+      seen++;
+    }
+    if (!seen) {
+      var placeholder = node("span", "chat-playlist-cover chat-playlist-cover-empty", "♪");
+      container.appendChild(placeholder);
+    }
+    container.setAttribute("data-covers", String(seen));
+  }
+
+  function fillCard(card, payload) {
+    var title = card.querySelector('[data-role="title"]');
+    var subtitle = card.querySelector('[data-role="subtitle"]');
+    var count = card.querySelector('[data-role="count"]');
+    var reason = card.querySelector('[data-role="reason"]');
+    var tracklist = card.querySelector('[data-role="tracks"]');
+    var open = card.querySelector('[data-role="open-spotify"]');
+    var playAll = card.querySelector('[data-role="play-all"]');
+    var viewer = card.querySelector('[data-role="viewer"]');
+    var share = card.querySelector('[data-role="share"]');
+
+    var tracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+    var name = text(payload.name) || "Untitled playlist";
+    if (title) title.textContent = name;
+    if (subtitle) {
+      subtitle.textContent = text(payload.description);
+      if (!payload.description) subtitle.hidden = true;
+    }
+
+    var total = typeof payload.track_count === "number" ? payload.track_count : tracks.length;
+    var duration = formatDuration(payload.duration_ms);
+    if (count) {
+      count.textContent =
+        total + " " + plural(total, "track", "tracks") + (duration ? " · " + duration : "");
+    }
+
+    if (reason) {
+      if (payload.ok === false) {
+        reason.hidden = false;
+        reason.textContent =
+          text(payload.detail) ||
+          "Spotify did not create this playlist (" + text(payload.reason || "blocked") + ").";
+      } else {
+        reason.hidden = true;
+        reason.textContent = "";
+      }
+    }
+
+    fillCovers(card.querySelector('[data-role="covers"]'), payload);
+
+    if (tracklist) {
+      tracklist.innerHTML = "";
+      tracks.forEach(function (track, index) {
+        tracklist.appendChild(renderTrackRow(track || {}, index));
+      });
+      tracklist.hidden = tracks.length === 0;
+    }
+
+    if (open) {
+      if (payload.url) {
+        open.href = payload.url;
+        open.hidden = false;
+        open.setAttribute("data-playlist-url", payload.url);
+      } else {
+        open.hidden = true;
+        open.removeAttribute("href");
+      }
+    }
+    if (playAll) playAll.hidden = !payload.uri;
+    if (viewer) viewer.hidden = tracks.length === 0;
+    if (share) share.hidden = !(payload.url || payload.uri || payload.name);
+
+    card.setAttribute("data-playlist-id", text(payload.id));
+    card.setAttribute("data-playlist-ok", payload.ok === false ? "false" : "true");
+
+    card.addEventListener("click", function (event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+
+      var trackButton = target.closest("[data-track-action]");
+      if (trackButton && card.contains(trackButton)) {
+        event.preventDefault();
+        var row = trackButton.closest(".chat-playlist-track");
+        var uri = row ? row.getAttribute("data-track-uri") : "";
+        if (!uri) return;
+        var verb = trackButton.getAttribute("data-track-action");
+        var sent = playerCommand(verb === "queue" ? "queue" : "play_uri", { uri: uri });
+        if (!sent) trackButton.setAttribute("title", PLAYER_MISSING);
+        return;
+      }
+
+      var role = target.closest(".chat-playlist-action");
+      if (!role || !card.contains(role)) return;
+      var action = role.getAttribute("data-role");
+      if (action === "play-all") {
+        event.preventDefault();
+        if (!payload.uri) return;
+        if (!playerCommand("play_uri", { context_uri: payload.uri })) {
+          role.setAttribute("title", PLAYER_MISSING);
+        }
+      } else if (action === "viewer") {
+        event.preventDefault();
+        openViewer(payload);
+      } else if (action === "share") {
+        event.preventDefault();
+        sharePlaylist(payload, role);
+      }
+    });
+  }
+
+  function sharePlaylist(payload, button) {
+    if (!payload || typeof payload !== "object") return Promise.resolve(false);
+    var title = text(payload.name) || "Spotify playlist";
+    var url = text(payload.url || "");
+    var shareText = text(payload.description) || title;
+    var shareData = { title: title, text: shareText };
+    if (url) shareData.url = url;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      return Promise.resolve()
+        .then(function () {
+          return navigator.share(shareData);
+        })
+        .then(function () {
+          if (button) {
+            button.textContent = "Shared";
+            button.setAttribute("data-share-state", "shared");
+          }
+          return true;
+        })
+        .catch(function () {
+          return false;
+        });
+    }
+
+    var fallbackText = url || text(payload.uri) || title;
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
+      return Promise.resolve()
+        .then(function () {
+          return navigator.clipboard.writeText(fallbackText);
+        })
+        .then(function () {
+          if (button) {
+            button.textContent = "Copied link";
+            button.setAttribute("data-share-state", "copied");
+          }
+          return true;
+        })
+        .catch(function () {
+          return false;
+        });
+    }
+    return Promise.resolve(false);
+  }
+
+  /**
+   * Mount the card for *payload* into *mount* (a bubble or a slot inside one).
+   *
+   * @param {object} payload The ``playlist`` event's parsed content.
+   * @param {Element} mount Where to append it; defaults to the transcript.
+   * @returns {Element|null} The card, or ``null`` for a payload that is not a
+   *   playlist (the caller then renders nothing and the answer stands alone).
+   */
+  function render(payload, mount) {
+    if (!payload || typeof payload !== "object") return null;
+    if (payload.type && payload.type !== "playlist") return null;
+    if (!mount || !mount.appendChild) mount = document.querySelector(".chat-messages");
+    if (!mount) return null;
+
+    var card = skeleton();
+    if (!card) return null;
+    card.classList.add("chat-playlist-card-mounted");
+    fillCard(card, payload);
+    mount.appendChild(card);
+    syncPlayerState(card);
+    return card;
+  }
+
+  // ── The viewer ─────────────────────────────────────────────────────────
+
+  function closeViewer() {
+    if (!lastViewer) return;
+    var restore = lastViewer.restore;
+    lastViewer.root.remove();
+    lastViewer = null;
+    if (restore && typeof restore.focus === "function") {
+      try {
+        restore.focus();
+      } catch (err) {
+        /* the element may be gone; focus loss is not worth an error */
+      }
+    }
+  }
+
+  function openViewer(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    closeViewer();
+
+    var root = node("div", "chat-playlist-viewer");
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-label", text(payload.name) || "Playlist");
+
+    var panel = node("div", "chat-playlist-viewer-panel");
+
+    var head = node("div", "chat-playlist-viewer-head");
+    head.appendChild(node("h2", "chat-playlist-viewer-title", text(payload.name) || "Untitled playlist"));
+    var tracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+    var total = typeof payload.track_count === "number" ? payload.track_count : tracks.length;
+    var duration = formatDuration(payload.duration_ms);
+    head.appendChild(
+      node(
+        "p",
+        "chat-playlist-viewer-meta",
+        total + " " + plural(total, "track", "tracks") + (duration ? " · " + duration : "")
+      )
+    );
+    var close = node("button", "ui-btn ui-btn-secondary chat-playlist-viewer-close", "Close");
+    close.type = "button";
+    close.addEventListener("click", closeViewer);
+    head.appendChild(close);
+    panel.appendChild(head);
+
+    var list = node("ol", "chat-playlist-viewer-tracks");
+    tracks.forEach(function (track, index) {
+      list.appendChild(renderTrackRow(track || {}, index));
+    });
+    panel.appendChild(list);
+
+    var footer = node("div", "chat-playlist-viewer-actions");
+    if (payload.uri) {
+      var playAll = node("button", "ui-btn ui-btn-primary", "Play entire playlist here");
+      playAll.type = "button";
+      playAll.setAttribute("data-needs-player", "true");
+      playAll.addEventListener("click", function () {
+        if (!playerCommand("play_uri", { context_uri: payload.uri })) {
+          playAll.setAttribute("title", PLAYER_MISSING);
+        }
+      });
+      footer.appendChild(playAll);
+    }
+    if (payload.url) {
+      var link = node("a", "ui-btn ui-btn-secondary", "Open in Spotify");
+      link.href = payload.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      footer.appendChild(link);
+    }
+    panel.appendChild(footer);
+
+    root.appendChild(panel);
+    root.addEventListener("click", function (event) {
+      if (event.target === root) closeViewer();
+    });
+    document.addEventListener("keydown", onViewerKeydown);
+
+    var restore = document.activeElement;
+    document.body.appendChild(root);
+    lastViewer = { root: root, restore: restore };
+    syncPlayerState(root);
+    close.focus();
+    return root;
+  }
+
+  function onViewerKeydown(event) {
+    if (!lastViewer) {
+      document.removeEventListener("keydown", onViewerKeydown);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeViewer();
+    }
+  }
+
+  // A player that boots after the card was drawn must still be reachable: the
+  // card asks once more a moment later rather than staying disabled forever.
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("hermes:player-ready", refreshPlayerState);
+    window.addEventListener("load", refreshPlayerState);
+    setTimeout(refreshPlayerState, 1500);
+  }
+
+  window.ChatPlaylistCard = {
+    render: render,
+    openViewer: openViewer,
+    closeViewer: closeViewer,
+    share: sharePlaylist,
+    refreshPlayerState: refreshPlayerState,
+    formatDuration: formatDuration,
+    PLAYER_MISSING: PLAYER_MISSING
+  };
+})();

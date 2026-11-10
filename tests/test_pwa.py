@@ -377,7 +377,9 @@ class TestTheWorkerIsServedFromTheRoot:
     @staticmethod
     def registered_url() -> str:
         html = BASE.read_text(encoding="utf-8")
-        match = re.search(r"navigator\.serviceWorker\.register\('([^']+)'(?:,\s*\{[^}]*\})?\)", html)
+        match = re.search(
+            r"navigator\.serviceWorker\.register\('([^']+)'(?:,\s*\{[^}]*\})?\)", html
+        )
         assert match, "base.html must register the worker"
         return match.group(1)
 
@@ -470,7 +472,10 @@ class TestBaseTemplateWiring:
 
     def test_base_registers_the_worker_only_where_it_exists(self) -> None:
         html = BASE.read_text(encoding="utf-8")
-        assert "navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })" in html
+        assert (
+            "navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })"
+            in html
+        )
         assert "'serviceWorker' in navigator" in html
         guard = html.index("'serviceWorker' in navigator")
         assert guard < html.index("navigator.serviceWorker.register("), (
@@ -489,5 +494,8 @@ class TestBaseTemplateWiring:
         html = client.get("/demo/components").text
         assert 'rel="manifest"' in html
         assert 'name="theme-color"' in html
-        assert "navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })" in html
+        assert (
+            "navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })"
+            in html
+        )
         assert "navigator.serviceWorker.register('/static/sw.js')" not in html

@@ -21,6 +21,40 @@
     <span class="ui-chat-model-label">Model</span>
     <span class="ui-chat-model-current" data-chat-role="model-current" data-testid="chat-model-current">loading…</span>
   </summary>
+  {#
+    S3 · the searchable half.  The form below still exists — a model id the
+    registry has never heard of must stay typeable — but the everyday path is
+    now: type three letters, click the model.  Tabs and options are painted from
+    ``GET /api/system/llm`` by ``chat.js``; this markup is only their container,
+    so a registry that gains a provider needs no template change.
+  #}
+  <div class="ui-chat-model-picker">
+    <div
+      class="ui-chat-model-tabs"
+      data-chat-role="model-tabs"
+      data-testid="chat-model-tabs"
+      role="tablist"
+      aria-label="Provider group"
+    ></div>
+    <input
+      class="ui-input ui-chat-model-search"
+      type="search"
+      data-chat-role="model-search"
+      data-testid="chat-model-search"
+      placeholder="Search providers and models…"
+      aria-label="Search providers and models"
+      autocomplete="off"
+      spellcheck="false"
+    >
+    <div
+      class="ui-chat-model-options"
+      data-chat-role="model-options"
+      data-testid="chat-model-options"
+      role="listbox"
+      aria-label="Models"
+      hidden
+    ></div>
+  </div>
   <form class="ui-chat-model-form" data-chat-role="model-form" autocomplete="off">
     <label class="ui-chat-model-field">
       <span class="ui-chat-model-field-label">Provider</span>

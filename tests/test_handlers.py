@@ -460,13 +460,23 @@ class TestAgenticRecommenderRouting:
         assert _INTENT_TO_HANDLER[Intent.AGENTIC_RECOMMEND] is AgenticRecommender
 
     def test_intent_classifier_matches_playlist_keywords(self):
+        """S3 · "build … playlist" is now a *write*, not a recommendation.
+
+        The roadmap's tool list names ``create_spotify_playlist`` for exactly this
+        phrasing, and a phrase rule outranks the read-only intent that used to
+        swallow it.  A playlist *question* still lands on the recommender — the
+        next test in this class pins that the ordering is deliberate.
+        """
         from spotify_ai.ai.intent_classifier import IntentClassifier
 
         classifier = IntentClassifier()
 
         async def run():
-            result = await classifier.classify("Build a dinner party playlist")
-            assert result.intent == Intent.AGENTIC_RECOMMEND
+            written = await classifier.classify("Build a dinner party playlist")
+            assert written.intent == Intent.CREATE_PLAYLIST
+            assert written.params["name"]
+            asked = await classifier.classify("playlist ideas for a dinner party")
+            assert asked.intent == Intent.AGENTIC_RECOMMEND
 
         import asyncio
 

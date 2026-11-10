@@ -20,6 +20,43 @@ a released section is what marks that it shipped.
 
 Nothing has landed on `master` since `app:c7e4f35`; the running revision is `spotify-ai-00013-q27`.
 
+### Live Spotify controller, chat tool-calling, PWA shell and Spotify sign-in (2026-11-10)
+
+The app stops being a viewer and becomes a controller, and the shell becomes installable. Every
+Spotify write path is gated and states the reason it cannot act rather than pretending.
+
+- **Live player.** `GET/POST /api/spotify/player/{state,devices,command,token,features}` speak Spotify
+  Connect in JSON: state, device list, transport (play, pause, next, previous, seek, volume, shuffle,
+  repeat, transfer, queue, play-by-URI), and the SDK token. Every modify call is followed by a read-back
+  and the response carries `agrees`, so the UI draws what the device reported, not what the request
+  hoped. The mini player and the full-screen drawer are mounted at the root, so they survive route
+  changes; a play/pause + queue button now appears on every track row and card.
+- **Chat acts.** New intents `playback_control` and `create_playlist` with two tools —
+  `control_playback` and `create_spotify_playlist` — plus named-track resolution: *"Play Liquor Sto' by
+  EARTHGANG"* resolves to a URI through the catalogue and then Spotify search, and refuses with
+  `track_not_found` instead of playing something else. Playlist creation calls
+  `POST /v1/users/{id}/playlists` and inserts in chunks of 100, and renders an interactive playlist card
+  in the message stream. Three new SSE events carry it: `playlist`, `player`, `memory_used`.
+- **Hindsight 2.0.** Memory cards get confidence/sentiment rings, fixed timestamp badges and an inline
+  drawer for edit/retire/restore/delete; every reply that recalled something shows
+  `🧠 Hindsight Active (N memories used)` opening the exact memories that shaped it, fed by
+  `memory_used`. Playback sessions can now produce insight memories.
+- **Persistent debug console.** A draggable, collapsible overlay mounted above the router outlet,
+  persistent across navigation and reloads (`localStorage` + a shared store), with pause/clear and
+  filters for API/network, AI intent \& SQL, Spotify SDK, Hindsight and errors. `window.HermesDebug`
+  is the seam.
+- **PWA.** The manifest carries shortcuts, real screenshots and `display_override`; the service worker
+  precaches the new shell (cache v6) and answers HEAD; the install prompt is wired to
+  `beforeinstallprompt` with an honest iOS hint. Mobile audit: zero horizontal overflow at 390×844 on
+  every tab.
+- **Ingest tells the truth.** The Appwrite broker's HTTP 402 is now the category's own `last_error`
+  with a root cause code, a human sentence and a remediation, surfaced in the banner, the pill, the
+  table and *Sync now* — instead of seven categories reading "never synced".
+- **Fixes.** The vibe-similarity SQL no longer uses a `::vector(128)` cast asyncpg rejects (playlist
+  creation used to die as "Database timeout"); the page-call security guard, the stylesheet roster and
+  the E-11 endpoint disposition record were reconciled with the new shell; `/sw.js` answers HEAD.
+
+
 ## app:c7e4f35 — 2026-09-30 · **currently deployed** (revision `spotify-ai-00013-q27`)
 
 The `master` merge commit (roadmap **I-2**). It carries everything that had accumulated on

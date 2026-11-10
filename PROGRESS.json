@@ -1,41 +1,43 @@
 {
- "phase": "complete: independent gate 8.56/10 SHIP on 31bf3b2; post-gate fixes on 223def2",
- "wave": "wave-1 complete (shell, design system, 8 pages)",
- "updated_at": "2026-11-10T08:45:37.653275+00:00",
- "critic_score": 8.56,
- "critic_history": [],
- "narrative": {
-  "done": [
-   "all 23 tasks closed; independent gate 8.56/10 with every rubric category >= 8.0",
-   "monthly trend windowed on the data anchor and accent-fill ink at 5.2:1 - both verified by the gate",
-   "sub-11px sweep empty on all 8 pages at 380/390/1440",
-   "dark-surface muted token and danger ink lifted above 4.5:1; memory menu flips up at the fold",
-   "unit suite 0 new failures vs baseline; 15 of 16 e2e modules green (mood_map needs audio-feature seed data)"
-  ],
-  "working": [],
-  "next": [
-   "stop the heartbeat - the ledger is at 100%"
-  ]
- },
- "total_tasks": 23,
- "completed_tasks": 23,
- "remaining_tasks": 0,
- "percent_complete": 100,
- "completed": [
-  "[S3/Orch] Memory feed starts on the first screen: one swipeable filter row",
-  "Chat: sticky bottom composer, streaming bubbles, starter chips,",
-  "Settings page: /settings route + view (LLM rails with live test buttons,",
-  "Playwright audit: every tab at 390x844 and 1440x900, DOM boxes, screenshots.",
-  "[Orch] ruff check + env-pinned pytest on the UI/route/security suites.",
-  "[Orch] Live curl: /, /chat, /memory, /settings, /library, /discover,",
-  "dark --color-text-muted #878787->#949494 (3.90:1 -> 4.62:1 on raised cards)",
-  "dark --color-danger #ef5f4d->#f2725f (4.28:1 -> 4.91:1)",
-  "memory menu flips above its trigger when it would open under the fold",
-  "gate 8.56/10 SHIP: hierarchy 8.5, layout 8.5, components 9.0, chat 8.5, settings 8.5, nav 9.0, states 8.5, a11y 8.0"
- ],
- "active": [],
- "next_up": [],
- "updated": "2026-11-10T01:57:41Z",
- "in_progress": [],
- "next": []
+  "campaign": "spotrecap.cloud Overhaul & Mobile PWA Transformation",
+  "phase": "Phase 1 — 6-Track Full-Stack Overhaul Active",
+  "wave": "overhaul-r1-r7",
+  "updated_at": "2026-11-10T22:04:00Z",
+  "critic_score": null,
+  "critic_target": 8.5,
+  "total_tasks": 20,
+  "completed_tasks": 1,
+  "remaining_tasks": 19,
+  "percent_complete": 5,
+  "narrative": {
+    "done": [
+      "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1–R7) at 5% progress and verified Telegram heartbeat daemon"
+    ],
+    "working": [
+      "@infra-ingest-lead: R1 domain CORS, SSE proxy buffering, OAuth & ingest crash repair",
+      "@ui-animation-pwa-lead: R2 60fps motion, mobile PWA shell & viewport constraints",
+      "@data-views-lead: R3 Bento grid, Top Artists deduplication & Discover sliders",
+      "@memory-hindsight-lead: R4 Memory <-> Hindsight unification & You tab refactor",
+      "@chat-player-settings-lead: R5 Searchable model picker, live player & debug console",
+      "@qa-critic-lead: R6 Headless browser verification & adversarial critic scoring"
+    ],
+    "next": [
+      "[R1-1] Fix https://spotrecap.cloud/ CORS web origins, disable SSE proxy buffering, and align Spotify OAuth callback redirect URI",
+      "[R2-1] Configure installable Mobile PWA (manifest, sw.js cache, maskable icons, shortcuts, install banner)",
+      "[R3-1] Convert 5 Dashboard KPI cards into 2-column mobile Bento grid with count-up animations"
+    ]
+  },
+  "roles": {
+    "infra-ingest-lead": "R1 Infrastructure, Domain, Proxy, Runtime Resolver, Ingest Worker",
+    "ui-animation-pwa-lead": "R2 60fps Motion System, Mobile Shell, Mobile PWA",
+    "data-views-lead": "R3 Dashboard Bento Grid, Top Artists Deduplication, Discover Sliders",
+    "memory-hindsight-lead": "R4 Memory <-> Hindsight Unification, You Tab",
+    "chat-player-settings-lead": "R5 Chat AI, Searchable Model Picker, Live Player, Settings/Debug Console",
+    "qa-critic-lead": "R6 Headless Browser Verification, Adversarial Critic Loop",
+    "worker-bootstrap-r7": "R7 Bootstrap & 10-Minute Telegram Heartbeat Daemon"
+  },
+  "notes": {
+    "environment": "Live Spotify account connected; local server at http://127.0.0.1:8767 and production domain at https://spotrecap.cloud/",
+    "heartbeat": "scripts/heartbeat_progress.sh --loop (600s interval, OpenCode Telegram Bot)"
+  }
 }

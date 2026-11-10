@@ -10,8 +10,14 @@
    the names live one tap away, and the sentence is still in the HTML for a
    test or a screen reader. #}
 {% if stale %}
+{# S5 · the banner must say *why*, not only that the rail is behind.  Every
+   stale category carries the diagnosis the runner recorded (or the live broker
+   probe when it never ran): a `why` line in plain sight and a `Read more`
+   disclosure with the next step.  `data-root-cause` is the stable code the
+   tests and the Settings panel read, so the S1 lane never has to parse prose. #}
 <div class="ui-banner ui-banner-warning" role="status"
      data-testid="ingest-stale-banner"
+     data-root-cause="{{ stale[0].root_cause or 'unknown' }}"
      data-surface="{{ surface or 'all' }}">
   <div class="ui-banner-head">
     <strong>Ingest is behind</strong>
@@ -21,11 +27,26 @@
     {{ "These categories are" if stale|length > 1 else "This category is" }}
     stale, so data on this page may be out of date.
   </p>
+  {% if stale[0].reason %}
+  <p class="ui-text-secondary" data-testid="ingest-why-summary">
+    Why: {{ stale[0].reason }}
+  </p>
+  {% endif %}
   <details class="ui-banner-details">
     <summary>{{ "Which categories" if stale|length > 1 else "Which category" }}</summary>
     <ul>
       {% for entry in stale %}
-      <li>{{ entry.label }} ({{ entry.overdue_label }})</li>
+      <li data-ingest-source="{{ entry.source }}"
+          data-root-cause="{{ entry.root_cause or 'unknown' }}">
+        {{ entry.label }} ({{ entry.overdue_label }})
+        {% if entry.reason %}
+        <span class="ui-text-secondary" data-testid="ingest-why-{{ entry.source }}">— Why: {{ entry.reason }}</span>
+        <details class="ui-banner-details">
+          <summary>Read more</summary>
+          <p class="ui-text-muted" data-testid="ingest-fix-{{ entry.source }}">{{ entry.remediation }}</p>
+        </details>
+        {% endif %}
+      </li>
       {% endfor %}
     </ul>
   </details>

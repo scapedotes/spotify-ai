@@ -220,13 +220,13 @@ class QueueCurationHandler(HandlerBase):
                 t.spotify_uri,
                 t.name                              AS track_name,
                 a.name                              AS artist_name,
-                1 - (svv.semantic_vibe_vector <=> :vector::vector(128))
+                1 - (svv.semantic_vibe_vector <=> CAST(:vector AS vector(128)))
                                                     AS vibe_similarity,
                 COALESCE(t.historical_skip_ratio, 0.0) AS skip_ratio
             FROM semantic_vibe_vectors svv
             JOIN tracks t ON t.id = svv.track_id
             JOIN artists a ON a.id = t.artist_id
-            ORDER BY svv.semantic_vibe_vector <=> :vector::vector(128)
+            ORDER BY svv.semantic_vibe_vector <=> CAST(:vector AS vector(128))
             LIMIT :limit
         """
         result = await session.execute(
@@ -308,7 +308,7 @@ class QueueCurationHandler(HandlerBase):
                 SELECT lh.track_id
                 FROM listening_history lh
                 GROUP BY lh.track_id
-                ORDER BY MAX(lh.played_at) DESC
+                ORDER BY MAX(lh.ts) DESC
                 LIMIT 50
             )
             SELECT

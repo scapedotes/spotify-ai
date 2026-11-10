@@ -21,6 +21,16 @@
 {% block title %}{{ hub_title }} — Spotify AI Analytics{% endblock %}
 
 {% block content %}
+{# =====================================================================
+   OWNERSHIP MARKERS (campaign 2026-11-10) — ROADMAP_AND_TODO.md §1.4.
+   S2 (live player) owns everything outside this pair of markers.
+   S5 (route extras) owns ONLY the block between them: the one-click mood
+   queue rail. Neither lane may delete, re-range or rename the markers.
+   ===================================================================== #}
+<!-- mood-queue-rail begins -->
+{% include "partials/_mood_queue_rail.html" %}
+<!-- mood-queue-rail ends -->
+
 <style>
   .discover-list { gap: var(--space-sm); }
   .discover-list .discovery-card {

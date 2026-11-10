@@ -1,0 +1,65 @@
+{# ============================================================================
+   S2 · the per-card transport: a play/pause button and a queue button.
+
+   Two macros, included by every server-rendered list that names a Spotify item
+   (library cards, the dashboard's top tracks, similar songs, releases, history).
+
+   What they are *not*: a second action row.  ``_macros.html``'s ``track_actions``
+   is B-6's three actions and stays exactly three
+   (``tests/test_action_row.py``); this is the transport, which is a different
+   thing — the play control lives on the card, not inside that row.
+
+   The buttons carry no behaviour: ``data-play-uri`` / ``data-queue-uri`` are
+   the hooks ``js/player.js`` binds once, at document level, so a card rendered
+   by HTMX later still works.
+
+   A row with no genuine Spotify URI renders the button disabled with the reason
+   in its title, rather than a button that would send nothing.
+   ============================================================================ #}
+
+{% macro play_pause_button(uri=none, artist_name="", track_name="", size="sm", spotify_id=none, label=true) -%}
+{#- Only a genuine ``spotify:`` URI is playable: imported history carries synthetic ``local:track:`` ids, and sending one of those to Connect is a call that can only fail — such a row renders the button disabled instead. -#}
+{%- set _given = uri or "" -%}
+{%- set _uri = (_given if _given.startswith("spotify:") else "") or (("spotify:track:" ~ spotify_id) if spotify_id else "") -%}
+{%- set _name = track_name or "this track" -%}
+<button type="button"
+        class="play-btn play-btn--shadow play-btn--{{ size }}"
+        data-play-uri="{{ _uri }}"
+        data-play-name="{{ track_name }}"
+        data-play-artist="{{ artist_name }}"
+        aria-label="Play {{ _name }}{% if artist_name %} by {{ artist_name }}{% endif %}"
+        aria-pressed="false"
+        {% if not _uri %}disabled aria-disabled="true" title="No Spotify URI is stored for this item"{% endif %}>
+  <svg class="play-btn-icon play-btn-icon--play" width="16" height="16" viewBox="0 0 24 24"
+       fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+  <svg class="play-btn-icon play-btn-icon--pause" width="16" height="16" viewBox="0 0 24 24"
+       fill="currentColor" aria-hidden="true" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+  {%- if label %}<span class="play-btn-label">Play</span>{% endif %}
+</button>
+{%- endmacro %}
+
+{% macro queue_button(uri=none, track_name="", size="sm", spotify_id=none) -%}
+{#- Only a genuine ``spotify:`` URI is playable: imported history carries synthetic ``local:track:`` ids, and sending one of those to Connect is a call that can only fail — such a row renders the button disabled instead. -#}
+{%- set _given = uri or "" -%}
+{%- set _uri = (_given if _given.startswith("spotify:") else "") or (("spotify:track:" ~ spotify_id) if spotify_id else "") -%}
+<button type="button"
+        class="queue-btn play-btn--{{ size }}"
+        data-queue-uri="{{ _uri }}"
+        data-play-name="{{ track_name }}"
+        aria-label="Add {{ track_name or 'this track' }} to the queue"
+        {% if not _uri %}disabled aria-disabled="true" title="No Spotify URI is stored for this item"{% endif %}>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+  </svg>
+  <span class="play-btn-label">Queue</span>
+</button>
+{%- endmacro %}
+
+{# The pair, in the one wrapper every caller uses, so a card states it once. #}
+{% macro card_transport(uri=none, artist_name="", track_name="", spotify_id=none, queue=true, size="sm") -%}
+<span class="play-card">
+  {{ play_pause_button(uri, artist_name, track_name, size, spotify_id) }}
+  {%- if queue %}{{ queue_button(uri, track_name, size, spotify_id) }}{% endif %}
+</span>
+{%- endmacro %}

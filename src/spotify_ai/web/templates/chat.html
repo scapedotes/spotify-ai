@@ -83,6 +83,9 @@
     #}
     <div class="chat-railbar-meta">
       {% include "partials/_chat_model.html" %}
+      {# S3 · the in-chat playlist card's markup.  One inert <template>; the
+         card script clones it per playlist the chat creates. #}
+      {% include "partials/_playlist_card.html" %}
     </div>
   </header>
 
@@ -92,12 +95,26 @@
       <div class="chat-welcome-mark" aria-hidden="true">♪</div>
       <h2 class="chat-welcome-title">Ask about your music</h2>
       <p class="chat-welcome-copy">Your listening history, answered in plain language — with the numbers behind it.</p>
-      <div class="chat-suggestions">
-        <button type="button" class="suggestion-chip" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
-        <button type="button" class="suggestion-chip" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
-        <button type="button" class="suggestion-chip" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
-        <button type="button" class="suggestion-chip" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
+      {#
+        L2 · the starters are *derived*, not typed here: ``chat.js`` replaces
+        this server-rendered set with ``GET /api/chat/suggestions`` on load, and
+        the endpoint builds each chip from the owner's recent plays, top artists
+        and last intent — with the data behind it in ``data-why``.  These four
+        are the honest no-script fallback (``data-kind="fallback"``): they name
+        no artist, because at render time this template knows none.
+      #}
+      <div
+        class="chat-suggestions"
+        data-chat-role="suggestions"
+        data-suggestions-state="server"
+        aria-label="Suggested questions"
+      >
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
+        <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
       </div>
+      <p class="chat-suggestions-note" data-chat-role="suggestions-note" hidden></p>
     </div>
   </div>
 
@@ -143,33 +160,88 @@
     <button class="chat-error-dismiss" id="chat-error-dismiss" data-chat-role="error-dismiss" aria-label="Dismiss error">&times;</button>
   </div>
 
+  {# L3 · the persistent play system, pinned directly above the composer.  It
+     is the same element and the same state on every chat surface (page and
+     sheet), so a track started in the sheet is still controlled after the sheet
+     closes.  L2 owns this file: move the include, never drop it. #}
+  {% include "partials/_chat_player.html" %}
+
   {#
     S4 · the composer: the column's last child, so it is pinned to the bottom of
     the transcript area and sits above the floating tab bar.  The accessible
     name of the whole composer is "Ask about your music"; the field keeps the
     name the accessibility suite pins (``aria-label="Message"``), because a
     label is a promise made to a test as much as to a reader.
+
+    L2 · the box is the page's strongest element: a glass dock with a growing
+    field, a leading ``+`` action menu, command chips that light up when the
+    typed text is a tool the chat can run, the active model as a pill, and a
+    progress strip that reuses the engine's existing event hooks.  Every role
+    and id the streaming tests drive is unchanged.
   #}
-  <div class="chat-composer chat-input-bar">
+  <div class="chat-composer chat-input-bar" data-chat-role="composer">
+    {# L2 · what the turn is doing, in one line, above the field. #}
+    <div class="chat-progress" data-chat-role="progress" role="status" aria-live="polite" hidden>
+      <span class="chat-progress-dot" aria-hidden="true"></span>
+      <span class="chat-progress-label" data-chat-role="progress-label">Thinking…</span>
+    </div>
     <form class="chat-input-form" id="chat-form" data-chat-role="form" aria-label="Ask about your music" autocomplete="off">
-      <div class="chat-composer-field">
-        <textarea
-          class="chat-input"
-          id="chat-input"
-          data-chat-role="input"
-          rows="1"
-          placeholder="Ask about your listening history…"
-          aria-label="Message"
-          enterkeyhint="send"
-        ></textarea>
-        {# U-6 · stop: a turn that is streaming can be aborted, and the
-           transcript keeps what already arrived. #}
-        <button class="ui-btn ui-btn-secondary chat-stop-btn" id="chat-stop-btn" data-chat-role="stop" type="button" hidden>Stop</button>
-        <button class="chat-send-btn" id="chat-send-btn" type="submit" data-chat-role="send" aria-label="Send message" disabled>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-        </button>
+      <div class="chat-composer-row">
+        {# L2 · the leading + action menu: the four things that are not typing. #}
+        <div class="chat-plus" data-chat-role="plus">
+          <button
+            type="button"
+            class="chat-plus-btn"
+            id="chat-plus-btn"
+            data-chat-role="plus-toggle"
+            aria-expanded="false"
+            aria-controls="chat-plus-menu"
+            aria-label="More ways to ask"
+          >+</button>
+          <div class="chat-plus-menu" id="chat-plus-menu" data-chat-role="plus-menu" role="menu" hidden>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="create-playlist">Create playlist</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="play-something">Play something</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="paste-link">Paste a Spotify link</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="switch-model">Switch model</button>
+          </div>
+        </div>
+        <div class="chat-composer-field">
+          <textarea
+            class="chat-input"
+            id="chat-input"
+            data-chat-role="input"
+            rows="1"
+            placeholder="Ask about your listening history…"
+            aria-label="Message"
+            enterkeyhint="send"
+          ></textarea>
+          {# U-6 · stop: a turn that is streaming can be aborted, and the
+             transcript keeps what already arrived.  L2 keeps both elements and
+             lets CSS swap which one the slot shows: the send button *becomes*
+             the stop button without either role moving. #}
+          <button class="ui-btn ui-btn-secondary chat-stop-btn" id="chat-stop-btn" data-chat-role="stop" type="button" hidden>Stop</button>
+          <button class="chat-send-btn" id="chat-send-btn" type="submit" data-chat-role="send" aria-label="Send message" disabled>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </button>
+        </div>
       </div>
-      <p class="chat-composer-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</p>
+      {# L2 · the tool the typed text looks like, and the model answering it. #}
+      <div class="chat-composer-tools">
+        <div class="chat-command-chips" data-chat-role="command-chips" aria-label="Commands">
+          <button type="button" class="chat-command-chip" data-command="play" data-query="Play something for me">Play</button>
+          <button type="button" class="chat-command-chip" data-command="pause" data-query="Pause my music">Pause</button>
+          <button type="button" class="chat-command-chip" data-command="queue" data-query="Queue something I have not played in a while">Queue</button>
+          <button type="button" class="chat-command-chip" data-command="create_playlist" data-query="Create a playlist from what I listened to this month">Create playlist</button>
+        </div>
+        <button
+          type="button"
+          class="chat-composer-model"
+          data-chat-role="model-pill"
+          data-testid="chat-model-pill"
+          aria-label="Change the model answering this chat"
+        >deployment default</button>
+      </div>
+      <p class="chat-composer-hint" data-chat-role="kbd-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends too</p>
     </form>
   </div>
 </div>

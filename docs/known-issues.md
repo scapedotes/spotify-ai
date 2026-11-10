@@ -411,8 +411,8 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   | `/api/trends/daily` | `GET` | documented admin API | twin of the `GET /dashboard/daily-trend` fragment and the explore line chart; the only surface taking a day count |
   | `/api/stats` | `GET` | documented admin API | arbitrary `from_date`/`to_date` totals, which no fragment takes; the deploy runbook's own curl example uses it |
   | `/api/gdpr/data` | `GET`, `DELETE` | documented admin API | the export and the erasure of the owner's data right; key-only on purpose — the export is the whole dataset and the erasure is irreversible |
-  | `/api/spotify/me` | `GET` | documented admin API | named in `README.md`; the token sanity check against Spotify `/v1/me` |
-  | `/api/spotify/connect` | `GET` | documented admin API | named in `README.md` and `docs/deployment-status.md`; 302 to the broker's login page, a navigation that cannot carry a key |
+  | `/api/spotify/me` | `GET` | wired into the UI | the Settings page's Spotify section reads it (`static/js/settings.js`) to name the connected token's owner; a page surface in `api/security.py` |
+  | `/api/spotify/connect` | `GET` | wired into the UI | the Settings page's "Re-consent on Spotify" anchor (`settings.html`); 302 to the broker/PKCE login, a navigation that cannot carry a key |
   | `/api/spotify/refresh` | `GET`, `POST` | documented admin API | token rotation for an operator or a job; the UI sync button uses `/api/spotify/playlists/trigger-sync` instead |
   | `/api/spotify/sync-status` | `GET` | documented admin API | the sync engine's state, same handler as the page-wired `/api/spotify/playlists/sync-status` |
   | `/api/spotify/broker-status` | `GET` | documented admin API | named in `README.md` and `docs/deployment-status.md`; broker state plus the granted/missing scope table **A-11** needs |

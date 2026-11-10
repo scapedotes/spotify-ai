@@ -165,7 +165,7 @@ class AgenticRecommender(HandlerBase):
                 SELECT lh.track_id
                 FROM listening_history lh
                 GROUP BY lh.track_id
-                ORDER BY MAX(lh.played_at) DESC
+                ORDER BY MAX(lh.ts) DESC
                 LIMIT 50
             )
             SELECT

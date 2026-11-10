@@ -1,0 +1,47 @@
+{# L1 · PWA installability head.
+   Everything the browser needs to offer "Install" / "Add to Home Screen" and
+   to paint the app in standalone mode lives here so base.html's own <head>
+   stays readable.  base.html includes this partial exactly once and must not
+   be edited by this lane.
+
+   The two `theme-color` values below are the only colour literals this lane
+   adds anywhere, and they are unavoidable: a theme colour is a document-level
+   value, so it cannot be a `var()`.  They are copied verbatim from
+   design-tokens.css — `--color-surface` in `:root` (dark) and in
+   `html[data-theme="light"]` — and tests/test_pwa_install.py pins them to the
+   token sheet so the copy cannot drift.  The B-1 ad-hoc-CSS ratchet counts
+   them: the census moves from 212 to 214 against a ceiling of 273.
+
+   Order matters and is why this pair sits *after* base.html's own
+   `<meta name="theme-color" content="">`: that element is empty until the
+   theme script fills it from `--color-surface` (which is what a *chosen*
+   theme must win with), and an empty value is not a parseable colour, so this
+   media-scoped pair is what a browser uses before that script runs and when
+   it never runs at all. #}
+<link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-180.png">
+<link rel="apple-touch-icon" sizes="192x192" href="/static/icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="512x512" href="/static/icons/icon-512.png">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121212">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
+{# iOS standalone shell.  `capable` is the legacy name Safari still reads;
+   `mobile-web-app-capable` is the standard one Chrome reads.  Both are
+   declared so a home-screen launch is chromeless in either engine. #}
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spotify AI">
+{# black-translucent lets the app paint under the status bar, which is what the
+   shell's `env(safe-area-inset-top)` padding in studio.css assumes. #}
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+{# Phone numbers in artist/track names are not phone numbers. #}
+<meta name="format-detection" content="telephone=no,address=no,email=no,date=no">
+{# The mount point for the install card.  It is inside a <template> on purpose:
+   this partial is injected into <head>, and a bare <div> there would make the
+   HTML parser close <head> early and re-parent every stylesheet below it into
+   <body>.  A <template> is allowed in <head> and its contents are inert, so
+   pwa.js moves the real slot into the body once, before it renders anything
+   into it.  The card itself is only ever drawn from a real
+   `beforeinstallprompt` event — never a fake one. #}
+<template id="pwa-install-slot-template">
+  <div id="pwa-install-slot" data-testid="pwa-install-slot"></div>
+</template>

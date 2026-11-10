@@ -13,8 +13,12 @@
   Ingest unknown
 </a>
 {% elif stale %}
+{# S5 · the pill's tooltip names the category *and* the real reason.  It is the
+   only ingest text on a phone that is not a tap away, so it may not say merely
+   "stale" when the answer is "the Appwrite broker answered HTTP 402". #}
 <a class="app-status-pill" data-state="warn" href="/settings#ingest"
-   title="{% for entry in stale %}{{ entry.label }}{% if not loop.last %}, {% endif %}{% endfor %}">
+   data-root-cause="{{ stale[0].root_cause or 'unknown' }}"
+   title="{{ pill_title if pill_title is defined and pill_title else (stale[0].reason or stale[0].label) }}">
   <span class="app-status-dot" aria-hidden="true"></span>
   Ingest · {{ stale | length }} stale
 </a>

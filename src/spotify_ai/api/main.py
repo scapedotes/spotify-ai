@@ -32,6 +32,7 @@ from spotify_ai.api.gdpr_routes import router as gdpr_router
 from spotify_ai.api.insight_routes import router as insight_router
 from spotify_ai.api.llm_routes import router as llm_router
 from spotify_ai.api.quiz_routes import router as quiz_router
+from spotify_ai.api.player_api import router as player_api_router
 from spotify_ai.api.recommend_routes import router as recommend_router
 
 
@@ -264,7 +265,7 @@ def create_app() -> FastAPI:
     _sw_file = _static_dir / "sw.js"
     if _sw_file.is_file():
 
-        @app.get("/sw.js", include_in_schema=False)
+        @app.api_route("/sw.js", methods=["GET", "HEAD"], include_in_schema=False)
         async def service_worker() -> Response:
             """The service worker, at the root so its scope covers navigation.
 
@@ -273,6 +274,11 @@ def create_app() -> FastAPI:
             it still stores allow-listed ``/static/`` assets only, never HTML
             and never ``/api/``.  It is a plain static file, not a rendered
             page: no template, no session, nothing user-specific.
+
+            HEAD is answered as well as GET (L1): update checks and probes
+            (``curl -sI /sw.js``, a deploy smoke check) ask for the headers
+            without the body, and a 405 there reads as "no worker" to anything
+            that trusts the status code.
             """
             return Response(
                 content=_sw_file.read_text(encoding="utf-8"),
@@ -313,6 +319,10 @@ def create_app() -> FastAPI:
     # module: it owns the strip and the transport, and ``pages.py`` knows only
     # the card.
     app.include_router(player_router)
+    # S2: the live player as JSON — GET /api/spotify/player/{state,devices,token,
+    # features}, POST /api/spotify/player/command.  Same gate and client as the
+    # strip's own routes, which it imports rather than copies.
+    app.include_router(player_api_router)
     app.include_router(session_router)
     app.include_router(spotify_router)
     app.include_router(spotify_root_router)

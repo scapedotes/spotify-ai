@@ -100,16 +100,35 @@ LOGIN_API_PATH = "/api/session/login"
 LOGOUT_API_PATH = "/api/session/logout"
 SESSION_AUTH_PATHS = frozenset({LOGIN_PATH, LOGIN_API_PATH, LOGOUT_API_PATH})
 
+#: The Spotify OAuth handshake, reachable with no session for the same reason
+#: the password form is: it is *how* a browser gets one.  Kept separate from
+#: :data:`SESSION_AUTH_PATHS` on purpose — that set is the owner-password
+#: machinery and its exact contents are asserted by ``tests/test_session_auth``;
+#: these three are the out-of-band login and expose no data (the callback needs a
+#: single-use PKCE state this app minted, and its only side effect is the cookie
+#: that :func:`issue_spotify_session` mints after Spotify has proved the account).
+SESSION_PUBLIC_OAUTH_PATHS = frozenset(
+    {"/api/spotify/login", "/api/spotify/callback", "/callback"}
+)
+
 _SECONDS_PER_DAY = 86_400
 
 
 @dataclass(frozen=True)
 class SessionClaims:
-    """The verified payload of a session cookie."""
+    """The verified payload of a session cookie.
+
+    ``spotify_user_id`` is the one optional claim: a session minted by the
+    Spotify login (``issue_spotify_session``) carries the Spotify account it was
+    issued for, which is how the app decides which stored token row is *the*
+    connection.  Password minted sessions carry ``None`` — the owner fallback
+    must keep behaving exactly as it did before this field existed.
+    """
 
     token_version: int
     issued_at: int
     expires_at: int
+    spotify_user_id: str | None = None
 
 
 def _b64encode(raw: bytes) -> str:
@@ -133,18 +152,23 @@ def issue_session_token(
     ttl_days: int,
     token_version: int,
     now: float | None = None,
+    spotify_user_id: str | None = None,
 ) -> str:
     """Mint a signed session token — ``<payload>.<signature>``.
 
     ``now`` exists so tests can mint a token that is 89 days old without
-    waiting 89 days.
+    waiting 89 days.  ``spotify_user_id`` is omitted from the payload when it is
+    ``None``, so a password-minted cookie is byte-for-byte what it always was
+    (and an older cookie without the claim still verifies).
     """
     issued_at = int(time.time() if now is None else now)
-    claims = {
+    claims: dict[str, object] = {
         "v": token_version,
         "iat": issued_at,
         "exp": issued_at + ttl_days * _SECONDS_PER_DAY,
     }
+    if spotify_user_id:
+        claims["sid"] = spotify_user_id
     payload = _b64encode(
         json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8")
     )
@@ -191,8 +215,12 @@ def verify_session_token(
     age_limit = int(time.time() if now is None else now)
     if expires_at <= age_limit:
         return None
+    subject = raw.get("sid")
     return SessionClaims(
-        token_version=version, issued_at=issued_at, expires_at=expires_at
+        token_version=version,
+        issued_at=issued_at,
+        expires_at=expires_at,
+        spotify_user_id=subject if isinstance(subject, str) and subject else None,
     )
 
 
@@ -227,6 +255,7 @@ def set_session_cookie(
     ttl_days: int,
     token_version: int,
     now: float | None = None,
+    spotify_user_id: str | None = None,
 ) -> None:
     """Attach the session cookie — ``HttpOnly``, ``Secure``, ``SameSite=Lax``.
 
@@ -242,7 +271,11 @@ def set_session_cookie(
     response.set_cookie(
         SESSION_COOKIE_NAME,
         issue_session_token(
-            secret, ttl_days=ttl_days, token_version=token_version, now=issued_at
+            secret,
+            ttl_days=ttl_days,
+            token_version=token_version,
+            now=issued_at,
+            spotify_user_id=spotify_user_id,
         ),
         max_age=ttl_days * _SECONDS_PER_DAY,
         expires=datetime.fromtimestamp(issued_at, UTC) + timedelta(days=ttl_days),
@@ -258,6 +291,55 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(
         SESSION_COOKIE_NAME, path="/", httponly=True, secure=True, samesite="lax"
     )
+
+
+def issue_spotify_session(
+    response: Response,
+    settings: Settings,
+    *,
+    spotify_user_id: str | None = None,
+    now: float | None = None,
+) -> bool:
+    """Attach an app session after a *verified* Spotify login.
+
+    This is the one seam between the Spotify OAuth flow and the session gate:
+    the callback has already proved the account (a token it exchanged, a
+    ``/v1/me`` it read), so the cookie is minted here with the same signing
+    helper the password form uses — there is no second session format.
+
+    ``spotify_user_id`` travels in the signed payload so later requests can name
+    the account whose stored token is *the* connection (see
+    :func:`session_spotify_account`).  It is the only thing this adds: the gate's
+    semantics, the TTL, the cookie flags and the password path are untouched, and
+    a deployment with no ``SESSION_SECRET``/``SESSION_PASSWORD`` gets no cookie
+    at all (there is no gate to satisfy) — the login still stores the token.
+
+    Returns ``True`` when a cookie was written.
+    """
+    if not session_gate_enabled(settings):
+        return False
+    set_session_cookie(
+        response,
+        settings.session_secret,
+        ttl_days=settings.session_ttl_days,
+        token_version=settings.session_token_version,
+        now=now,
+        spotify_user_id=spotify_user_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return True
+
+
+def session_spotify_account(request: Request, settings: Settings) -> str | None:
+    """The Spotify account this browser's session was issued for, if any.
+
+    ``None`` means the session (if any) did not come from a Spotify login — the
+    owner-password cookie, an API-key caller or no session at all.  Callers must
+    fall back to "the newest stored token", which is what every pre-existing
+    reader does.
+    """
+    claims = active_claims(request, settings)
+    return claims.spotify_user_id if claims is not None else None
 
 
 def active_claims(request: Request, settings: Settings) -> SessionClaims | None:
@@ -349,7 +431,11 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         path = request.url.path
-        if is_session_exempt(path) or path in SESSION_AUTH_PATHS:
+        if (
+            is_session_exempt(path)
+            or path in SESSION_AUTH_PATHS
+            or path in SESSION_PUBLIC_OAUTH_PATHS
+        ):
             return await call_next(request)
 
         claims = active_claims(request, self._settings)
@@ -360,12 +446,15 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
         if claims is not None:
             # The rolling half of the TTL: every authenticated request re-mints
             # the cookie with a full lifetime, so a phone that opens the app
-            # every few weeks never sees the login form again.
+            # every few weeks never sees the login form again.  The account
+            # claim rides along, otherwise the roll-forward would quietly
+            # forget which Spotify account the session was issued for.
             set_session_cookie(
                 response,
                 self._settings.session_secret,
                 ttl_days=self._settings.session_ttl_days,
                 token_version=self._settings.session_token_version,
+                spotify_user_id=claims.spotify_user_id,
             )
         return response
 
@@ -400,11 +489,25 @@ def _render_login(
     *,
     error: str | None = None,
     status_code: int = 200,
+    settings: Settings | None = None,
 ) -> HTMLResponse:
+    """Render the sign-in page, Spotify-first.
+
+    ``spotify`` is the *static* readiness of a Spotify login
+    (:func:`spotify_connection.signin_readiness`) — configuration only, no
+    database and no network, so the page renders even when both are down.  The
+    live connection state is fetched by the page itself.
+    """
+    from spotify_ai.services.spotify_connection import signin_readiness
+
     response = _templates.TemplateResponse(
         request,
         "login.html",
-        {"next": next_path, "error": error},
+        {
+            "next": next_path,
+            "error": error,
+            "spotify": signin_readiness(settings or Settings()),
+        },
         status_code=status_code,
     )
     response.headers["Cache-Control"] = "no-store"
@@ -422,7 +525,7 @@ async def login_page(
     if active_claims(request, settings) is not None:
         # Already signed in: asking again would be noise.
         return RedirectResponse(target, status_code=303)
-    return _render_login(request, target)
+    return _render_login(request, target, settings=settings)
 
 
 @router.post(LOGIN_API_PATH, include_in_schema=False)
@@ -452,7 +555,13 @@ async def session_login(
         # Logged: a run of these is the only visible signal that someone is
         # guessing, and the category budget is what stops the guess.
         log.warning("Login failed from %s", client)
-        return _render_login(request, target, error="Wrong password.", status_code=401)
+        return _render_login(
+            request,
+            target,
+            error="Wrong password.",
+            status_code=401,
+            settings=settings,
+        )
 
     log.info("Login succeeded from %s", client)
     response = RedirectResponse(target, status_code=303)

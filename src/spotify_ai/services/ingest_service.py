@@ -26,7 +26,9 @@ broker is picked up on the next run without touching the app.
 """
 
 import logging
+import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,6 +37,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from spotify_ai.caching import invalidate_on_write
+from spotify_ai.services.appwrite_broker import (
+    ROOT_CAUSE_BROKER_HTTP_402,
+    ROOT_CAUSE_BROKER_HTTP_ERROR,
+    ROOT_CAUSE_BROKER_NO_TOKEN,
+    ROOT_CAUSE_BROKER_UNCONFIGURED,
+    ROOT_CAUSE_BROKER_UNREACHABLE,
+    ROOT_CAUSE_NO_TOKEN_ROW,
+    ROOT_CAUSE_RATE_LIMITED,
+    ROOT_CAUSE_SCOPE_MISSING,
+    ROOT_CAUSE_SPOTIFY_ERROR,
+    ROOT_CAUSE_TOKEN_EXPIRED,
+    ROOT_CAUSE_TOKEN_REJECTED,
+    AppwriteSpotifyBroker,
+    BrokerError,
+)
 from spotify_ai.db.models import (
     Album,
     AppFeedback,
@@ -50,12 +67,129 @@ from spotify_ai.db.models import (
 )
 from spotify_ai.services import releases as releases_service
 from spotify_ai.services.spotify_sync import SpotifySyncService
+from spotify_ai.services.spotify_token_bridge import SpotifyTokenBridge
 
 logger = logging.getLogger(__name__)
 
 SPOTIFY_API = "https://api.spotify.com/v1"
 PAGE_SLEEP_SECONDS = 0.2
 MAX_LIKED_ITEMS = 5000
+
+
+#: Why a category could not run, in the one sentence a human reads in
+#: ``sync_state.last_error``.  The *codes* come from ``appwrite_broker``; these
+#: are the surfaces' prose.  A category that never reached Spotify because the
+#: broker is over quota must say so — ``no_token`` alone is the false comfort
+#: A8 removed.
+BROKER_REASONS: dict[str, str] = {
+    ROOT_CAUSE_BROKER_HTTP_402: (
+        "Appwrite broker answered HTTP 402 (the Appwrite project is in read-only "
+        "mode / over quota) — no Spotify token can be read, so this category is "
+        "blocked upstream of the worker. Fix: restore the Appwrite project quota "
+        "or point SPOTIFY_BROKER_URL at a broker that can answer."
+    ),
+    ROOT_CAUSE_BROKER_UNCONFIGURED: (
+        "Appwrite broker is not configured — set APPWRITE_ENDPOINT, "
+        "APPWRITE_PROJECT_ID, APPWRITE_API_KEY and SPOTIFY_BROKER_URL, or connect "
+        "Spotify through the local OAuth flow."
+    ),
+    ROOT_CAUSE_BROKER_UNREACHABLE: (
+        "Appwrite broker is unreachable — check the network path to the broker "
+        "endpoint before pressing Sync now again."
+    ),
+    ROOT_CAUSE_BROKER_HTTP_ERROR: (
+        "Appwrite broker answered a non-200 status — the broker is reachable but "
+        "refused the token read; see the message above for the status."
+    ),
+    ROOT_CAUSE_BROKER_NO_TOKEN: (
+        "Appwrite broker holds no Spotify access_token — re-run the broker login "
+        "to store one."
+    ),
+    ROOT_CAUSE_NO_TOKEN_ROW: (
+        "No Spotify credential: the broker returned no token and spotify_tokens "
+        "has no row — connect Spotify to populate one."
+    ),
+    ROOT_CAUSE_TOKEN_EXPIRED: (
+        "The spotify_tokens row is expired and the refresh did not yield a new "
+        "token — check SPOTIFY_CLIENT_ID/SPOTIFY_CLIENT_SECRET and reconnect "
+        "Spotify if the refresh token was revoked."
+    ),
+    ROOT_CAUSE_SCOPE_MISSING: (
+        "Spotify rejected the call with HTTP 403: the token is missing a required "
+        "scope — reconnect Spotify granting the scopes on Settings → Spotify."
+    ),
+    ROOT_CAUSE_RATE_LIMITED: (
+        "Spotify rate-limited the call (HTTP 429) — the next interval retries."
+    ),
+    ROOT_CAUSE_TOKEN_REJECTED: (
+        "Spotify rejected the token (HTTP 401) — the stored token is no longer "
+        "valid; reconnect Spotify."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class TokenDiagnosis:
+    """Why no Spotify token is available, as a code plus the sentence to show."""
+
+    root_cause: str
+    reason: str
+
+
+#: The diagnosis of the last ``token()`` call on this thread.  The ingest runs
+#: one category at a time on one worker thread, so a thread-local is enough to
+#: carry the reason from :meth:`SpotifyIngestService.token` to the early return
+#: without adding an out-parameter to seven methods.
+_token_state = threading.local()
+
+
+def classify_failure(message: str) -> TokenDiagnosis:
+    """Map a Spotify/worker error string to a root cause and a diagnosis.
+
+    The ingest catches every failure per category (it must not stop the rail),
+    so the error string is the only evidence left.  This turns the bare
+    ``Spotify 403 ... insufficient client scope`` into the sentence the owner
+    can act on, and leaves an unrecognised failure as itself rather than
+    guessing a cause.
+    """
+    text = str(message or "")
+    low = text.lower()
+    if "scope" in low and ("403" in low or "insufficient" in low or "forbidden" in low):
+        return TokenDiagnosis(
+            ROOT_CAUSE_SCOPE_MISSING, BROKER_REASONS[ROOT_CAUSE_SCOPE_MISSING]
+        )
+    if "429" in low or "rate limit" in low or "rate-limit" in low:
+        return TokenDiagnosis(
+            ROOT_CAUSE_RATE_LIMITED, BROKER_REASONS[ROOT_CAUSE_RATE_LIMITED]
+        )
+    if "401" in low or "invalid_token" in low or "token expired" in low:
+        return TokenDiagnosis(
+            ROOT_CAUSE_TOKEN_REJECTED, BROKER_REASONS[ROOT_CAUSE_TOKEN_REJECTED]
+        )
+    return TokenDiagnosis(
+        ROOT_CAUSE_SPOTIFY_ERROR,
+        text[:500] or "The run failed without an error message.",
+    )
+
+
+def broker_diagnosis(error: BrokerError | None) -> TokenDiagnosis:
+    """The diagnosis for a broker failure, with the HTTP status quoted.
+
+    The status is part of every sentence because it is the fact an operator
+    checks first; the broker's own body is appended to the stored error, not the
+    headline, so a banner stays one line.
+    """
+    if error is None:
+        return TokenDiagnosis(
+            ROOT_CAUSE_NO_TOKEN_ROW, BROKER_REASONS[ROOT_CAUSE_NO_TOKEN_ROW]
+        )
+    reason = BROKER_REASONS.get(
+        error.code, "The Appwrite broker failed without a typed reason."
+    )
+    if error.status_code is not None and "HTTP" not in reason:
+        reason = f"{reason} (HTTP {error.status_code})"
+    return TokenDiagnosis(error.code, reason)
+
 
 # Seconds between runs per source.  ``run_due`` compares these against the last
 # recorded run in ``sync_state``; the scheduler ticks more often than the
@@ -80,10 +214,116 @@ class SpotifyIngestService:
 
     # ── Plumbing ────────────────────────────────────────────────────────────
 
+    #: How long a failed credential probe is reused by the health surfaces.  A
+    #: banner is rendered on every page; a broker that is down must not turn
+    #: every page load into a fresh 15-second timeout.
+    CREDENTIAL_DIAGNOSIS_TTL_SECONDS = 60.0
+
+    @classmethod
+    def token_status(
+        cls, db: Session | None
+    ) -> tuple[str | None, TokenDiagnosis | None]:
+        """Resolve a Spotify token, and say why when there is none.
+
+        The chain is broker → mirrored row → row refresh.  Every failure is kept
+        as a :class:`TokenDiagnosis`; nothing here swallows it, which is the
+        difference between A8's ``never synced`` and a sentence naming HTTP 402.
+        """
+        broker = AppwriteSpotifyBroker()
+        broker_error: BrokerError | None = None
+        try:
+            if broker.configured:
+                result = broker.resolve()
+                if result.token:
+                    if db is not None and result.document is not None:
+                        try:
+                            SpotifyTokenBridge.mirror(db, result.document)
+                        except Exception:  # noqa: BLE001 — mirroring must not block a sync
+                            logger.exception(
+                                "Could not mirror the broker token into spotify_tokens"
+                            )
+                    return result.token, None
+                broker_error = result.error
+        finally:
+            broker.close()
+
+        if db is None:
+            return None, broker_diagnosis(broker_error)
+
+        token_row = SpotifySyncService.get_stored_token(db)
+        if token_row is not None and token_row.access_token:
+            if not SpotifySyncService._is_token_expiring(
+                token_row.expires_at, buffer_seconds=60
+            ):
+                # The broker is down but the mirrored row is still good: use it
+                # rather than failing the category for a broker outage.
+                return token_row.access_token, None
+            refreshed = SpotifySyncService._refresh_access_token(db, token_row)
+            if refreshed:
+                return refreshed, None
+            return None, TokenDiagnosis(
+                ROOT_CAUSE_TOKEN_EXPIRED, BROKER_REASONS[ROOT_CAUSE_TOKEN_EXPIRED]
+            )
+
+        if broker_error is not None:
+            return None, broker_diagnosis(broker_error)
+        return None, TokenDiagnosis(
+            ROOT_CAUSE_NO_TOKEN_ROW, BROKER_REASONS[ROOT_CAUSE_NO_TOKEN_ROW]
+        )
+
     @classmethod
     def token(cls, db: Session) -> str | None:
-        """Return a usable Spotify bearer token, or None when unavailable."""
-        return SpotifySyncService.ensure_valid_token(db)
+        """Return a usable Spotify bearer token, or None when unavailable.
+
+        The reason a call returns ``None`` is kept on this thread for
+        :meth:`_no_token`, which records it in ``sync_state``.
+        """
+        token, diagnosis = cls.token_status(db)
+        _token_state.diagnosis = diagnosis
+        return token
+
+    @classmethod
+    def last_token_diagnosis(cls) -> TokenDiagnosis | None:
+        """The diagnosis of this thread's most recent :meth:`token` call."""
+        return getattr(_token_state, "diagnosis", None)
+
+    @classmethod
+    def _no_token(cls, db: Session | None, source: str) -> dict[str, Any]:
+        """Report a missing credential for *source*, with its real cause.
+
+        Writes the diagnosis to ``sync_state`` so the banner, the table and the
+        Settings panel all read the same sentence — and so the category reads
+        "last run failed: HTTP 402" instead of the silent ``never synced``.
+        ``db is None`` is the unit-test shape: nothing to record, and the legacy
+        ``{"status": "no_token"}`` return is kept byte-for-byte.
+        """
+        diagnosis = cls.last_token_diagnosis() or TokenDiagnosis(
+            ROOT_CAUSE_NO_TOKEN_ROW, BROKER_REASONS[ROOT_CAUSE_NO_TOKEN_ROW]
+        )
+        result: dict[str, Any] = {"status": "no_token"}
+        if db is None:
+            return result
+        try:
+            state = cls._state(db, source)
+            cls._finish_state(
+                state,
+                "error",
+                error=diagnosis.reason,
+                details={
+                    "reason": diagnosis.reason,
+                    "root_cause": diagnosis.root_cause,
+                },
+                root_cause=diagnosis.root_cause,
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001 — reporting the cause must not raise
+            logger.exception(
+                "Could not record the missing-token diagnosis for %s", source
+            )
+            db.rollback()
+        result["reason"] = diagnosis.reason
+        result["root_cause"] = diagnosis.root_cause
+        return result
 
     @staticmethod
     def _headers(token: str) -> dict[str, str]:
@@ -153,17 +393,36 @@ class SpotifyIngestService:
         cursor: str | None = None,
         details: dict[str, Any] | None = None,
         error: str | None = None,
+        root_cause: str | None = None,
     ) -> None:
-        """Record the outcome of a source run."""
+        """Record the outcome of a source run.
+
+        A failed run stores a *diagnosis*, not the raw exception: the string is
+        classified into a root cause (:func:`classify_failure`) and both the
+        sentence (``last_error``) and the code (``details.root_cause``) are
+        written, so the health surfaces and the sync-now JSON can print the same
+        reason.  A caller that already knows the cause (the broker's) passes
+        *root_cause* and keeps its own sentence verbatim.
+        """
         row.last_run_at = datetime.now(UTC)
         row.last_status = status
-        row.last_error = error
+        if error is not None and status == "error":
+            diagnosis = classify_failure(error)
+            if root_cause is not None:
+                diagnosis = TokenDiagnosis(root_cause, error)
+            merged = dict(details if details is not None else (row.details or {}))
+            merged["reason"] = diagnosis.reason
+            merged["root_cause"] = diagnosis.root_cause
+            row.last_error = diagnosis.reason
+            row.details = merged
+        else:
+            row.last_error = error
+            if details is not None:
+                row.details = details
         if items_total is not None:
             row.items_total = items_total
         if cursor is not None:
             row.cursor = cursor
-        if details is not None:
-            row.details = details
 
     @staticmethod
     def _learning_run(
@@ -332,7 +591,7 @@ class SpotifyIngestService:
         """
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "liked_songs")
 
         max_items = min(limit, MAX_LIKED_ITEMS) if limit else MAX_LIKED_ITEMS
         try:
@@ -421,7 +680,7 @@ class SpotifyIngestService:
         """Sync the account's playlists and their memberships."""
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "playlists")
 
         playlist_count = 0
         membership_count = 0
@@ -544,7 +803,7 @@ class SpotifyIngestService:
         """Sync followed artists into ``followed_artists``."""
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "followed_artists")
 
         try:
             with httpx.Client(timeout=20.0) as client:
@@ -599,7 +858,7 @@ class SpotifyIngestService:
         """Store Spotify's ranked top artists and tracks for *time_range*."""
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "top_items")
 
         try:
             with httpx.Client(timeout=20.0) as client:
@@ -738,7 +997,7 @@ class SpotifyIngestService:
         """
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "artist_genres")
 
         play_counts = cls._play_counts_subquery(min_plays)
         stmt = cls._genre_pending_statement(min_plays, max_artists)
@@ -853,7 +1112,7 @@ class SpotifyIngestService:
         """Delegate to the play-history sync and record its outcome."""
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "recently_played")
 
         result = SpotifySyncService.sync_recently_played(db, limit=limit)
         summary = {
@@ -903,7 +1162,7 @@ class SpotifyIngestService:
         """
         token = cls.token(db)
         if not token:
-            return {"status": "no_token"}
+            return cls._no_token(db, "new_releases")
 
         try:
             with httpx.Client(timeout=20.0) as client:
@@ -980,17 +1239,24 @@ class SpotifyIngestService:
         }
 
     @classmethod
-    def run_due(cls, db: Session, now: datetime | None = None) -> dict[str, Any]:
+    def run_due(
+        cls, db: Session, now: datetime | None = None, force: bool = False
+    ) -> dict[str, Any]:
         """Run every source that is due, then refresh materialized views once.
 
         Args:
             db: Sync session.
             now: Override for "now" (tests).
+            force: Run every category regardless of its interval.  The manual
+                route sets this: a person pressing *Sync now* asked for all of
+                them, and a per-category report that says "skipped" for seven
+                categories reports nothing about the credential it was pressed
+                to diagnose.
 
         Returns:
             ``{"ran": [...], "skipped": [...], "results": {...}}``.
         """
-        due = cls.due_sources(db, now=now)
+        due = list(SOURCE_INTERVALS) if force else cls.due_sources(db, now=now)
         skipped = [source for source in SOURCE_INTERVALS if source not in due]
 
         handlers = cls.source_handlers(db)
@@ -1019,3 +1285,102 @@ class SpotifyIngestService:
                 results["_matviews_refreshed"] = False
 
         return {"ran": due, "skipped": skipped, "results": results}
+
+
+#: Successful run statuses, as the sync-now report spells them.
+SUCCESS_RUN_STATUSES: frozenset[str] = frozenset({"success", "partial"})
+
+_credential_cache: dict[str, Any] = {"at": 0.0, "valid": False, "diagnosis": None}
+
+
+def credential_diagnosis(settings: Any = None) -> TokenDiagnosis | None:
+    """Why the broker has no credential right now, or ``None`` when it has one.
+
+    The health surfaces call this when ``sync_state`` has no recorded error — a
+    category that never ran still has a real, upstream cause (A8: Appwrite
+    answers HTTP 402), and that cause is not stored anywhere in the app's own
+    tables.  The probe is cached for a minute so the per-page banner cannot turn
+    a dead broker into a per-request timeout.
+    """
+    now = time.monotonic()
+    if (
+        _credential_cache["valid"]
+        and now - float(_credential_cache["at"])
+        < SpotifyIngestService.CREDENTIAL_DIAGNOSIS_TTL_SECONDS
+    ):
+        return _credential_cache["diagnosis"]
+
+    from spotify_ai.services.appwrite_broker import probe_broker_token
+
+    result = probe_broker_token(settings)
+    diagnosis = None if result.token else broker_diagnosis(result.error)
+    _credential_cache.update({"at": now, "valid": True, "diagnosis": diagnosis})
+    return diagnosis
+
+
+def run_report(outcome: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Turn ``run_due``'s result into the per-category rows Sync now reports.
+
+    Each row is ``{category, ok, reason, status}``: ``ok`` is true only for a
+    run that stored rows (``success``/``partial``), and ``reason`` is the same
+    diagnosis that was written to ``sync_state`` — one truth, two readers.
+    """
+    results = (outcome or {}).get("results") or {}
+    report: list[dict[str, Any]] = []
+    for source in SOURCE_INTERVALS:
+        if source not in results:
+            continue
+        result = results[source] or {}
+        status = str(result.get("status") or "error")
+        ok = status in SUCCESS_RUN_STATUSES
+        reason = None
+        if not ok:
+            reason = (
+                result.get("reason")
+                or result.get("error")
+                or "The run failed without recording a reason."
+            )
+        report.append(
+            {"category": source, "ok": ok, "reason": reason, "status": status}
+        )
+    return report
+
+
+#: The next step a human should take, per root cause.  Read by the banner's
+#: "Read more" disclosure and the per-category table row.
+REMEDIATION_BY_ROOT_CAUSE: dict[str, str] = {
+    ROOT_CAUSE_BROKER_HTTP_402: (
+        "Restore the Appwrite project's quota (the broker is in read-only mode), "
+        "or point SPOTIFY_BROKER_URL at a broker that can answer — then press Sync now."
+    ),
+    ROOT_CAUSE_BROKER_UNCONFIGURED: (
+        "Set APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY and "
+        "SPOTIFY_BROKER_URL in .env, or connect Spotify through the local OAuth flow."
+    ),
+    ROOT_CAUSE_BROKER_UNREACHABLE: (
+        "Check the network path to the broker endpoint (DNS, firewall, VPN), then retry."
+    ),
+    ROOT_CAUSE_BROKER_HTTP_ERROR: (
+        "Read the broker status in the error above; the broker is reachable but "
+        "refused the read."
+    ),
+    ROOT_CAUSE_BROKER_NO_TOKEN: "Re-run the broker login so it stores an access_token.",
+    ROOT_CAUSE_NO_TOKEN_ROW: "Connect Spotify so spotify_tokens holds a token.",
+    ROOT_CAUSE_TOKEN_EXPIRED: (
+        "Check SPOTIFY_CLIENT_ID/SPOTIFY_CLIENT_SECRET and reconnect Spotify if the "
+        "refresh token was revoked."
+    ),
+    ROOT_CAUSE_SCOPE_MISSING: (
+        "Reconnect Spotify and grant the scopes listed on Settings → Spotify."
+    ),
+    ROOT_CAUSE_RATE_LIMITED: "No action — the next interval retries after the backoff.",
+    ROOT_CAUSE_TOKEN_REJECTED: "Reconnect Spotify to replace the rejected token.",
+}
+
+
+def remediation_for(root_cause: str | None) -> str:
+    """The next step for *root_cause*, or a generic one when it is unknown."""
+    return REMEDIATION_BY_ROOT_CAUSE.get(
+        root_cause or "",
+        "Open Settings → Ingest health and press Sync now after fixing the cause above.",
+    )

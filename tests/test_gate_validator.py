@@ -25,13 +25,17 @@ async def test_validate_default_permissive(validator: WaveGateValidator) -> None
 
 
 @pytest.mark.asyncio
-async def test_validate_strict_requires_token(strict_validator: WaveGateValidator) -> None:
+async def test_validate_strict_requires_token(
+    strict_validator: WaveGateValidator,
+) -> None:
     intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
     assert await strict_validator.validate(intent_res, {}, session_id="s1") is False
 
 
 @pytest.mark.asyncio
-async def test_validate_require_auth_flag_requires_token(validator: WaveGateValidator) -> None:
+async def test_validate_require_auth_flag_requires_token(
+    validator: WaveGateValidator,
+) -> None:
     intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
     assert (
         await validator.validate(intent_res, {"require_auth": True}, session_id="s1")
@@ -42,13 +46,9 @@ async def test_validate_require_auth_flag_requires_token(validator: WaveGateVali
 @pytest.mark.asyncio
 async def test_validate_empty_token_fails(validator: WaveGateValidator) -> None:
     intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
+    assert await validator.validate(intent_res, {"token": ""}, session_id="s1") is False
     assert (
-        await validator.validate(intent_res, {"token": ""}, session_id="s1")
-        is False
-    )
-    assert (
-        await validator.validate(intent_res, {"token": "   "}, session_id="s1")
-        is False
+        await validator.validate(intent_res, {"token": "   "}, session_id="s1") is False
     )
 
 
@@ -223,14 +223,18 @@ async def test_validate_iso_timestamp(validator: WaveGateValidator) -> None:
 
 
 @pytest.mark.asyncio
-async def test_validate_missing_required_scope_fails(validator: WaveGateValidator) -> None:
+async def test_validate_missing_required_scope_fails(
+    validator: WaveGateValidator,
+) -> None:
     intent_res = IntentResult(intent=Intent.QUEUE_CURATE, confidence=1.0, params={})
     assert (
         await validator.validate(
             intent_res,
             {
                 "token": "valid-token",
-                "scopes": ["user-read-playback-state"],  # lacks user-modify-playback-state
+                "scopes": [
+                    "user-read-playback-state"
+                ],  # lacks user-modify-playback-state
             },
             session_id="s1",
         )
@@ -239,7 +243,9 @@ async def test_validate_missing_required_scope_fails(validator: WaveGateValidato
 
 
 @pytest.mark.asyncio
-async def test_validate_all_scopes_satisfied_passes(validator: WaveGateValidator) -> None:
+async def test_validate_all_scopes_satisfied_passes(
+    validator: WaveGateValidator,
+) -> None:
     intent_res = IntentResult(intent=Intent.QUEUE_CURATE, confidence=1.0, params={})
     assert (
         await validator.validate(
@@ -268,7 +274,9 @@ async def test_validate_malformed_iso_timestamp(validator: WaveGateValidator) ->
 
 
 @pytest.mark.asyncio
-async def test_validate_unsupported_timestamp_type(validator: WaveGateValidator) -> None:
+async def test_validate_unsupported_timestamp_type(
+    validator: WaveGateValidator,
+) -> None:
     intent_res = IntentResult(intent=Intent.QUERY_DB, confidence=1.0, params={})
     assert (
         await validator.validate(
@@ -289,7 +297,7 @@ async def test_validate_extreme_and_special_numeric_timestamps(
 
     extreme_cases = [
         10**25,  # Extreme positive integer timestamp -> OverflowError
-        -10**25,  # Extreme negative integer timestamp -> OverflowError
+        -(10**25),  # Extreme negative integer timestamp -> OverflowError
         float("inf"),  # Positive infinity -> OverflowError
         float("-inf"),  # Negative infinity -> OverflowError
         float("nan"),  # NaN -> ValueError
@@ -330,4 +338,3 @@ async def test_validate_boolean_timestamp_rejected(
         )
         is False
     )
-

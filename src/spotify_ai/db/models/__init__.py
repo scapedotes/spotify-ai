@@ -18,6 +18,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     LargeBinary,
@@ -470,11 +471,34 @@ class PkceState(Base):
 class SpotifyToken(Base):
     """Persistent Spotify OAuth 2.0 access/refresh token storage.
 
-    Stores the most recently obtained token pair. The table holds one row per
-    auth session; the refresh endpoint picks the latest row via PK order.
+    One row per *Spotify account* (not per auth attempt).  ``spotify_user_id``
+    and the identity columns beside it are what make a row belong to somebody:
+    the app issues one row per Spotify user, and the active account — the one a
+    request is served for — is named by the app session (``api/session.py``),
+    falling back to the newest row when the session names nobody.  That fallback
+    is deliberate: the single-owner deployment has no session→account claim on
+    the password-triggered cookies and every existing reader picks the latest
+    row, so a nullable identity must never break them.
+
+    ``scope`` is the granted-scope string Spotify returned with the token — the
+    measurement ``services/spotify_scopes.py`` compares against its eleven
+    required scopes.  It is nullable because rows written by the Appwrite broker
+    mirror (``services/spotify_token_bridge.py``) carry no scope string, and "not
+    measured" must stay distinguishable from "measured and empty".
     """
 
     __tablename__ = "spotify_tokens"
+    __table_args__ = (
+        # At most one row per Spotify account.  Partial, because rows mirrored
+        # from the broker (and every pre-023 row) have no identity yet and must
+        # not collide with each other.
+        Index(
+            "spotify_tokens_spotify_user_id_key",
+            "spotify_user_id",
+            unique=True,
+            postgresql_where=text("spotify_user_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     access_token: Mapped[str] = mapped_column(
@@ -490,6 +514,28 @@ class SpotifyToken(Base):
         DateTime(timezone=True),
         nullable=True,
         doc="UTC timestamp when the token expires",
+    )
+    # ── identity of the account this row belongs to (migration 023) ──
+    #: Spotify's own user id (``/v1/me``'s ``id``).  Nullable: rows mirrored from
+    #: the Appwrite broker, and every row written before 023, have no identity.
+    spotify_user_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="Spotify account id ('the user this token is for')"
+    )
+    #: The granted-scope string exactly as Spotify returned it (space or comma
+    #: separated).  ``None`` means *not measured*, which is not "nothing granted".
+    scope: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="Granted OAuth scopes, verbatim from Spotify"
+    )
+    display_name: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="Spotify display name at the last verification"
+    )
+    avatar_url: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="URL of the first image on the account's /v1/me"
+    )
+    product: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Spotify subscription product ('premium' is required for playback)",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

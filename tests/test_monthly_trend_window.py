@@ -33,7 +33,9 @@ class TestTheQueryCarriesTheWindow:
 
 class TestTheServiceForwardsIt:
     @pytest.mark.asyncio
-    async def test_the_service_asks_for_the_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_the_service_asks_for_the_window(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from spotify_ai.analytics import service as service_module
 
         seen: list[int | None] = []
@@ -44,7 +46,9 @@ class TestTheServiceForwardsIt:
 
         monkeypatch.setattr(service_module, "get_monthly_trend", _fake_query)
 
-        instance = service_module.AnalyticsService.__new__(service_module.AnalyticsService)
+        instance = service_module.AnalyticsService.__new__(
+            service_module.AnalyticsService
+        )
         instance._cache_key = lambda *a, **k: "test-key"  # type: ignore[method-assign]
         instance._fetch_all = _never  # type: ignore[method-assign]
 

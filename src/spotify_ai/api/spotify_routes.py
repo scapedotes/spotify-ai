@@ -3,7 +3,12 @@
 Endpoints:
 
 - ``GET /api/spotify/login`` — Redirect to Spotify authorization URL with PKCE.
-- ``GET /api/spotify/callback`` — Handle redirect from Spotify, exchange code for tokens.
+- ``GET /api/spotify/callback`` — Exchange the code, store the account's token +
+  identity + granted scopes, issue an app session, redirect to the page that asked.
+- ``GET /api/spotify/connection`` — The measured connection state (who, which
+  scopes, expiry, whether ``/v1/me`` still proves it). ``?verify=1`` is the live probe.
+- ``POST /api/spotify/disconnect`` — Forget the active account's stored token.
+- ``GET /spotify-connected`` — The post-login confirmation page.
 - ``GET /api/spotify/refresh`` — Refresh the stored access token.
 - ``GET /api/spotify/me`` — Test endpoint calling Spotify ``/v1/me``.
 - ``GET /api/spotify/connect`` — Redirect to the Appwrite broker's login page.
@@ -24,20 +29,27 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.api.session import (
+    issue_spotify_session,
+    sanitize_next,
+    session_spotify_account,
+)
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import PkceState, SpotifyToken
 from spotify_ai.db.session import get_db
-from spotify_ai.services import spotify_scopes
+from spotify_ai.services import spotify_connection, spotify_scopes
 from spotify_ai.services.appwrite_broker import AppwriteSpotifyBroker
 from spotify_ai.services.spotify_scopes import OwnerToken
 
@@ -50,6 +62,10 @@ root_router = APIRouter(tags=["spotify"])
 
 _settings = Settings()
 
+#: The confirmation page's own template environment (``web/pages.py`` owns the
+#: app shell's; this route renders one standalone document).
+_TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "web" / "templates"
+
 # ── Spotify API endpoints ────────────────────────────────────────────────
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -60,16 +76,56 @@ SPOTIFY_API_BASE = "https://api.spotify.com/v1"
 # plus the user's decision time is typically under 10 minutes.
 _PKCE_STATE_TTL: int = 600
 
-# Default scopes — minimal set for analytics and playlist curation.
-_DEFAULT_SCOPES = (
-    "user-read-private "
-    "user-read-email "
-    "user-top-read "
-    "user-read-recently-played "
-    "playlist-read-private "
-    "playlist-modify-public "
-    "playlist-modify-private"
+#: Everything the product now does with the token, in one authorization request
+#: (one consent screen, not four).  The read scopes feed analytics and the
+#: library pages; the playback pair plus ``user-modify-playback-state`` are what
+#: the player's transport and the now-playing strip need; ``streaming`` is the
+#: Web Playback SDK's own scope and is spent only by a browser page.
+_GRANTED_SCOPES = (
+    "user-read-private",
+    "user-read-email",
+    "user-top-read",
+    "user-read-recently-played",
+    "user-library-read",
+    "user-follow-read",
+    "user-read-playback-state",
+    "user-read-currently-playing",
+    "user-modify-playback-state",
+    "streaming",
+    "playlist-read-private",
+    "playlist-read-collaborative",
+    "playlist-modify-public",
+    "playlist-modify-private",
+    # A-11's write scopes: saving to the library and following an artist are
+    # separate grants from reading them, and asking for a subset is how the app
+    # ended up with a token that could read everything and write nothing.
+    "user-library-modify",
+    "user-follow-modify",
 )
+
+#: The scope parameter actually sent.  It is the product set above *plus* the
+#: eleven ``spotify_scopes`` requires, deduplicated in order of first appearance.
+#: The union is not belt-and-braces: ``spotify_scopes.REQUIRED_SCOPES`` is the
+#: measurement the settings table reports against, so a scope missing from the
+#: request would be reported as "missing" on every token this app ever mints.
+#: Deriving the string from both lists is what makes that impossible.
+_DEFAULT_SCOPES = " ".join(
+    dict.fromkeys((*_GRANTED_SCOPES, *spotify_scopes.REQUIRED_SCOPES))
+)
+
+#: Cookie carrying the post-login ``next`` across the Spotify round trip.  The
+#: value is sanitized before it is set *and* again when it is read, so a crafted
+#: cookie cannot turn the callback into an open redirect.  Ten minutes is the
+#: PKCE state's own TTL — a longer-lived next would outlive the state it belongs
+#: to and could be replayed against a later login.
+NEXT_COOKIE = "spotify_oauth_next"
+_NEXT_COOKIE_TTL = _PKCE_STATE_TTL
+
+#: Where a login lands when it was not started from a page that asked for a
+#: specific one.  A real page rather than ``/chat``: the shell has no banner slot
+#: this lane may write to, and "what was actually granted" is worth one screen —
+#: it is the only place the owner sees the scopes Spotify really returned.
+CONNECTED_PATH = "/spotify-connected"
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +151,17 @@ def _generate_state() -> str:
 # ---------------------------------------------------------------------------
 
 
+def _settings_for(request: Request) -> Settings:
+    """The settings this app was built with, else the module's.
+
+    Mirrors ``web/pages.py``'s ``_page_settings``: a test (or a second app in one
+    process) can pin ``app.state.session_settings`` and this reads it, so the
+    session secret used to *read* a cookie is the one used to *mint* it.
+    """
+    candidate = getattr(request.app.state, "session_settings", None)
+    return candidate if candidate is not None else _settings
+
+
 async def _get_stored_token(db: AsyncSession) -> SpotifyToken | None:
     """Return the most recently stored Spotify token, if any."""
     result = await db.execute(
@@ -107,6 +174,11 @@ async def _exchange_code(code: str, code_verifier: str) -> dict:
     """Exchange an authorization code for access/refresh tokens.
 
     POSTs form-encoded data to the Spotify token endpoint with Basic auth.
+
+    On failure the detail is Spotify's own ``error`` field and the status —
+    never the raw body, which on a malformed request can echo the code and on a
+    successful-but-unreadable one can carry a token.  The message reaches a
+    browser, so it must be safe to show.
     """
     data = {
         "grant_type": "authorization_code",
@@ -117,31 +189,54 @@ async def _exchange_code(code: str, code_verifier: str) -> dict:
     }
     auth = httpx.BasicAuth(_settings.spotify_client_id, _settings.spotify_client_secret)
     async with httpx.AsyncClient() as client:
-        resp = await client.post(SPOTIFY_TOKEN_URL, data=data, auth=auth)
+        try:
+            resp = await client.post(SPOTIFY_TOKEN_URL, data=data, auth=auth)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502, detail=f"Token exchange unreachable: {exc}"
+            ) from exc
         if resp.status_code != 200:
             raise HTTPException(
                 status_code=502,
-                detail=f"Token exchange failed: {resp.text}",
+                detail=(
+                    "Token exchange failed "
+                    f"({resp.status_code}): {_spotify_error_field(resp)}"
+                ),
             )
         return resp.json()
+
+
+def _spotify_error_field(resp: httpx.Response) -> str:
+    """Spotify's ``error``/``error_description`` from *resp*, or a neutral note.
+
+    The body is parsed and only these two documented fields are read: an
+    arbitrary body could contain the very token this module must never print.
+    """
+    try:
+        payload = resp.json()
+    except ValueError:
+        return "non-JSON error body"
+    if not isinstance(payload, dict):
+        return "unexpected error body"
+    return str(
+        payload.get("error_description") or payload.get("error") or "unknown error"
+    )
 
 
 async def _refresh_access_token(refresh_token: str) -> dict:
-    """Refresh an access token using a stored refresh token."""
-    data = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-        "client_id": _settings.spotify_client_id,
-    }
-    auth = httpx.BasicAuth(_settings.spotify_client_id, _settings.spotify_client_secret)
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(SPOTIFY_TOKEN_URL, data=data, auth=auth)
-        if resp.status_code != 200:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Token refresh failed: {resp.text}",
-            )
-        return resp.json()
+    """Refresh an access token using a stored refresh token.
+
+    Delegates to :func:`spotify_ai.services.spotify_connection.refresh_access_token`
+    — the connection module is the one implementation of the refresh grant, so
+    this endpoint and the background refresher cannot disagree about Basic auth,
+    the form fields or what a failure means.
+    """
+    try:
+        return await spotify_connection.refresh_access_token(
+            refresh_token, settings=_settings
+        )
+    except spotify_connection.SpotifyAuthError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -163,9 +258,7 @@ def _compute_expires_at(expires_in: int | None) -> datetime | None:
     """Convert Spotify *expires_in* seconds to an absolute UTC datetime."""
     if expires_in is None:
         return None
-    return datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(
-        seconds=expires_in
-    )
+    return datetime.now(timezone.utc) + timedelta(seconds=expires_in)
 
 
 # ---------------------------------------------------------------------------
@@ -206,8 +299,11 @@ def _profile_or_502(response: httpx.Response) -> dict:
 async def _database_owner_token(db: AsyncSession) -> OwnerToken:
     """The Postgres PKCE token, refreshed when expired — the local/dev fallback.
 
-    Carries no scope string, on purpose: the table has no scope column, so a
-    report built from this token is *not measured* rather than falsely complete.
+    Carries the row's ``scope`` string when the login path recorded one (the
+    column exists since migration 023): that is a real measurement of what
+    Spotify granted, so a report built from it is measured.  Rows mirrored from
+    the broker have no scope string, and those stay *not measured* rather than
+    falsely complete.
     """
     stored = await _get_stored_token(db)
     if stored is None or not stored.access_token:
@@ -235,7 +331,7 @@ async def _database_owner_token(db: AsyncSession) -> OwnerToken:
 
     return OwnerToken(
         token=stored.access_token,
-        scope=None,
+        scope=stored.scope,
         source=spotify_scopes.DATABASE_SOURCE,
         refreshed=refreshed,
         expires_at=stored.expires_at.isoformat() if stored.expires_at else None,
@@ -259,7 +355,7 @@ async def _owner_token(db: AsyncSession, *, force_refresh: bool = False) -> Owne
     if stored.token:
         return OwnerToken(
             token=stored.token,
-            scope=None,
+            scope=stored.scope,
             source=stored.source,
             refreshed=stored.refreshed,
             expires_at=stored.expires_at,
@@ -460,6 +556,16 @@ async def spotify_capabilities(db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.get("/login", summary="Redirect to Spotify authorization URL")
 async def spotify_login(
+    next: str | None = Query(
+        None, description="Same-site path to land on after a successful login"
+    ),
+    show_dialog: bool = Query(
+        False,
+        description=(
+            "Force Spotify's consent screen even when the scopes were already "
+            "granted — how a re-consent asks for the scopes a token lacks"
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Redirect the user to Spotify's OAuth authorization page with PKCE.
@@ -467,13 +573,16 @@ async def spotify_login(
     A code_verifier and code_challenge are generated for the S256 PKCE flow.
     The state parameter is stored in the database for CSRF verification during
     the callback, surviving server restarts.
+
+    ``next`` is sanitized *here* and stashed in a short-lived HttpOnly cookie
+    rather than in ``state``: the state is a single-use database key and must
+    stay opaque, and the cookie travels with the same browser that is about to
+    consent.  A callback with no cookie lands on ``/chat``.
     """
     code_verifier, code_challenge = _generate_pkce_pair()
     state = _generate_state()
 
-    expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(
-        seconds=_PKCE_STATE_TTL
-    )
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=_PKCE_STATE_TTL)
     pkce = PkceState(state=state, code_verifier=code_verifier, expires_at=expires_at)
     db.add(pkce)
     await db.commit()
@@ -487,8 +596,42 @@ async def spotify_login(
         "code_challenge_method": "S256",
         "code_challenge": code_challenge,
     }
+    if show_dialog:
+        params["show_dialog"] = "true"
     auth_url = f"{SPOTIFY_AUTH_URL}?{urlencode(params)}"
-    return RedirectResponse(url=auth_url, status_code=302)
+
+    response = RedirectResponse(url=auth_url, status_code=302)
+    if next:
+        response.set_cookie(
+            NEXT_COOKIE,
+            sanitize_next(next),
+            max_age=_NEXT_COOKIE_TTL,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_settings.spotify_redirect_uri.startswith("https://"),
+        )
+    return response
+
+
+def _with_connected_banner(target: str) -> str:
+    """*target* with ``spotify=connected`` appended — the one-line success banner.
+
+    A query parameter rather than a flash cookie: the landing page already reads
+    its own query string, and the value says only *that* the login worked.  If
+    the target already carries a ``spotify=`` (a re-login from the card), it is
+    replaced rather than duplicated.
+    """
+    parsed = urlsplit(target)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        if key != "spotify"
+    ]
+    query.append(("spotify", "connected"))
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -498,15 +641,23 @@ async def spotify_login(
 
 @router.get("/callback", summary="Handle Spotify OAuth callback")
 async def spotify_callback(
+    request: Request,
     code: str = Query(..., description="Authorization code from Spotify"),
     state: str = Query(..., description="State parameter for CSRF validation"),
     error: str | None = Query(None, description="Spotify error code"),
     db: AsyncSession = Depends(get_db),
-) -> dict:
+) -> RedirectResponse:
     """Handle the OAuth redirect from Spotify and store the resulting tokens.
 
     Validates the ``state`` parameter, exchanges the ``code`` for an access and
-    refresh token pair, and persists them in the database.
+    refresh token pair, reads the granted scopes and the account identity from
+    ``/v1/me``, persists them on the account's row, then issues an app session
+    (a successful Spotify login *is* a logged-in app) and redirects to the page
+    that asked for the login.
+
+    Every failure is a JSON error, not a redirect: a state mismatch or a refused
+    exchange is a bug or an expired attempt, and showing it as a page would hide
+    which one it was.  Success is a 302, so the browser lands where it started.
     """
     if error:
         raise HTTPException(
@@ -540,23 +691,175 @@ async def spotify_callback(
     await db.commit()
 
     token_data = await _exchange_code(code, code_verifier)
+    access_token = str(token_data.get("access_token") or "")
+    if not access_token:
+        # A 200 with no token is not a login; never store a row that cannot work.
+        raise HTTPException(
+            status_code=502,
+            detail="Token exchange succeeded but returned no access token",
+        )
+    granted_scope = token_data.get("scope")
+    granted_scope = granted_scope if isinstance(granted_scope, str) else None
 
-    token = SpotifyToken(
-        access_token=token_data["access_token"],
-        refresh_token=token_data.get("refresh_token", ""),
-        token_type=token_data.get("token_type", "Bearer"),
-        expires_at=_compute_expires_at(token_data.get("expires_in")),
+    # Who is this?  ``/v1/me`` is the only honest answer, and it is also the
+    # proof the token works at all.  A failure here does not abort the login:
+    # the token is still storable (and the connection card will report it
+    # unverified with the real reason) — but no identity is invented.
+    status, profile, profile_error = await spotify_connection.fetch_profile(
+        access_token
     )
-    db.add(token)
+    identity = (
+        spotify_connection.profile_identity(profile)
+        if status == 200 and profile is not None
+        else {}
+    )
+    spotify_user_id = identity.get("spotify_user_id")
+    if not spotify_user_id:
+        logger.warning(
+            "Spotify login completed without an account identity (%s)",
+            profile_error or "no id in the profile",
+        )
+
+    token = None
+    if spotify_user_id:
+        existing = await db.execute(
+            select(SpotifyToken).where(SpotifyToken.spotify_user_id == spotify_user_id)
+        )
+        token = existing.scalar_one_or_none()
+    if token is None:
+        token = SpotifyToken(
+            access_token=access_token,
+            refresh_token=str(token_data.get("refresh_token") or ""),
+            token_type=str(token_data.get("token_type") or "Bearer"),
+            expires_at=_compute_expires_at(token_data.get("expires_in")),
+        )
+        db.add(token)
+    else:
+        # Re-consent of an account we already hold: one row per account (023's
+        # partial unique index makes any other shape impossible).
+        token.access_token = access_token
+        if token_data.get("refresh_token"):
+            token.refresh_token = str(token_data["refresh_token"])
+        token.token_type = str(token_data.get("token_type") or token.token_type)
+        token.expires_at = _compute_expires_at(token_data.get("expires_in"))
+    if spotify_user_id:
+        token.spotify_user_id = str(spotify_user_id)
+    if granted_scope:
+        token.scope = granted_scope
+    if identity:
+        token.display_name = identity.get("display_name") or token.display_name
+        token.avatar_url = identity.get("avatar_url") or token.avatar_url
+        token.product = identity.get("product") or token.product
+
     await db.flush()
     await db.commit()
 
-    return {
-        "status": "ok",
-        "message": "Authentication successful",
-        "token_type": token.token_type,
-        "expires_at": token.expires_at.isoformat() if token.expires_at else None,
-    }
+    # The rest of the app reads "the newest row" (``_get_stored_token``,
+    # ``SpotifyTokenBridge.ensure_valid_token``); this row is that row for the
+    # account that just consented, so no second copy is written.
+    target = sanitize_next(request.cookies.get(NEXT_COOKIE, "") or CONNECTED_PATH)
+    response = RedirectResponse(url=_with_connected_banner(target), status_code=302)
+    response.delete_cookie(NEXT_COOKIE, path="/")
+    if not issue_spotify_session(
+        response, _settings, spotify_user_id=token.spotify_user_id
+    ):
+        logger.info(
+            "Spotify login stored the token; no app session was issued because "
+            "the session gate is not configured"
+        )
+    return response
+
+
+# ---------------------------------------------------------------------------
+# GET /api/spotify/connection · POST /api/spotify/disconnect
+# ---------------------------------------------------------------------------
+
+
+@router.get("/connection", summary="The Spotify connection's measured state")
+async def spotify_connection_state(
+    request: Request,
+    verify: int = Query(
+        0,
+        ge=0,
+        le=1,
+        description=(
+            "1 performs a live /v1/me proof (the card's 'Re-verify'); 0 answers "
+            "from the stored row, refreshing it first if it is about to expire"
+        ),
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Who the app is connected as, what the token was granted, and whether it lives.
+
+    The account is the one this browser's session was issued for
+    (:func:`session_spotify_account`), falling back to the newest stored row —
+    the single-owner behaviour every other reader already has.  ``verify=1`` is
+    the only path that spends a Spotify request; the default path is a database
+    read plus, at most, one refresh.
+
+    The answer is :meth:`ConnectionState.as_dict` — metadata only.  No token
+    value can appear here: nothing in the state carries one, and this endpoint
+    never reads ``access_token`` into a response.
+    """
+    settings = _settings_for(request)
+    account_id = session_spotify_account(request, settings)
+    spotify_connection.ensure_refresher(request.app)
+    if verify:
+        state = await spotify_connection.verify(
+            db, account_id=account_id, settings=settings
+        )
+    else:
+        state = await spotify_connection.refresh_if_needed(
+            db, account_id=account_id, settings=settings
+        )
+    payload = state.as_dict()
+    refresher = getattr(request.app.state, "spotify_connection_refresher", None)
+    # The loop's own health, so the card can say "checking every 15 min, last
+    # run 2 min ago" instead of implying a heartbeat it cannot see.
+    payload["refresher"] = refresher.status() if refresher is not None else None
+    return payload
+
+
+@router.post("/disconnect", summary="Forget the active account's stored token")
+async def spotify_disconnect(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Delete the active account's token row and report the resulting state.
+
+    The *active* account only: a session that names an account deletes that
+    account's rows; with no claim the newest row goes, which is the one every
+    reader was using.  Other accounts' rows are untouched — disconnecting one
+    Spotify login must not log the other one out.
+
+    The app session is deliberately kept: it is the browser's login to *this*
+    app, and a stored Spotify token is not what made it valid.  The next
+    connection read therefore answers ``connected: false`` with the account
+    named as absent, which is the truth.
+    """
+    settings = _settings_for(request)
+    account_id = session_spotify_account(request, settings)
+    row = await spotify_connection.active_token_row(db, account_id)
+    removed = 0
+    if row is not None:
+        if row.spotify_user_id:
+            result = await db.execute(
+                select(SpotifyToken).where(
+                    SpotifyToken.spotify_user_id == row.spotify_user_id
+                )
+            )
+            for doomed in result.scalars().all():
+                await db.delete(doomed)
+                removed += 1
+        else:
+            await db.delete(row)
+            removed = 1
+        await db.commit()
+    state = await spotify_connection.refresh_if_needed(db, settings=settings)
+    payload = state.as_dict()
+    payload["removed_rows"] = removed
+    logger.info("Spotify disconnect removed %d stored token row(s)", removed)
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -747,20 +1050,43 @@ async def trigger_playlist_sync(
 # ---------------------------------------------------------------------------
 
 
+@root_router.get(CONNECTED_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def spotify_connected_page(request: Request) -> HTMLResponse:
+    """The post-login confirmation page.
+
+    Static on purpose: it renders from the template with no database read, and
+    the numbers (account, product, expiry, granted/missing scopes) are filled in
+    by the page's own ``/api/spotify/connection?verify=1`` call, which is the
+    live proof.  A page that printed state it had not just read would be a page
+    that could be wrong after a reload.
+    """
+    response = Jinja2Templates(directory=str(_TEMPLATES_DIR)).TemplateResponse(
+        request, "spotify-connected.html", {}
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @root_router.get("/login", summary="Redirect to Spotify authorization (root)")
 async def root_spotify_login(
+    request: Request,
+    next: str | None = Query(
+        None, description="Same-site path to land on after a successful login"
+    ),
+    show_dialog: bool = Query(False, description="Force Spotify's consent screen"),
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Root-level login route — delegates to :func:`spotify_login`."""
-    return await spotify_login(db)
+    return await spotify_login(next=next, show_dialog=show_dialog, db=db)
 
 
 @root_router.get("/callback", summary="Handle Spotify OAuth callback (root)")
 async def root_spotify_callback(
+    request: Request,
     code: str = Query(..., description="Authorization code from Spotify"),
     state: str = Query(..., description="State parameter for CSRF validation"),
     error: str | None = Query(None, description="Spotify error code"),
     db: AsyncSession = Depends(get_db),
-) -> dict:
+) -> RedirectResponse:
     """Root-level callback route — delegates to :func:`spotify_callback`."""
-    return await spotify_callback(code, state, error, db)
+    return await spotify_callback(request, code, state, error, db)

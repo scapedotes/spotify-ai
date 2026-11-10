@@ -47,14 +47,19 @@ async def test_invoke_sends_openai_wire_and_returns_text():
             200,
             json={
                 "choices": [
-                    {"message": {"role": "assistant", "content": "PONG"}, "finish_reason": "stop"}
+                    {
+                        "message": {"role": "assistant", "content": "PONG"},
+                        "finish_reason": "stop",
+                    }
                 ]
             },
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         llm = _mk(client, extra_headers={"x-opencode-session": "spotify-ai"})
-        text = await llm.invoke("be terse", [{"role": "user", "content": "ping"}], max_tokens=16)
+        text = await llm.invoke(
+            "be terse", [{"role": "user", "content": "ping"}], max_tokens=16
+        )
 
     assert text == "PONG"
     assert seen["url"] == "http://gw.local/v1/chat/completions"
@@ -121,7 +126,9 @@ async def test_stream_yields_sse_deltas_and_stops_on_done():
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200, content=sse.encode(), headers={"content-type": "text/event-stream"}
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         llm = _mk(client)
@@ -171,11 +178,17 @@ async def test_reasoning_only_response_is_not_empty():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "", "reasoning_content": "thought"}}]},
+            json={
+                "choices": [
+                    {"message": {"content": "", "reasoning_content": "thought"}}
+                ]
+            },
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        text = await _mk(client).invoke("s", [{"role": "user", "content": "x"}], max_tokens=8)
+        text = await _mk(client).invoke(
+            "s", [{"role": "user", "content": "x"}], max_tokens=8
+        )
 
     assert text == "thought"
 

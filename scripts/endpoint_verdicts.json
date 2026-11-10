@@ -1,152 +1,196 @@
 {
-  "_about": "KI-017's disposition record (roadmap item E-11). One entry per API path that a route sweep on 2026-09-26 found reachable only with an API key and called by no page: 15 paths, 17 method-paths. Every path carries exactly one verdict from the closed set below; none is left undecided. The human-readable twin of this file is the 'Disposition (E-11)' table under KI-017 in docs/known-issues.md, and check 7 of scripts/check_doc_refs.py asserts the two agree. tests/test_endpoint_dispositions.py asserts each verdict against the live route table and against the app's own OpenAPI document, and fails when a new key-only /api/ path appears with no verdict here.",
-  "issue": "KI-017",
-  "item": "E-11",
-  "sweep": {
-    "recorded": "2026-09-26",
-    "decided": "2026-09-28",
-    "method": "The running app's own OpenAPI document (create_app().openapi()) crossed with the auth middleware's exemptions (api/security.py), then the page-call scan in tests/test_api_security.py for callers.",
-    "paths": 15,
-    "method_paths": 17,
-    "evidence": "docs/known-issues.md#ki-017"
+ "_about": "KI-017's disposition record (roadmap item E-11). One entry per API path that a route sweep on 2026-09-26 found reachable only with an API key and called by no page: 15 paths, 17 method-paths. Every path carries exactly one verdict from the closed set below; none is left undecided. The human-readable twin of this file is the 'Disposition (E-11)' table under KI-017 in docs/known-issues.md, and check 7 of scripts/check_doc_refs.py asserts the two agree. tests/test_endpoint_dispositions.py asserts each verdict against the live route table and against the app's own OpenAPI document, and fails when a new key-only /api/ path appears with no verdict here.",
+ "issue": "KI-017",
+ "item": "E-11",
+ "sweep": {
+  "recorded": "2026-09-26",
+  "decided": "2026-09-28",
+  "method": "The running app's own OpenAPI document (create_app().openapi()) crossed with the auth middleware's exemptions (api/security.py), then the page-call scan in tests/test_api_security.py for callers.",
+  "paths": 15,
+  "method_paths": 17,
+  "evidence": "docs/known-issues.md#ki-017"
+ },
+ "verdicts": [
+  {
+   "path": "/api/genres",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Twin of the GET /dashboard/genres fragment and of the explore page's bar chart; probed by scripts/validate_api.py through the generated client."
   },
-  "verdicts": [
-    {
-      "path": "/api/genres",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Twin of the GET /dashboard/genres fragment and of the explore page's bar chart; probed by scripts/validate_api.py through the generated client."
-    },
-    {
-      "path": "/api/search",
-      "methods": ["GET"],
-      "verdict": "wired-into-ui",
-      "called_from": "src/spotify_ai/web/static/js/search.js",
-      "evidence": "No longer dead: E-9 put the library header's search field on insights.html and this path is what its script fetches. It is a page surface in api/security.py, so the browser's own call carries no key."
-    },
-    {
-      "path": "/api/platforms",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Twin of the platform split the explore and insights pages render server-side; probed by scripts/validate_api.py through the generated client."
-    },
-    {
-      "path": "/api/patterns/hourly",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Twin of GET /explore/chart?chart_type=heatmap and of the hour-of-day table the insights page renders server-side."
-    },
-    {
-      "path": "/api/summary",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "The dashboard's whole payload in one response; the page renders it server-side, a key-holding client would otherwise assemble it from six calls."
-    },
-    {
-      "path": "/api/top-artists",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "The JSON twin of the GET /dashboard/top-artists fragment: the generated client (spotify_ai.api_client, I-9) is the typed caller and scripts/validate_api.py probes this path."
-    },
-    {
-      "path": "/api/top-tracks",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Twin of GET /dashboard/top-tracks and of the explore page's bar chart; probed by scripts/validate_api.py through the generated client."
-    },
-    {
-      "path": "/api/trends/daily",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Twin of the GET /dashboard/daily-trend fragment and the explore page's line chart; the only surface that takes the trailing day count as a parameter."
-    },
-    {
-      "path": "/api/stats",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Totals for an arbitrary from_date/to_date range, which no page fragment takes as parameters; the deploy runbook's own curl example (deploy/gcp/README.md) uses it and scripts/validate_api.py probes it."
-    },
-    {
-      "path": "/api/gdpr/data",
-      "methods": ["GET", "DELETE"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "The two halves of the owner's data right: GET exports every table the app owns, DELETE erases them in dependency order. Both stay key-only on purpose - the response is the owner's whole dataset and the erasure is irreversible - so neither gets a page affordance. tests/test_gdpr_routes.py covers both."
-    },
-    {
-      "path": "/api/spotify/me",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Named in README.md's Spotify authentication section as one of the three paths the app consumes from the broker; it is the token sanity check."
-    },
-    {
-      "path": "/api/spotify/connect",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Named in README.md and docs/deployment-status.md; 302s to the Appwrite broker's login page, a top-level navigation a page cannot carry a key on, so it is the key-protected entry point the owner opens by hand."
-    },
-    {
-      "path": "/api/spotify/refresh",
-      "methods": ["GET", "POST"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Refreshes the stored token: POST for an operator or a job, GET for the browser-adjacent form. The UI's playlist sync button uses /api/spotify/playlists/trigger-sync instead, which is why this one stays key-only rather than becoming a second redundant UI path."
-    },
-    {
-      "path": "/api/spotify/sync-status",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Reporting surface for the sync engine: the same handler as the page-wired /api/spotify/playlists/sync-status, under the older path an operator or a smoke check calls."
-    },
-    {
-      "path": "/api/spotify/broker-status",
-      "methods": ["GET"],
-      "verdict": "documented-admin-api",
-      "document": "docs/api.md",
-      "evidence": "Named in README.md and docs/deployment-status.md: the broker's configured/token state plus the granted/missing table for the eleven scopes A-11 needs."
-    }
-  ],
-  "key_protected_out_of_sweep": [
-    {
-      "path": "/api/spotify/capabilities",
-      "methods": ["GET"],
-      "reason": "A-11 owner instrumentation: which affordances the measured scopes enable and why the rest are hidden. Read by a human, not by a page."
-    },
-    {
-      "path": "/api/spotify/scope-probe",
-      "methods": ["GET"],
-      "reason": "A-11 owner diagnostic: refreshes the token when asked, calls /v1/me and reports the scopes that came back."
-    },
-    {
-      "path": "/api/system/learning/run/{job}",
-      "methods": ["POST"],
-      "reason": "The learning loop's job trigger. Key-only on purpose: the same-origin page exemption in api/security.py covers GET/HEAD only, so no page can fire a job."
-    },
-    {
-      "path": "/api/system/traces",
-      "methods": ["GET"],
-      "reason": "I-13 observability: the in-process request-trace ring, an operator read."
-    },
-    {
-      "path": "/api/system/trace/{correlation_id}",
-      "methods": ["GET"],
-      "reason": "I-13 observability: one trace by correlation id, the follow-up to GET /api/system/traces."
-    },
-    {
-      "path": "/api/system/cost",
-      "methods": ["GET"],
-      "reason": "H-8 cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged. An operator or alerting read, not a page — the weekly digest renders its own cost line."
-    }
-  ]
+  {
+   "path": "/api/search",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "wired-into-ui",
+   "called_from": "src/spotify_ai/web/static/js/search.js",
+   "evidence": "No longer dead: E-9 put the library header's search field on insights.html and this path is what its script fetches. It is a page surface in api/security.py, so the browser's own call carries no key."
+  },
+  {
+   "path": "/api/platforms",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Twin of the platform split the explore and insights pages render server-side; probed by scripts/validate_api.py through the generated client."
+  },
+  {
+   "path": "/api/patterns/hourly",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Twin of GET /explore/chart?chart_type=heatmap and of the hour-of-day table the insights page renders server-side."
+  },
+  {
+   "path": "/api/summary",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "The dashboard's whole payload in one response; the page renders it server-side, a key-holding client would otherwise assemble it from six calls."
+  },
+  {
+   "path": "/api/top-artists",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "The JSON twin of the GET /dashboard/top-artists fragment: the generated client (spotify_ai.api_client, I-9) is the typed caller and scripts/validate_api.py probes this path."
+  },
+  {
+   "path": "/api/top-tracks",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Twin of GET /dashboard/top-tracks and of the explore page's bar chart; probed by scripts/validate_api.py through the generated client."
+  },
+  {
+   "path": "/api/trends/daily",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Twin of the GET /dashboard/daily-trend fragment and the explore page's line chart; the only surface that takes the trailing day count as a parameter."
+  },
+  {
+   "path": "/api/stats",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Totals for an arbitrary from_date/to_date range, which no page fragment takes as parameters; the deploy runbook's own curl example (deploy/gcp/README.md) uses it and scripts/validate_api.py probes it."
+  },
+  {
+   "path": "/api/gdpr/data",
+   "methods": [
+    "GET",
+    "DELETE"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "The two halves of the owner's data right: GET exports every table the app owns, DELETE erases them in dependency order. Both stay key-only on purpose - the response is the owner's whole dataset and the erasure is irreversible - so neither gets a page affordance. tests/test_gdpr_routes.py covers both."
+  },
+  {
+   "path": "/api/spotify/me",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "wired-into-ui",
+   "evidence": "No longer dead: the Settings page's Spotify section reads it (static/js/settings.js ME_URL) to say who the connected token belongs to. It is a page surface in api/security.py (UI_READONLY_API_PATHS), so the browser's own GET carries no key; outside a page it is still key-protected.",
+   "called_from": "src/spotify_ai/web/static/js/settings.js"
+  },
+  {
+   "path": "/api/spotify/connect",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "wired-into-ui",
+   "evidence": "No longer dead: the Settings page's \"Re-consent on Spotify\" anchor is this path (settings.html), a top-level navigation that cannot carry a key. It is in UI_ACTION_API_PATHS, so the same-origin page may follow it; the OAuth state parameter protects the dance.",
+   "called_from": "src/spotify_ai/web/templates/settings.html"
+  },
+  {
+   "path": "/api/spotify/refresh",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Refreshes the stored token: POST for an operator or a job, GET for the browser-adjacent form. The UI's playlist sync button uses /api/spotify/playlists/trigger-sync instead, which is why this one stays key-only rather than becoming a second redundant UI path."
+  },
+  {
+   "path": "/api/spotify/sync-status",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Reporting surface for the sync engine: the same handler as the page-wired /api/spotify/playlists/sync-status, under the older path an operator or a smoke check calls."
+  },
+  {
+   "path": "/api/spotify/broker-status",
+   "methods": [
+    "GET"
+   ],
+   "verdict": "documented-admin-api",
+   "document": "docs/api.md",
+   "evidence": "Named in README.md and docs/deployment-status.md: the broker's configured/token state plus the granted/missing table for the eleven scopes A-11 needs."
+  }
+ ],
+ "key_protected_out_of_sweep": [
+  {
+   "path": "/api/spotify/capabilities",
+   "methods": [
+    "GET"
+   ],
+   "reason": "A-11 owner instrumentation: which affordances the measured scopes enable and why the rest are hidden. Read by a human, not by a page."
+  },
+  {
+   "path": "/api/spotify/scope-probe",
+   "methods": [
+    "GET"
+   ],
+   "reason": "A-11 owner diagnostic: refreshes the token when asked, calls /v1/me and reports the scopes that came back."
+  },
+  {
+   "path": "/api/system/learning/run/{job}",
+   "methods": [
+    "POST"
+   ],
+   "reason": "The learning loop's job trigger. Key-only on purpose: the same-origin page exemption in api/security.py covers GET/HEAD only, so no page can fire a job."
+  },
+  {
+   "path": "/api/system/traces",
+   "methods": [
+    "GET"
+   ],
+   "reason": "I-13 observability: the in-process request-trace ring, an operator read."
+  },
+  {
+   "path": "/api/system/trace/{correlation_id}",
+   "methods": [
+    "GET"
+   ],
+   "reason": "I-13 observability: one trace by correlation id, the follow-up to GET /api/system/traces."
+  },
+  {
+   "path": "/api/system/cost",
+   "methods": [
+    "GET"
+   ],
+   "reason": "H-8 cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged. An operator or alerting read, not a page \u2014 the weekly digest renders its own cost line."
+  }
+ ]
 }

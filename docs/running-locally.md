@@ -69,10 +69,18 @@ cloud-sql-proxy --credentials-file <service-account.json> --port 5432 \
 ```
 
 and a `.env` next to the checkout (`cp .env.example .env` and fill it in). The DSN is derived from
-`CLOUD_PROVIDER`; with `google` it is built from `GCP_HOST` / `GCP_PORT` / `GCP_DB` / `GCP_USER` /
-`GCP_PASSWORD` (set `GCP_HOST=127.0.0.1` to go through the proxy), with `aws` from the `RDS_*`
-equivalents. Secrets stay in `.env` (gitignored) or Secret Manager — never in a document, never in a
+`CLOUD_PROVIDER` **only** — `spotify_ai.config.settings.dsn_for()` is the single description of a
+connection string, and both engines plus the anchor probe are built from it. With `google` it is
+built from `GCP_HOST` / `GCP_PORT` / `GCP_DB` / `GCP_USER` / `GCP_PASSWORD` (set `GCP_HOST=127.0.0.1`
+to go through the proxy), with `aws` from the `RDS_*` equivalents, with `oracle`/`alibaba` from their
+own sections. Secrets stay in `.env` (gitignored) or Secret Manager — never in a document, never in a
 commit, and never echoed to a terminal you are sharing.
+
+> **`DATABASE_URL` is not read by the app.** An older `.env` in this checkout still carries a
+> `DATABASE_URL` pointing at a dead Heroku instance (roadmap KI-NEW-1 / A13). It is inert: nothing
+> in `src/` consults it, so `psql "$DATABASE_URL"` hanging does not mean the app cannot reach its
+> database. Read the DSN the app actually uses with `uv run python -c "from spotify_ai.config.settings import Settings, dsn_for; print(dsn_for(Settings(), async_driver=False))"`,
+> and delete the stale line locally if it keeps misleading you.
 
 Quick check that the database you picked is the one the app will use:
 

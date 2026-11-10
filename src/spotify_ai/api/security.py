@@ -56,6 +56,10 @@ UI_API_PREFIXES = (
     "/api/export",  # explore.html — CSV export of the current view
     "/api/search",  # insights.html — the library header's one search field (E-9)
     "/api/spotify/playlists/",  # recommend.html — playlist export and sync
+    # S2 · the live player: player.js polls state, sends commands, fetches
+    # the drawer's local audio features and the SDK token.  Page-owned, so a
+    # proven same-origin browser call carries no key (a key would be in the HTML).
+    "/api/spotify/player/",
 )
 
 
@@ -68,6 +72,13 @@ UI_ACTION_API_PATHS = (
     "/api/system/llm",  # chat.html — save provider/model/key (POST, DELETE)
     "/api/system/llm/test",  # chat.html — probe the chosen rail
     "/api/system/llm/key/clear",  # chat.html — forget a stored key
+    # settings.html — "Re-consent on Spotify" is a GET that starts the OAuth
+    # dance (302 to the broker/PKCE login).  It is our own button, it changes no
+    # state by itself, and a key cannot be carried by a top-level navigation.
+    "/api/spotify/connect",
+    # settings.html — "Disconnect" forgets the active account's stored token.
+    # POST, our own button, reversible by signing in again.
+    "/api/spotify/disconnect",
 )
 
 
@@ -101,6 +112,15 @@ UI_READONLY_API_PATHS = (
     "/api/system/learning",
     "/api/system/llm",  # chat.html — the provider registry + active choice
     "/api/system/llm/health",  # chat.html — rail reachability for the header tooltip
+    # settings.html — the Spotify scope table reads who is connected and which
+    # scopes the token carries.  Read-only by construction (GET), and it is the
+    # page's own fetch: withholding it only makes the page lie about its state.
+    "/api/spotify/me",
+    "/api/spotify/capabilities",
+    # settings.html — the connection card: who we are connected as, what the
+    # token was granted, when it expires and whether /v1/me still proves it.
+    # Metadata only; the token value is never in the answer.
+    "/api/spotify/connection",
 )
 
 

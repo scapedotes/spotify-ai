@@ -20,6 +20,7 @@
   would read as "nothing came out".
 #}
 {% from "_macros.html" import surface_state, surface_state_block with context %}
+{% from "partials/_play_button.html" import play_pause_button, card_transport with context %}
 {% set _rows = releases.rows if releases else [] %}
 {% set _state = surface_state(_rows, db_offline) %}
 {% for release in _rows %}
@@ -42,6 +43,9 @@
     <a class="ui-btn ui-btn-secondary" href="{{ release.spotify_url }}"
        target="_blank" rel="noopener" data-release-spotify>Open on Spotify</a>
     {% endif %}
+    {# S2 · a release is a context, not one item: ▶ asks the device to play
+       the album (its context_uri) rather than a track list we do not hold. #}
+    {{ card_transport(release.album_uri, release.artist_name, release.name, queue=false) }}
   </div>
 </li>
 {% endfor %}

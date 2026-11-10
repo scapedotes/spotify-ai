@@ -18,15 +18,22 @@ and stored at ``app.state.chat_services``.  Endpoints retrieve them via the
 ``_services()`` helper.
 """
 
+import inspect
 import json
 import logging
+import time
+import zlib
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sse_starlette.sse import EventSourceResponse
 
@@ -455,6 +462,22 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                         global_telemetry.track_sse_message()
                         yield _sse_event("memory", json.dumps(entry))
 
+                # S3 · the tool's structured artifact, emitted *after* the
+                # handler and *before* the text: the card is what makes the
+                # answer actionable (play a track, open the playlist), and the
+                # order lets the browser draw it while the sentence streams in.
+                # The type is read off the artifact rather than asserted here, so
+                # a future artifact ships server-side without breaking a client
+                # that does not know it yet — and a client that does know one the
+                # server has not shipped yet simply never sees it.
+                artifact = getattr(handler_result, "artifact", None)
+                if isinstance(artifact, dict):
+                    artifact_type = artifact.get("type")
+                    if artifact_type in ARTIFACT_EVENT_TYPES:
+                        lifecycle.record_message()
+                        global_telemetry.track_sse_message()
+                        yield _sse_event(artifact_type, json.dumps(artifact))
+
                 # Step 2: Generate natural language response.
                 # Some handlers (e.g. SQLQueryHandler) already produce a final
                 # NL answer during router.route() — use it directly to avoid a
@@ -466,6 +489,17 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 lifecycle.record_message()
                 global_telemetry.track_sse_message()
                 yield _sse_event("text", answer)
+
+                # S4's contract, landed defensively (S3): the pill the bubble
+                # carries after the answer says how many memories the turn
+                # recalled.  ``used_memories`` is *optional* — the injector grew
+                # it for the pill, and this turn must stream exactly the same on
+                # an injector that has never heard of it.
+                used = await _used_memories(injector)
+                if used:
+                    lifecycle.record_message()
+                    global_telemetry.track_sse_message()
+                    yield _sse_event("memory_used", json.dumps(used))
 
                 # Record the turn in memory (prompt context) and durably (history UI)
                 active_provider = getattr(svc.llm, "_active_provider", None)
@@ -762,6 +796,66 @@ async def delete_chat_session(session_id: str) -> dict[str, Any]:
     return {"deleted": True, "session_id": session_id}
 
 
+#: The artifact ``type`` values that pass through to the browser as their own SSE
+#: event.  A closed list on purpose: an artifact type nobody renders is a silent
+#: no-op in the client, and an open list would let a handler's typo become a
+#: stream event no code path has ever tested.
+ARTIFACT_EVENT_TYPES = frozenset({"playlist", "player"})
+
+
+async def _used_memories(injector: Any) -> dict[str, Any] | None:
+    """The memories this turn recalled, as the ``memory_used`` payload.
+
+    ``MemoryInjector`` records the recall for the chat pill as
+    ``used_memories`` — either the rows themselves or a zero-argument callable
+    returning them (sync or async; a store that has to be asked is a store that
+    can be asked lazily).  None of that exists yet on every injector, so the
+    lookup is a ``getattr`` and a shape-tolerant normalisation rather than an
+    assumption: an injector without the attribute emits nothing, which is the
+    same stream an older server produced.
+
+    Returns:
+        ``{"count": n, "memories": [{"id", "text", "category", "confidence"}]}``,
+        or ``None`` when there is nothing to report (including a zero count — a
+        "0 memories used" chip is noise, not information).
+    """
+    source = getattr(injector, "used_memories", None)
+    if source is None:
+        return None
+    try:
+        payload = source() if callable(source) else source
+        if inspect.isawaitable(payload):
+            payload = await payload
+    except Exception:  # noqa: BLE001 — the pill is decoration, the reply is not
+        logger.warning("Reading used memories failed; answering without the pill.")
+        return None
+
+    rows: Any = payload
+    if isinstance(payload, dict):
+        rows = payload.get("memories")
+    # Anything that is not a sequence of rows is not a recall result — a mock, a
+    # sentinel, a store that answered ``True``.  Refusing it here is what keeps a
+    # test double (or a half-built injector) from breaking the stream.
+    if not isinstance(rows, (list, tuple)):
+        return None
+
+    memories: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        memories.append(
+            {
+                "id": row.get("id"),
+                "text": row.get("text") or row.get("content") or "",
+                "category": row.get("category") or row.get("memory_type"),
+                "confidence": row.get("confidence"),
+            }
+        )
+    if not memories:
+        return None
+    return {"count": len(memories), "memories": memories}
+
+
 # ---------------------------------------------------------------------------
 # SSE helper
 # ---------------------------------------------------------------------------
@@ -776,3 +870,612 @@ def _sse_event(event_type: str, content: str = "") -> dict[str, str]:
     if content:
         payload["content"] = content
     return {"data": json.dumps(payload)}
+
+
+# ---------------------------------------------------------------------------
+# GET /api/chat/suggestions — the welcome's chips, built from real data
+# ---------------------------------------------------------------------------
+#
+# A starter prompt that names nothing is a placeholder; a starter prompt that
+# names what the owner actually played is the difference between an empty
+# search box and a conversation.  So the chips are *derived* on every request
+# from the listening history, the last 30 days of top artists/tracks, the last
+# chat intent, and whether a Spotify token exists at all — and every chip says
+# which of those produced it (``why``), so a suggestion that sounds invented
+# can be checked against the data instead of argued about.
+#
+# Two rules this section keeps:
+#
+# * **no invented names.**  Every artist/track in a chip's label came out of a
+#   row this request read.  When the database cannot be read, the endpoint
+#   says so (``degraded`` + ``explanation``) and returns a small generic set
+#   flagged ``kind="fallback"`` — never a plausible-looking artist nobody
+#   played.
+# * **two opens differ.**  The pool is rotated by a cheap deterministic offset
+#   (a 45 s time bucket + a per-session counter + a CRC of the session id), and
+#   a per-session fingerprint guard rotates once more if the rotation ever
+#   repeated itself.  ``test_chat_suggestions.py`` asserts the second call is
+#   never byte-identical to the first.
+# ---------------------------------------------------------------------------
+
+SUGGESTION_SURFACES = ("page", "sheet")
+SUGGESTION_RECENT_PLAYS = 60
+SUGGESTION_LOOKBACK_DAYS = 30
+SUGGESTION_REDISCOVER_DAYS = 60
+#: How many consecutive calls share a rotation bucket.  Short enough that a
+#: person re-opening the sheet a minute later sees a different set, long enough
+#: that two surfaces drawn in the same second agree on one offset.
+SUGGESTION_ROTATION_SECONDS = 45
+
+#: Generic starters, used only when the data cannot be read.  Deliberately
+#: about the *shape* of a question rather than about any artist: there is
+#: nothing here that could be mistaken for a fact about the owner's listening.
+FALLBACK_SUGGESTIONS: tuple[dict[str, str], ...] = (
+    {
+        "label": "What did I listen to most this month?",
+        "query": "What artists did I listen to most this month?",
+        "kind": "fallback",
+        "why": "a generic starter — your listening data could not be read just now",
+    },
+    {
+        "label": "My top tracks of all time",
+        "query": "Show me my top 10 tracks of all time",
+        "kind": "fallback",
+        "why": "a generic starter — your listening data could not be read just now",
+    },
+    {
+        "label": "Morning vs evening listening",
+        "query": "What genre do I listen to most in the morning?",
+        "kind": "fallback",
+        "why": "a generic starter — your listening data could not be read just now",
+    },
+    {
+        "label": "Weekdays vs weekends",
+        "query": "Compare my listening on weekdays vs weekends",
+        "kind": "fallback",
+        "why": "a generic starter — your listening data could not be read just now",
+    },
+)
+
+#: Generic prompts used to top a short pool up to ``limit``.  ``kind="general"``
+#: rather than ``fallback``: the data *was* read, it simply did not produce
+#: enough specific chips.
+GENERAL_SUGGESTIONS: tuple[dict[str, str], ...] = (
+    {
+        "label": "What changed lately?",
+        "query": "What has changed in my listening in the last month?",
+        "kind": "general",
+        "why": "a general prompt — your recent history did not suggest anything sharper",
+    },
+    {
+        "label": "Listening by time of day",
+        "query": "When during the day do I listen to the most music?",
+        "kind": "general",
+        "why": "a general prompt — your recent history did not suggest anything sharper",
+    },
+    {
+        "label": "Artists I have drifted from",
+        "query": "Which artists did I listen to heavily before but not lately?",
+        "kind": "general",
+        "why": "a general prompt — your recent history did not suggest anything sharper",
+    },
+)
+
+#: A last-turn intent is a signal about what the owner is doing, not a topic to
+#: repeat: the prompt it produces asks the *next* question in that vein.
+INTENT_PROMPTS: dict[str, tuple[str, str]] = {
+    "playback_control": (
+        "What would I put on right now?",
+        "What should I put on right now, given what I have been playing?",
+    ),
+    "create_playlist": (
+        "Make a playlist from this month",
+        "Make me a playlist from what I listened to this month",
+    ),
+    "playlist_creation": (
+        "Make a playlist from this month",
+        "Make me a playlist from what I listened to this month",
+    ),
+    "recommend": (
+        "What should I listen to next?",
+        "Recommend something I have not played in a while",
+    ),
+    "query_db": (
+        "Keep digging into my history",
+        "What else stands out in my listening history this year?",
+    ),
+}
+
+#: Which kinds lead on which surface.  The page is a reading surface, so the
+#: analytics chips lead; the sheet is a layer over whatever the owner was
+#: doing, so the one-tap actions do.
+SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
+    "page": (
+        "top_artist",
+        "top_track",
+        "recent_play",
+        "rediscover",
+        "intent",
+        "action",
+        "read_only",
+        "general",
+    ),
+    "sheet": (
+        "action",
+        "recent_play",
+        "top_track",
+        "top_artist",
+        "intent",
+        "rediscover",
+        "read_only",
+        "general",
+    ),
+}
+
+#: Per-session rotation bookkeeping.  Bounded so a long-lived process cannot
+#: grow it without limit; the cost of forgetting an entry is one repeat, never
+#: a wrong answer.
+_ROTATION_COUNTER: dict[str, int] = {}
+_ROTATION_LAST: dict[str, tuple[str, ...]] = {}
+_ROTATION_MAX_KEYS = 512
+
+
+@dataclass
+class SuggestionFacts:
+    """Everything the builder is allowed to know, read once per request.
+
+    Kept as plain dictionaries rather than ORM rows so the builder is a pure
+    function: ``tests/test_chat_suggestions.py`` seeds it directly and asserts
+    on the output without a database, a server or a clock.
+    """
+
+    #: Newest plays, ``{"track", "artist", "uri", "ts"}`` — newest first.
+    plays: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    #: Last 30 days, ``{"name", "plays"}`` — most played first.
+    top_artists: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    #: Last 30 days, ``{"name", "artist", "uri", "plays"}``.
+    top_tracks: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    #: The intent of the owner's most recent chat turn, when one was stored.
+    last_intent: str | None = None
+    #: Whether ``spotify_tokens`` holds a row — i.e. whether acting is possible.
+    has_token: bool = False
+    #: Tracks with no play in the rediscovery window, and the library size.
+    rediscover_count: int = 0
+    total_tracks: int = 0
+    #: Why the facts are empty, when they are.
+    unavailable_reason: str | None = None
+
+
+def _clean_name(value: Any) -> str:
+    """A usable display name, or ``""``.  Never a placeholder for a real name."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())
+
+
+def _int_or_zero(value: Any) -> int:
+    try:
+        return int(value)
+    except TypeError, ValueError:
+        return 0
+
+
+def _rotate(pool: list[dict[str, Any]], offset: int) -> list[dict[str, Any]]:
+    """Rotate *pool* by *offset* — a different slice per call, same members."""
+    if not pool:
+        return []
+    step = offset % len(pool)
+    return pool[step:] + pool[:step]
+
+
+def _weekday_signal(plays: list[dict[str, Any]]) -> tuple[str, int] | None:
+    """The weekday with the most plays among the recent rows, and that count."""
+    counts: dict[str, int] = {}
+    order: list[str] = []
+    for row in plays:
+        ts = row.get("ts")
+        if not isinstance(ts, datetime):
+            continue
+        name = ts.strftime("%A")
+        if name not in counts:
+            counts[name] = 0
+            order.append(name)
+        counts[name] += 1
+    if not counts:
+        return None
+    best = max(order, key=lambda name: (counts[name], -order.index(name)))
+    return best, counts[best]
+
+
+def build_suggestions(
+    facts: SuggestionFacts,
+    *,
+    surface: str = "page",
+    limit: int = 4,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Turn *facts* into at most *limit* chips, rotated by *offset*.
+
+    Pure: no database, no clock, no randomness.  Every chip is
+    ``{"label", "query", "kind", "why"}``; a chip that can act without a chat
+    turn also carries ``action`` (and ``uri`` for ``play_uri``).
+    """
+    limit = max(1, min(int(limit), 8))
+    surface = surface if surface in SUGGESTION_SURFACES else "page"
+    pool: list[dict[str, Any]] = []
+
+    # ── The last 30 days' top artists ───────────────────────────────────
+    for row in facts.top_artists[:2]:
+        name = _clean_name(row.get("name"))
+        plays = _int_or_zero(row.get("plays"))
+        if not name or plays <= 0:
+            continue
+        pool.append(
+            {
+                "label": f"Dig into {name}",
+                "query": f"What do I listen to most from {name}, and when did I last play them?",
+                "kind": "top_artist",
+                "why": f"you played {name} {plays} times in the last 30 days",
+            }
+        )
+
+    # ── The last 30 days' top tracks ────────────────────────────────────
+    for row in facts.top_tracks[:2]:
+        name = _clean_name(row.get("name"))
+        artist = _clean_name(row.get("artist"))
+        plays = _int_or_zero(row.get("plays"))
+        if not name or plays <= 0:
+            continue
+        byline = f" by {artist}" if artist else ""
+        pool.append(
+            {
+                "label": f"Play history for {name}",
+                "query": f'How often did I play "{name}"{byline}?',
+                "kind": "top_track",
+                "why": f"you played it {plays} times in the last 30 days",
+            }
+        )
+
+    # ── The weekday the recent rows actually cluster on ─────────────────
+    weekday = _weekday_signal(facts.plays)
+    if weekday is not None:
+        day, count = weekday
+        unit = "track" if count == 1 else "tracks"
+        pool.append(
+            {
+                "label": f"What I played on {day}",
+                "query": f"What did I play on {day}?",
+                "kind": "recent_play",
+                "why": f"you played {count} {unit} on {day}",
+            }
+        )
+
+    # ── Tracks the library holds but the last two months do not ─────────
+    if facts.rediscover_count > 0:
+        total = max(facts.total_tracks, facts.rediscover_count)
+        pool.append(
+            {
+                "label": "What have I not played in a while?",
+                "query": "Which tracks have I not played in the last two months?",
+                "kind": "rediscover",
+                "why": (
+                    f"{facts.rediscover_count} of your {total} tracks have had "
+                    f"no play in {SUGGESTION_REDISCOVER_DAYS} days"
+                ),
+            }
+        )
+
+    # ── The last turn's intent: the next question in that vein ──────────
+    intent = (facts.last_intent or "").strip().lower()
+    if intent in INTENT_PROMPTS:
+        label, query = INTENT_PROMPTS[intent]
+        pool.append(
+            {
+                "label": label,
+                "query": query,
+                "kind": "intent",
+                "why": f"your last chat turn was classified as {intent}",
+            }
+        )
+
+    # ── Acting, only when a token makes acting possible ─────────────────
+    recent = facts.plays[0] if facts.plays else None
+    recent_track = _clean_name(recent.get("track")) if recent else ""
+    recent_artist = _clean_name(recent.get("artist")) if recent else ""
+    recent_uri = _clean_name(recent.get("uri")) if recent else ""
+    if facts.has_token:
+        pool.append(
+            {
+                "label": "Pause my music",
+                "query": "Pause my music",
+                "kind": "action",
+                "why": "Spotify is connected — this sends a real pause to your device",
+                "action": "pause",
+            }
+        )
+        if recent_track:
+            byline = f" by {recent_artist}" if recent_artist else ""
+            chip = {
+                "label": f"Play {recent_track}",
+                "query": f"Play {recent_track}{byline}",
+                "kind": "action",
+                "why": f"the newest play in your history is {recent_track}{byline}",
+                "action": "play_uri",
+            }
+            if recent_uri.startswith("spotify:track:"):
+                chip["uri"] = recent_uri
+            pool.append(chip)
+    else:
+        pool.append(
+            {
+                "label": "What could I make from this month?",
+                "query": "Suggest a playlist from what I listened to this month",
+                "kind": "read_only",
+                "why": "no Spotify token is connected — this only reads your history",
+            }
+        )
+        pool.append(
+            {
+                "label": "Why can't I control playback?",
+                "query": "Why can't the assistant control my Spotify playback?",
+                "kind": "read_only",
+                "why": "spotify_tokens is empty — playback control needs a connected token",
+            }
+        )
+
+    # ── Lead with the kinds this surface is for, then rotate ────────────
+    priority = SURFACE_PRIORITY.get(surface, SURFACE_PRIORITY["page"])
+    pool.sort(
+        key=lambda chip: (
+            priority.index(chip["kind"]) if chip["kind"] in priority else len(priority)
+        )
+    )
+
+    selected = _rotate(pool, offset)[:limit]
+
+    # Top the list up — with honest general prompts, never with invented data.
+    if len(selected) < limit:
+        for general in GENERAL_SUGGESTIONS:
+            if len(selected) >= limit:
+                break
+            if any(chip["query"] == general["query"] for chip in selected):
+                continue
+            selected.append(dict(general))
+    return [dict(chip) for chip in selected]
+
+
+def _rotation_key(request: Request, session_id: str | None) -> str:
+    """Whose rotation is this — the chat session, or the owner's identity."""
+    if session_id:
+        return session_id
+    try:
+        from spotify_ai.api.session import get_session_settings
+        from spotify_ai.services.chat_thread import owner_thread_id
+
+        return owner_thread_id(get_session_settings(request))
+    except Exception:  # noqa: BLE001 — an unnamed session still rotates
+        return "anonymous"
+
+
+def _next_rotation_offset(key: str) -> int:
+    """A cheap determinant that differs on every call for one session."""
+    if len(_ROTATION_COUNTER) > _ROTATION_MAX_KEYS:
+        _ROTATION_COUNTER.clear()
+        _ROTATION_LAST.clear()
+    seen = _ROTATION_COUNTER.get(key, 0)
+    _ROTATION_COUNTER[key] = seen + 1
+    bucket = int(time.time() // SUGGESTION_ROTATION_SECONDS)
+    return bucket + seen + (zlib.crc32(key.encode("utf-8")) & 0xFFFF)
+
+
+async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFacts:
+    """Read the real data the chips are built from, in one short session.
+
+    Its own connection and its own short timeout path: a database that is slow
+    here must not hold the welcome screen open.  Any failure is the caller's to
+    turn into the degraded, honestly-labelled fallback.
+    """
+    from spotify_ai.db.models import (
+        Artist,
+        ChatMessage,
+        ListeningHistory,
+        SpotifyToken,
+        Track,
+    )
+    from spotify_ai.db.session import async_session_factory
+
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=SUGGESTION_LOOKBACK_DAYS)
+    rediscover_cutoff = now - timedelta(days=SUGGESTION_REDISCOVER_DAYS)
+
+    facts = SuggestionFacts()
+    async with async_session_factory() as db:
+        recent_rows = (
+            await db.execute(
+                select(
+                    Track.name.label("track"),
+                    Artist.name.label("artist"),
+                    Track.spotify_uri.label("uri"),
+                    ListeningHistory.ts.label("ts"),
+                )
+                .join(Track, Track.id == ListeningHistory.track_id)
+                .outerjoin(Artist, Artist.id == Track.artist_id)
+                .order_by(ListeningHistory.ts.desc())
+                .limit(SUGGESTION_RECENT_PLAYS)
+            )
+        ).all()
+        for row in recent_rows:
+            facts.plays.append(
+                {
+                    "track": row.track,
+                    "artist": row.artist,
+                    "uri": row.uri,
+                    "ts": row.ts,
+                }
+            )
+
+        artist_rows = (
+            await db.execute(
+                select(
+                    Artist.name.label("name"),
+                    func.count(ListeningHistory.id).label("plays"),
+                )
+                .join(Track, Track.artist_id == Artist.id)
+                .join(ListeningHistory, ListeningHistory.track_id == Track.id)
+                .where(ListeningHistory.ts >= cutoff)
+                .group_by(Artist.name)
+                .order_by(func.count(ListeningHistory.id).desc())
+                .limit(5)
+            )
+        ).all()
+        facts.top_artists = [
+            {"name": row.name, "plays": row.plays} for row in artist_rows
+        ]
+
+        track_rows = (
+            await db.execute(
+                select(
+                    Track.name.label("name"),
+                    Artist.name.label("artist"),
+                    Track.spotify_uri.label("uri"),
+                    func.count(ListeningHistory.id).label("plays"),
+                )
+                .join(ListeningHistory, ListeningHistory.track_id == Track.id)
+                .outerjoin(Artist, Artist.id == Track.artist_id)
+                .where(ListeningHistory.ts >= cutoff)
+                .group_by(Track.name, Artist.name, Track.spotify_uri)
+                .order_by(func.count(ListeningHistory.id).desc())
+                .limit(5)
+            )
+        ).all()
+        facts.top_tracks = [
+            {
+                "name": row.name,
+                "artist": row.artist,
+                "uri": row.uri,
+                "plays": row.plays,
+            }
+            for row in track_rows
+        ]
+
+        intent_stmt = (
+            select(ChatMessage.intent)
+            .where(ChatMessage.intent.is_not(None))
+            .order_by(ChatMessage.id.desc())
+            .limit(1)
+        )
+        if session_id:
+            intent_stmt = intent_stmt.where(ChatMessage.session_id == session_id)
+        last_intent = (await db.execute(intent_stmt)).scalar_one_or_none()
+        facts.last_intent = last_intent
+
+        facts.has_token = (
+            await db.execute(select(SpotifyToken.id).limit(1))
+        ).first() is not None
+
+        facts.total_tracks = (
+            await db.execute(select(func.count(Track.id)))
+        ).scalar() or 0
+        played_recently = select(ListeningHistory.track_id).where(
+            ListeningHistory.ts >= rediscover_cutoff,
+            ListeningHistory.track_id.is_not(None),
+        )
+        facts.rediscover_count = (
+            await db.execute(
+                select(func.count(Track.id)).where(Track.id.not_in(played_recently))
+            )
+        ).scalar() or 0
+
+    return facts
+
+
+@router.get("/suggestions", summary="Welcome chips built from real listening data")
+async def chat_suggestions(
+    request: Request,
+    surface: str = Query("page", description="page | sheet"),
+    limit: int = Query(4, ge=1, le=8, description="How many chips to return"),
+    session_id: str | None = Query(
+        None, description="Chat session the rotation belongs to (optional)"
+    ),
+) -> JSONResponse:
+    """The suggested prompts for a welcome screen, rotated per open.
+
+    ``Cache-Control: no-store`` is part of the contract: a chip is a statement
+    about the owner's data *now*, and a cached one would be a stale claim
+    about what they listened to.
+    """
+    surface = surface if surface in SUGGESTION_SURFACES else "page"
+    key = _rotation_key(request, session_id)
+    offset = _next_rotation_offset(key)
+
+    degraded = False
+    explanation: str | None = None
+    facts = SuggestionFacts()
+    if not getattr(request.app.state, "db_available", True):
+        degraded = True
+        explanation = (
+            "Your database is unreachable right now, so these are generic "
+            "starters — the assistant will answer the same questions from "
+            "cached context where it can."
+        )
+    else:
+        try:
+            facts = await load_suggestion_facts(session_id)
+            if not facts.plays and not facts.top_artists and not facts.top_tracks:
+                degraded = True
+                explanation = (
+                    "There is no listening history to draw on yet, so these are "
+                    "generic starters — import your Spotify history and they "
+                    "will name what you actually played."
+                )
+        except (
+            DatabaseTimeoutError,
+            DatabaseUnavailableError,
+            OperationalError,
+            DBAPIError,
+        ):
+            logger.warning("Chat suggestions: database unavailable; degrading")
+            degraded = True
+            explanation = (
+                "Your database did not answer in time, so these are generic "
+                "starters rather than prompts about your listening."
+            )
+        except Exception:  # noqa: BLE001 — the welcome must always render
+            logger.warning("Chat suggestions: could not read listening data")
+            degraded = True
+            explanation = (
+                "Your listening data could not be read just now, so these are "
+                "generic starters rather than prompts about what you played."
+            )
+
+    if degraded:
+        pool = [dict(chip) for chip in FALLBACK_SUGGESTIONS]
+        selected = pool[: max(1, min(limit, len(pool)))]
+    else:
+        selected = build_suggestions(facts, surface=surface, limit=limit, offset=offset)
+
+    # A rotation can only repeat when the pool is smaller than it looks
+    # (one distinct chip, or a limit that covers the whole pool and the offset
+    # landed on the same slice).  The guard is cheap and makes "never twice in
+    # a row" true rather than likely.
+    fingerprint = tuple(chip["query"] for chip in selected)
+    if _ROTATION_LAST.get(key) == fingerprint and not degraded:
+        selected = build_suggestions(
+            facts, surface=surface, limit=limit, offset=offset + 1
+        )
+        fingerprint = tuple(chip["query"] for chip in selected)
+    _ROTATION_LAST[key] = fingerprint
+
+    return JSONResponse(
+        content={
+            "surface": surface,
+            "limit": limit,
+            "degraded": degraded,
+            "explanation": explanation,
+            "suggestions": selected,
+        },
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+        },
+    )

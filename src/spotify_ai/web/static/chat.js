@@ -42,6 +42,11 @@
   "use strict";
 
   var QUERY_URL = "/api/chat/query";
+  // L2 · the welcome's chips are derived on the server from real listening
+  // data; this is the one endpoint the composer's starter block talks to.
+  var SUGGESTIONS_URL = "/api/chat/suggestions";
+  //: How many chips a welcome shows, both surfaces.
+  var SUGGESTION_LIMIT = 4;
 
   // LLM-1 · the chat's model is a runtime choice, not a deploy.  The server is
   // authoritative (``llm.json`` under the runtime dir, mode 0600); this module
@@ -64,6 +69,27 @@
     unknown: "unknown",
   };
 
+  // S3 · the model picker's provider tabs.  Each tab is a *view* over the
+  // registry ``GET /api/system/llm`` already returns — there is no second
+  // catalogue here, so a provider the registry gains appears under a tab
+  // without a code change.  The match is a substring test over the provider
+  // key, its label and its default model, because that is all the registry
+  // states; a provider that matches nothing lands under "Other" rather than
+  // disappearing.
+  var MODEL_TABS = [
+    { key: "litellm", label: "LiteLLM", match: /litellm/i },
+    { key: "opencode", label: "OpenCode Go", match: /opencode/i },
+    { key: "9router", label: "9Router", match: /9router|nine[ _-]?router/i },
+    { key: "gemini", label: "Gemini", match: /gemini|google|vertex/i },
+    { key: "deepseek", label: "DeepSeek", match: /deepseek/i },
+  ];
+
+  // S3 · the tool-progress pill's vocabulary.  One place, so a pill and a tool
+  // call cannot disagree about what is running.
+  var TOOL_PILL_PLAYLIST = "\ud83c\udfb5 Creating Spotify playlist\u2026";
+  var TOOL_PILL_MEMORY = "\ud83e\udde0 Recalling memories\u2026";
+  var TOOL_PILL_MEMORY_COUNT = "\ud83e\udde0 Recalling %n memories\u2026";
+
   var runtimeModel = null; // the active selection, or null for the env rail
   var providerRegistry = null; // GET /api/system/llm → providers
   var defaultModel = ""; // the deployment's model, for the "no choice" label
@@ -75,9 +101,26 @@
     fn(runtimeModel);
   }
 
-  /** Publish a selection to every bound surface. */
+  /**
+   * Publish a selection to every bound surface, and remember it locally.
+   *
+   * The server keeps the authoritative choice (``llm.json``); ``window.Store``
+   * keeps the *page's* copy so the floating sheet and the /chat page agree the
+   * moment either is opened, without a second round-trip.  Nothing else is
+   * written — the picker's search text and tab stay in memory.
+   */
   function announceModel(selection) {
     runtimeModel = selection || null;
+    if (selection && selection.provider && selection.model && window.Store) {
+      try {
+        window.Store.set("model", {
+          provider: selection.provider,
+          model: selection.model,
+        });
+      } catch (err) {
+        /* storage disabled: the in-page copy still stands */
+      }
+    }
     modelWatchers.forEach(function (fn) {
       try {
         fn(runtimeModel);
@@ -274,6 +317,22 @@
     var modelTestBtn = role(root, "model-test");
     var modelClearKeyBtn = role(root, "model-clear-key");
     var modelResetBtn = role(root, "model-reset");
+    // S3 · the searchable picker: provider tabs, the instant search box, and the
+    // option list the two of them filter.
+    var modelTabsEl = role(root, "model-tabs");
+    var modelSearchEl = role(root, "model-search");
+    var modelOptionsEl = role(root, "model-options");
+
+    // L2 · the composer's own furniture: derived starters, the progress strip,
+    // the + menu, the command chips that light up, and the model pill.
+    var suggestionsEl = role(root, "suggestions");
+    var suggestionsNote = role(root, "suggestions-note");
+    var progressEl = role(root, "progress");
+    var progressLabel = role(root, "progress-label");
+    var plusToggle = role(root, "plus-toggle");
+    var plusMenu = role(root, "plus-menu");
+    var commandChips = root.querySelectorAll("[data-chat-role='command-chips'] .chat-command-chip");
+    var modelPill = role(root, "model-pill");
 
     // LLM-1 · header rail bar + the Memory view it switches to.
     var railbar = role(root, "railbar");
@@ -317,6 +376,13 @@
       railHealthLoaded: false,
       railHealth: null,
       tooltipRail: null,
+      // S3 · the picker's own view state: which tab is showing, and what the
+      // search box currently says.  Local to the page on purpose — the *choice*
+      // is persisted (window.Store "model"), the browsing is not.
+      modelTab: "all",
+      modelQuery: "",
+      // L2 · the welcome's derived starters, and whether one request is out.
+      suggestionsLoading: false,
     };
     // The surface states its own context, so a test (or the console) can read
     // it off the element instead of guessing at the chip's attributes.
@@ -369,6 +435,11 @@
       root.setAttribute("data-chat-streaming", on ? "true" : "false");
       if (stopBtn) stopBtn.hidden = !on;
       if (sendBtn) sendBtn.disabled = on || !(input && input.value.trim());
+      // L2 · the strip above the field narrates the turn while it runs and
+      // disappears the moment it is over — a spinner that outlives its work is
+      // a lie about what the assistant is doing.
+      if (on) setProgress("Thinking…");
+      else setProgress(null);
     }
 
     // U-6 · follow the newest turn only while the reader is already there.  A
@@ -523,8 +594,72 @@
 
     // ── Errors ───────────────────────────────────────────────────────────
 
+    /**
+     * L2 · what a refused tool action actually means, in the owner's terms.
+     *
+     * These are the reasons the handlers emit (``ai/handlers/*``), not invented
+     * copy: an unknown reason falls through to the payload's own ``detail``,
+     * and a reason with no mapping is shown verbatim rather than softened into
+     * "something went wrong".
+     */
+    var TOOL_FAILURE_TEXT = {
+      no_token:
+        "No Spotify token is connected, so nothing was sent to a device. Connect Spotify in Settings.",
+      missing_scope:
+        "The Spotify token is missing a scope this action needs. Re-consent on the Settings page.",
+      no_device:
+        "No active Spotify device. Open Spotify on a phone, desktop or the web, then try again.",
+      unsupported: "This build does not support that playback command yet.",
+      unknown_action: "That is not a command this build understands.",
+      bad_parameters: "That command's parameters were not valid — nothing was sent.",
+      read_failed: "Spotify did not answer the read-back, so the device state is unknown.",
+      command_failed: "Spotify refused the command; nothing changed.",
+    };
+
+    /** Remove a previously appended Settings link, if any. */
+    function clearErrorLink() {
+      if (!errorEl) return;
+      var old = errorEl.querySelector(".chat-error-settings");
+      if (old) old.remove();
+    }
+
+    /**
+     * Show an error that names the real reason from a tool payload.
+     *
+     * @param {object|string} payload — the SSE/Fetch payload, or a plain string
+     * @param {string} [fallback] — used when the payload names no reason
+     */
+    function showToolFailure(payload, fallback) {
+      var data = payload && typeof payload === "object" ? payload : {};
+      var reason =
+        (typeof payload === "string" && payload) ||
+        data.reason ||
+        data.error ||
+        data.detail ||
+        fallback ||
+        "The action failed.";
+      var message = TOOL_FAILURE_TEXT[reason];
+      if (!message) {
+        // A reason this build has no sentence for still gets printed: the
+        // owner can quote it, and a maintainer can grep it.
+        message =
+          (typeof reason === "string" ? reason : "The action failed.") +
+          (data.detail && data.detail !== reason ? " — " + data.detail : "");
+      }
+      showError(message, false);
+      if (errorEl && errorEl.isConnected !== false) {
+        var link = document.createElement("a");
+        link.className = "chat-error-settings";
+        link.href = "/settings";
+        link.setAttribute("data-chat-role", "error-settings");
+        link.textContent = "Open Settings";
+        errorEl.appendChild(link);
+      }
+    }
+
     function showError(message, retry) {
       if (!errorEl) return;
+      clearErrorLink();
       if (errorText) errorText.textContent = message;
       errorEl.hidden = false;
       if (errorRetry) {
@@ -545,6 +680,72 @@
       if (errorRetry) errorRetry.hidden = true;
     }
 
+    // ── Tool-progress pills (S3) ─────────────────────────────────────────
+    //
+    // A tool that takes a second is the difference between "the chat is
+    // thinking" and "the chat is doing something to my account".  The pill says
+    // which, in the tool's own words, and it goes away the moment the tool's
+    // result arrives — a spinner that outlives its work is a lie.
+
+    /** The bubble's progress pill, created on first use. */
+    function toolPillEl(bubble) {
+      var pill = bubble.querySelector('[data-chat-role="tool-progress"]');
+      if (pill) return pill;
+      pill = document.createElement("div");
+      pill.className = "chat-tool-progress";
+      pill.setAttribute("data-chat-role", "tool-progress");
+      pill.setAttribute("role", "status");
+      pill.setAttribute("aria-live", "polite");
+      var content = bubble.querySelector(".chat-msg-content");
+      bubble.insertBefore(pill, content || null);
+      return pill;
+    }
+
+    /** Replace the pill's label (the pill is one line by design). */
+    function setToolPill(bubble, label) {
+      if (!bubble || !label) return;
+      var pill = toolPillEl(bubble);
+      pill.textContent = label;
+      pill.hidden = false;
+    }
+
+    /** Remove the pill: the work it described is over, one way or the other. */
+    function clearToolPills(bubble) {
+      if (!bubble) return;
+      Array.prototype.forEach.call(
+        bubble.querySelectorAll('[data-chat-role="tool-progress"]'),
+        function (pill) {
+          pill.remove();
+        }
+      );
+    }
+
+    /** The pill's label for a tool name — the one place the vocabulary lives. */
+    function toolPillLabel(name) {
+      var lower = String(name || "").toLowerCase();
+      if (lower.indexOf("playlist") !== -1) return TOOL_PILL_PLAYLIST;
+      if (
+        lower.indexOf("memory") !== -1 ||
+        lower.indexOf("recall") !== -1 ||
+        lower.indexOf("hindsight") !== -1
+      ) {
+        return TOOL_PILL_MEMORY;
+      }
+      return "Running " + (name || "tool") + "\u2026";
+    }
+
+    /** Structured logging that does nothing when the console is not mounted. */
+    function debugLog(category, message, detail) {
+      if (!window.HermesDebug || typeof window.HermesDebug.log !== "function") {
+        return;
+      }
+      try {
+        window.HermesDebug.log(category, message, detail);
+      } catch (err) {
+        /* the console is an observer; it must never break the transcript */
+      }
+    }
+
     // ── The stream ───────────────────────────────────────────────────────
 
     function handleEvent(event, bubble) {
@@ -557,6 +758,9 @@
           // explanation.  A named intent stays, collapsed, so the owner can
           // open it when the answer surprises them.
           if (!content || /^unknown$/i.test(String(content).trim())) break;
+          // L2 · the strip says what the turn is doing, in the intent's own
+          // vocabulary, instead of a generic spinner.
+          setProgress(progressForIntent(content));
           var steps = thinkingContainer(bubble);
           var step = document.createElement("details");
           step.className = "thinking-step";
@@ -594,6 +798,12 @@
             toolStep.open = true;
             toolStep.innerHTML = "<summary>Tool: " + esc(name) + "</summary>" + body;
             container.appendChild(toolStep);
+            // S3 · the visible half: one line saying what is happening to the
+            // owner's Spotify account, instead of a generic "Thinking".
+            setToolPill(bubble, toolPillLabel(name));
+            // L2 · and in the strip above the composer, which is on screen
+            // even when the bubble's own pill has scrolled away.
+            setProgress(toolPillLabel(name));
           });
           scrollToBottom();
           break;
@@ -614,6 +824,165 @@
           scrollToBottom();
           break;
 
+        case "playlist": {
+          // S3 · the tool wrote a playlist: draw the card.  The payload is the
+          // one ``ai/handlers/playlist_handler.py`` produced, and the card is a
+          // web-app object — its track rows call the in-page player.
+          var playlistCard;
+          try {
+            playlistCard = JSON.parse(content);
+          } catch (_) {
+            playlistCard = null;
+          }
+          if (!playlistCard || typeof playlistCard !== "object") break;
+          if (playlistCard.type && playlistCard.type !== "playlist") break;
+
+          var slot = bubble.querySelector('[data-chat-role="playlist-slot"]');
+          if (!slot) {
+            slot = document.createElement("div");
+            slot.className = "chat-playlist-slot";
+            slot.setAttribute("data-chat-role", "playlist-slot");
+            var msgActions = bubble.querySelector('[data-chat-role="msg-actions"]');
+            bubble.insertBefore(slot, msgActions || null);
+          }
+          var cardApi = window.ChatPlaylistCard;
+          if (cardApi && typeof cardApi.render === "function") {
+            try {
+              if (!cardApi.render(playlistCard, slot)) slot.remove();
+            } catch (err) {
+              // A card that cannot draw must not take the answer with it.
+              console.error("chat: playlist card failed", err);
+              slot.remove();
+            }
+          } else {
+            // The card script is not on this page (an older cached bundle):
+            // say what was made, in plain text, and link to it.
+            var fallbackCard = document.createElement("p");
+            fallbackCard.className = "chat-playlist-fallback";
+            fallbackCard.textContent =
+              (playlistCard.name || "Playlist") +
+              (playlistCard.url ? " — " + playlistCard.url : "");
+            slot.appendChild(fallbackCard);
+          }
+          clearToolPills(bubble);
+          // L2 · a card in the transcript is easy to miss mid-answer; the toast
+          // is the confirmation that the playlist exists, with its real name
+          // and track count from the same payload.
+          var madeCount =
+            typeof playlistCard.track_count === "number"
+              ? playlistCard.track_count
+              : (playlistCard.tracks || []).length;
+          if (playlistCard.ok === false) {
+            showToolFailure(playlistCard, "Spotify refused to create the playlist.");
+          } else {
+            toast(
+              (playlistCard.name || "Playlist") +
+                " created" +
+                (madeCount ? " · " + madeCount + " tracks" : ""),
+              "ok"
+            );
+          }
+          setProgress(null);
+          scrollToBottom();
+          break;
+        }
+
+        case "player": {
+          // S3 · the transport tool acted.  The strip owns its own rendering, so
+          // this hands it the read-back state and nothing else; without a player
+          // on the page the event is a debug-console line, never an error.
+          var playerEvent;
+          try {
+            playerEvent = JSON.parse(content);
+          } catch (_) {
+            playerEvent = null;
+          }
+          if (!playerEvent || typeof playerEvent !== "object") break;
+          // L2 · the one shared place the play bar reads: the state the device
+          // reported, not the command that was hoped for.  L3's bar subscribes
+          // to this key, so a turn that pauses music moves the bar too.
+          if (playerEvent.state && window.Store && typeof window.Store.set === "function") {
+            try {
+              window.Store.set("player", playerEvent.state);
+            } catch (err) {
+              /* storage off: the player's own paint still happens below */
+            }
+          }
+          var playerApi = window.HermesPlayer;
+          if (
+            playerApi &&
+            typeof playerApi.sync === "function" &&
+            playerEvent.state
+          ) {
+            try {
+              playerApi.sync(playerEvent.state);
+            } catch (err) {
+              console.error("chat: player sync failed", err);
+            }
+          } else {
+            debugLog("Spotify SDK", "player event", playerEvent);
+          }
+          // L2 · a refused command is actionable, not an answer to read past.
+          if (playerEvent.ok === false) {
+            showToolFailure(playerEvent, "Spotify refused the playback command.");
+          }
+          setProgress(null);
+          clearToolPills(bubble);
+          break;
+        }
+
+        case "memory_used": {
+          // S4's pill; S3 emits the event and falls back to a plain chip so the
+          // turn reads the same before and after the pill lands.
+          var usedPayload;
+          try {
+            usedPayload = JSON.parse(content);
+          } catch (_) {
+            usedPayload = null;
+          }
+          if (!usedPayload || typeof usedPayload !== "object") break;
+          var usedCount =
+            typeof usedPayload.count === "number"
+              ? usedPayload.count
+              : (usedPayload.memories || []).length;
+          if (!usedCount) break;
+
+          var pillApi = window.HermesMemory;
+          var rendered = false;
+          if (pillApi && typeof pillApi.renderPill === "function") {
+            try {
+              pillApi.renderPill(bubble, usedPayload);
+              rendered = true;
+            } catch (err) {
+              console.error("chat: memory pill failed", err);
+            }
+          }
+          if (!rendered) {
+            var chip = document.createElement("span");
+            chip.className = "chat-memory-chip";
+            chip.setAttribute("data-chat-role", "memory-used-chip");
+            chip.textContent =
+              usedCount + " " + (usedCount === 1 ? "memory" : "memories") + " used";
+            chip.title = (usedPayload.memories || [])
+              .map(function (memory) {
+                return memory && memory.text ? memory.text : "";
+              })
+              .filter(Boolean)
+              .join("\n");
+            memoryContainer(bubble).appendChild(chip);
+          }
+          // The progress pill said "Recalling memories…" before the count was
+          // known; now it is known, so it says the number.
+          var progress = bubble.querySelector('[data-chat-role="tool-progress"]');
+          if (progress) {
+            progress.textContent = TOOL_PILL_MEMORY_COUNT.replace(
+              "%n",
+              String(usedCount)
+            );
+          }
+          break;
+        }
+
         case "sql":
           if (!current) break;
           current.sql += content;
@@ -630,18 +999,37 @@
           }
           current.assistantText += content;
           updateContent(content);
+          // The answer is arriving, so the tool that produced it is done.
+          clearToolPills(bubble);
           break;
 
         case "error":
           if (content) {
             hideLoading();
             removeBubble(bubble);
-            showError(content, true);
+            // L2 · a tool refusal can arrive as JSON (``{"reason": "no_token"}``)
+            // or as prose.  JSON with a reason gets the actionable sentence and
+            // the Settings link; prose is shown as the server wrote it.
+            var errorPayload = null;
+            if (typeof content === "string" && content.trim().charAt(0) === "{") {
+              try {
+                errorPayload = JSON.parse(content);
+              } catch (_) {
+                errorPayload = null;
+              }
+            }
+            if (errorPayload && typeof errorPayload === "object") {
+              showToolFailure(errorPayload, "The turn failed.");
+            } else {
+              showError(content, true);
+            }
+            setProgress(null);
           }
           break;
 
         case "done":
           hideLoading();
+          clearToolPills(bubble);
           if (current) {
             if (current.sql && !current.sqlFlushed) {
               insertSqlBlock(current.sql);
@@ -708,11 +1096,20 @@
         "data-chat-model",
         selection ? selection.provider : ""
       );
+      // L2 · the same choice, in the composer's own row: one glance, no panel.
+      paintModelPill();
     }
 
     /** Load the registry and the persisted choice, then paint the panel. */
     function loadModelConfig() {
       if (!modelPanel) return Promise.resolve(null);
+      // The stored choice paints first, so the panel never says "loading…" to an
+      // owner whose choice is already known — and the server's answer replaces
+      // it a moment later, which is what keeps the server authoritative.
+      if (!runtimeModel) {
+        var stored = readStoredModel();
+        if (stored) announceModel(stored);
+      }
       return fetch(LLM_URL, { headers: { Accept: "application/json" } })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
@@ -732,6 +1129,8 @@
           }
           announceModel(data.selection);
           syncModelControls();
+          paintModelTabs();
+          paintModelOptions();
           return data;
         })
         .catch(function (err) {
@@ -881,6 +1280,277 @@
         .catch(function (err) {
           setModelStatus("Reset failed: " + err.message, "error");
         });
+    }
+
+    // ── Searchable model picker (S3) ─────────────────────────────────────
+    //
+    // The panel's form is still there (a model id that the registry has never
+    // heard of must remain typeable), but the everyday path is now: type three
+    // letters, click the model, done.  Both paths POST the same body to the same
+    // endpoint — this is a faster front door, not a second protocol.
+
+    /** The stored model choice, or null — read once per surface. */
+    function readStoredModel() {
+      var api = window.Store;
+      if (!api || typeof api.get !== "function") return null;
+      var stored;
+      try {
+        stored = api.get("model", null);
+      } catch (err) {
+        return null;
+      }
+      if (!stored || !stored.provider || !stored.model) return null;
+      return { provider: stored.provider, model: stored.model };
+    }
+
+    /** The tab a registry row belongs to. */
+    function modelTabFor(row) {
+      var haystack = [row.provider, row.label, row.default_model]
+        .join(" ")
+        .toLowerCase();
+      for (var i = 0; i < MODEL_TABS.length; i++) {
+        if (MODEL_TABS[i].match.test(haystack)) return MODEL_TABS[i].key;
+      }
+      return "other";
+    }
+
+    /** Paint the tab bar from the registry (plus "All" and "Other"). */
+    function paintModelTabs() {
+      if (!modelTabsEl) return;
+      var rows = providerRegistry || [];
+      var present = {};
+      rows.forEach(function (row) {
+        present[modelTabFor(row)] = true;
+      });
+      var tabs = [{ key: "all", label: "All" }];
+      MODEL_TABS.forEach(function (tab) {
+        if (present[tab.key]) tabs.push({ key: tab.key, label: tab.label });
+      });
+      if (present.other) tabs.push({ key: "other", label: "Other" });
+
+      modelTabsEl.innerHTML = "";
+      tabs.forEach(function (tab) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "ui-chat-model-tab";
+        button.setAttribute("role", "tab");
+        button.setAttribute("data-model-tab", tab.key);
+        button.setAttribute(
+          "aria-selected",
+          state.modelTab === tab.key ? "true" : "false"
+        );
+        button.classList.toggle("is-active", state.modelTab === tab.key);
+        button.textContent = tab.label;
+        modelTabsEl.appendChild(button);
+      });
+    }
+
+    /** The registry rows the current tab + search text select. */
+    function visibleModelRows() {
+      var rows = providerRegistry || [];
+      var query = (state.modelQuery || "").toLowerCase();
+      return rows.filter(function (row) {
+        if (state.modelTab !== "all" && modelTabFor(row) !== state.modelTab) {
+          return false;
+        }
+        if (!query) return true;
+        return (
+          String(row.provider || "").toLowerCase().indexOf(query) !== -1 ||
+          String(row.label || "").toLowerCase().indexOf(query) !== -1 ||
+          String(row.default_model || "").toLowerCase().indexOf(query) !== -1
+        );
+      });
+    }
+
+    /** Paint the option list: one row per model, plus a raw-id escape. */
+    function paintModelOptions() {
+      if (!modelOptionsEl) return;
+      var rows = visibleModelRows();
+      var options = [];
+      rows.forEach(function (row) {
+        var models = row.models && row.models.length ? row.models : [row.default_model];
+        models.forEach(function (model) {
+          if (!model) return;
+          options.push({ row: row, model: model });
+        });
+      });
+
+      modelOptionsEl.innerHTML = "";
+      options.forEach(function (option) {
+        var row = option.row;
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "ui-chat-model-option";
+        button.setAttribute("role", "option");
+        button.setAttribute("data-model-provider", row.provider);
+        button.setAttribute("data-model-id", option.model);
+        var current =
+          runtimeModel &&
+          runtimeModel.provider === row.provider &&
+          runtimeModel.model === option.model;
+        button.setAttribute("aria-selected", current ? "true" : "false");
+        button.classList.toggle("is-active", !!current);
+
+        var name = document.createElement("span");
+        name.className = "ui-chat-model-option-name";
+        name.textContent = row.label;
+        button.appendChild(name);
+
+        var model = document.createElement("code");
+        model.className = "ui-chat-model-option-id";
+        model.textContent = option.model;
+        button.appendChild(model);
+
+        if (row.needs_key && !row.has_key) {
+          var hint = document.createElement("span");
+          hint.className = "ui-chat-model-option-hint";
+          hint.textContent = "key needed";
+          button.appendChild(hint);
+        }
+        modelOptionsEl.appendChild(button);
+      });
+
+      // A typed model id is a real choice even when the registry has no row for
+      // it: offer it as the last option rather than making the owner scroll
+      // back to the form.  The provider is the one the current tab (or the
+      // current selection) means — never a guess invented here.
+      var query = (state.modelQuery || "").trim();
+      var queryMatchesModel = options.some(function (option) {
+        return String(option.model).toLowerCase().indexOf(query.toLowerCase()) !== -1;
+      });
+      var fallbackProvider =
+        (rows.length && rows[0].provider) ||
+        (runtimeModel && runtimeModel.provider) ||
+        (providerRegistry && providerRegistry.length
+          ? providerRegistry[0].provider
+          : "");
+      var offerRaw =
+        query && query.indexOf(" ") === -1 && fallbackProvider && !queryMatchesModel;
+      if (offerRaw) {
+        var raw = document.createElement("button");
+        raw.type = "button";
+        raw.className = "ui-chat-model-option ui-chat-model-option-raw";
+        raw.setAttribute("role", "option");
+        raw.setAttribute("data-model-provider", fallbackProvider);
+        raw.setAttribute("data-model-id", query);
+        var rawName = document.createElement("span");
+        rawName.className = "ui-chat-model-option-name";
+        rawName.textContent = "Use model id \u201c" + query + "\u201d";
+        raw.appendChild(rawName);
+        var rawProvider = document.createElement("code");
+        rawProvider.className = "ui-chat-model-option-id";
+        rawProvider.textContent = fallbackProvider;
+        raw.appendChild(rawProvider);
+        modelOptionsEl.appendChild(raw);
+      }
+
+      modelOptionsEl.hidden = modelOptionsEl.children.length === 0;
+      if (!modelOptionsEl.children.length) {
+        var empty = document.createElement("p");
+        empty.className = "ui-chat-model-empty";
+        empty.textContent = query
+          ? "No model matches \u201c" + query + "\u201d."
+          : "No model is listed for this rail.";
+        modelOptionsEl.appendChild(empty);
+        modelOptionsEl.hidden = false;
+      }
+    }
+
+    /** One-click switch: POST the same body the form posts, then re-read. */
+    function switchModel(provider, model) {
+      if (!provider || !model) return Promise.resolve(null);
+      setModelStatus("Switching to " + providerLabel(provider) + " \u00b7 " + model + "\u2026");
+      return fetch(LLM_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: provider, model: model }),
+      })
+        .then(function (response) {
+          return response
+            .json()
+            .catch(function () {
+              return {};
+            })
+            .then(function (data) {
+              if (!response.ok) {
+                throw new Error(data.detail || "HTTP " + response.status);
+              }
+              return data;
+            });
+        })
+        .then(function () {
+          return loadModelConfig().then(function () {
+            setModelStatus(
+              "Using " + providerLabel(provider) + " \u00b7 " + model + ".",
+              "ok"
+            );
+            paintModelTabs();
+            paintModelOptions();
+          });
+        })
+        .catch(function (err) {
+          setModelStatus("Switch failed: " + err.message, "error");
+        });
+    }
+
+    if (modelTabsEl) {
+      modelTabsEl.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-model-tab]");
+        if (!button) return;
+        state.modelTab = button.getAttribute("data-model-tab") || "all";
+        paintModelTabs();
+        paintModelOptions();
+      });
+    }
+    if (modelSearchEl) {
+      modelSearchEl.addEventListener("input", function () {
+        state.modelQuery = modelSearchEl.value || "";
+        paintModelOptions();
+      });
+      modelSearchEl.addEventListener("keydown", function (event) {
+        // L2 · arrow keys walk the options, Enter takes the focused one, Escape
+        // closes the panel.  Typing stays client-side: nothing here fetches.
+        if (event.key === "Escape") {
+          event.preventDefault();
+          if (modelPanel) modelPanel.open = false;
+          if (input) input.focus();
+          return;
+        }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          var options = modelOptionsEl
+            ? modelOptionsEl.querySelectorAll("[data-model-provider]")
+            : [];
+          if (!options.length) return;
+          event.preventDefault();
+          var step = event.key === "ArrowDown" ? 1 : -1;
+          var index = Array.prototype.indexOf.call(options, document.activeElement);
+          var next = index === -1 ? (step === 1 ? 0 : options.length - 1) : index + step;
+          if (next < 0) next = options.length - 1;
+          if (next >= options.length) next = 0;
+          options[next].focus();
+          return;
+        }
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        var first = modelOptionsEl
+          ? modelOptionsEl.querySelector("[data-model-provider]")
+          : null;
+        if (!first) return;
+        switchModel(
+          first.getAttribute("data-model-provider"),
+          first.getAttribute("data-model-id")
+        );
+      });
+    }
+    if (modelOptionsEl) {
+      modelOptionsEl.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-model-provider]");
+        if (!button) return;
+        switchModel(
+          button.getAttribute("data-model-provider"),
+          button.getAttribute("data-model-id")
+        );
+      });
     }
 
     // ── Header rail bar: view tabs + provider chips (LLM-1) ──────────────
@@ -1092,6 +1762,279 @@
         .catch(function (err) {
           showError("Could not switch provider: " + err.message);
         });
+    }
+
+    // ── L2 · derived starters, the + menu, command chips, the model pill ──
+
+    /**
+     * The strip above the field: one line naming what the turn is doing.
+     *
+     * @param {string|null} label — ``null`` hides it.
+     */
+    function setProgress(label) {
+      if (!progressEl) return;
+      if (!label) {
+        progressEl.hidden = true;
+        progressEl.removeAttribute("data-progress");
+        return;
+      }
+      if (progressLabel) progressLabel.textContent = label;
+      progressEl.hidden = false;
+      progressEl.setAttribute("data-progress", String(label));
+    }
+
+    /** What the intent/tool events say, in the strip's vocabulary. */
+    function progressForIntent(intent) {
+      var name = String(intent || "").toLowerCase();
+      if (name.indexOf("playback") !== -1) return "Working the player…";
+      if (name.indexOf("playlist") !== -1) return "Building the playlist…";
+      if (name.indexOf("memory") !== -1) return "Recalling what I know…";
+      if (name.indexOf("recommend") !== -1) return "Finding something to play…";
+      return "Thinking…";
+    }
+
+    /** A toast: one sentence, announced, gone on its own. */
+    function toast(message, tone) {
+      if (!message) return null;
+      var el = document.createElement("div");
+      el.className = "chat-toast";
+      if (tone) el.setAttribute("data-tone", tone);
+      el.setAttribute("data-chat-role", "toast");
+      el.setAttribute("role", "status");
+      el.textContent = message;
+      document.body.appendChild(el);
+      window.setTimeout(function () {
+        if (el.parentNode) el.remove();
+      }, 4000);
+      return el;
+    }
+
+    /**
+     * Draw the starter chips the endpoint returned.
+     *
+     * A chip is ``{label, query, kind, why, action?, uri?}``.  ``why`` becomes
+     * the ``title`` and a visible line under the label, so the claim ("you
+     * played X 9 times") is checkable instead of decorative.  An *action* chip
+     * is not a chat turn — it is a real command — so it is a separate class and
+     * the page's fill-only interceptor never sees it.
+     */
+    function renderSuggestions(payload) {
+      if (!suggestionsEl || !payload || !Array.isArray(payload.suggestions)) {
+        return;
+      }
+      suggestionsEl.innerHTML = "";
+      payload.suggestions.forEach(function (chip) {
+        if (!chip || !chip.query) return;
+        var action = chip.action ? " action" : "";
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className =
+          chip.action ? "chat-action-chip" : "suggestion-chip";
+        button.setAttribute("data-kind", chip.kind || "general");
+        button.setAttribute("data-query", chip.query);
+        if (chip.why) button.setAttribute("data-why", chip.why);
+        if (chip.action) {
+          button.setAttribute("data-action", chip.action);
+          if (chip.uri) button.setAttribute("data-uri", chip.uri);
+        }
+        var label = document.createElement("span");
+        label.className = "suggestion-label";
+        label.textContent = chip.label || chip.query;
+        button.appendChild(label);
+        if (chip.why) {
+          var why = document.createElement("span");
+          why.className = "suggestion-why";
+          why.textContent = chip.why;
+          button.appendChild(why);
+        }
+        suggestionsEl.appendChild(button);
+      });
+      suggestionsEl.setAttribute("data-suggestions-state", "live");
+      suggestionsEl.setAttribute("data-suggestions-degraded", payload.degraded ? "true" : "false");
+      if (suggestionsNote) {
+        if (payload.explanation) {
+          suggestionsNote.textContent = payload.explanation;
+          suggestionsNote.hidden = false;
+        } else {
+          suggestionsNote.hidden = true;
+          suggestionsNote.textContent = "";
+        }
+      }
+      return payload;
+    }
+
+    /**
+     * Ask the endpoint for this surface's chips.
+     *
+     * Failure is silent-by-design: the server-rendered fallback is already in
+     * the document and is honest, so a network hiccup must not empty the
+     * welcome.  The state attribute records what happened for the tests.
+     */
+    function loadSuggestions() {
+      if (!suggestionsEl) return Promise.resolve(null);
+      // The chips belong to the welcome; a transcript with turns has no place
+      // to put them.  Each activation re-asks so two opens differ (the server
+      // rotates), but a second in-flight request is pointless.
+      if (!messagesEl.querySelector(".chat-welcome")) return Promise.resolve(null);
+      if (state.suggestionsLoading) return Promise.resolve(null);
+      state.suggestionsLoading = true;
+      var surface = root.getAttribute("data-chat-surface") || "page";
+      var url =
+        (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
+        "?surface=" +
+        encodeURIComponent(surface) +
+        "&limit=" +
+        SUGGESTION_LIMIT +
+        "&session_id=" +
+        encodeURIComponent(state.threadId || "");
+      return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (payload) {
+          state.suggestionsLoading = false;
+          return renderSuggestions(payload);
+        })
+        .catch(function () {
+          state.suggestionsLoading = false;
+          // Keep the server-rendered set; say why it is generic.
+          suggestionsEl.setAttribute("data-suggestions-state", "fallback");
+          if (suggestionsNote && !suggestionsNote.textContent) {
+            suggestionsNote.textContent =
+              "Showing generic starters — your listening data could not be loaded.";
+            suggestionsNote.hidden = false;
+          }
+          return null;
+        });
+    }
+
+    /**
+     * Run a player action without an LLM round trip.
+     *
+     * @returns {boolean} false when there is no player on this page, so the
+     *   caller can fall back to asking the chat instead of doing nothing.
+     */
+    function runPlayerAction(action, uri) {
+      var player = window.HermesPlayer;
+      if (!player || typeof player.command !== "function") return false;
+      var params = {};
+      if (action === "play_uri" && uri) params.uri = uri;
+      try {
+        var result = player.command(action, params);
+        if (result && typeof result.then === "function") {
+          result.then(function (outcome) {
+            if (outcome && outcome.ok === false) {
+              showToolFailure(outcome.data || {}, "Spotify refused the command.");
+            }
+          });
+        }
+        return true;
+      } catch (err) {
+        showToolFailure(err && err.message ? err.message : "The player refused the command.");
+        return true;
+      }
+    }
+
+    /** Light the command chips whose tool the typed text names. */
+    function paintCommandChips(text) {
+      var lower = String(text || "").toLowerCase();
+      var matches = {
+        play: /\bplay\b|\bresume\b/.test(lower),
+        pause: /\bpause\b|\bstop\b/.test(lower),
+        queue: /\bqueue\b|\badd to (the )?queue\b/.test(lower),
+        create_playlist: /\bcreate\b.*\bplaylist\b|\bmake\b.*\bplaylist\b|\bplaylist\b/.test(
+          lower
+        ),
+      };
+      Array.prototype.forEach.call(commandChips, function (chip) {
+        var key = chip.getAttribute("data-command");
+        var on = !!matches[key];
+        chip.setAttribute("data-active", on ? "true" : "false");
+        chip.classList.toggle("is-active", on);
+        chip.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
+    /** The active model, in the composer's own row. */
+    function paintModelPill() {
+      if (!modelPill) return;
+      var label = runtimeModel
+        ? runtimeModel.model
+        : defaultModel || "deployment default";
+      modelPill.textContent = label;
+      modelPill.setAttribute(
+        "data-model",
+        runtimeModel ? runtimeModel.provider + "/" + runtimeModel.model : ""
+      );
+      modelPill.title = runtimeModel
+        ? "Answering with " + providerLabel(runtimeModel.provider) + " · " + runtimeModel.model
+        : "Answering with the deployment default" + (defaultModel ? " · " + defaultModel : "");
+    }
+
+    /** Show the model panel — the pill and the + menu both land here. */
+    function openModelPanel() {
+      if (!modelPanel) return;
+      modelPanel.open = true;
+      if (typeof modelPanel.scrollIntoView === "function") {
+        modelPanel.scrollIntoView({ block: "nearest" });
+      }
+      if (modelSearchEl) modelSearchEl.focus();
+    }
+
+    /**
+     * The four entries behind the leading ``+``.
+     *
+     * Each one is a real affordance, not a label: "Play something" sends a
+     * transport command when a player exists and asks the chat when it does
+     * not; "Switch model" opens the panel it names.
+     */
+    function runMenuAction(kind) {
+      if (kind === "create-playlist") {
+        if (input) {
+          input.value = "Create a playlist from what I listened to this month";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+        return;
+      }
+      if (kind === "play-something") {
+        if (!runPlayerAction("play", null)) {
+          if (input) {
+            input.value = "Play something for me";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        }
+        return;
+      }
+      if (kind === "paste-link") {
+        if (input) {
+          input.focus();
+          var read = navigator.clipboard && navigator.clipboard.readText;
+          if (typeof read === "function") {
+            navigator.clipboard.readText().then(
+              function (text) {
+                if (text && /open\.spotify\.com|spotify:/.test(text)) {
+                  input.value = text.trim();
+                  input.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+              },
+              function () {
+                /* permission refused: focusing the field is the whole offer */
+              }
+            );
+          }
+        }
+        return;
+      }
+      if (kind === "switch-model") openModelPanel();
+    }
+
+    /** Open/close the + menu, and close it on a click anywhere else. */
+    function setPlusMenu(open) {
+      if (!plusMenu || !plusToggle) return;
+      plusMenu.hidden = !open;
+      plusToggle.setAttribute("aria-expanded", open ? "true" : "false");
     }
 
     // ── Memory view (F-6b) ───────────────────────────────────────────────
@@ -1564,15 +2507,28 @@
     function updateInputHeight() {
       if (!input) return;
       input.style.height = "auto";
-      input.style.height = Math.min(input.scrollHeight, 160) + "px";
+      // L2 · grow to ~6 rows, then scroll.  Measured from the computed line
+      // height so a theme that changes the type scale does not clip the field.
+      var lineHeight = parseFloat(window.getComputedStyle(input).lineHeight) || 22;
+      var max = Math.round(lineHeight * 6);
+      input.style.height = Math.min(input.scrollHeight, max) + "px";
     }
 
     if (input) {
       input.addEventListener("input", function () {
         if (sendBtn) sendBtn.disabled = state.streaming || !input.value.trim();
         updateInputHeight();
+        // L2 · the command chips light up when the typed text names a tool.
+        paintCommandChips(input.value);
       });
       input.addEventListener("keydown", function (event) {
+        // Enter sends; Shift+Enter is a newline; Ctrl/Cmd+Enter also sends, for
+        // the people whose muscle memory is the other way round.
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          if (form) form.dispatchEvent(new Event("submit", { cancelable: true }));
+          return;
+        }
         if (event.key === "Enter" && !event.shiftKey) {
           event.preventDefault();
           if (form) form.dispatchEvent(new Event("submit", { cancelable: true }));
@@ -1590,6 +2546,55 @@
     if (stopBtn) {
       stopBtn.addEventListener("click", function () {
         if (state.controller) state.controller.abort();
+      });
+    }
+
+    // ── L2 · the + menu, the command chips, the model pill ───────────────
+    if (plusToggle) {
+      plusToggle.addEventListener("click", function (event) {
+        event.stopPropagation();
+        setPlusMenu(plusMenu ? plusMenu.hidden : false);
+      });
+    }
+    if (plusMenu) {
+      plusMenu.addEventListener("click", function (event) {
+        var item = event.target.closest("[data-chat-menu]");
+        if (!item) return;
+        setPlusMenu(false);
+        runMenuAction(item.getAttribute("data-chat-menu"));
+      });
+      // A menu is a transient thing: a click elsewhere, or Escape, puts it away.
+      document.addEventListener("click", function (event) {
+        if (plusMenu.hidden) return;
+        if (event.target.closest("[data-chat-role='plus']")) return;
+        setPlusMenu(false);
+      });
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && !plusMenu.hidden) setPlusMenu(false);
+      });
+    }
+
+    Array.prototype.forEach.call(commandChips, function (chip) {
+      chip.addEventListener("click", function () {
+        var command = chip.getAttribute("data-command");
+        var query = chip.getAttribute("data-query") || "";
+        // A transport command with a player on the page is a command, not a
+        // conversation: no LLM round trip, no token spent.
+        if (command === "play" || command === "pause") {
+          if (runPlayerAction(command, null)) return;
+        }
+        if (input) {
+          input.value = query;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+        if (query) ask(query);
+      });
+    });
+
+    if (modelPill) {
+      modelPill.addEventListener("click", function () {
+        openModelPanel();
       });
     }
 
@@ -1624,6 +2629,25 @@
 
     // Suggestion chips, and the SQL toggle/copy inside any message.
     messagesEl.addEventListener("click", function (event) {
+      // L2 · an action chip is a real command, not a question: it goes to the
+      // player directly when one is on the page, and falls back to asking the
+      // chat when there is none (so the button is never a dead end).
+      var actionChip = event.target.closest(".chat-action-chip");
+      if (actionChip) {
+        var action = actionChip.getAttribute("data-action");
+        var actionUri = actionChip.getAttribute("data-uri") || null;
+        var actionQuery = actionChip.getAttribute("data-query") || "";
+        if (action && runPlayerAction(action, actionUri)) return;
+        if (actionQuery) {
+          if (input) {
+            input.value = actionQuery;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+          }
+          ask(actionQuery);
+        }
+        return;
+      }
       var chip = event.target.closest(".suggestion-chip");
       if (chip) {
         var query = chip.getAttribute("data-query");
@@ -1647,6 +2671,77 @@
       }
     });
 
+    // ── M1 · Android virtual keyboard & visualViewport resilience ────────
+    function syncPageKeyboard() {
+      if (root.getAttribute("data-chat-surface") !== "page") return;
+      var vv = window.visualViewport;
+      if (!vv) return;
+      var inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      var open = inset > 80;
+      root.style.setProperty("--chat-keyboard-inset-num", String(inset));
+      root.setAttribute("data-chat-keyboard", open ? "open" : "closed");
+      if (document.body && document.body.classList) {
+        document.body.classList.toggle("is-keyboard-open", open);
+      }
+      if (open) scrollToBottom();
+    }
+
+    if (root.getAttribute("data-chat-surface") === "page" && window.visualViewport) {
+      window.visualViewport.addEventListener("resize", syncPageKeyboard);
+      window.visualViewport.addEventListener("scroll", syncPageKeyboard);
+    }
+
+    // ── M3 · Android PWA Web Share Target & query pre-seeding ────────────
+    function seedFromShareParams() {
+      if (root.getAttribute("data-chat-surface") !== "page") return null;
+      if (!input || input.value) return null;
+      var search = (window.location && window.location.search) || "";
+      if (!search || typeof URLSearchParams !== "function") return null;
+      var params = new URLSearchParams(search);
+      var q = (params.get("q") || "").trim();
+      var rawUrl = (params.get("url") || "").trim();
+      var rawText = (params.get("text") || "").trim();
+      var rawTitle = (params.get("title") || "").trim();
+      if (!q && !rawUrl && !rawText && !rawTitle) return null;
+
+      var combined = [rawUrl, rawText].filter(Boolean).join(" ");
+      var spotifyMatch = combined.match(
+        /(https?:\/\/open\.spotify\.com\/[^\s]+|spotify:[a-z]+:[A-Za-z0-9]+)/i
+      );
+      var prompt = "";
+      if (q) {
+        prompt = q;
+      } else if (spotifyMatch) {
+        var ref = spotifyMatch[1];
+        prompt = rawTitle
+          ? "Play or tell me about " + rawTitle + " (" + ref + ")"
+          : "Play or tell me about " + ref;
+      } else {
+        prompt = [rawTitle, rawText, rawUrl].filter(Boolean).join(" — ");
+      }
+      if (!prompt) return null;
+
+      input.value = prompt;
+      root.setAttribute("data-chat-shared", "true");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      try {
+        if (window.history && typeof window.history.replaceState === "function") {
+          ["q", "url", "text", "title"].forEach(function (k) {
+            params.delete(k);
+          });
+          var rest = params.toString();
+          var cleanUrl =
+            window.location.pathname +
+            (rest ? "?" + rest : "") +
+            (window.location.hash || "");
+          window.history.replaceState(null, "", cleanUrl);
+        }
+      } catch (_) {
+        /* history replace is best-effort */
+      }
+      return prompt;
+    }
+
     var api = {
       root: root,
       variant: root.getAttribute("data-chat-surface"),
@@ -1667,6 +2762,12 @@
           state.railHealthLoaded = true;
           loadRailHealth();
         }
+        // L2 · every activation refreshes the starters while the welcome is
+        // still showing — the endpoint rotates, so two opens differ.
+        loadSuggestions();
+        paintModelPill();
+        syncPageKeyboard();
+        seedFromShareParams();
         if (input) input.focus();
         return api;
       },
@@ -1709,6 +2810,14 @@
       startNewThread: startNewThread,
       showError: showError,
       hideError: hideError,
+      // L2 · the composer's new surface, exposed so a test (or the console) can
+      // drive it without reaching into the closure.
+      loadSuggestions: loadSuggestions,
+      renderSuggestions: renderSuggestions,
+      showToolFailure: showToolFailure,
+      syncKeyboard: syncPageKeyboard,
+      seedFromShareParams: seedFromShareParams,
+      toast: toast,
       close: function () {
         if (closeBtn) closeBtn.blur();
       },

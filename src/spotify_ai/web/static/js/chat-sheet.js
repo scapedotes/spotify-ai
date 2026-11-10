@@ -211,9 +211,45 @@
     if (event.key === "Escape" && isOpen()) close();
   }
 
+  /**
+   * L2 · keep the composer above the on-screen keyboard.
+   *
+   * A phone keyboard does not resize the layout viewport, only
+   * ``visualViewport`` — so ``100dvh`` and ``bottom: 0`` leave the field behind
+   * the keys.  The measured difference becomes one custom property the sheet's
+   * CSS consumes, and the transcript is scrolled to its end so the caret's
+   * line is visible rather than hidden under the keyboard.
+   *
+   * Silent when there is no ``visualViewport`` (older engines keep the CSS
+   * fallback, which is simply the unshifted layout).
+   */
+  function watchViewport() {
+    var vv = window.visualViewport;
+    if (!vv || !sheet) return;
+    function apply() {
+      var inset = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop)
+      );
+      // Below a small inset the difference is a URL bar, not a keyboard: do not lift
+      // the sheet for chrome the browser already accounts for.
+      var keyboard = inset > 80;
+      sheet.style.setProperty("--chat-sheet-keyboard-inset", inset + "px");
+      sheet.setAttribute("data-chat-keyboard", keyboard ? "open" : "closed");
+      if (keyboard && isOpen()) {
+        var messages = sheet.querySelector('[data-chat-role="messages"]');
+        if (messages) messages.scrollTop = messages.scrollHeight;
+      }
+    }
+    vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    apply();
+  }
+
   function bind() {
     sheet = document.querySelector('[data-chat-surface="sheet"]');
     trigger = document.querySelector("[data-chat-open]");
+    watchViewport();
 
     // The listeners are attached even on a page with no sheet (``/chat`` is a
     // chat surface itself): the row gestures and the shortcut then land on

@@ -38,7 +38,7 @@ case "$mode" in
       tests/test_period_selector.py tests/test_memory_page.py \
       tests/test_stats_home.py tests/test_top_artists_panel.py \
       tests/test_ui_routes.py tests/test_runtime_llm.py tests/test_api_security.py \
-      tests/test_accessibility.py
+      tests/test_accessibility.py tests/test_ingest_truth.py
     ;;
   *)
     echo "usage: qa.sh [ruff|pytest|all] [pytest args]" >&2

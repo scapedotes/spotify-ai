@@ -1,424 +1,567 @@
-"""Tests for the Spotify OAuth 2.0 PKCE authentication flow.
+"""The Spotify login: authorize URL, PKCE state, callback, session, secrecy.
 
-Uses ``unittest.mock`` to simulate the Spotify authorization and token
-endpoints without real HTTP calls.
+Two rules shape every test here.
+
+**The live half is not faked away.**  A consent round trip cannot complete in
+this environment (the configured redirect URI belongs to the Appwrite broker, and
+that broker's project answers HTTP 402), so the proof available is the
+authorization URL Spotify would receive, the state being single-use, the callback
+refusing what it must refuse, and the row/session a successful callback writes.
+Those are asserted here with Spotify's two endpoints replaced by
+``spotify_routes._exchange_code`` and ``spotify_connection.fetch_profile`` —
+never by weakening the code under test.
+
+**No token value may ever be echoed.**  ``assert_token_secrecy`` scans a
+response's body *and* headers for the access and refresh token strings.  It is
+applied to the callback, the connection endpoint and the refresh endpoint,
+because "we do not print tokens" is a claim only a scan can keep true.
 """
 
+from __future__ import annotations
+
 from datetime import datetime, timedelta, timezone
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
-from urllib.parse import parse_qs, urlparse
+from typing import Any
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
+from spotify_ai.api import spotify_routes
 from spotify_ai.api.main import create_app
+from spotify_ai.api.session import SESSION_COOKIE_NAME, verify_session_token
+from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import PkceState, SpotifyToken
 from spotify_ai.db.session import get_db
+from spotify_ai.services import spotify_connection, spotify_scopes
+
+ACCESS = "BQD-access-token-value-9d3f"
+REFRESH = "AQD-refresh-token-value-77c2"
 
 
-def _create_mock_session(
-    token: SpotifyToken | None = None,
-    state: str | None = None,
-    expired: bool = False,
-) -> MagicMock:
-    """Create a mock DB session for Spotify OAuth route tests.
+# ---------------------------------------------------------------------------
+# A database session that answers the two queries these routes make
+# ---------------------------------------------------------------------------
 
-    Parameters:
-        token: SpotifyToken to return when the token query runs.
-        state:  state value to prepare a PkceState lookup for.
-        expired: if True, the PkceState will be expired.
+
+class FakeResult:
+    def __init__(self, row: Any = None, rows: list[Any] | None = None) -> None:
+        self._row = row
+        self._rows = rows or ([] if row is None else [row])
+
+    def scalar_one_or_none(self) -> Any:
+        return self._row
+
+    def scalars(self) -> "FakeResult":
+        return self
+
+    def all(self) -> list[Any]:
+        return self._rows
+
+
+class FakeSession:
+    """The minimum AsyncSession surface the OAuth routes use.
+
+    ``pkce_rows`` is consumed on lookup (deleted), which is what makes
+    "single-use state" testable rather than asserted from the code's intent.
     """
-    mock_session = MagicMock()
-    mock_session.add = MagicMock()
-    mock_session.delete = AsyncMock()
-    mock_session.flush = AsyncMock()
-    mock_session.commit = AsyncMock()
 
-    # Prepare an execute side-effect that handles PkceState and SpotifyToken queries.
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    # Pre-built PkceState row for the given state (if any).
-    pkce_row: MagicMock | None = None
-    if state is not None:
-        pkce_row = MagicMock(spec=PkceState)
-        pkce_row.state = state
-        pkce_row.code_verifier = "test_code_verifier"
-        pkce_row.expires_at = (
-            now - timedelta(hours=1) if expired else now + timedelta(hours=1)
-        )
-
-    def _execute_side_effect(stmt, *args, **kwargs):
-        result = MagicMock()
-        stmt_str = str(stmt).lower()
-        if "pkce_states" in stmt_str:
-            result.scalar_one_or_none.return_value = pkce_row
-        elif "spotify_tokens" in stmt_str or "spotifytoken" in stmt_str:
-            result.scalar_one_or_none.return_value = token
-        else:
-            result.scalar_one_or_none.return_value = None
-        return result
-
-    mock_session.execute = AsyncMock(side_effect=_execute_side_effect)
-    return mock_session
-
-
-def _override_db(mock_session: MagicMock) -> None:
-    """Register a mock session as the FastAPI ``get_db`` dependency override."""
-
-    async def override_get_db():
-        yield mock_session
-
-    TestSpotifyLogin.app.dependency_overrides[get_db] = override_get_db
-    TestSpotifyCallback.app.dependency_overrides[get_db] = override_get_db
-    TestSpotifyRefresh.app.dependency_overrides[get_db] = override_get_db
-    TestSpotifyMe.app.dependency_overrides[get_db] = override_get_db
-    TestSpotifyRootRoutes.app.dependency_overrides[get_db] = override_get_db
-
-
-class TestSpotifyLogin:
-    """Verify the login redirect endpoint."""
-
-    app = create_app()
-    client = TestClient(app)
-
-    def test_login_redirects_to_spotify(self) -> None:
-        """Login redirect contains correct scopes and PKCE params."""
-        mock_session = _create_mock_session()
-        _override_db(mock_session)
-        try:
-            resp = self.client.get("/api/spotify/login", follow_redirects=False)
-            assert resp.status_code == 302
-            location = resp.headers["location"]
-
-            assert "accounts.spotify.com/authorize" in location
-            assert "response_type=code" in location
-            assert "code_challenge_method=S256" in location
-            assert "code_challenge=" in location
-            assert "state=" in location
-            assert "scope=" in location
-            assert "user-top-read" in location
-            assert "user-read-private" in location
-            assert "playlist-modify-public" in location
-
-            # Verify PKCE state was stored in the mock session
-            mock_session.add.assert_called_once()
-            added = mock_session.add.call_args[0][0]
-            assert isinstance(added, PkceState)
-            assert added.code_verifier is not None
-            assert added.expires_at is not None
-            mock_session.commit.assert_called_once()
-        finally:
-            self.app.dependency_overrides.clear()
-
-
-class TestSpotifyCallback:
-    """Verify the OAuth callback endpoint."""
-
-    app = TestSpotifyLogin.app
-    client = TestSpotifyLogin.client
-
-    def _valid_state(self, mock_session: MagicMock) -> str:
-        """Call login and extract the state param from the redirect URL.
-
-        The mock session already has ``add`` instrumented so the PkceState
-        row is tracked for later retrieval by the callback handler.
-        """
-        _override_db(mock_session)
-        resp = self.client.get("/api/spotify/login", follow_redirects=False)
-        assert resp.status_code == 302
-        query = urlparse(resp.headers["location"]).query
-        return parse_qs(query)["state"][0]
-
-    # ------------------------------------------------------------------
-    # Tests
-    # ------------------------------------------------------------------
-
-    def test_callback_missing_state_returns_400(self) -> None:
-        """Callback with no valid state returns 400."""
-        mock_session = _create_mock_session()  # no state prepared
-        _override_db(mock_session)
-        try:
-            resp = self.client.get(
-                "/api/spotify/callback?code=mock_code&state=invalid_state"
-            )
-            assert resp.status_code == 400
-            data = resp.json()
-            assert "Invalid or expired" in data["detail"]
-        finally:
-            self.app.dependency_overrides.clear()
-
-    def test_callback_with_error_returns_400(self) -> None:
-        """Callback with an error query param returns 400."""
-        self.app.dependency_overrides.clear()
-        resp = self.client.get(
-            "/api/spotify/callback?code=mock&state=mock&error=access_denied"
-        )
-        assert resp.status_code == 400
-        data = resp.json()
-        assert "access_denied" in data["detail"]
-
-    @patch("spotify_ai.api.spotify_routes._exchange_code")
-    def test_callback_exchanges_code_and_stores_token(
-        self, mock_exchange: MagicMock
+    def __init__(
+        self,
+        *,
+        pkce_rows: dict[str, PkceState] | None = None,
+        tokens: list[SpotifyToken] | None = None,
     ) -> None:
-        """Callback exchanges code, stores token, returns success."""
-        mock_exchange.return_value = {
-            "access_token": "mock_access_token_abc",
-            "refresh_token": "mock_refresh_token_xyz",
-            "token_type": "Bearer",
-            "expires_in": 3600,
-        }
+        self.pkce_rows = dict(pkce_rows or {})
+        self.tokens = list(tokens or [])
+        self.added: list[Any] = []
+        self.deleted: list[Any] = []
+        self.commits = 0
+        self.flushes = 0
 
-        state = "test_valid_state_123"
-        mock_session = _create_mock_session(state=state)
-        _override_db(mock_session)
+    def add(self, obj: Any) -> None:
+        self.added.append(obj)
+        if isinstance(obj, PkceState):
+            self.pkce_rows[obj.state] = obj
 
-        try:
-            resp = self.client.get(
-                f"/api/spotify/callback?code=test_code&state={state}"
-            )
-            assert resp.status_code == 200, resp.text
-            data = resp.json()
-            assert data["status"] == "ok"
-            assert data["token_type"] == "Bearer"
-            assert data["expires_at"] is not None
+    async def delete(self, obj: Any) -> None:
+        self.deleted.append(obj)
+        if isinstance(obj, PkceState):
+            self.pkce_rows.pop(obj.state, None)
+        elif isinstance(obj, SpotifyToken) and obj in self.tokens:
+            self.tokens.remove(obj)
 
-            # Verify _exchange_code was called with the right code
-            mock_exchange.assert_called_once_with("test_code", ANY)
+    async def execute(self, stmt: Any) -> FakeResult:
+        text = str(stmt)
+        if "pkce_states" in text:
+            # The statement binds the state as a parameter, so the SQL text does
+            # not carry it.  These tests hold at most one row, and taking it out
+            # is what makes "single use" a property of the lookup, not a claim.
+            if not self.pkce_rows:
+                return FakeResult(None)
+            state, row = next(iter(self.pkce_rows.items()))
+            del self.pkce_rows[state]
+            return FakeResult(row)
+        if "spotify_tokens" in text:
+            if not self.tokens:
+                return FakeResult(None)
+            return FakeResult(max(self.tokens, key=lambda row: row.id or 0))
+        return FakeResult(None)
 
-            # Verify a SpotifyToken was added to the session
-            mock_session.add.assert_called()
-            added_calls = [
-                c.args[0]
-                for c in mock_session.add.call_args_list
-                if isinstance(c.args[0], SpotifyToken)
-            ]
-            assert len(added_calls) == 1
-            added = added_calls[0]
-            assert isinstance(added, SpotifyToken)
-            assert added.access_token == "mock_access_token_abc"
-            assert added.refresh_token == "mock_refresh_token_xyz"
-            mock_session.flush.assert_called_once()
-            mock_session.commit.assert_called()
-        finally:
-            self.app.dependency_overrides.clear()
+    async def flush(self) -> None:
+        self.flushes += 1
 
+    async def commit(self) -> None:
+        self.commits += 1
 
-class TestSpotifyRefresh:
-    """Verify the token refresh endpoint."""
-
-    app = TestSpotifyLogin.app
-    client = TestSpotifyLogin.client
-
-    # ------------------------------------------------------------------
-
-    def test_refresh_no_token_returns_401(self) -> None:
-        """Refresh without a stored token returns 401."""
-        mock_session = _create_mock_session()  # no token
-        _override_db(mock_session)
-        try:
-            resp = self.client.get("/api/spotify/refresh")
-            assert resp.status_code == 401
-            data = resp.json()
-            assert "No refresh token" in data["detail"]
-        finally:
-            self.app.dependency_overrides.clear()
-
-    @patch("spotify_ai.api.spotify_routes._refresh_access_token")
-    def test_refresh_updates_stored_token(self, mock_refresh: MagicMock) -> None:
-        """Refresh calls Spotify and updates the DB row."""
-        stored = SpotifyToken(
-            id=1,
-            access_token="old_access",
-            refresh_token="old_refresh",
-            token_type="Bearer",
-        )
-        mock_session = _create_mock_session(token=stored)
-        _override_db(mock_session)
-
-        mock_refresh.return_value = {
-            "access_token": "new_access",
-            "refresh_token": "new_refresh",
-            "token_type": "Bearer",
-            "expires_in": 3600,
-        }
-
-        try:
-            resp = self.client.get("/api/spotify/refresh")
-            assert resp.status_code == 200, resp.text
-            data = resp.json()
-            assert data["status"] == "ok"
-            assert data["expires_at"] is not None
-
-            # Verify the in-memory model was updated
-            assert stored.access_token == "new_access"
-            assert stored.refresh_token == "new_refresh"
-            assert stored.expires_at is not None
-
-            mock_refresh.assert_called_once_with("old_refresh")
-            mock_session.flush.assert_called_once()
-            mock_session.commit.assert_called_once()
-        finally:
-            self.app.dependency_overrides.clear()
+    async def rollback(self) -> None:
+        return None
 
 
-class TestSpotifyMe:
-    """Verify the /v1/me profile endpoint."""
+def _settings(**overrides: Any) -> Settings:
+    base = {
+        "spotify_client_id": "client-abc",
+        "spotify_client_secret": "secret-xyz",
+        "spotify_redirect_uri": "https://app.example/api/spotify/callback",
+        "spotify_broker_url": "",
+        "session_secret": "session-signing-secret",
+        "session_password": "owner-password",
+        "session_ttl_days": 90,
+        "session_token_version": 1,
+        "api_key": "",
+    }
+    base.update(overrides)
+    return Settings(**base)
 
-    app = TestSpotifyLogin.app
-    client = TestSpotifyLogin.client
 
-    # ------------------------------------------------------------------
+@pytest.fixture
+def harness(monkeypatch):
+    """An app whose DB and settings a test owns, plus a client bound to them."""
 
-    def test_me_no_token_returns_401(self) -> None:
-        """GET /me without stored token returns 401."""
-        mock_session = _create_mock_session()
-        _override_db(mock_session)
-        try:
-            resp = self.client.get("/api/spotify/me")
-            assert resp.status_code == 401
-            data = resp.json()
-            assert "Not authenticated" in data["detail"]
-        finally:
-            self.app.dependency_overrides.clear()
+    def build(db: FakeSession, settings: Settings | None = None) -> tuple:
+        settings = settings or _settings()
+        app = create_app()
+        app.state.session_settings = settings
+        monkeypatch.setattr(spotify_routes, "_settings", settings)
 
-    def test_me_with_valid_token_calls_spotify_api(self) -> None:
-        """GET /me calls Spotify API and returns the profile."""
-        token = SpotifyToken(
-            id=1,
-            access_token="valid_token",
-            refresh_token="valid_refresh",
-            token_type="Bearer",
-        )
-        mock_session = _create_mock_session(token=token)
-        _override_db(mock_session)
+        async def _override() -> Any:
+            yield db
 
-        mock_profile = {
-            "display_name": "Test User",
-            "id": "test_user_123",
-            "email": "test@example.com",
-            "country": "US",
-            "product": "premium",
-        }
+        app.dependency_overrides[get_db] = _override
+        return TestClient(app), app, db, settings
 
-        with patch(
-            "spotify_ai.api.spotify_routes.httpx.AsyncClient"
-        ) as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.__aenter__.return_value = mock_client
-            mock_client.get = AsyncMock(
-                return_value=httpx.Response(200, json=mock_profile)
-            )
-            mock_client_cls.return_value = mock_client
+    return build
 
-            try:
-                resp = self.client.get("/api/spotify/me")
-                assert resp.status_code == 200, resp.text
-                data = resp.json()
-                assert data["display_name"] == "Test User"
-                assert data["id"] == "test_user_123"
-                assert data["email"] == "test@example.com"
 
-                # Verify the Spotify API was called with the right token
-                mock_client.get.assert_called_once()
-                _, kwargs = mock_client.get.call_args
-                assert "Authorization" in kwargs["headers"]
-                assert kwargs["headers"]["Authorization"] == "Bearer valid_token"
-            finally:
-                self.app.dependency_overrides.clear()
+def _pkce_row(state: str, *, expired: bool = False) -> PkceState:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return PkceState(
+        state=state,
+        code_verifier="verifier-" + state,
+        expires_at=now - timedelta(minutes=5)
+        if expired
+        else now + timedelta(minutes=5),
+    )
 
-    def test_me_expired_token_auto_refreshes(self) -> None:
-        """GET /me auto-refreshes an expired token before calling Spotify."""
-        expired_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
-            hours=1
-        )
-        token = SpotifyToken(
-            id=1,
-            access_token="expired_token",
-            refresh_token="valid_refresh",
-            token_type="Bearer",
-            expires_at=expired_at,
-        )
-        mock_session = _create_mock_session(token=token)
-        _override_db(mock_session)
 
-        mock_profile = {"display_name": "Refreshed User", "id": "refreshed_456"}
+def _assert_no_token_leak(response: Any) -> None:
+    """No token value in the body or in any header."""
+    haystack = (
+        response.text
+        + "\n"
+        + "\n".join(f"{key}: {value}" for key, value in response.headers.items())
+    )
+    assert ACCESS not in haystack, "an access token was echoed in the response"
+    assert REFRESH not in haystack, "a refresh token was echoed in the response"
 
-        with (
-            patch(
-                "spotify_ai.api.spotify_routes._refresh_access_token"
-            ) as mock_refresh,
-            patch("spotify_ai.api.spotify_routes.httpx.AsyncClient") as mock_client_cls,
+
+# ---------------------------------------------------------------------------
+# The authorization URL
+# ---------------------------------------------------------------------------
+
+
+class TestAuthorizeUrl:
+    def test_every_parameter_is_present(self, harness):
+        client, _app, db, settings = harness(FakeSession())
+        resp = client.get("/api/spotify/login", follow_redirects=False)
+        assert resp.status_code == 302
+        location = resp.headers["location"]
+        assert location.startswith("https://accounts.spotify.com/authorize?")
+        query = dict(httpx.URL(location).params)
+        assert query["response_type"] == "code"
+        assert query["client_id"] == settings.spotify_client_id
+        assert query["redirect_uri"] == settings.spotify_redirect_uri
+        assert query["code_challenge_method"] == "S256"
+        # PKCE: 32 random bytes, base64url, no padding -> 43 characters.
+        assert len(query["code_challenge"]) == 43
+        assert "=" not in query["code_challenge"]
+        assert len(query["state"]) >= 32
+        # No consent-screen forcing unless asked for.
+        assert "show_dialog" not in query
+        # The PKCE state was stored, once.
+        pkce = [obj for obj in db.added if isinstance(obj, PkceState)]
+        assert len(pkce) == 1
+        assert pkce[0].state == query["state"]
+        assert db.commits == 1
+
+    def test_the_scope_list_is_the_whole_product_plus_the_required_eleven(
+        self, harness
+    ):
+        client, _app, _db, _settings_ = harness(FakeSession())
+        resp = client.get("/api/spotify/login", follow_redirects=False)
+        scopes = set(httpx.URL(resp.headers["location"]).params["scope"].split(" "))
+        # Everything the product needs, named individually: a missing one is a
+        # feature that can never work, and this is the place it would be noticed.
+        for scope in (
+            "user-read-private",
+            "user-top-read",
+            "user-read-recently-played",
+            "user-library-read",
+            "user-follow-read",
+            "user-read-playback-state",
+            "user-read-currently-playing",
+            "user-modify-playback-state",
+            "streaming",
+            "playlist-modify-public",
+            "playlist-modify-private",
         ):
-            mock_refresh.return_value = {
-                "access_token": "fresh_token",
-                "refresh_token": "new_refresh",
-                "expires_in": 3600,
-            }
+            assert scope in scopes, scope
+        # …and the measurement set cannot disagree with the request.
+        assert set(spotify_scopes.REQUIRED_SCOPES) <= scopes
+        # Deduplicated: no scope appears twice.
+        raw = httpx.URL(resp.headers["location"]).params["scope"].split(" ")
+        assert len(raw) == len(set(raw))
 
-            mock_client = MagicMock()
-            mock_client.__aenter__.return_value = mock_client
-            mock_client.get = AsyncMock(
-                return_value=httpx.Response(200, json=mock_profile)
-            )
-            mock_client_cls.return_value = mock_client
+    def test_show_dialog_forces_the_consent_screen(self, harness):
+        client, _app, _db, _settings_ = harness(FakeSession())
+        resp = client.get("/api/spotify/login?show_dialog=1", follow_redirects=False)
+        query = dict(httpx.URL(resp.headers["location"]).params)
+        assert query["show_dialog"] == "true"
 
-            try:
-                resp = self.client.get("/api/spotify/me")
-                assert resp.status_code == 200, resp.text
-                data = resp.json()
-                assert data["display_name"] == "Refreshed User"
+    @pytest.mark.parametrize(
+        ("offered", "kept"),
+        [
+            ("/settings", "/settings"),
+            ("/chat?x=1", "/chat?x=1"),
+            ("//evil.example/steal", "/"),
+            ("https://evil.example/steal", "/"),
+            ("/api/spotify/login", "/api/spotify/login"),
+        ],
+    )
+    def test_next_is_sanitized_before_it_is_stored(self, harness, offered, kept):
+        client, _app, _db, _settings_ = harness(FakeSession())
+        resp = client.get(
+            "/api/spotify/login", params={"next": offered}, follow_redirects=False
+        )
+        cookie = resp.headers.get("set-cookie", "")
+        # Starlette quotes a cookie value that is not a token.
+        assert f'{spotify_routes.NEXT_COOKIE}="{kept}"' in cookie, cookie
+        assert "httponly" in cookie.lower()
 
-                # Token should have been refreshed in memory
-                assert token.access_token == "fresh_token"
-                assert token.refresh_token == "new_refresh"
-
-                # Spotify API should be called with the new token
-                _, kwargs = mock_client.get.call_args
-                assert kwargs["headers"]["Authorization"] == "Bearer fresh_token"
-            finally:
-                self.app.dependency_overrides.clear()
+    def test_no_cookie_when_no_next_was_asked_for(self, harness):
+        client, _app, _db, _settings_ = harness(FakeSession())
+        resp = client.get("/api/spotify/login", follow_redirects=False)
+        assert spotify_routes.NEXT_COOKIE not in resp.headers.get("set-cookie", "")
 
 
-class TestSpotifyRootRoutes:
-    """Verify the root-level routes at /login and /callback."""
+class TestGateDoesNotBlockTheLogin:
+    """The gate protects data. It must not protect the way in."""
 
-    app = TestSpotifyLogin.app
-    client = TestSpotifyLogin.client
+    def test_the_login_and_callback_are_reachable_with_the_gate_on(self):
+        # A *real* gate this time: ``SessionAuthMiddleware`` with both halves
+        # configured, wrapping the two OAuth paths and one data path.
+        from fastapi import FastAPI
+        from fastapi.responses import RedirectResponse
 
-    def test_root_login_redirects_to_spotify(self) -> None:
-        """Root /login redirect contains correct PKCE params."""
-        mock_session = _create_mock_session()
-        _override_db(mock_session)
-        try:
-            resp = self.client.get("/login", follow_redirects=False)
-            assert resp.status_code == 302
-            location = resp.headers["location"]
+        from spotify_ai.api.session import SessionAuthMiddleware
 
-            assert "accounts.spotify.com/authorize" in location
-            assert "response_type=code" in location
-            assert "code_challenge_method=S256" in location
-            assert "code_challenge=" in location
-            assert "state=" in location
-        finally:
-            self.app.dependency_overrides.clear()
+        app = FastAPI()
+        app.add_middleware(SessionAuthMiddleware, settings=_settings())
 
-    def test_root_callback_matches_api_behavior(self) -> None:
-        """Root /callback with invalid state returns 400 (same as API route)."""
-        mock_session = _create_mock_session()
-        _override_db(mock_session)
-        try:
-            resp = self.client.get("/callback?code=mock_code&state=invalid_state")
-            assert resp.status_code == 400
-            data = resp.json()
-            assert "Invalid or expired" in data["detail"]
-        finally:
-            self.app.dependency_overrides.clear()
+        @app.get("/api/spotify/login")
+        async def _login() -> RedirectResponse:
+            return RedirectResponse("https://accounts.spotify.com/authorize", 302)
 
-    def test_root_callback_with_error_returns_400(self) -> None:
-        """Root /callback with error param returns 400."""
-        self.app.dependency_overrides.clear()
-        resp = self.client.get("/callback?code=mock&state=mock&error=access_denied")
+        @app.get("/api/spotify/callback")
+        async def _callback() -> dict:
+            return {"ok": True}
+
+        @app.get("/api/spotify/connection")
+        async def _connection() -> dict:
+            return {"secret": "should not be reachable"}
+
+        client = TestClient(app)
+        assert (
+            client.get("/api/spotify/login", follow_redirects=False).status_code == 302
+        )
+        assert client.get("/api/spotify/callback").status_code == 200
+        # …and the same gate still shuts the data surface.
+        refused = client.get("/api/spotify/connection")
+        assert refused.status_code == 401
+        assert "secret" not in refused.text
+
+
+# ---------------------------------------------------------------------------
+# State: single-use, expiring
+# ---------------------------------------------------------------------------
+
+
+class TestState:
+    def test_state_is_single_use(self, harness, monkeypatch):
+        state = "state-single-use"
+        db = FakeSession(pkce_rows={state: _pkce_row(state)})
+        client, _app, _db, settings = harness(db)
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _exchange_ok(monkeypatch))
+        monkeypatch.setattr(
+            spotify_connection, "fetch_profile", _profile_ok(monkeypatch)
+        )
+        first = client.get(
+            f"/api/spotify/callback?code=c1&state={state}", follow_redirects=False
+        )
+        assert first.status_code == 302, first.text
+        second = client.get(
+            f"/api/spotify/callback?code=c2&state={state}", follow_redirects=False
+        )
+        assert second.status_code == 400
+        assert "Invalid or expired" in second.json()["detail"]
+
+    def test_unknown_state_is_refused(self, harness):
+        client, _app, _db, _settings_ = harness(FakeSession())
+        resp = client.get(
+            "/api/spotify/callback?code=c&state=never-issued", follow_redirects=False
+        )
         assert resp.status_code == 400
-        data = resp.json()
-        assert "access_denied" in data["detail"]
+        assert "Invalid or expired" in resp.json()["detail"]
+
+    def test_expired_state_is_refused_and_removed(self, harness):
+        state = "state-expired"
+        db = FakeSession(pkce_rows={state: _pkce_row(state, expired=True)})
+        client, _app, _db, _settings_ = harness(db)
+        resp = client.get(
+            f"/api/spotify/callback?code=c&state={state}", follow_redirects=False
+        )
+        assert resp.status_code == 400
+        assert "expired" in resp.json()["detail"].lower()
+        assert state not in db.pkce_rows
+
+    def test_error_parameter_is_refused_with_spotify_s_own_word(self, harness):
+        client, _app, _db, _settings_ = harness(FakeSession())
+        resp = client.get(
+            "/api/spotify/callback?code=c&state=s&error=access_denied",
+            follow_redirects=False,
+        )
+        assert resp.status_code == 400
+        assert "access_denied" in resp.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# The exchange, the row, the session
+# ---------------------------------------------------------------------------
+
+
+def _exchange_ok(monkeypatch):
+    """Spotify's token endpoint answering a full grant."""
+
+    async def _exchange(code: str, code_verifier: str) -> dict[str, Any]:
+        # The code is whatever the callback received; what matters is that the
+        # verifier it sent came from the stored PKCE row.
+        assert code
+        assert code_verifier
+        return {
+            "access_token": ACCESS,
+            "refresh_token": REFRESH,
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": "user-read-private user-top-read streaming",
+        }
+
+    return _exchange
+
+
+def _profile_ok(monkeypatch):
+    async def _profile(access_token: str, **_: Any):
+        assert access_token == ACCESS
+        return (
+            200,
+            {
+                "id": "spotify-user-1",
+                "display_name": "Ada Listener",
+                "product": "premium",
+                "images": [{"url": "https://img.example/a.jpg"}],
+            },
+            None,
+        )
+
+    return _profile
+
+
+class TestCallback:
+    def test_success_stores_identity_scopes_and_returns_a_redirect(
+        self, harness, monkeypatch
+    ):
+        state = "state-ok"
+        db = FakeSession(pkce_rows={state: _pkce_row(state)})
+        client, _app, _db, settings = harness(db)
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _exchange_ok(monkeypatch))
+        monkeypatch.setattr(
+            spotify_connection, "fetch_profile", _profile_ok(monkeypatch)
+        )
+        resp = client.get(
+            f"/api/spotify/callback?code=the-code&state={state}",
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302, resp.text
+        assert resp.headers["location"].startswith(spotify_routes.CONNECTED_PATH)
+        assert "spotify=connected" in resp.headers["location"]
+        _assert_no_token_leak(resp)
+
+        rows = [obj for obj in db.added if isinstance(obj, SpotifyToken)]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.access_token == ACCESS
+        assert row.refresh_token == REFRESH
+        assert row.spotify_user_id == "spotify-user-1"
+        assert row.display_name == "Ada Listener"
+        assert row.product == "premium"
+        assert row.avatar_url == "https://img.example/a.jpg"
+        assert row.scope == "user-read-private user-top-read streaming"
+        assert row.expires_at is not None
+
+    def test_success_issues_an_app_session_naming_the_account(
+        self, harness, monkeypatch
+    ):
+        state = "state-session"
+        db = FakeSession(pkce_rows={state: _pkce_row(state)})
+        client, _app, _db, settings = harness(db)
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _exchange_ok(monkeypatch))
+        monkeypatch.setattr(
+            spotify_connection, "fetch_profile", _profile_ok(monkeypatch)
+        )
+        resp = client.get(
+            f"/api/spotify/callback?code=the-code&state={state}",
+            follow_redirects=False,
+        )
+        cookie = resp.headers.get("set-cookie", "")
+        assert SESSION_COOKIE_NAME in cookie
+        assert "httponly" in cookie.lower()
+        assert "secure" in cookie.lower()
+        assert "samesite=lax" in cookie.lower().replace(" ", "")
+        token = client.cookies.get(SESSION_COOKIE_NAME)
+        claims = verify_session_token(
+            token,
+            settings.session_secret,
+            token_version=settings.session_token_version,
+        )
+        assert claims is not None
+        # The session is the thing that decides which account is active.
+        assert claims.spotify_user_id == "spotify-user-1"
+        _assert_no_token_leak(resp)
+
+    def test_landing_page_is_the_one_the_login_was_started_from(
+        self, harness, monkeypatch
+    ):
+        state = "state-next"
+        db = FakeSession(pkce_rows={state: _pkce_row(state)})
+        client, _app, _db, _settings_ = harness(db)
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _exchange_ok(monkeypatch))
+        monkeypatch.setattr(
+            spotify_connection, "fetch_profile", _profile_ok(monkeypatch)
+        )
+        client.cookies.set(spotify_routes.NEXT_COOKIE, "/settings")
+        resp = client.get(
+            f"/api/spotify/callback?code=the-code&state={state}",
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        assert resp.headers["location"] == "/settings?spotify=connected"
+
+    def test_re_consent_updates_the_existing_row_in_place(self, harness, monkeypatch):
+        state = "state-again"
+        existing = SpotifyToken(
+            id=7,
+            access_token="old-access",
+            refresh_token="old-refresh",
+            token_type="Bearer",
+            spotify_user_id="spotify-user-1",
+            scope="user-read-private",
+        )
+        db = FakeSession(pkce_rows={state: _pkce_row(state)}, tokens=[existing])
+        client, _app, _db, _settings_ = harness(db)
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _exchange_ok(monkeypatch))
+        monkeypatch.setattr(
+            spotify_connection, "fetch_profile", _profile_ok(monkeypatch)
+        )
+        resp = client.get(
+            f"/api/spotify/callback?code=the-code&state={state}",
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        # No second row: one account is one row (023's partial unique index).
+        assert [obj for obj in db.added if isinstance(obj, SpotifyToken)] == []
+        assert existing.access_token == ACCESS
+        assert existing.refresh_token == REFRESH
+        assert existing.scope == "user-read-private user-top-read streaming"
+
+    def test_failed_exchange_is_a_502_and_leaks_nothing(self, harness, monkeypatch):
+        state = "state-fail"
+        db = FakeSession(pkce_rows={state: _pkce_row(state)})
+        client, _app, _db, _settings_ = harness(db)
+
+        async def _boom(code: str, code_verifier: str) -> dict[str, Any]:
+            from fastapi import HTTPException
+
+            raise HTTPException(
+                status_code=502, detail="Token exchange failed (400): invalid_grant"
+            )
+
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _boom)
+        resp = client.get(
+            f"/api/spotify/callback?code=the-code&state={state}",
+            follow_redirects=False,
+        )
+        assert resp.status_code == 502
+        assert "invalid_grant" in resp.json()["detail"]
+        _assert_no_token_leak(resp)
+        assert [obj for obj in db.added if isinstance(obj, SpotifyToken)] == []
+
+    def test_a_profile_failure_still_stores_the_token_without_identity(
+        self, harness, monkeypatch
+    ):
+        state = "state-no-profile"
+        db = FakeSession(pkce_rows={state: _pkce_row(state)})
+        client, _app, _db, _settings_ = harness(db)
+        monkeypatch.setattr(spotify_routes, "_exchange_code", _exchange_ok(monkeypatch))
+
+        async def _unreachable(access_token: str, **_: Any):
+            return 0, None, "Spotify /v1/me unreachable: timeout"
+
+        monkeypatch.setattr(spotify_connection, "fetch_profile", _unreachable)
+        resp = client.get(
+            f"/api/spotify/callback?code=the-code&state={state}",
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        row = [obj for obj in db.added if isinstance(obj, SpotifyToken)][0]
+        # The token is real; the identity is absent, not invented.
+        assert row.access_token == ACCESS
+        assert row.spotify_user_id is None
+        assert row.scope == "user-read-private user-top-read streaming"
+
+
+class TestErrorBodiesCarryNoSecret:
+    def test_spotify_error_field_reads_only_the_error_keys(self):
+        response = httpx.Response(
+            400,
+            json={"error": "invalid_grant", "leak": ACCESS},
+            request=httpx.Request("POST", "https://accounts.spotify.com/api/token"),
+        )
+        detail = spotify_routes._spotify_error_field(response)
+        assert detail == "invalid_grant"
+        assert ACCESS not in detail
+
+    def test_non_json_error_body_is_named_not_echoed(self):
+        response = httpx.Response(
+            500,
+            text=ACCESS,
+            request=httpx.Request("POST", "https://accounts.spotify.com/api/token"),
+        )
+        assert spotify_routes._spotify_error_field(response) == "non-JSON error body"

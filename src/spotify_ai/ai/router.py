@@ -16,6 +16,8 @@ from spotify_ai.ai.handlers.gap_handler import GapAnalysisHandler
 from spotify_ai.ai.handlers.lyrics_search_handler import LyricsSearchHandler
 from spotify_ai.ai.handlers.memory_handler import MemoryHandler
 from spotify_ai.ai.handlers.nostalgia_handler import NostalgiaHandler
+from spotify_ai.ai.handlers.playback_handler import PlaybackHandler
+from spotify_ai.ai.handlers.playlist_handler import PlaylistHandler
 from spotify_ai.ai.handlers.queue_curation_handler import QueueCurationHandler
 from spotify_ai.ai.handlers.recommend_handler import RecommendHandler
 from spotify_ai.ai.handlers.search_handler import ArtistSearchHandler
@@ -40,6 +42,11 @@ _INTENT_TO_HANDLER: dict[Intent, type[HandlerBase]] = {
     Intent.DISCOVER: ContextualDiscoveryHandler,
     Intent.QUEUE_CURATE: QueueCurationHandler,
     Intent.TASTE: TasteHandler,
+    # S3 · the two Spotify *write/act* tools.  They sit at the end of the table
+    # only because the table is a lookup; their phrases are matched first in
+    # ``intent_classifier._KEYWORD_RULES``, which is where ordering matters.
+    Intent.PLAYBACK_CONTROL: PlaybackHandler,
+    Intent.CREATE_PLAYLIST: PlaylistHandler,
     Intent.UNKNOWN: FallbackHandler,
 }
 

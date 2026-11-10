@@ -2892,9 +2892,7 @@ class TestSetlistCatalogueCandidates:
         assert stmt._bindparams["title_prefixes"].value == ["hey jude%"]
 
     def test_the_match_is_equality_or_prefix_and_never_similarity(self) -> None:
-        sql = re.sub(
-            r"\s+", " ", str(queries.setlist_catalogue_candidates([], [], []))
-        )
+        sql = re.sub(r"\s+", " ", str(queries.setlist_catalogue_candidates([], [], [])))
         assert "lower(btrim(a.name)) = ANY(:artist_keys)" in sql
         assert "lower(btrim(t.name)) = ANY(:title_keys)" in sql
         assert "lower(btrim(t.name)) LIKE ANY(:title_prefixes)" in sql
@@ -2924,7 +2922,9 @@ class TestSetlistCatalogueCandidates:
         assert stmt._bindparams["title_keys"].value == []
         assert stmt._bindparams["title_prefixes"].value == []
 
-    def test_an_empty_prefix_is_dropped_rather_than_matching_the_catalogue(self) -> None:
+    def test_an_empty_prefix_is_dropped_rather_than_matching_the_catalogue(
+        self,
+    ) -> None:
         stmt = queries.setlist_catalogue_candidates([], [], ["", "abc"])
         assert stmt._bindparams["title_prefixes"].value == ["abc%"]
 
@@ -2941,7 +2941,9 @@ class TestSetlistCatalogueCandidates:
         title_prefixes: list[str],
     ) -> None:
         first = str(
-            queries.setlist_catalogue_candidates(artist_keys, title_keys, title_prefixes)
+            queries.setlist_catalogue_candidates(
+                artist_keys, title_keys, title_prefixes
+            )
         )
         assert (
             str(

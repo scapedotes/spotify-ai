@@ -362,6 +362,17 @@ class TestBaseTemplateWiring:
             "/static/css/memory.css",
             "/static/css/chat.css",
             "/static/css/settings.css",
+            # Campaign 2026-11-10: the two root-mounted surfaces (the live mini
+            # player and the debug console) are shell chrome, so their sheets
+            # belong to the shell roster and must load after every page lane —
+            # they overlay all of them.
+            "/static/css/player.css",
+            "/static/css/debug.css",
+            # Campaign wave 2: the install/PWA layer and the chat-surface play
+            # bar.  Both are shell chrome (loaded on every page) and must come
+            # after the page lanes so their overrides win.
+            "/static/css/pwa.css",
+            "/static/css/chat-player.css",
         )
         positions = [html.find(href) for href in ROSTER]
         assert all(pos != -1 for pos in positions), (

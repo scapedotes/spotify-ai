@@ -606,3 +606,263 @@
     animation-duration: 2s;
   }
 }
+
+/* ── Debug & verbose: the switch, the filter, the honest error line ───── */
+
+/* A real switch, not a checkbox dressed up: role="switch" + aria-checked is
+   what a screen reader announces, and the thumb's position is the visual half
+   of the same fact.  The store, not this file, owns which state is true. */
+.settings-switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  background-color: var(--color-surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.settings-switch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+  max-width: 60ch;
+}
+
+.settings-switch-label {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.settings-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: var(--tap-min);
+  padding: var(--space-2xs) var(--space-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.settings-switch:hover:not(:disabled) {
+  color: var(--color-text);
+  background-color: var(--color-surface-card-hover);
+}
+
+.settings-switch:focus-visible {
+  outline: var(--focus-ring) solid var(--color-accent);
+  outline-offset: var(--focus-ring);
+}
+
+.settings-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.settings-switch-track {
+  position: relative;
+  display: inline-block;
+  inline-size: var(--space-2xl);
+  block-size: var(--space-lg);
+  background-color: var(--color-surface-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.settings-switch-thumb {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--space-3xs);
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+  margin-block-start: calc(var(--space-sm) / -2);
+  background-color: var(--color-text-secondary);
+  border-radius: var(--radius-full);
+  transition: transform var(--transition), background-color var(--transition-fast);
+}
+
+.settings-switch[aria-checked="true"] {
+  color: var(--color-text);
+  border-color: var(--color-accent);
+}
+
+.settings-switch[aria-checked="true"] .settings-switch-track {
+  background-color: var(--color-accent-dim);
+  border-color: var(--color-accent);
+}
+
+.settings-switch[aria-checked="true"] .settings-switch-thumb {
+  background-color: var(--color-accent);
+  /* track width − thumb width − the thumb's two insets: the thumb lands on
+     the far edge of the track, which is the whole visual claim of a switch. */
+  transform: translateX(calc(var(--space-2xl) - var(--space-sm) - var(--space-3xs) * 2));
+}
+
+.settings-switch-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-debug-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-xs) var(--space-lg);
+}
+
+.settings-debug-filter .ui-field {
+  min-inline-size: 16rem;
+}
+
+.settings-debug-error:empty {
+  display: none;
+}
+
+.settings-debug-error {
+  color: var(--color-warning);
+}
+
+/* ── the scope table: the token's measured grants ─────────────────────── */
+
+.settings-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-block-start: var(--space-lg);
+  padding-block-start: var(--space-md);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.settings-scope-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.settings-scope-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+}
+
+.settings-scope-actions .settings-hint {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.settings-hint a {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: var(--tap-min);
+  min-block-size: var(--tap-min);
+}
+
+.settings-scopes-table,
+.settings-keys {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.settings-scopes-table th,
+.settings-scopes-table td,
+.settings-keys th,
+.settings-keys td {
+  padding: var(--space-2xs) var(--space-sm);
+  text-align: start;
+  vertical-align: top;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.settings-scopes-table thead th,
+.settings-keys thead th {
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.settings-scopes-table tbody td:first-child {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.settings-scopes-table tbody tr[data-state="missing"] td:first-child {
+  color: var(--color-warning);
+}
+
+.settings-keys-caption {
+  padding-block-end: var(--space-xs);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  text-align: start;
+}
+
+/* ── where you left off ───────────────────────────────────────────────── */
+
+.settings-resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs) var(--space-sm);
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  background-color: var(--color-surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.settings-resume-label {
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.settings-resume-body {
+  min-width: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.settings-resume-body a {
+  color: var(--color-accent);
+}
+
+/* A key is a key: the <kbd> chips get a border and a mono face so "s" in the
+   shortcut table is not read as the letter in a sentence. */
+.settings-section kbd {
+  display: inline-block;
+  min-inline-size: var(--space-lg);
+  padding: 0 var(--space-2xs);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  text-align: center;
+  color: var(--color-text);
+  background-color: var(--color-surface-input);
+  border: 1px solid var(--border-strong);
+  border-block-end-width: 2px;
+  border-radius: var(--radius-sm);
+}

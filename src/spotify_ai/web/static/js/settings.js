@@ -454,9 +454,389 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
+  /* ── the debug console: switch, filter, and an honest fallback ────────── */
+  /*
+   * The switch is *not* a second source of truth.  It writes debugEnabled to
+   * the shell Store, and the console (js/debug-console.js) is the only thing
+   * that acts on it — so the header's bug button and this switch can never
+   * disagree, and a page that never loads the console says so out loud instead
+   * of rendering a switch that writes nowhere.
+   */
+
+  var FILTER_VALUES = ["all", "api", "ai", "spotify", "hindsight", "error"];
+
+  function debugBridge() {
+    return window.HermesDebug && typeof window.HermesDebug.setEnabled === "function"
+      ? window.HermesDebug
+      : null;
+  }
+
+  function paintDebugSwitch(enabled) {
+    all("[data-settings-debug-enabled]").forEach(function (node) {
+      node.setAttribute("aria-checked", enabled ? "true" : "false");
+      node.setAttribute("data-state", enabled ? "on" : "off");
+    });
+    var label = one("[data-settings-debug-state]");
+    if (label) label.textContent = enabled ? "On" : "Off";
+  }
+
+  function reportDebugProblem(message) {
+    var host = one("[data-settings-debug-error]");
+    if (host) host.textContent = message;
+  }
+
+  function initDebugSection() {
+    var switchButton = one("[data-settings-debug-enabled]");
+    var filter = one("[data-settings-debug-filter]");
+    if (!switchButton && !filter) return;
+
+    var store = window.Store;
+    var bridge = debugBridge();
+
+    if (!store && !bridge) {
+      /* Neither the shared store nor the console is on this page: the switch
+         would be decoration, so it is disabled and the reason is stated. */
+      if (switchButton) {
+        switchButton.disabled = true;
+        switchButton.setAttribute("aria-checked", "false");
+      }
+      reportDebugProblem(
+        "Neither Store nor HermesDebug loaded on this page, so there is " +
+        "nothing for this switch to control. The console script is the file " +
+        "that enforces the setting."
+      );
+      return;
+    }
+
+    function isEnabled() {
+      if (store && typeof store.get === "function") {
+        return store.get("debugEnabled", false) === true;
+      }
+      return bridge ? bridge.enabled() === true : false;
+    }
+
+    function writeEnabled(next) {
+      if (store && typeof store.set === "function") {
+        /* The console subscribes to this key; writing it is the whole job. */
+        store.set("debugEnabled", next);
+      } else if (bridge) {
+        bridge.setEnabled(next);
+      }
+      paintDebugSwitch(isEnabled());
+    }
+
+    paintDebugSwitch(isEnabled());
+
+    if (switchButton) {
+      switchButton.addEventListener("click", function () {
+        writeEnabled(!isEnabled());
+      });
+    }
+
+    if (store && typeof store.subscribe === "function") {
+      store.subscribe("debugEnabled", function (value) {
+        paintDebugSwitch(value === true);
+      });
+    }
+
+    if (filter) {
+      var stored = "";
+      if (store && typeof store.get === "function") stored = store.get("debugFilter", "all");
+      if (FILTER_VALUES.indexOf(stored) !== -1) filter.value = stored;
+      else filter.value = "all";
+
+      filter.addEventListener("change", function () {
+        var value = FILTER_VALUES.indexOf(filter.value) === -1 ? "all" : filter.value;
+        if (store && typeof store.set === "function") {
+          store.set("debugFilter", value);
+          return;
+        }
+        /* No store: fall back to the same localStorage key the console reads,
+           so the choice survives even though the shared state did not load. */
+        try {
+          window.localStorage.setItem("hermes:debugFilter", JSON.stringify(value));
+        } catch (error) {
+          reportDebugProblem(
+            "Storage refused the filter (" + error.message +
+            "), so it applies to this page only."
+          );
+        }
+      });
+    }
+  }
+
+  /* ── the scope table: measured, or the reason it is not ───────────────── */
+
+  var ME_URL = "/api/spotify/me";
+  var CAPABILITIES_URL = "/api/spotify/capabilities";
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function note(host, message) {
+    host.appendChild(el("p", "settings-hint", message));
+  }
+
+  /* A read that keeps the status code: "401" and "the reader failed" are
+     different facts, and the sentence below has to be able to say which. */
+  function fetchJson(url) {
+    return window
+      .fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" })
+      .then(function (response) {
+        return response.text().then(function (text) {
+          var body = null;
+          try {
+            body = text ? JSON.parse(text) : null;
+          } catch (error) {
+            body = null;
+          }
+          return {
+            ok: response.ok,
+            status: response.status,
+            statusText: response.statusText,
+            body: body
+          };
+        });
+      });
+  }
+
+  function describeFailure(label, url, result) {
+    var detail = result.body && (result.body.detail || result.body.message);
+    var said = typeof detail === "string" ? " (" + detail + ")" : "";
+    if (result.status === 401) {
+      return label + " is not available to this browser: GET " + url +
+        " answered 401 Unauthorized" + said + ", so this session is not signed " +
+        'in to the API. That is not the same as "no scopes".';
+    }
+    return label + " could not be read: GET " + url + " answered " + result.status +
+      (result.statusText ? " " + result.statusText : "") + said + ".";
+  }
+
+  function renderScopeTable(host, capabilities, profile, profileError, capabilitiesError) {
+    var measured = capabilities && capabilities.measured === true;
+
+    var facts = el("dl", "settings-facts");
+    var holder = el("div", "settings-fact");
+    holder.appendChild(el("dt", null, "Token holder"));
+    var holderValue = el("dd");
+    if (profile && (profile.display_name || profile.id)) {
+      holderValue.textContent = profile.display_name || profile.id;
+      if (profile.product) holderValue.textContent += " (" + profile.product + ")";
+    } else {
+      /* The reason is stated once, as its own sentence below the facts; the
+         cell only has to be honest about having no value. */
+      holderValue.textContent = "not read";
+    }
+    holder.appendChild(holderValue);
+    facts.appendChild(holder);
+    host.appendChild(facts);
+
+    if (profileError) note(host, profileError);
+
+    if (!capabilities) {
+      note(host, capabilitiesError ||
+        "The scope report could not be read, so no row here would be a measurement.");
+      return;
+    }
+
+    if (!measured) {
+      note(
+        host,
+        "The token carries no scope string, so the report is not measured " +
+        "(source: " + (capabilities.source || "unknown") + "). Every scope " +
+        "below is therefore unknown — this page will not call an unmeasured " +
+        "scope missing."
+      );
+    }
+
+    var granted = {};
+    (capabilities.granted_scopes || []).forEach(function (scope) {
+      granted[scope] = true;
+    });
+
+    /* Scope → the capability it belongs to, read from the API's own map so the
+       label is the deployment's wording and not this file's invention. */
+    var scopeLabels = {};
+    var caps = capabilities.capabilities || {};
+    Object.keys(caps).forEach(function (key) {
+      var capability = caps[key] || {};
+      (capability.scopes || []).forEach(function (scope) {
+        scopeLabels[scope] = capability.label || key;
+      });
+    });
+
+    var table = el("table", "settings-scopes-table");
+    table.setAttribute("data-testid", "settings-scopes-table");
+    table.appendChild(
+      el("caption", "settings-keys-caption", "Required scopes, and what each one unlocks")
+    );
+    var head = el("thead");
+    var headRow = el("tr");
+    ["Scope", "Unlocks", "State"].forEach(function (title) {
+      var cell = el("th", null, title);
+      cell.setAttribute("scope", "col");
+      headRow.appendChild(cell);
+    });
+    head.appendChild(headRow);
+    table.appendChild(head);
+
+    var body = el("tbody");
+    (capabilities.required_scopes || []).forEach(function (scope) {
+      var row = el("tr");
+      var isGranted = granted[scope] === true;
+      var state = !measured ? "not measured" : isGranted ? "granted" : "missing";
+      row.setAttribute("data-scope", scope);
+      row.setAttribute("data-state", state);
+      row.appendChild(el("td", null, scope));
+      row.appendChild(el("td", null, scopeLabels[scope] || "—"));
+      var stateCell = el("td");
+      var badgeClass = "ui-badge";
+      if (state === "granted") badgeClass += " ui-badge-accent";
+      else if (state === "missing") badgeClass += " ui-badge-warning";
+      stateCell.appendChild(el("span", badgeClass, state));
+      row.appendChild(stateCell);
+      body.appendChild(row);
+    });
+    table.appendChild(body);
+    host.appendChild(table);
+
+    var counts = el(
+      "p",
+      "settings-hint",
+      measured
+        ? (capabilities.granted_scopes || []).length + " of " +
+          (capabilities.required_scopes || []).length + " required scopes are on the token" +
+          (capabilities.checked_at ? " (checked " + capabilities.checked_at + ")." : ".")
+        : "No count is stated while the report is unmeasured."
+    );
+    counts.setAttribute("data-testid", "settings-scopes-counts");
+    host.appendChild(counts);
+  }
+
+  function initSpotifyScopes() {
+    var host = one("[data-settings-scope-table]");
+    if (!host) return;
+
+    host.textContent = "";
+    var status = el("p", "settings-hint", "Reading the token's profile and scope report…");
+    status.setAttribute("data-settings-scope-note", "");
+    host.appendChild(status);
+
+    var profile = null;
+    var capabilities = null;
+    var profileError = "";
+    var capabilitiesError = "";
+
+    var profileRequest = fetchJson(ME_URL).then(
+      function (result) {
+        if (result.ok) profile = result.body || null;
+        else profileError = describeFailure("The owner's profile", ME_URL, result);
+      },
+      function (error) {
+        profileError = "The owner's profile could not be read: GET " + ME_URL +
+          " never answered — " + error.message;
+      }
+    );
+
+    var capabilitiesRequest = fetchJson(CAPABILITIES_URL).then(
+      function (result) {
+        if (result.ok) capabilities = result.body || null;
+        else capabilitiesError = describeFailure("The scope report", CAPABILITIES_URL, result);
+      },
+      function (error) {
+        capabilitiesError = "The scope report could not be read: GET " +
+          CAPABILITIES_URL + " never answered — " + error.message;
+      }
+    );
+
+    Promise.all([profileRequest, capabilitiesRequest]).then(function () {
+      host.textContent = "";
+      renderScopeTable(host, capabilities, profile, profileError, capabilitiesError);
+    });
+  }
+
+  /* ── session continuity: record this load, report the last one ────────── */
+
+  function threadFromLocation() {
+    var thread = "";
+    try {
+      var params = new URL(window.location.href).searchParams;
+      thread = params.get("thread") || params.get("thread_id") || params.get("session_id") || "";
+    } catch (error) {
+      thread = "";
+    }
+    if (!thread) {
+      var surface = one("[data-chat-thread-id]");
+      thread = surface ? surface.getAttribute("data-chat-thread-id") || "" : "";
+    }
+    return thread === "default" ? "" : thread;
+  }
+
+  function initSession() {
+    var host = one("[data-settings-resume]");
+    var store = window.Store;
+    if (!store || typeof store.set !== "function") {
+      if (host) {
+        host.textContent =
+          "The shell Store did not load, so this page cannot record where you " +
+          "were — and it will not invent an answer.";
+      }
+      return;
+    }
+
+    /* Read before writing: the stored surface is the page you came from, and
+       writing this page's own path first would destroy exactly that fact. */
+    var previousSurface = store.get("surface", "");
+    var previousThread = store.get("threadId", "");
+    var thread = threadFromLocation();
+
+    store.set("surface", window.location.pathname);
+    if (thread) store.set("threadId", thread);
+
+    if (!host) return;
+    var current = thread || previousThread;
+    host.textContent = "";
+
+    if (!previousSurface) {
+      host.appendChild(document.createTextNode(
+        "This is the first page the shell has seen in this browser, so there " +
+        "is no earlier surface to point back to."
+      ));
+      return;
+    }
+
+    host.appendChild(document.createTextNode(
+      previousSurface === window.location.pathname
+        ? "You reloaded this page. "
+        : "Last surface: "
+    ));
+    if (previousSurface !== window.location.pathname) {
+      var link = el("a", null, previousSurface);
+      link.setAttribute("href", previousSurface);
+      host.appendChild(link);
+      host.appendChild(document.createTextNode(". "));
+    }
+    host.appendChild(document.createTextNode(
+      current
+        ? "Chat thread " + current + " is the one the chat surface will reopen."
+        : "No chat thread was recorded, so Chat will start on its default thread."
+    ));
+  }
+
+  function boot() {
     init();
+    initDebugSection();
+    initSpotifyScopes();
+    initSession();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
   }
 })();
