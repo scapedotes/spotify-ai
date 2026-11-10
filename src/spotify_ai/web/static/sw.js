@@ -59,12 +59,13 @@ const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo
    fails the install loudly instead of poisoning the cache with a page. */
+/* The redesign's layer — studio.css — was missing from this list in v4: the
+   page's whole header/tab-bar layout is described by it, so the shell could not
+   even be laid out, not just left unstyled. */
 const PRECACHE_URLS = [
   '/static/css/design-tokens.css',
   '/static/css/components.css',
   '/static/style.css',
-  /* The redesign's layer.  The offline shell and any cold load depend on it,
-     and it is what the page's own header/tab bar are laid out by. */
   '/static/css/studio.css',
   '/static/js/shell.js',
   '/static/chat.js',

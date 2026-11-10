@@ -174,12 +174,18 @@ class TestServiceWorkerCachePolicy:
     def test_the_only_cache_write_is_the_static_asset_branch(
         self, sw_source: str
     ) -> None:
-        assert sw_source.count("cache.put(") == 1, (
-            "exactly one cache write: the allow-listed static asset branch"
+        # Exactly two write sites, both asset-side: cacheFirst's fresh fetch and
+        # its stale-while-revalidate refresh.  The refresh is the safety net for
+        # a missed CACHE_VERSION bump — without it a deploy could not reach any
+        # returning browser that already has the stylesheet cached.
+        assert sw_source.count("cache.put(") == 2, (
+            "an extra cache-write site needs the asset-only policy re-checked"
         )
         cache_first = _js_function(sw_source, "cacheFirst")
-        assert "cache.put(request, copy)" in cache_first
+        assert cache_first.count("cache.put(") == 2
+        assert "cache.put(request, request_copy)" not in cache_first
         assert "cache.put(" not in _js_function(sw_source, "networkFirst")
+        assert "cache.put(" not in _js_function(sw_source, "renderOfflineShell")
 
     def test_navigation_is_network_first_with_a_cache_fallback(
         self, sw_source: str
@@ -371,7 +377,7 @@ class TestTheWorkerIsServedFromTheRoot:
     @staticmethod
     def registered_url() -> str:
         html = BASE.read_text(encoding="utf-8")
-        match = re.search(r"navigator\.serviceWorker\.register\('([^']+)'\)", html)
+        match = re.search(r"navigator\.serviceWorker\.register\('([^']+)'(?:,\s*\{[^}]*\})?\)", html)
         assert match, "base.html must register the worker"
         return match.group(1)
 
@@ -464,7 +470,7 @@ class TestBaseTemplateWiring:
 
     def test_base_registers_the_worker_only_where_it_exists(self) -> None:
         html = BASE.read_text(encoding="utf-8")
-        assert "navigator.serviceWorker.register('/sw.js')" in html
+        assert "navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })" in html
         assert "'serviceWorker' in navigator" in html
         guard = html.index("'serviceWorker' in navigator")
         assert guard < html.index("navigator.serviceWorker.register("), (
@@ -483,5 +489,5 @@ class TestBaseTemplateWiring:
         html = client.get("/demo/components").text
         assert 'rel="manifest"' in html
         assert 'name="theme-color"' in html
-        assert "navigator.serviceWorker.register('/sw.js')" in html
+        assert "navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })" in html
         assert "navigator.serviceWorker.register('/static/sw.js')" not in html
