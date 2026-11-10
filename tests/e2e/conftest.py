@@ -189,3 +189,23 @@ def page(context: BrowserContext) -> Page:
     page.set_default_timeout(15000)
     yield page
     page.close()
+
+
+def pytest_collection_modifyitems(config, items) -> None:  # noqa: ARG001
+    """Refuse to run more than one e2e module in a single process (KI-028).
+
+    The Playwright sync API cannot be driven from a process that also holds an
+    asyncio loop, and these modules each start a real server on :8765.  Run
+    together they produce a wall of "Playwright Sync API inside the asyncio
+    loop" errors that look like broken UI tests but are a harness conflict.
+    One module per pytest process is the supported shape:
+
+        for m in tests/e2e/test_*.py; do pytest -q "$m"; done
+    """
+    modules = {item.module.__name__ for item in items}
+    if len(modules) > 1:
+        raise pytest.UsageError(
+            "tests/e2e modules must be run one per process "
+            f"(got {len(modules)}: {', '.join(sorted(modules))}). "
+            "Run each test_*.py separately."
+        )

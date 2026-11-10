@@ -1967,3 +1967,36 @@ body .chat-rail-chip,
 body .tabbar-link {
   min-block-size: calc(var(--tap-min) + 1px);
 }
+
+/* A prose link inside a paragraph is still a target: 16px tall text failed the
+   floor on the three cross-links in Settings.  Padding gives the hit area the
+   height without changing the paragraph's look. */
+body main p a,
+body .settings-facts a,
+body .settings-note a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tap-min);
+  padding-inline: 2px;
+}
+
+/* The history row's relative-time badge landed at 10.08px. */
+body .badge,
+body .ui-badge {
+  font-size: max(11px, var(--font-size-2xs));
+}
+
+/* The library header pushes its search to the right on a desktop; once it wraps
+   onto its own row on a phone, that auto margin left an empty 88px column and a
+   191px field.  On a phone the field owns the row. */
+@media (max-width: 767px) {
+  body .library-header .library-search {
+    flex: 1 1 100%;
+    margin-inline-start: 0;
+  }
+
+  body .library-header .library-search-input {
+    flex: 1 1 auto;
+    inline-size: 100%;
+  }
+}

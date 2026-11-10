@@ -96,7 +96,11 @@ _MEASURE_JS = """
     if (style.display === 'none' || style.visibility === 'hidden') { continue; }
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) { continue; }
-    if (rect.width >= TAP && rect.height >= TAP) { continue; }
+    // Layout rounds to the nearest device pixel, so a 44px floor can render
+    // 43.99999; judge the box against the floor with that tolerance rather than
+    // demanding exact float equality.
+    const EPS = 0.5;
+    if (rect.width >= TAP - EPS && rect.height >= TAP - EPS) { continue; }
     small.push({
       tag: el.tagName.toLowerCase(),
       id: el.id || '',
