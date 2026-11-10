@@ -33,7 +33,7 @@
       <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ chart_w - pad_r }}" y2="{{ y }}"
             stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
       <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end"
-            fill="var(--text-secondary)" font-size="9">{{ (peak * i // 3)|int }}</text>
+            fill="var(--text-secondary)" font-size="11">{{ (peak * i // 3)|int }}</text>
       {% endfor %}
 
       <!-- Days the query returned nothing for: the gap itself, drawn where it is -->
@@ -52,7 +52,7 @@
       {% set x = pad_l + (point.index * inner_w / (count - 1)) if count > 1 else pad_l + inner_w // 2 %}
       {% set y = pad_t + inner_h + 15 %}
       <text x="{{ x }}" y="{{ y }}" text-anchor="middle"
-            fill="var(--text-secondary)" font-size="9">{{ point.day.strftime('%b %-d') if '%-d' else point.day.strftime('%b %d') }}</text>
+            fill="var(--text-secondary)" font-size="11">{{ point.day.strftime('%b %-d') if '%-d' else point.day.strftime('%b %d') }}</text>
       {% endif %}
       {% endfor %}
 

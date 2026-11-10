@@ -19,8 +19,19 @@ class TestChatPage:
         page.goto(f"{BASE_URL}/chat", wait_until="domcontentloaded")
         expect(page).to_have_title("Chat — Spotify AI Analytics")
 
+    def _empty_thread(self, page: Page) -> None:
+        """Start a fresh thread: /chat renders the welcome only for an empty one.
+
+        The thread is persisted server-side (and the endpoint is session
+        gated), so this loads the page once to pick up the session cookie, asks
+        for a new thread, and then hands back for the real assertion.
+        """
+        page.goto(f"{BASE_URL}/chat", wait_until="domcontentloaded")
+        page.request.post(f"{BASE_URL}/api/chat/thread/new")
+
     def test_welcome_message(self, page: Page, server: None) -> None:
         """The welcome heading and descriptive text should be visible."""
+        self._empty_thread(page)
         page.goto(f"{BASE_URL}/chat", wait_until="domcontentloaded")
         welcome = page.locator(".chat-welcome")
         expect(welcome).to_be_visible()

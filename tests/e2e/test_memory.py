@@ -18,12 +18,14 @@ class TestMemoryPage:
     """Memory browser page rendering and layout."""
 
     def test_page_title_and_header(self, page: Page, server: None) -> None:
-        """The page title and H1 heading should indicate Memory Browser."""
+        """The page title and H1 heading should name the memory surface."""
         page.goto(f"{BASE_URL}/memory", wait_until="domcontentloaded")
-        expect(page).to_have_title("Memory Browser — Spotify AI Analytics")
+        # The redesign renamed the surface: it holds the memory feed *and* the
+        # learning journal, and the old title named only half of it.
+        expect(page).to_have_title("Memory & Learning Journal — Spotify AI Analytics")
         heading = page.locator("h1.page-title")
         expect(heading).to_be_visible()
-        assert "Memory Browser" in heading.text_content()
+        assert "Memory" in heading.text_content()
 
     def test_memory_active_sidebar(self, page: Page, server: None) -> None:
         """The Memory sidebar link should have the active class."""
@@ -95,11 +97,20 @@ class TestMemoryPage:
         expect(page_label).to_be_visible()
         assert "Page" in page_label.text_content()
 
-    def test_clear_filter_button(self, page: Page, server: None) -> None:
-        """A 'Clear filter' button should be present in the header."""
+    def test_every_filter_group_offers_its_own_reset(self, page: Page, server: None) -> None:
+        """Clearing is per group now: type, window and confidence each have All.
+
+        The redesign replaced the single "Clear filter" button with the filter
+        pills themselves, so the affordance is three resets that are always
+        present and always link back to the unfiltered view.
+        """
         page.goto(f"{BASE_URL}/memory", wait_until="domcontentloaded")
-        clear_btn = page.locator("button", has_text="Clear filter")
-        expect(clear_btn).to_be_visible()
+        resets = page.locator(
+            "#tab-observation, #period-all, #confidence-any"
+        )
+        assert resets.count() == 3, "a filter group lost its reset pill"
+        for i in range(3):
+            expect(resets.nth(i)).to_be_visible()
 
     def test_memory_count_display(self, page: Page, server: None) -> None:
         """The memory count span should be present when DB is available."""

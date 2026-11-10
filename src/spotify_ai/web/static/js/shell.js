@@ -87,7 +87,8 @@
   // does not try a swipe never finds "Settings" or "Time machine". Mark the
   // strips that overflow so the stylesheet can fade their right edge, and drop
   // the mark once they are scrolled to the end.
-  const strips = () => document.querySelectorAll(".section-bar, .mem-filters");
+  const STRIP_SELECTOR = ".section-bar, .subnav, .page-tabs, .mem-filters";
+  const strips = () => document.querySelectorAll(STRIP_SELECTOR);
 
   const markStrip = (strip) => {
     const overflows = strip.scrollWidth - strip.clientWidth > 4;
@@ -102,7 +103,7 @@
     "scroll",
     (event) => {
       const target = event.target;
-      if (target instanceof HTMLElement && target.matches(".section-bar, .mem-filters")) {
+      if (target instanceof HTMLElement && target.matches(STRIP_SELECTOR)) {
         markStrip(target);
       }
     },

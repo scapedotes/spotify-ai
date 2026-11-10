@@ -682,8 +682,11 @@
   }
 }
 
-@container (max-height: 20rem) {
-  .chat-welcome-copy {
+/* The explanatory line stays: it is the only sentence on the page that says
+   what the surface is for, and hiding it in a short column left a bare heading
+   (the chat area scrolls, so a tight fit costs nothing). */
+@container (max-height: 11rem) {
+  .chat-welcome-mark {
     display: none;
   }
 }

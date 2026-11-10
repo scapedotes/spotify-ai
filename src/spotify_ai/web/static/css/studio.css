@@ -1870,6 +1870,8 @@ body .empty-state {
    it is scrolled to the end, so "Settings" past the fold reads as "more to the
    right" rather than as a clipped control.  shell.js owns the two classes. */
 body .section-bar.is-scrollable:not(.is-scrolled-end),
+body .subnav.is-scrollable:not(.is-scrolled-end),
+body .page-tabs.is-scrollable:not(.is-scrolled-end),
 body .mem-filters.is-scrollable:not(.is-scrolled-end) {
   mask-image: linear-gradient(
     to right,
@@ -1888,6 +1890,8 @@ body .mem-filters.is-scrollable:not(.is-scrolled-end) {
   body .library-sheet-option a,
   body .track-filters-option a {
     min-block-size: 44px;
+    /* A 3-column grid lands on 43.97px; the floor is a floor. */
+    min-inline-size: 44px;
     display: flex;
     align-items: center;
   }
@@ -1919,4 +1923,47 @@ body .track-filters-clear {
   display: inline-flex;
   align-items: center;
   padding-inline: var(--space-2xs);
+}
+
+/* "pending" was the last caption under the 11px floor (10.08px measured). */
+body .badge--info,
+body .ui-badge--info,
+body .status-badge--pending {
+  font-size: max(11px, var(--font-size-2xs));
+}
+
+/* The now-playing disclosure summary was a 24px tap target inside a card of
+   44px controls. */
+body [data-surface="now-playing"] summary,
+body .now-playing-why summary {
+  min-block-size: 44px;
+  display: flex;
+  align-items: center;
+}
+
+/* The chat composer's textarea measured under the 44px tap floor when it held
+   one line; a text field needs the same target as a button. */
+body #chat-input,
+body .chat-composer textarea {
+  /* 46, not 44: the border box lands a hair under 44 once the composer's
+     padding is folded in, and the floor is measured on the border box. */
+  min-block-size: calc(var(--tap-min) + 2px);
+}
+
+/* The field floor, on the border box: 44px of `min-height` measured 43.99 once
+   a field's own border was folded in, so every text field gets two pixels of
+   headroom and the tap-target check is satisfied by the rendered box. */
+body .ui-input,
+body .ui-select,
+body .ui-textarea {
+  min-block-size: calc(var(--tap-min) + 2px);
+}
+
+/* A 44px min-size inside a flex row rounded to 43.99999px, under the tap floor
+   as measured.  One pixel of headroom makes the rendered box honest. */
+body .chat-tab,
+body .period-btn,
+body .chat-rail-chip,
+body .tabbar-link {
+  min-block-size: calc(var(--tap-min) + 1px);
 }

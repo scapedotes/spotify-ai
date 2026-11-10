@@ -8,8 +8,10 @@
     {% for item in platforms %}
     <div class="platform-item">
       <div class="platform-header">
-        <span class="platform-name">{{ item.platform }}</span>
-        <span class="platform-stats">{{ "{:,}".format(item.plays) }} plays &middot; {{ item.hours }}h</span>
+        {# The column holds Spotify's ``product;reason;version`` triple: print it
+           through the same formatter the history rows use, and pluralise. #}
+        <span class="platform-name">{{ item.platform | platform_label }}</span>
+        <span class="platform-stats">{{ "{:,}".format(item.plays) }} play{{ "" if item.plays == 1 else "s" }} &middot; {{ "%.1f"|format(item.hours) }}h</span>
       </div>
       <div class="platform-bar-track">
         <div class="platform-bar-fill" style="width: {{ (item.plays / max_plays * 100) }}%"></div>
