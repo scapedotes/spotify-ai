@@ -48,11 +48,13 @@
    ========================================================================= */
 
 const CACHE_PREFIX = 'spotify-ai-shell';
-/* v4 · F-1 added a shell script (js/chat-sheet.js) and rewrote chat.js: the
-   era of the chat that only existed on /chat.  A version bump is what makes
-   the next visit revalidate this file and drop the old shell cache, so a chat
-   that shipped broken stays broken for nobody. */
-const CACHE_VERSION = '4';
+/* v5 · the studio redesign: studio.css is the new visual layer and
+   design-tokens.css / components.css / style.css were all rewritten for it.
+   Without this bump every phone that had visited before kept serving the old
+   three from the cache next to the new studio.css — a half-styled page whose
+   header and section bar overlapped.  Bump this whenever an asset in
+   PRECACHE_URLS changes: cache-first never revalidates on its own. */
+const CACHE_VERSION = '5';
 const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo
@@ -61,6 +63,10 @@ const PRECACHE_URLS = [
   '/static/css/design-tokens.css',
   '/static/css/components.css',
   '/static/style.css',
+  /* The redesign's layer.  The offline shell and any cold load depend on it,
+     and it is what the page's own header/tab bar are laid out by. */
+  '/static/css/studio.css',
+  '/static/js/shell.js',
   '/static/chat.js',
   '/static/js/chat-sheet.js',
   '/static/js/connection.js',
@@ -221,10 +227,26 @@ function networkFirst(request) {
   });
 }
 
-/* Shell assets: serve the copy, refresh it in the background. */
+/* Shell assets: serve the copy, *then* refresh it in the background.
+
+   The refresh is the safety net for the version bump.  Cache-first alone means
+   a deploy that forgot to bump CACHE_VERSION leaves every returning browser on
+   the old stylesheet until the next bump — which is exactly how the redesign
+   shipped half-styled to a phone.  Stale-while-revalidate turns that failure
+   into one stale load instead of an indefinite one. */
 function cacheFirst(request) {
   return caches.match(request).then(function (cached) {
-    if (cached) return cached;
+    if (cached) {
+      fetch(request)
+        .then(function (response) {
+          if (!response || response.status !== 200 || response.type === 'opaque') return;
+          caches.open(CACHE_NAME).then(function (cache) {
+            cache.put(request, response.clone());
+          });
+        })
+        .catch(function () {});
+      return cached;
+    }
     return fetch(request).then(function (response) {
       if (!response || response.status !== 200 || response.type === 'opaque') {
         return response;

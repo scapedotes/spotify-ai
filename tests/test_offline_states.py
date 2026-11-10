@@ -876,9 +876,26 @@ class TestTheOfflineShell:
         ]
 
     def test_the_worker_still_refuses_to_cache_a_document(self) -> None:
-        """B-3's policy, unchanged by B-4: the shell is generated, not stored."""
+        """B-3's policy, unchanged by B-4: the shell is generated, not stored.
+
+        There are now two ``cache.put`` sites — the precache and the
+        stale-while-revalidate refresh — and both must live inside
+        ``cacheFirst``: the asset fetch handler.  A ``cache.put`` reachable from
+        the navigation branch would store a document, which is the thing the
+        count was standing in for.
+        """
         source = SW.read_text(encoding="utf-8")
-        assert source.count("cache.put(") == 1
+        assert source.count("cache.put(") == 2, (
+            "a third cache-write site needs the document guard re-checked"
+        )
+        navigation = re.search(r"function networkFirst\(.*?\n\}", source, re.S)
+        assert navigation is not None
+        assert "cache.put(" not in navigation.group(0)
+        # The two writes are the precache (install) and the asset refresh
+        # (cacheFirst); both hold /static/ files, never a page.
+        macro = re.search(r"function cacheFirst\(.*?\n\}", source, re.S)
+        refresh = macro.group(0) if macro else ""
+        assert "cache.put(" in refresh
         assert "text/html" in source  # the accept guard in isCacheableAsset
         assert "'/static/manifest.webmanifest'" in source
 

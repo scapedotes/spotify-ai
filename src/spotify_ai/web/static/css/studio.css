@@ -79,6 +79,12 @@ body {
 
 /* ── Shell layout ─────────────────────────────────────────────────────── */
 
+/* Nothing may scroll the document sideways: a fixed/sticky header stays put
+   while the rest of the page slides, which reads as clipped content. */
+body {
+  overflow-x: clip;
+}
+
 .app-layout {
   display: flex;
   min-height: 100vh;
@@ -98,6 +104,10 @@ body {
 /* The content column: one width, one vertical rhythm, every page. */
 .page-shell {
   width: 100%;
+  /* The header is sticky and in flow, so this is the gap between it and the
+     first row of content — it used to come from main's padding, which the
+     header's negative top margin cancelled. */
+  padding-top: var(--space-xs);
   max-width: var(--content-max);
   margin-inline: auto;
   display: flex;
@@ -144,7 +154,11 @@ body {
   align-items: center;
   gap: var(--space-sm);
   min-height: var(--header-height);
-  margin: calc(var(--space-md) * -1) calc(var(--space-md) * -1) 0;
+  /* Bleed to the viewport edges, but never upward: a negative top margin made a
+     61px header reserve only 45px of flow space, so the section bar underneath
+     it started 16px inside the header and its active pill painted over the
+     brand on any device where the glass went translucent. */
+  margin: 0 calc(var(--space-md) * -1) 0;
   padding: var(--space-xs) var(--space-md);
   padding-top: calc(var(--space-xs) + env(safe-area-inset-top));
   background: var(--glass-bg);
@@ -1130,7 +1144,7 @@ body {
   }
 
   .app-header {
-    margin: calc(var(--space-lg) * -1) calc(var(--space-xl) * -1) 0;
+    margin: 0 calc(var(--space-xl) * -1) 0;
     padding-inline: var(--space-xl);
     min-height: calc(var(--header-height) + var(--space-2xs));
   }

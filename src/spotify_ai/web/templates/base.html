@@ -136,7 +136,7 @@
            a navigation's URL; /static/sw.js could see assets and nothing
            else.  register() is idempotent per script URL, so this is safe on
            every load. */
-        navigator.serviceWorker.register('/sw.js').catch(function () {
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(function () {
           /* an enhancement, never a requirement */
         });
         /* KI-025 · retire the pre-fix registration at /static/sw.js.  Its
