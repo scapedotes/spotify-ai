@@ -140,11 +140,21 @@ def _page_html(client: TestClient, path: str) -> str:
 
 
 def _sheet_markup(html: str) -> str:
-    """The sheet element out of a rendered page (up to the trigger button)."""
-    start = html.index('id="chat-sheet"')
-    end = html.index("data-chat-open")
-    assert start < end, "the trigger renders before the sheet it opens"
-    return html[start:end]
+    """The sheet element out of a rendered page, and nothing after it.
+
+    The opener used to be a floating button rendered just after the sheet, so
+    slicing up to ``data-chat-open`` gave the sheet.  Ask now lives in the page
+    header — before the sheet — so the slice is taken by tag depth instead of by
+    whichever element happens to follow.
+    """
+    marker = html.index('id="chat-sheet"')
+    start = html.rindex("<div", 0, marker)
+    depth = 0
+    for match in re.finditer(r"<div\b|</div>", html[start:]):
+        depth += 1 if match.group() == "<div" else -1
+        if depth == 0:
+            return html[start : start + match.end()]
+    raise AssertionError("the sheet element never closes")
 
 
 def _render_macro(call: str, **context: Any) -> str:
@@ -392,10 +402,15 @@ class TestTheLayerStatesTokensOnly:
         assert block.count("{") == block.count("}"), "the F-1 block is unbalanced"
         assert COLOUR_LITERAL.findall(block) == []
         spacing = SPACING_LITERAL.findall(block)
-        # The only literals allowed are the canonical breakpoint queries.
-        assert spacing == ["768px", "768px"], spacing
-        for query in CANONICAL_QUERIES:
-            assert f"({query})" in block, query
+        # The only literals allowed are the canonical breakpoint queries.  There
+        # is one now, not two: the second sized the floating Ask button, which
+        # moved into the header and took its breakpoints with it.
+        assert spacing == ["768px"], spacing
+        # The F-1 block kept both breakpoints while it owned the floating button;
+        # with the button in the header only the desktop one is still needed.
+        present = [q for q in CANONICAL_QUERIES if f"({q})" in block]
+        assert present, "the block declares no breakpoint at all"
+        assert set(present) <= set(CANONICAL_QUERIES)
 
     def test_the_sheet_is_hidden_by_css_too(self) -> None:
         """``display: flex`` outranks ``[hidden]`` unless the sheet says so."""

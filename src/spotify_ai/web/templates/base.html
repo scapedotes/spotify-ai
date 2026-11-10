@@ -410,6 +410,7 @@
             to a slot that owns its own space at every width.  The sheet, the
             keyboard shortcut and the swipe all still open through this hook.
           #}
+          {% if not chat_page_surface %}
           <button type="button"
                   class="app-icon-btn app-header-ask"
                   id="chat-sheet-open"
@@ -422,6 +423,7 @@
                   title="Ask about your music">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           </button>
+          {% endif %}
           <a class="app-icon-btn{% if path == '/settings' %} is-active{% endif %}"
              href="/settings" data-testid="settings-link"
              aria-label="Settings" title="Settings">
