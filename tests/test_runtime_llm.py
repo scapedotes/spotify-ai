@@ -14,13 +14,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from spotify_ai.ai import runtime_llm
-from spotify_ai.api.llm_routes import router as llm_router
+from spotify_ai.api.llm_routes import models_router, router as llm_router
 from spotify_ai.config.settings import Settings
 
 
 @pytest.fixture()
-def settings(tmp_path) -> Settings:
+def settings(tmp_path, monkeypatch) -> Settings:
     """Settings pointed at a throwaway runtime dir so real state is untouched."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("NINEROUTER_API_KEY", raising=False)
     return Settings(
         runtime_dir=str(tmp_path),
         llm_provider="proxy",
@@ -34,6 +39,7 @@ def settings(tmp_path) -> Settings:
 def client(settings: Settings) -> TestClient:
     app = FastAPI()
     app.state.session_settings = settings
+    app.include_router(models_router)
     app.include_router(llm_router)
     return TestClient(app, raise_server_exceptions=False)
 
@@ -360,7 +366,7 @@ class TestRailHealth:
         )
         return probed
 
-    def test_reports_the_three_rails_in_display_order(
+    def test_reports_the_five_rails_in_display_order(
         self, client: TestClient, probed: list[str]
     ) -> None:
         resp = client.get("/api/system/llm/health")
@@ -371,11 +377,15 @@ class TestRailHealth:
             "litellm",
             "opencode_go",
             "9router",
+            "google",
+            "deepseek",
         ]
         assert all(rail["status"] == "ok" for rail in data["rails"])
-        assert all(rail["base_url"] for rail in data["rails"])
+        assert all(
+            rail["base_url"] for rail in data["rails"] if rail["provider"] != "google"
+        )
         assert data["cached"] is False
-        assert len(probed) == 3
+        assert len(probed) == 5
 
     def test_second_call_is_served_from_cache(
         self, client: TestClient, probed: list[str]
@@ -385,7 +395,7 @@ class TestRailHealth:
 
         assert resp.status_code == 200
         assert resp.json()["cached"] is True
-        assert len(probed) == 3  # no second fan-out
+        assert len(probed) == 5  # no second fan-out
 
     def test_never_serialises_a_key(
         self, client: TestClient, settings: Settings, probed: list[str]
@@ -462,3 +472,43 @@ class TestProviderKeyAliases:
         )
 
         assert runtime_llm.provider_key(settings, "9router") == "stored-secret"
+
+
+class TestModelsEndpointAndProviders:
+    """Verify deepseek, litellm port 4000, and GET /api/models."""
+
+    def test_deepseek_provider_registered(self) -> None:
+        assert "deepseek" in runtime_llm.PROVIDERS
+        spec = runtime_llm.PROVIDERS["deepseek"]
+        assert spec["kind"] == "openai_compatible"
+        assert spec["default_base_url"] == "https://api.deepseek.com/v1"
+        assert spec["default_model"] == "deepseek-chat"
+
+    def test_litellm_default_base_url_port_4000(self) -> None:
+        spec = runtime_llm.PROVIDERS["litellm"]
+        assert spec["default_base_url"] == "http://127.0.0.1:4000/v1"
+
+    def test_get_api_models_returns_all_five_providers(
+        self, client: TestClient
+    ) -> None:
+        resp = client.get("/api/models")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert "models" in data
+        assert "providers" in data
+        assert "current_selection" in data
+
+        expected_providers = ["litellm", "opencode_go", "9router", "google", "deepseek"]
+        assert data["providers"] == expected_providers
+
+        # Ensure all 5 providers have models listed
+        represented = {m["provider"] for m in data["models"]}
+        for p in expected_providers:
+            assert p in represented, f"Provider {p} missing from /api/models output"
+
+        # Check required fields for model items
+        for m in data["models"]:
+            assert "id" in m
+            assert "provider" in m
+            assert "name" in m

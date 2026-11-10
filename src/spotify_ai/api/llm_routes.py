@@ -32,9 +32,16 @@ from spotify_ai.ai.client import LLMClient
 from spotify_ai.config.settings import Settings
 
 router = APIRouter(prefix="/api/system/llm", tags=["llm"])
+models_router = APIRouter(tags=["models"])
 
 #: The rails the chat header offers, in display order.
-RAIL_PROVIDERS: tuple[str, ...] = ("litellm", "opencode_go", "9router")
+RAIL_PROVIDERS: tuple[str, ...] = (
+    "litellm",
+    "opencode_go",
+    "9router",
+    "google",
+    "deepseek",
+)
 
 #: Extra model ids a rail serves that the registry's single ``default_model``
 #: does not name.  The picker's search box looks through these, so adding a model
@@ -44,9 +51,26 @@ MODEL_CATALOG: dict[str, tuple[str, ...]] = {
     "opencode_go": ("deepseek-v4.1-flash", "glm-5.3-flash", "deepseek-v4.1-pro"),
     "litellm": ("gemini-3.8-flash", "gemini-3.6-strict", "gemini-3.7-flash"),
     "9router": ("gemini-3.6-strict", "gemini-3.8-flash", "router9-fast"),
-    "google": ("gemini-3.7-flash", "gemini-3.8-flash"),
+    "google": ("gemini-2.5-pro", "gemini-3.7-flash", "gemini-3.8-flash"),
+    "deepseek": ("deepseek-chat", "deepseek-reasoner"),
     "vertex_ai": ("gemini-3.7-flash",),
     "openai": ("gpt-5-mini", "gpt-5", "gpt-5-nano"),
+}
+
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash (1M)",
+    "glm-5.3-flash": "GLM 5.3 Flash",
+    "deepseek-v4.1-pro": "DeepSeek V4.1 Pro",
+    "gemini-3.8-flash": "Google Gemini 3.8 Flash",
+    "gemini-3.6-strict": "Google Gemini 3.6 Strict",
+    "gemini-3.7-flash": "Google Gemini 3.7 Flash",
+    "gemini-2.5-pro": "Google Gemini 2.5 Pro",
+    "router9-fast": "9Router Fast",
+    "deepseek-chat": "DeepSeek Chat",
+    "deepseek-reasoner": "DeepSeek Reasoner",
+    "gpt-5-mini": "OpenAI GPT-5 Mini",
+    "gpt-5": "OpenAI GPT-5",
+    "gpt-5-nano": "OpenAI GPT-5 Nano",
 }
 
 
@@ -70,6 +94,7 @@ _BASE_URL_ENV: dict[str, tuple[str, ...]] = {
     "litellm": ("LITELLM_URL",),
     "opencode_go": ("OPENCODE_GO_BASE_URL",),
     "9router": ("NINEROUTER_URL",),
+    "deepseek": ("DEEPSEEK_BASE_URL",),
 }
 
 _health_cache: dict[str, Any] = {"key": "", "at": 0.0, "payload": None}
@@ -288,6 +313,14 @@ async def _probe_rail(base_url: str, api_key: str) -> dict[str, Any]:
     the key is missing/rejected), ``unreachable`` (no TCP/TLS answer) or
     ``error`` (any other HTTP answer).  A probe never raises.
     """
+    if not base_url or not base_url.startswith(("http://", "https://")):
+        return {
+            "status": "unreachable",
+            "ok": False,
+            "http_status": None,
+            "latency_ms": 0.0,
+            "detail": "no endpoint configured",
+        }
     headers = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -361,6 +394,57 @@ def _settings(request: Request) -> Settings:
         if isinstance(candidate, Settings):
             return candidate
     return Settings()
+
+
+@models_router.get("/api/models", summary="List available models across providers")
+@router.get("/models", include_in_schema=False)
+async def list_available_models(request: Request) -> dict[str, Any]:
+    """Return available models across LiteLLM, OpenCode Go, 9Router, Google Gemini, and DeepSeek."""
+    settings = _settings(request)
+    selection = runtime_llm.get_selection(settings)
+    providers = ["litellm", "opencode_go", "9router", "google", "deepseek"]
+
+    models: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for provider in providers:
+        spec = runtime_llm.PROVIDERS.get(provider, {})
+        model_ids: list[str] = []
+        default_model = spec.get("default_model")
+        if default_model:
+            model_ids.append(default_model)
+        for mid in MODEL_CATALOG.get(provider, ()):
+            if mid not in model_ids:
+                model_ids.append(mid)
+        for mid in model_ids:
+            key = (provider, mid)
+            if key not in seen:
+                seen.add(key)
+                name = MODEL_DISPLAY_NAMES.get(mid, mid.replace("-", " ").title())
+                models.append(
+                    {
+                        "id": mid,
+                        "provider": provider,
+                        "name": name,
+                    }
+                )
+
+    if selection is not None:
+        current_selection = {
+            "provider": selection.provider,
+            "model": selection.model,
+        }
+    else:
+        current_selection = {
+            "provider": settings.llm_provider,
+            "model": settings.llm_model,
+        }
+
+    return {
+        "models": models,
+        "providers": providers,
+        "current_selection": current_selection,
+    }
 
 
 @router.get("", summary="Get the LLM provider registry and current selection")

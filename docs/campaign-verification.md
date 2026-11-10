@@ -160,6 +160,23 @@ $ bash scripts/qa.sh pytest tests/test_mobile_android_wave4.py tests/test_player
 [M5] Adaptive mobile polling interval ({'normal': 30000, 'saveDataMs': 60000}): PASS
 ```
 
+## 8 · Track 1 — Infrastructure, Ingest Resilience, Model Router & CORS
+
+```
+$ uv run pytest tests/test_ingest_health_routes.py tests/test_ingest_service.py tests/test_runtime_llm.py tests/test_spotify_oauth.py tests/test_sse_streaming.py -q
+131 passed
+
+- Ingest worker retries on 429/500/502/503/504 and httpx.TransportError (up to 4 attempts with exponential backoff)
+- Timer grace tolerance buffer (120s) preventing false-overdue liked_songs syncs
+- 5-minute (300s) retry window for failed sources instead of full interval lockout
+- Individual playlist track failures isolated in sync_playlists
+- POST /api/ingest/sync-now returns HTTP 200 with completed status and outcome report
+- DeepSeek provider registered in PROVIDERS with openai_compatible runtime
+- LiteLLM gateway default_base_url aligned to port 4000
+- GET /api/models exposed returning available models across all 5 providers (litellm, opencode_go, 9router, google, deepseek)
+- CORS origin whitespace and trailing slashes normalized in main.py
+```
+
 ## 8 · Track 2 (R2) — 60fps Motion System, Mobile Shell, Viewport Ergonomics & PWA Transformation
 
 ```

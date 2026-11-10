@@ -141,6 +141,41 @@ class TestNoTokenPaths:
     def test_returns_no_token_without_raising(self, call):
         assert call(None) == {"status": "no_token"}
 
+    def test_sync_playlists_isolates_individual_playlist_track_failure(
+        self, monkeypatch
+    ):
+        from unittest.mock import MagicMock
+        from contextlib import nullcontext
+
+        monkeypatch.setattr(
+            "spotify_ai.services.ingest_service.httpx.Client",
+            lambda *args, **kwargs: nullcontext(MagicMock()),
+        )
+        monkeypatch.setattr(SpotifyIngestService, "token", lambda db: "fake-token")
+        playlists = [
+            {"id": "pl-1", "uri": "spotify:playlist:pl-1", "name": "Bad Playlist"},
+            {"id": "pl-2", "uri": "spotify:playlist:pl-2", "name": "Good Playlist"},
+        ]
+        monkeypatch.setattr(
+            SpotifyIngestService, "_paged", lambda *args, **kwargs: playlists
+        )
+
+        def mock_get(client, url, token, params=None):
+            if "pl-1/tracks" in url:
+                raise RuntimeError("502 Server Error on pl-1")
+            return {"items": [], "next": None}
+
+        monkeypatch.setattr(SpotifyIngestService, "_get", mock_get)
+
+        db = MagicMock()
+        db.execute.return_value.scalar_one_or_none.return_value = None
+        db.execute.return_value.scalars.return_value = []
+        db.get.return_value = None
+
+        result = SpotifyIngestService.sync_playlists(db)
+        assert result["status"] == "success"
+        assert result["playlists"] == 2
+
 
 class TestGet:
     def test_headers_shape(self):
@@ -175,7 +210,33 @@ class TestGet:
             ]
         )
         SpotifyIngestService._get(client, "https://x/y", "tok")
-        assert slept == [30.0]
+        assert slept == [300.0]
+
+    def test_retries_on_502_and_transport_error(self, monkeypatch):
+        import httpx
+
+        slept: list[float] = []
+        monkeypatch.setattr(
+            "spotify_ai.services.ingest_service.time.sleep", slept.append
+        )
+
+        class ErrorClient:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, headers=None, params=None):
+                self.calls += 1
+                if self.calls == 1:
+                    raise httpx.ReadError("SSL EOF error")
+                if self.calls == 2:
+                    return FakeResponse({"error": "Bad Gateway"}, status_code=502)
+                return FakeResponse({"ok": True})
+
+        client = ErrorClient()
+        result = SpotifyIngestService._get(client, "https://x/y", "tok")
+        assert result == {"ok": True}
+        assert client.calls == 3
+        assert len(slept) == 2
 
     def test_error_status_raises_with_context(self):
         client: Any = FakeClient([FakeResponse({"error": "nope"}, status_code=403)])
@@ -227,3 +288,63 @@ class TestDueSelection:
         now = datetime.now(UTC)
         assert self._due("top_items", now - timedelta(hours=23), now) is False
         assert self._due("top_items", now - timedelta(hours=25), now) is True
+
+    def test_due_sources_respects_120s_grace_buffer(self):
+        from unittest.mock import MagicMock
+        from spotify_ai.db.models import SyncState
+
+        now = datetime.now(UTC)
+        # liked_songs interval is 1800s; with 120s grace buffer threshold is 1680s
+        row_just_due = SyncState(
+            source="liked_songs",
+            last_run_at=now - timedelta(seconds=1685),
+            last_status="success",
+        )
+        db = MagicMock()
+        db.get.side_effect = lambda model, src: (
+            row_just_due if src == "liked_songs" else None
+        )
+
+        due = SpotifyIngestService.due_sources(db, now=now)
+        assert "liked_songs" in due
+
+        row_not_due = SyncState(
+            source="liked_songs",
+            last_run_at=now - timedelta(seconds=1600),
+            last_status="success",
+        )
+        db.get.side_effect = lambda model, src: (
+            row_not_due if src == "liked_songs" else None
+        )
+        due = SpotifyIngestService.due_sources(db, now=now)
+        assert "liked_songs" not in due
+
+    def test_due_sources_failed_run_retries_after_5_minutes(self):
+        from unittest.mock import MagicMock
+        from spotify_ai.db.models import SyncState
+
+        now = datetime.now(UTC)
+        # playlists interval is 21600s (6h), but on error retry window is 300s (5m)
+        row_error_due = SyncState(
+            source="playlists",
+            last_run_at=now - timedelta(seconds=310),
+            last_status="error",
+        )
+        db = MagicMock()
+        db.get.side_effect = lambda model, src: (
+            row_error_due if src == "playlists" else None
+        )
+
+        due = SpotifyIngestService.due_sources(db, now=now)
+        assert "playlists" in due
+
+        row_error_not_yet = SyncState(
+            source="playlists",
+            last_run_at=now - timedelta(seconds=200),
+            last_status="error",
+        )
+        db.get.side_effect = lambda model, src: (
+            row_error_not_yet if src == "playlists" else None
+        )
+        due = SpotifyIngestService.due_sources(db, now=now)
+        assert "playlists" not in due

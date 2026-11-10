@@ -10,9 +10,9 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 
 ## Track 1: R1 — Infrastructure, Ingest & Model Routing (@infra-ingest-lead)
 
-- [ ] [R1-1] Fix `https://spotrecap.cloud/` CORS web origins, disable SSE proxy buffering (`proxy_buffering off`), and align Spotify OAuth callback redirect URI.
-- [ ] [R1-2] Repair background ingest worker crash (Liked Songs & Playlists sync) and add inline `POST /api/ingest/sync-now` endpoint returning HTTP 200.
-- [ ] [R1-3] Fix model router runtime selection and expose `/api/models` across LiteLLM, OpenCode Go, 9Router, Google Gemini, and DeepSeek.
+- [x] [R1-1] Fix `https://spotrecap.cloud/` CORS web origins, disable SSE proxy buffering (`proxy_buffering off`), and align Spotify OAuth callback redirect URI.
+- [x] [R1-2] Repair background ingest worker crash (Liked Songs & Playlists sync) and add inline `POST /api/ingest/sync-now` endpoint returning HTTP 200.
+- [x] [R1-3] Fix model router runtime selection and expose `/api/models` across LiteLLM, OpenCode Go, 9Router, Google Gemini, and DeepSeek.
 
 ## Track 2: R2 — 60fps Motion System, Mobile Shell & Mobile PWA (@ui-animation-pwa-lead)
 

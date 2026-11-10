@@ -403,6 +403,50 @@ async def ingest_health_sync_now_json(
     )
 
 
+@router.post(
+    "/api/ingest/sync-now",
+    response_class=JSONResponse,
+)
+async def api_ingest_sync_now(
+    runner: Callable[[], dict[str, Any]] = Depends(get_sync_runner),
+) -> JSONResponse:
+    """Run one ingest sync immediately and return HTTP 200 with JSON summary."""
+    gate = ingest_health.manual_sync_gate
+    if not gate.acquire():
+        return JSONResponse(
+            {
+                "status": "already_running",
+                "results": [],
+                "ran": [],
+                "skipped": [],
+            }
+        )
+    try:
+        outcome = await run_in_threadpool(runner)
+    except Exception as exc:  # noqa: BLE001 — report failure
+        logger.exception("Manual ingest sync failed")
+        return JSONResponse(
+            {
+                "status": "failed",
+                "error": str(exc)[:500],
+                "results": [],
+                "ran": [],
+                "skipped": [],
+            },
+            status_code=500,
+        )
+    finally:
+        gate.release()
+    return JSONResponse(
+        {
+            "status": "completed",
+            "results": ingest_service.run_report(outcome),
+            "ran": (outcome or {}).get("ran", []),
+            "skipped": (outcome or {}).get("skipped", []),
+        }
+    )
+
+
 # ── S5 · the Discover mood-queue chips' track source ────────────────────────
 # The chips live between the ownership markers in discover.html and push to the
 # player rail one track at a time.  This endpoint is the honest source of *which*

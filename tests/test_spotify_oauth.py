@@ -565,3 +565,25 @@ class TestErrorBodiesCarryNoSecret:
             request=httpx.Request("POST", "https://accounts.spotify.com/api/token"),
         )
         assert spotify_routes._spotify_error_field(response) == "non-JSON error body"
+
+
+class TestCorsNormalization:
+    def test_cors_origins_normalizes_whitespace_and_trailing_slashes(self, monkeypatch):
+        monkeypatch.setenv(
+            "CORS_ORIGINS",
+            " https://spotrecap.cloud/ , http://localhost:8765/ , http://127.0.0.1:8765 ",
+        )
+        app = create_app()
+        client = TestClient(app)
+        resp = client.options(
+            "/api/models",
+            headers={
+                "Origin": "https://spotrecap.cloud",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert resp.status_code == 200
+        assert (
+            resp.headers.get("access-control-allow-origin") == "https://spotrecap.cloud"
+        )
+        assert resp.headers.get("access-control-allow-credentials") == "true"

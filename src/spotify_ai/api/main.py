@@ -30,7 +30,7 @@ from spotify_ai.api.cultural_routes import router as cultural_router
 from spotify_ai.api.enrich_routes import router as enrich_router
 from spotify_ai.api.gdpr_routes import router as gdpr_router
 from spotify_ai.api.insight_routes import router as insight_router
-from spotify_ai.api.llm_routes import router as llm_router
+from spotify_ai.api.llm_routes import models_router, router as llm_router
 from spotify_ai.api.quiz_routes import router as quiz_router
 from spotify_ai.api.player_api import router as player_api_router
 from spotify_ai.api.recommend_routes import router as recommend_router
@@ -178,11 +178,15 @@ def create_app() -> FastAPI:
     # NOTE: allow_credentials=False is required when allow_origins=["*"];
     # browsers reject credentialed requests with wildcard origins per CORS spec.
     # For production, set CORS_ORIGINS env var and set allow_credentials=True.
-    _cors_origins = (
-        os.getenv("CORS_ORIGINS", "*").split(",")
-        if os.getenv("CORS_ORIGINS")
-        else ["*"]
-    )
+    _raw_cors = os.getenv("CORS_ORIGINS")
+    if _raw_cors:
+        _cors_origins = [
+            origin.strip().rstrip("/")
+            for origin in _raw_cors.split(",")
+            if origin.strip()
+        ]
+    else:
+        _cors_origins = ["*"]
     _allow_creds = os.getenv("CORS_ORIGINS") is not None
     app.add_middleware(
         CORSMiddleware,
@@ -332,6 +336,7 @@ def create_app() -> FastAPI:
     app.include_router(system_router)
     # Runtime provider/model selection for the chat surface — the UI persists a
     # choice (and an API key) here instead of a redeploy changing the rail.
+    app.include_router(models_router)
     app.include_router(llm_router)
     app.include_router(taste_router)
     app.include_router(ui_router)

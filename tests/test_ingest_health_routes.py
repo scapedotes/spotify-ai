@@ -317,3 +317,38 @@ def test_the_status_page_carries_the_ingest_table():
     status = (TEMPLATES / "system_status.html").read_text()
     assert 'id="ingest-health-panel"' in status
     assert 'hx-get="/ingest-health/table"' in status
+
+
+def test_api_ingest_sync_now_completes_successfully(make_client):
+    def fake_runner():
+        return {"ran": ["liked_songs"], "skipped": []}
+
+    client = make_client([], runner=fake_runner)
+    resp = client.post("/api/ingest/sync-now")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "completed"
+    assert data["ran"] == ["liked_songs"]
+    assert "results" in data
+    assert "skipped" in data
+
+
+def test_api_ingest_sync_now_already_running(make_client):
+    runner = BlockingRunner()
+    client = make_client([], runner=runner)
+    responses: list[Any] = []
+    thread = threading.Thread(
+        target=lambda: responses.append(client.post("/api/ingest/sync-now"))
+    )
+    thread.start()
+    assert runner.started.wait(5), "the run never started"
+    assert ingest_health.manual_sync_gate.running is True
+
+    second = client.post("/api/ingest/sync-now")
+    assert second.status_code == 200
+    assert second.json()["status"] == "already_running"
+
+    runner.release.set()
+    thread.join(5)
+    assert responses[0].status_code == 200
+    assert responses[0].json()["status"] == "completed"

@@ -338,20 +338,80 @@ class SpotifyIngestService:
     def _get(
         client: httpx.Client, url: str, token: str, params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """GET a Spotify URL, honouring one Retry-After on HTTP 429."""
+        """GET a Spotify URL with up to 4 attempts and exponential backoff.
+
+        Handles HTTP 429 (respecting Retry-After up to 300s), HTTP 500, 502, 503, 504,
+        and httpx.TransportError (SSL EOF, connection drops).
+        """
         headers = SpotifyIngestService._headers(token)
-        response = client.get(url, headers=headers, params=params)
-        if response.status_code == 429:
-            retry_after = float(response.headers.get("Retry-After", "2") or 2)
-            logger.warning(
-                "Spotify rate limit on %s — sleeping %.1fs", url, retry_after
-            )
-            time.sleep(min(retry_after, 30.0))
-            response = client.get(url, headers=headers, params=params)
-        if response.status_code >= 400:
-            msg = f"Spotify {response.status_code} on {url}: {response.text[:200]}"
-            raise RuntimeError(msg)
-        return response.json()
+        max_attempts = 4
+        retryable_statuses = {429, 500, 502, 503, 504}
+
+        for attempt in range(max_attempts):
+            try:
+                response = client.get(url, headers=headers, params=params)
+            except httpx.TransportError as exc:
+                if attempt == max_attempts - 1:
+                    logger.error(
+                        "Spotify transport error on %s after %d attempts: %s",
+                        url,
+                        max_attempts,
+                        exc,
+                    )
+                    raise
+                backoff = min(1.0 * (2**attempt), 30.0)
+                logger.warning(
+                    "Spotify transport error on %s (attempt %d/%d) — sleeping %.1fs: %s",
+                    url,
+                    attempt + 1,
+                    max_attempts,
+                    backoff,
+                    exc,
+                )
+                time.sleep(backoff)
+                continue
+
+            if response.status_code in retryable_statuses:
+                if attempt == max_attempts - 1:
+                    msg = f"Spotify {response.status_code} on {url}: {response.text[:200]}"
+                    raise RuntimeError(msg)
+
+                if response.status_code == 429:
+                    try:
+                        retry_after = float(
+                            response.headers.get("Retry-After", "2") or 2
+                        )
+                    except ValueError, TypeError:
+                        retry_after = 2.0
+                    sleep_s = min(max(retry_after, 1.0), 300.0)
+                    logger.warning(
+                        "Spotify rate limit on %s (attempt %d/%d) — sleeping %.1fs",
+                        url,
+                        attempt + 1,
+                        max_attempts,
+                        sleep_s,
+                    )
+                else:
+                    sleep_s = min(1.0 * (2**attempt), 30.0)
+                    logger.warning(
+                        "Spotify %s on %s (attempt %d/%d) — sleeping %.1fs",
+                        response.status_code,
+                        url,
+                        attempt + 1,
+                        max_attempts,
+                        sleep_s,
+                    )
+                time.sleep(sleep_s)
+                continue
+
+            if response.status_code >= 400:
+                msg = f"Spotify {response.status_code} on {url}: {response.text[:200]}"
+                raise RuntimeError(msg)
+
+            return response.json()
+
+        msg = f"Spotify request failed after {max_attempts} attempts: {url}"
+        raise RuntimeError(msg)
 
     @classmethod
     def _paged(
@@ -726,39 +786,48 @@ class SpotifyIngestService:
                             )
                         ).scalars()
                     )
-                    offset = 0
-                    while True:
-                        page = cls._get(
-                            client,
-                            f"{SPOTIFY_API}/playlists/{playlist_id}/tracks",
-                            token,
-                            {"limit": 100, "offset": offset},
-                        )
-                        items = page.get("items") or []
-                        for offset_item, item in enumerate(items):
-                            position = offset + offset_item
-                            if position in existing_positions:
-                                continue
-                            track_data = item.get("track") or {}
-                            if not track_data.get("uri"):
-                                continue
-                            track_id = cls._resolve_track(db, track_data)
-                            if track_id is None:
-                                continue
-                            db.add(
-                                PlaylistTrack(
-                                    playlist_id=row.id,
-                                    track_id=track_id,
-                                    position=position,
-                                    added_at=cls._parse_ts(item.get("added_at")),
-                                    added_by=(item.get("added_by") or {}).get("id"),
-                                )
+                    try:
+                        offset = 0
+                        while True:
+                            page = cls._get(
+                                client,
+                                f"{SPOTIFY_API}/playlists/{playlist_id}/tracks",
+                                token,
+                                {"limit": 100, "offset": offset},
                             )
-                            membership_count += 1
-                        if not page.get("next") or not items:
-                            break
-                        offset += len(items)
-                        time.sleep(PAGE_SLEEP_SECONDS)
+                            items = page.get("items") or []
+                            for offset_item, item in enumerate(items):
+                                position = offset + offset_item
+                                if position in existing_positions:
+                                    continue
+                                track_data = item.get("track") or {}
+                                if not track_data.get("uri"):
+                                    continue
+                                track_id = cls._resolve_track(db, track_data)
+                                if track_id is None:
+                                    continue
+                                db.add(
+                                    PlaylistTrack(
+                                        playlist_id=row.id,
+                                        track_id=track_id,
+                                        position=position,
+                                        added_at=cls._parse_ts(item.get("added_at")),
+                                        added_by=(item.get("added_by") or {}).get("id"),
+                                    )
+                                )
+                                membership_count += 1
+                            if not page.get("next") or not items:
+                                break
+                            offset += len(items)
+                            time.sleep(PAGE_SLEEP_SECONDS)
+                    except Exception as pl_exc:  # noqa: BLE001
+                        logger.warning(
+                            "Failed to fetch tracks for playlist %s (%s): %s",
+                            playlist_id,
+                            row.name,
+                            pl_exc,
+                        )
+                        continue
         except Exception as exc:  # noqa: BLE001 — reported, not raised
             state = cls._state(db, "playlists")
             cls._finish_state(state, "error", error=str(exc)[:500])
@@ -1213,7 +1282,10 @@ class SpotifyIngestService:
             last = row.last_run_at
             if last.tzinfo is None:
                 last = last.replace(tzinfo=UTC)
-            if (now - last).total_seconds() >= interval:
+            effective_interval = (
+                300 if row.last_status != "success" else max(0, interval - 120)
+            )
+            if (now - last).total_seconds() >= effective_interval:
                 due.append(source)
         return due
 

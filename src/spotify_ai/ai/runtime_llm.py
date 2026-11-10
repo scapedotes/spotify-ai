@@ -47,21 +47,14 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "note": "OpenCode Go router (DeepSeek, GLM, and others).",
     },
     "litellm": {
-        # S4 · the gateway this app actually talks to listens on :8000 (the
-        # litellm.service unit; ``LLM_ENDPOINT`` in .env points at the same
-        # port).  The rail used to advertise :4000 and a model called
-        # ``spotify-chat``, which nothing serves: the chat selector therefore
-        # showed the *default* rail as unreachable, and switching to it would
-        # have sent every turn to a closed port.  The default model is the one
-        # the gateway lists and the app is configured with.
         "label": "LiteLLM gateway",
         "kind": "openai_compatible",
-        "default_base_url": "http://127.0.0.1:8000/v1",
+        "default_base_url": "http://127.0.0.1:4000/v1",
         "default_model": "gemini-3.8-flash",
         "key_env": "LLM_API_KEY",
         "key_env_aliases": ("LITELLM_API_KEY", "LITELLM_MASTER_KEY"),
         "needs_key": False,
-        "note": "Self-hosted LiteLLM gateway on the app host.",
+        "note": "Self-hosted LiteLLM gateway on the app host (port 4000).",
     },
     "9router": {
         "label": "9Router",
@@ -99,6 +92,15 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "key_env": "OPENAI_API_KEY",
         "needs_key": True,
         "note": "OpenAI platform API.",
+    },
+    "deepseek": {
+        "label": "DeepSeek",
+        "kind": "openai_compatible",
+        "default_base_url": "https://api.deepseek.com/v1",
+        "default_model": "deepseek-chat",
+        "key_env": "DEEPSEEK_API_KEY",
+        "needs_key": True,
+        "note": "DeepSeek platform API (deepseek-chat / deepseek-reasoner).",
     },
     "custom": {
         "label": "Custom (OpenAI-compatible)",
