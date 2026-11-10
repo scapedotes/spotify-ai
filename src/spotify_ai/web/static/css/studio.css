@@ -794,6 +794,9 @@ body {
   align-items: center;
   justify-content: center;
   min-block-size: var(--tap-min);
+  /* Short labels ("All") collapsed to 38.3px at 1440; the pill needs the same
+     floor on the inline axis that it already had on the block axis. */
+  min-inline-size: var(--tap-min);
   padding: 0 var(--space-sm);
   border: 0;
   border-radius: var(--radius-full);

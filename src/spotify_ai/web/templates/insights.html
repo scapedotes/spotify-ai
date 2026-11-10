@@ -95,14 +95,14 @@
           {% for i in range(5) %}
           {% set y = pad_t + inner_h - (inner_h * i / 4) %}
           <line x1="{{ pad_l }}" y1="{{ y }}" x2="{{ chart_w - pad_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
-          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_plays * i // 4)|int }}</text>
+          <text x="{{ pad_l - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="11">{{ (max_plays * i // 4)|int }}</text>
           {% endfor %}
 
           <!-- X-axis labels -->
           {% for month in trend %}
           {% if loop.index0 % label_step == 0 %}
           {% set x = pad_l + loop.index0 * slot_w + slot_w / 2 %}
-          <text x="{{ '%.1f'|format(x) }}" y="{{ chart_h - 8 }}" text-anchor="middle" fill="var(--text-secondary)" font-size="8">{{ month.year_month }}</text>
+          <text x="{{ '%.1f'|format(x) }}" y="{{ chart_h - 8 }}" text-anchor="middle" fill="var(--text-secondary)" font-size="11">{{ month.year_month }}</text>
           {% endif %}
           {% endfor %}
 
@@ -174,7 +174,7 @@
           {% for i in range(4) %}
           {% set y = pd_t + in_h - (in_h * i / 3) %}
           <line x1="{{ pd_l }}" y1="{{ y }}" x2="{{ ch_w - pd_r }}" y2="{{ y }}" stroke="var(--border-color)" stroke-width="0.5" stroke-dasharray="3,3"/>
-          <text x="{{ pd_l - 6 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="9">{{ (max_dow_plays * i // 3)|int }}</text>
+          <text x="{{ pd_l - 6 }}" y="{{ y + 4 }}" text-anchor="end" fill="var(--text-secondary)" font-size="11">{{ (max_dow_plays * i // 3)|int }}</text>
           {% endfor %}
 
           <!-- Horizontal bars per day -->
@@ -185,7 +185,7 @@
           <rect x="{{ pd_l }}" y="{{ '%.1f'|format(bar_y) }}" width="{{ '%.1f'|format(bar_w) }}" height="{{ '%.1f'|format(bar_h_px) }}" fill="var(--accent)" opacity="0.85" rx="3">
             <title>{{ day.day_name }}: {{ '{:,}'.format(day.plays) }} plays, {{ '%.1f'|format(day.hours) }}h{% if day.skip_rate is not none %}, skip {{ '%.1f'|format(day.skip_rate * 100) }}%{% endif %}</title>
           </rect>
-          <text x="{{ '%.1f'|format(pd_l + bar_w + 8) }}" y="{{ '%.1f'|format(bar_y + bar_h_px / 2 + 3) }}" fill="var(--text-secondary)" font-size="9">{{ '{:,}'.format(day.plays) }}</text>
+          <text x="{{ '%.1f'|format(pd_l + bar_w + 8) }}" y="{{ '%.1f'|format(bar_y + bar_h_px / 2 + 3) }}" fill="var(--text-secondary)" font-size="11">{{ '{:,}'.format(day.plays) }}</text>
           {% endfor %}
 
           <!-- Baseline -->

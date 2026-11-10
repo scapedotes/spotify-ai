@@ -207,7 +207,8 @@ button {
 }
 
 .sidebar-version {
-  font-size: 0.75rem;
+  /* 0.75rem is 10.5px here (14px root): below the 11px floor, so pin a px minimum. */
+  font-size: max(11px, 0.75rem);
   color: var(--text-muted);
 }
 
@@ -2088,7 +2089,7 @@ button {
 }
 
 .insight-metric-label {
-  font-size: 0.78rem;
+  font-size: max(11px, 0.78rem);
   color: var(--text-secondary);
   white-space: nowrap;
 }
