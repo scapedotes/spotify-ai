@@ -110,12 +110,143 @@
     true,
   );
 
-  window.addEventListener("resize", markAll, { passive: true });
-  if (document.readyState !== "loading") {
+  window.addEventListener("resize", () => {
     markAll();
+    syncSegmentedPills();
+  }, { passive: true });
+
+  // ── Mini-player bottom clearance & sheet state observer ─────────────────
+  const syncPlayerClearance = () => {
+    const player = document.getElementById("mini-player");
+    const active = !!(player && !player.hidden && player.offsetParent !== null);
+    body.classList.toggle("has-mini-player", active);
+    body.classList.toggle("has-active-player", active);
+  };
+
+  const syncSheetState = () => {
+    const isSheetOpen = body.getAttribute("data-chat-sheet") === "open";
+    body.classList.toggle("is-chat-sheet-open", isSheetOpen);
+  };
+
+  const observer = new MutationObserver(() => {
+    syncPlayerClearance();
+    syncSheetState();
+  });
+  observer.observe(body, {
+    attributes: true,
+    attributeFilter: ["data-chat-sheet", "data-chat-page"],
+    childList: true,
+    subtree: true,
+  });
+
+  // ── Animated pill segmented control (layoutId sliding indicator) ────────
+  const syncSegmentedPills = () => {
+    const controls = document.querySelectorAll(".segmented, .period-selector");
+    controls.forEach((control) => {
+      let indicator = control.querySelector(".segmented-indicator");
+      const active = control.querySelector(".segment.is-active, .period-btn.active");
+      if (!active) {
+        if (indicator) indicator.style.opacity = "0";
+        return;
+      }
+      if (!indicator) {
+        indicator = document.createElement("span");
+        indicator.className = "segmented-indicator";
+        indicator.setAttribute("aria-hidden", "true");
+        control.prepend(indicator);
+      }
+      control.classList.add("has-indicator");
+      indicator.style.opacity = "1";
+      indicator.style.transform = "translate3d(" + active.offsetLeft + "px, 0, 0)";
+      indicator.style.width = active.offsetWidth + "px";
+    });
+  };
+
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const btn = target.closest(".segment, .period-btn");
+    if (!btn) return;
+    const control = btn.closest(".segmented, .period-selector");
+    if (!control) return;
+    const siblings = control.querySelectorAll(".segment, .period-btn");
+    siblings.forEach((s) => {
+      s.classList.remove("is-active", "active");
+    });
+    btn.classList.add(btn.classList.contains("period-btn") ? "active" : "is-active");
+    syncSegmentedPills();
+  });
+
+  // ── Staggered list entrances using CSS custom property --i ───────────────
+  const syncStaggerIndices = () => {
+    const groups = document.querySelectorAll("[data-stagger], .bento-grid, .ranked-list");
+    groups.forEach((group) => {
+      const items = Array.from(group.children);
+      items.forEach((item, index) => {
+        if (item instanceof HTMLElement && !item.style.getPropertyValue("--i")) {
+          item.style.setProperty("--i", String(Math.min(index, 12)));
+        }
+      });
+    });
+  };
+
+  // ── Smooth swipeable mobile bottom sheets ───────────────────────────────
+  let sheetTouchStartY = 0;
+  let activeSheet = null;
+  const SWIPE_DISMISS_THRESHOLD = 40;
+
+  document.addEventListener(
+    "touchstart",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const grip = target.closest(".ui-chat-sheet-grip, .ui-chat-sheet-head, .player-drawer-head");
+      if (!grip) return;
+      activeSheet = target.closest(".ui-chat-sheet, .player-drawer");
+      sheetTouchStartY = event.touches[0].clientY;
+    },
+    { passive: true },
+  );
+
+  document.addEventListener(
+    "touchend",
+    (event) => {
+      if (!activeSheet) return;
+      const touchEndY = event.changedTouches[0].clientY;
+      const dy = touchEndY - sheetTouchStartY;
+      if (dy >= SWIPE_DISMISS_THRESHOLD) {
+        if (activeSheet.classList.contains("ui-chat-sheet")) {
+          const closeBtn = activeSheet.querySelector('[data-chat-close], .chat-sheet-close, [aria-label*="Close"]');
+          if (closeBtn instanceof HTMLElement) {
+            closeBtn.click();
+          } else {
+            activeSheet.hidden = true;
+            body.removeAttribute("data-chat-sheet");
+          }
+        } else if (activeSheet.classList.contains("player-drawer")) {
+          const collapseBtn = document.getElementById("pd-collapse");
+          if (collapseBtn) collapseBtn.click();
+        }
+      }
+      activeSheet = null;
+      sheetTouchStartY = 0;
+    },
+    { passive: true },
+  );
+
+  const initShell = () => {
+    markAll();
+    syncPlayerClearance();
+    syncSheetState();
+    syncSegmentedPills();
+    syncStaggerIndices();
+  };
+
+  if (document.readyState !== "loading") {
+    initShell();
   } else {
-    document.addEventListener("DOMContentLoaded", markAll);
+    document.addEventListener("DOMContentLoaded", initShell);
   }
   // Fragments (HTMX) replace the strips on some pages.
-  document.addEventListener("htmx:afterSwap", markAll);
+  document.addEventListener("htmx:afterSwap", initShell);
 })();

@@ -159,3 +159,16 @@ $ bash scripts/qa.sh pytest tests/test_mobile_android_wave4.py tests/test_player
 [M4] Mobile swipe-up opens drawer & swipe-down closes drawer ({'openedBySwipeUp': True, 'closedBySwipeDown': True}): PASS
 [M5] Adaptive mobile polling interval ({'normal': 30000, 'saveDataMs': 60000}): PASS
 ```
+
+## 8 · Track 2 (R2) — 60fps Motion System, Mobile Shell, Viewport Ergonomics & PWA Transformation
+
+```
+$ uv run pytest tests/test_pwa.py tests/test_pwa_install.py tests/test_mobile_android_wave4.py tests/test_design_tokens.py -q
+(all passed)
+
+[R2-1] PWA manifest standalone, shortcuts, maskable icons & sw.js CACHE_VERSION='7' offline app-shell: PASS
+[R2-2] Viewport ergonomics (100dvh min-height, safe-area insets, overflow-x: hidden on html/body, >=44px touch targets, >=16px mobile inputs): PASS
+[R2-3] 60fps spring transitions (translate3d, cubic-bezier(0.34, 1.56, 0.64, 1)), animated sliding pill indicator, staggered list entrances (--i): PASS
+[R2-4] Mini-player bottom anti-clipping clearance (--mini-player-clearance, body.has-mini-player / :has(#mini-player:not([hidden]))): PASS
+[R2-4] Green Ask FAB auto-hide in Chat & open sheets, preserving single data-chat-open contract: PASS
+```

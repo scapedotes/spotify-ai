@@ -48,15 +48,8 @@
    ========================================================================= */
 
 const CACHE_PREFIX = 'spotify-ai-shell';
-/* v6 · campaign wave 2 (L1).  The shell grew a whole layer of root-mounted
-   chrome — the install card (pwa.css/pwa.js), the player (player.*), the chat
-   play bar (chat-player.*), the debug console and the write-path scripts
-   (store, memory-pill, chat-playlist-card).  A phone that had visited before
-   would have served v5's shell next to a network-fetched pwa.css: the install
-   card would have been unstyled and the player's own classes missing.  Bump
-   this whenever an asset in PRECACHE_URLS changes: cache-first never
-   revalidates on its own. */
-const CACHE_VERSION = '6';
+/* v7 · campaign wave 2 (track 2 motion & mobile pwa transformation). */
+const CACHE_VERSION = '7';
 const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo

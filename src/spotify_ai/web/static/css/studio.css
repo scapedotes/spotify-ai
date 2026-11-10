@@ -79,16 +79,20 @@ body {
 
 /* ── Shell layout ─────────────────────────────────────────────────────── */
 
-/* Nothing may scroll the document sideways: a fixed/sticky header stays put
-   while the rest of the page slides, which reads as clipped content. */
+/* Prevent horizontal layout wobble: enforce overflow-x: hidden and width: 100% */
+html,
 body {
-  overflow-x: clip;
+  overflow-x: hidden;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .app-layout {
   display: flex;
   min-height: 100vh;
   min-height: 100dvh;
+  width: 100%;
   background: transparent;
 }
 
@@ -98,7 +102,26 @@ body {
   margin-left: var(--sidebar-width);
   max-width: none;
   padding: var(--space-md) var(--space-md)
-    calc(var(--tabbar-height) + var(--space-2xl) + env(safe-area-inset-bottom));
+    calc(var(--tabbar-height) + var(--space-2xl) + env(safe-area-inset-bottom, 0));
+}
+
+/* Anti-clipping: expand main-content bottom clearance when mini-player is active */
+body:has(#mini-player:not([hidden])) .main-content,
+body.has-active-player .main-content,
+body.has-mini-player .main-content {
+  padding-bottom: calc(
+    var(--tabbar-height) + var(--mini-player-clearance) + var(--space-2xl) + env(safe-area-inset-bottom, 0)
+  );
+}
+
+@media (min-width: 768px) {
+  body:has(#mini-player:not([hidden])) .main-content,
+  body.has-active-player .main-content,
+  body.has-mini-player .main-content {
+    padding-bottom: calc(
+      var(--mini-player-clearance) + var(--space-3xl)
+    );
+  }
 }
 
 /* The content column: one width, one vertical rhythm, every page. */
@@ -128,20 +151,53 @@ body {
   align-items: center;
 }
 
-/* Page-level enter: short, one-shot, and neutralised by the motion query. */
+/* Page-level enter: hardware-accelerated 60fps spring transitions */
 @keyframes studio-rise {
   from {
     opacity: 0;
-    transform: translateY(var(--space-xs));
+    transform: translate3d(0, var(--space-xs), 0);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .main-content > * {
-  animation: studio-rise var(--transition-slow) both;
+  animation: studio-rise var(--transition-spring, 360ms cubic-bezier(0.34, 1.56, 0.64, 1)) both;
+  will-change: transform, opacity;
+}
+
+/* Staggered list entrances using CSS custom property --i */
+@keyframes studio-stagger-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--space-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.stagger-item,
+[data-stagger] > *,
+.bento-grid > *,
+.ranked-list > li {
+  animation: studio-stagger-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-content > *,
+  .stagger-item,
+  [data-stagger] > *,
+  .bento-grid > *,
+  .ranked-list > li {
+    animation: none;
+    will-change: auto;
+  }
 }
 
 /* ── Header bar ───────────────────────────────────────────────────────── */
@@ -782,9 +838,11 @@ body {
   cursor: not-allowed;
 }
 
-/* Segmented control: pills inside a track, one sliding-looking active fill. */
+/* Segmented control: pills inside a track, animated sliding pill indicator */
 .segmented,
 .period-selector {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: var(--space-3xs);
@@ -804,6 +862,8 @@ body {
 
 .segment,
 .period-btn {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -822,8 +882,25 @@ body {
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background var(--transition),
-    color var(--transition);
+    color var(--transition),
+    background var(--transition);
+}
+
+.segmented-indicator {
+  position: absolute;
+  top: var(--space-3xs);
+  bottom: var(--space-3xs);
+  left: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  box-shadow: var(--shadow-accent);
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    transform var(--transition-pill, 260ms cubic-bezier(0.34, 1.56, 0.64, 1)),
+    width var(--transition-pill, 260ms cubic-bezier(0.34, 1.56, 0.64, 1));
+  transform: translate3d(0, 0, 0);
+  will-change: transform, width;
 }
 
 .segment:hover,
@@ -838,6 +915,21 @@ body {
   color: var(--color-text-inverse);
   font-weight: var(--font-weight-semibold);
   box-shadow: var(--shadow-accent);
+}
+
+/* When sliding pill indicator is active, keep active button transparent so indicator shines through */
+.segmented.has-indicator .segment.is-active,
+.period-selector.has-indicator .period-btn.active {
+  background: transparent;
+  color: var(--color-text-inverse);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segmented-indicator {
+    transition: none;
+    will-change: auto;
+  }
 }
 
 .segmented-label {
@@ -1180,14 +1272,23 @@ body {
   .main-content {
     margin-left: 0;
     padding: 0 var(--space-md)
-      calc(var(--tabbar-height) + var(--space-2xl) + env(safe-area-inset-bottom));
+      calc(var(--tabbar-height) + var(--space-2xl) + env(safe-area-inset-bottom, 0));
+  }
+
+  /* Anti-clipping on mobile when mini-player is active */
+  body:has(#mini-player:not([hidden])) .main-content,
+  body.has-active-player .main-content,
+  body.has-mini-player .main-content {
+    padding-bottom: calc(
+      var(--tabbar-height) + var(--mini-player-clearance) + var(--space-2xl) + env(safe-area-inset-bottom, 0)
+    );
   }
 
   /* The floating bar: inset from the edges, glass, one active pill. */
   .tabbar {
     position: fixed;
     inset-inline: var(--nav-float-inset);
-    bottom: calc(var(--space-xs) + env(safe-area-inset-bottom));
+    bottom: calc(var(--space-xs) + env(safe-area-inset-bottom, 0));
     z-index: var(--z-sticky);
     display: flex;
     align-items: stretch;
@@ -1287,17 +1388,56 @@ body {
 /* ── Ask FAB ──────────────────────────────────────────────────────────── */
 
 /* The header's Ask button: the sheet's only opener, in a slot that owns its
-   own space.  It sat at the bottom-right as a floating action button until the
-   audit showed it covering content and stealing taps (a memory card's menu, the
-   Clear-key button); nothing floats over the page any more. */
+   own space.  Auto-hides inside Chat and when sheets are open. */
 .app-header-ask {
   flex: 0 0 auto;
+  color: var(--color-accent);
+  background: var(--color-accent-dim);
+  border-color: color-mix(in srgb, var(--color-accent) 25%, transparent);
+}
+
+.app-header-ask:hover {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
 }
 
 body[data-chat-page="true"] .app-header-ask,
+body[data-chat-page="true"] .ui-chat-fab,
+body[data-chat-page="true"] .ask-fab,
 body[data-settings-page="true"] .app-header-ask,
-body[data-chat-sheet="open"] .app-header-ask {
-  display: none;
+body[data-settings-page="true"] .ui-chat-fab,
+body[data-settings-page="true"] .ask-fab,
+body[data-chat-sheet="open"] .app-header-ask,
+body[data-chat-sheet="open"] .ui-chat-fab,
+body[data-chat-sheet="open"] .ask-fab,
+body.is-chat-sheet-open .app-header-ask {
+  display: none !important;
+}
+
+/* Smooth swipeable mobile bottom sheets */
+@keyframes sheet-slide-up {
+  from {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.8;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.ui-chat-sheet:not([hidden]),
+.player-drawer:not([hidden]) {
+  animation: sheet-slide-up var(--transition-spring, 360ms cubic-bezier(0.34, 1.56, 0.64, 1)) both;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-chat-sheet:not([hidden]),
+  .player-drawer:not([hidden]) {
+    animation: none;
+    will-change: auto;
+  }
 }
 
 /* ── Forms ────────────────────────────────────────────────────────────── */
@@ -1325,7 +1465,7 @@ body[data-chat-sheet="open"] .app-header-ask {
   border-radius: var(--radius-md);
   color: var(--color-text);
   font-family: inherit;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-md); /* >= 16px to prevent iOS Safari auto-zoom on focus */
   transition:
     border-color var(--transition),
     background var(--transition);

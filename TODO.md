@@ -16,10 +16,10 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 
 ## Track 2: R2 — 60fps Motion System, Mobile Shell & Mobile PWA (@ui-animation-pwa-lead)
 
-- [ ] [R2-1] Configure installable Mobile PWA (`public/manifest.webmanifest`, `public/sw.js` offline cache, maskable icons, shortcuts, `beforeinstallprompt` banner).
-- [ ] [R2-2] Enforce mobile viewport layout: `100dvh`, `env(safe-area-inset-bottom)`, `overflow-x: hidden`, `>=44px` touch targets, and `>=16px` mobile inputs.
-- [ ] [R2-3] Implement hardware-accelerated 60fps spring page transitions, animated pill segmented controls (`layoutId`), and staggered list entrances.
-- [ ] [R2-4] Build swipeable mobile bottom sheets, prevent Now Playing mini-player from clipping bottom navigation, and auto-hide green Ask FAB in Chat / sheets.
+- [x] [R2-1] Configure installable Mobile PWA (`public/manifest.webmanifest`, `public/sw.js` offline cache, maskable icons, shortcuts, `beforeinstallprompt` banner).
+- [x] [R2-2] Enforce mobile viewport layout: `100dvh`, `env(safe-area-inset-bottom)`, `overflow-x: hidden`, `>=44px` touch targets, and `>=16px` mobile inputs.
+- [x] [R2-3] Implement hardware-accelerated 60fps spring page transitions, animated pill segmented controls (`layoutId`), and staggered list entrances.
+- [x] [R2-4] Build swipeable mobile bottom sheets, prevent Now Playing mini-player from clipping bottom navigation, and auto-hide green Ask FAB in Chat / sheets.
 
 ## Track 3: R3 — Dashboard Bento Grid, Top Artists Deduplication & Discover Sliders (@data-views-lead)
 

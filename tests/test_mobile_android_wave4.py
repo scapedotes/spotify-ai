@@ -163,3 +163,60 @@ class TestM5BackendEtagAndMobileAdaptivePolling:
         assert "adaptivePollMs" in player_js
         assert "saveData" in player_js
         assert "slow-2g" in player_js
+
+
+class TestTrack2MotionMobileShellPWA:
+    """Track 2: 60fps Motion, Mobile Shell Viewport, Anti-Clipping & PWA Cache v7."""
+
+    def test_service_worker_cache_version_bumped_to_7(self) -> None:
+        sw = (STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+        assert "const CACHE_VERSION = '7';" in sw
+
+    def test_studio_css_enforces_100dvh_and_overflow_guard(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        assert "min-height: 100dvh;" in studio
+        assert "overflow-x: hidden;" in studio
+        assert "width: 100%;" in studio
+
+    def test_studio_css_enforces_input_font_size_at_least_16px(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        assert ".ui-input," in studio
+        assert "font-size: var(--font-size-md);" in studio
+
+    def test_spring_transition_motion_system_and_stagger(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        assert "cubic-bezier(0.34, 1.56, 0.64, 1)" in studio
+        assert "translate3d" in studio
+        assert "studio-stagger-in" in studio
+        assert "calc(var(--i, 0) * 45ms)" in studio
+
+    def test_segmented_sliding_indicator_contract(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        shell_js = (STATIC_DIR / "js" / "shell.js").read_text(encoding="utf-8")
+        assert ".segmented-indicator" in studio
+        assert "has-indicator" in studio
+        assert "syncSegmentedPills" in shell_js
+
+    def test_mini_player_anti_clipping_clearance(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        shell_js = (STATIC_DIR / "js" / "shell.js").read_text(encoding="utf-8")
+        tokens = (STATIC_DIR / "css" / "design-tokens.css").read_text(encoding="utf-8")
+        assert "--mini-player-clearance" in tokens
+        assert "--mini-player-clearance" in studio
+        assert "body:has(#mini-player:not([hidden]))" in studio
+        assert "has-mini-player" in shell_js
+        assert "syncPlayerClearance" in shell_js
+
+    def test_ask_fab_auto_hides_in_chat_and_open_sheets(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        shell_js = (STATIC_DIR / "js" / "shell.js").read_text(encoding="utf-8")
+        assert 'body[data-chat-page="true"] .app-header-ask' in studio
+        assert 'body[data-chat-sheet="open"] .app-header-ask' in studio
+        assert "syncSheetState" in shell_js
+
+    def test_swipeable_mobile_sheets_handling(self) -> None:
+        studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
+        shell_js = (STATIC_DIR / "js" / "shell.js").read_text(encoding="utf-8")
+        assert "sheet-slide-up" in studio
+        assert "SWIPE_DISMISS_THRESHOLD" in shell_js
+        assert "ui-chat-sheet-grip" in shell_js
