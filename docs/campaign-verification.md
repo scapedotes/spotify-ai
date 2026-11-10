@@ -189,3 +189,15 @@ $ uv run pytest tests/test_pwa.py tests/test_pwa_install.py tests/test_mobile_an
 [R2-4] Mini-player bottom anti-clipping clearance (--mini-player-clearance, body.has-mini-player / :has(#mini-player:not([hidden]))): PASS
 [R2-4] Green Ask FAB auto-hide in Chat & open sheets, preserving single data-chat-open contract: PASS
 ```
+
+## 9 · Track 3 (R3) — Dashboard Bento Grid, Top Artists Deduplication & Discover Sliders
+
+```
+$ uv run pytest tests/test_top_artists_panel.py tests/test_stats_home.py tests/test_recommend_service.py -q
+177 passed
+
+[R3-1] Dashboard Bento Grid: 5 KPI metrics in 2-column mobile Bento layout (grid-template-columns: repeat(2, minmax(0, 1fr))) with display hero card and smooth requestAnimationFrame count-up animations: PASS
+[R3-2] Top Artists SQL Deduplication: get_top_artists CTE query groups by LOWER(TRIM(a.name)) summing plays and hours to eliminate duplicate artist rows natively: PASS
+[R3-2] Full-Width Embedded Background Progress Bars: re-architected .ranked-bar-track directly across .ranked-item with full row background fill, eliminating right clipping: PASS
+[R3-3] Discover Sliders Alignment & Re-ranking: Novelty & Diversity sliders vertically grouped with labels directly above sliders and debounced real-time re-ranking calling loadForYou(false) without screen wipe: PASS
+```

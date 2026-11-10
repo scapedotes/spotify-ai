@@ -2,13 +2,13 @@
   "campaign": "spotrecap.cloud Overhaul & Mobile PWA Transformation",
   "phase": "Phase 1 — 6-Track Full-Stack Overhaul Active",
   "wave": "overhaul-r1-r7",
-  "updated_at": "2026-11-10T22:37:00Z",
+  "updated_at": "2026-11-10T22:42:00Z",
   "critic_score": null,
   "critic_target": 8.5,
   "total_tasks": 20,
-  "completed_tasks": 8,
-  "remaining_tasks": 12,
-  "percent_complete": 40,
+  "completed_tasks": 11,
+  "remaining_tasks": 9,
+  "percent_complete": 55,
   "narrative": {
     "done": [
       "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1–R7) at 5% progress and verified Telegram heartbeat daemon",
@@ -18,17 +18,20 @@
       "[R2-4] Built smooth swipeable mobile bottom sheets, eliminated Now Playing mini-player bottom clipping, and auto-hid green Ask FAB in Chat and open sheets",
       "[R1-1] Configured spotrecap.cloud CORS normalization, Nginx proxy_buffering off for SSE, and Spotify OAuth callback alignment",
       "[R1-2] Implemented ingest worker retries on 429/500/502/503/504/SSL EOF drops, 120s timer grace buffer, 5-min failed source retry, and POST /api/ingest/sync-now",
-      "[R1-3] Added DeepSeek provider, fixed LiteLLM default port to 4000, and exposed GET /api/models across all 5 providers (LiteLLM, OpenCode Go, 9Router, Google Gemini, DeepSeek)"
+      "[R1-3] Added DeepSeek provider, fixed LiteLLM default port to 4000, and exposed GET /api/models across all 5 providers (LiteLLM, OpenCode Go, 9Router, Google Gemini, DeepSeek)",
+      "[R3-1] Converted 5 Dashboard KPI cards into a 2-column mobile Bento grid with requestAnimationFrame count-up animations",
+      "[R3-2] Deduplicated Top Artists via SQL CTE grouping by LOWER(TRIM(a.name)) summing plays and hours, and re-architected full-width embedded background progress bars across .ranked-item",
+      "[R3-3] Restructured Discover Novelty & Diversity sliders into vertical groups with labels above sliders and debounced real-time re-ranking (loadForYou(false)) without screen wipes"
     ],
     "working": [
-      "@data-views-lead: R3 Bento grid, Top Artists deduplication & Discover sliders",
       "@memory-hindsight-lead: R4 Memory <-> Hindsight unification & You tab refactor",
       "@chat-player-settings-lead: R5 Searchable model picker, live player & debug console",
       "@qa-critic-lead: R6 Headless browser verification & adversarial critic scoring"
     ],
     "next": [
-      "[R3-1] Convert 5 Dashboard KPI cards into 2-column mobile Bento grid with count-up animations",
-      "[R4-1] Build automated backfill and real-time synthesis pipeline linking atomic Memories into behavioral insights"
+      "[R4-1] Build automated backfill and real-time synthesis pipeline linking atomic Memories into behavioral insights",
+      "[R5-1] Searchable Model Picker Bottom Sheet & active model pill",
+      "[R6-1] Headless Playwright verification suite across mobile (390x844) and desktop (1440x900)"
     ]
   },
   "roles": {

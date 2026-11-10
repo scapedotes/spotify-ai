@@ -31,6 +31,9 @@
     {% set _initials = ((_words[0][0] if _words else "") ~ (_words[1][0] if _words|length > 1 else "")) | upper %}
     <li class="ranked-item" data-artist-row
         {% if artist.artist_id %}data-artist-id="{{ artist.artist_id }}"{% endif %}>
+      <span class="ranked-bar-track" aria-hidden="true">
+        <span class="ranked-bar" data-plays="{{ artist.plays }}" style="width: {{ ((artist.plays / peak * 100) if peak else 0) | round(1) }}%"><span class="ranked-bar-count">{{ artist.plays }}</span></span>
+      </span>
       <span class="rank-number">{{ loop.index }}</span>
       <span class="ranked-avatar" data-tint="{{ loop.index0 % 6 + 1 }}" aria-hidden="true">{{ _initials }}</span>
       <span class="ranked-info">
@@ -46,9 +49,6 @@
         {% if artist.genre_hint %}
         <span class="ranked-sub">{{ artist.genre_hint.split(",")[0].strip() }}</span>
         {% endif %}
-        <span class="ranked-bar-track">
-          <span class="ranked-bar" data-plays="{{ artist.plays }}" style="width: {{ ((artist.plays / peak * 100) if peak else 0) | round(1) }}%"><span class="ranked-bar-count">{{ artist.plays }}</span></span>
-        </span>
       </span>
       <span class="ranked-metrics">
         <span class="ranked-plays" data-plays="{{ artist.plays }}">{{ artist.plays }} play{{ "" if artist.plays == 1 else "s" }}</span>

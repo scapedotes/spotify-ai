@@ -63,33 +63,44 @@ def get_top_artists(period_days: int = 30, limit: int = 20) -> TextClause:
     to NULL by the service.
 
     ``artist_id`` is the ``artists.id`` the row is counted on, which is what a
-    row needs to link to that artist's own page (C-6).  It is the same column the
-    aggregate groups by, so the id and the name on a row cannot come from two
-    different artists.
+    row needs to link to that artist's own page (C-6).  Multiple records with the
+    same name (differing only in casing or whitespace) are deduplicated by grouping
+    by LOWER(TRIM(a.name)) with summed plays and hours.
     """
     return text(
         f"""
+        WITH ranked_artists AS (
+            SELECT
+                a.id                                     AS id,
+                a.name                                   AS name,
+                a.genres                                 AS genres,
+                COUNT(DISTINCT lh.id)                    AS plays,
+                COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
+                NULLIF(
+                    (
+                        SELECT string_agg(g, ', ')
+                        FROM (
+                            SELECT jsonb_array_elements_text(a.genres) AS g
+                            LIMIT 3
+                        ) AS first_genres
+                    ),
+                    ''
+                )                                        AS genre_hint
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            JOIN artists a ON a.id = t.artist_id
+            WHERE lh.ts >= {_trailing_window()}
+            GROUP BY a.id, a.name, a.genres
+        )
         SELECT
-            a.id                                     AS artist_id,
-            a.name,
-            COUNT(DISTINCT lh.id)                    AS plays,
-            COALESCE(SUM(lh.ms_played), 0) / 3600000.0 AS hours,
-            NULLIF(
-                (
-                    SELECT string_agg(g, ', ')
-                    FROM (
-                        SELECT jsonb_array_elements_text(a.genres) AS g
-                        LIMIT 3
-                    ) AS first_genres
-                ),
-                ''
-            )                                        AS genre_hint,
+            MIN(a.id)                                AS artist_id,
+            MIN(TRIM(a.name))                        AS name,
+            SUM(a.plays)                             AS plays,
+            SUM(a.hours)                             AS hours,
+            (ARRAY_AGG(a.genre_hint) FILTER (WHERE a.genre_hint IS NOT NULL))[1] AS genre_hint,
             {_PERIOD_DAYS_COLUMN}
-        FROM listening_history lh
-        JOIN tracks t ON t.id = lh.track_id
-        JOIN artists a ON a.id = t.artist_id
-        WHERE lh.ts >= {_trailing_window()}
-        GROUP BY a.id, a.name
+        FROM ranked_artists a
+        GROUP BY LOWER(TRIM(a.name))
         ORDER BY plays DESC
         LIMIT :limit
         """

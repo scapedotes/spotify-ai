@@ -212,16 +212,19 @@
     function tick(now) {
       if (duration === 0) {
         el.textContent = isFloat
-          ? target.toFixed(1)
+          ? target.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
           : Math.round(target).toLocaleString();
         return;
       }
       const elapsed = now - startTime;
       const progress = Math.min(elapsed / duration, 1);
-      const eased = 1 - (1 - progress) * (1 - progress);
+      const eased = 1 - Math.pow(1 - progress, 3);
       const current = eased * target;
       if (isFloat) {
-        el.textContent = current.toFixed(1);
+        el.textContent = current.toLocaleString(undefined, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        });
       } else {
         el.textContent = Math.round(current).toLocaleString();
       }
@@ -237,38 +240,50 @@
     if (!statsBar || statsBar._countUpSetup) return;
     statsBar._countUpSetup = true;
 
+    function triggerCountUp(container) {
+      container.querySelectorAll('.stat-value').forEach((el) => {
+        const text = el.textContent.trim();
+        const pureNum = text.replace(/,/g, '');
+        let val;
+        let isFloat;
+        if (pureNum.includes('.')) {
+          val = parseFloat(pureNum);
+          isFloat = true;
+        } else {
+          val = parseInt(pureNum, 10);
+          isFloat = false;
+        }
+        if (!isNaN(val) && val > 0) {
+          el.textContent = isFloat ? '0.0' : '0';
+          animateCountUp(el, val, isFloat);
+        }
+      });
+    }
+
+    if (!('IntersectionObserver' in window)) {
+      triggerCountUp(statsBar);
+      return;
+    }
+
     const observer = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.querySelectorAll('.stat-value').forEach((el) => {
-            const text = el.textContent.trim();
-            const pureNum = text.replace(/,/g, '');
-            let val;
-            let isFloat;
-            if (pureNum.includes('.')) {
-              val = parseFloat(pureNum);
-              isFloat = true;
-            } else {
-              val = parseInt(pureNum, 10);
-              isFloat = false;
-            }
-            if (!isNaN(val) && val > 0) {
-              el.textContent = isFloat ? '0.0' : '0';
-              animateCountUp(el, val, isFloat);
-            }
-          });
+        if (entry.isIntersecting || entry.intersectionRatio > 0) {
+          triggerCountUp(entry.target);
           observer.disconnect();
         }
       });
-    }, { threshold: 0.3 });
+    }, { threshold: 0.1 });
 
     observer.observe(statsBar);
   }
 
   document.addEventListener('DOMContentLoaded', setupCountUp);
   document.addEventListener('htmx:afterSwap', function (evt) {
-    if (evt.detail && evt.detail.target && evt.detail.target.id === 'stats-bar-section') {
-      const newBar = document.querySelector('.stats-bar');
+    if (evt.detail && evt.detail.target) {
+      const target = evt.detail.target;
+      const newBar = (target.matches && target.matches('.stats-bar'))
+        ? target
+        : (target.querySelector && target.querySelector('.stats-bar'));
       if (newBar) {
         newBar._countUpSetup = false;
         setupCountUp();

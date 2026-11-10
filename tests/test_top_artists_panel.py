@@ -421,6 +421,30 @@ class TestDuplicateArtistRowsAreMerged:
         assert names == [row.name for row in rows]
         assert len(names) == len(set(n.lower() for n in names)) == 2
 
+    def test_query_groups_by_lower_trim_artist_name(self) -> None:
+        """The SQL query itself deduplicates via GROUP BY LOWER(TRIM(a.name))."""
+        sql = str(get_top_artists(period_days=30, limit=10))
+        assert "GROUP BY LOWER(TRIM(a.name))" in sql
+        assert "MIN(a.id)" in sql
+        assert "MIN(TRIM(a.name))" in sql
+
+    def test_full_width_embedded_background_progress_bar_placement(self) -> None:
+        """The progress bar track sits directly under .ranked-item across the full row."""
+        html = _panel(_rows(2), DEFAULT_PERIOD)
+        blocks = _row_blocks(html)
+        for block in blocks:
+            # .ranked-bar-track is an immediate child of .ranked-item, preceding .rank-number
+            assert '<span class="ranked-bar-track"' in block
+            # and is NOT nested inside .ranked-info
+            assert (
+                re.search(
+                    r'<span class="ranked-info"[^>]*>.*?<span class="ranked-bar-track"',
+                    block,
+                    re.S,
+                )
+                is None
+            )
+
 
 class TestTheCountOnTheBarEqualsTheCountInTheLabel:
     @pytest.mark.parametrize("period", FIVE, ids=lambda p: p.slug)

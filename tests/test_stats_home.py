@@ -413,3 +413,70 @@ class TestThePageRendersItServerSide:
         assert section.count('class="genre-bar-fill"') == 3
         assert f'data-period-days="{period.days}"' in section
         assert period.label in section
+
+
+class TestDashboardBentoAndCountUp:
+    def test_stats_bar_bento_grid_structure(self) -> None:
+        """The 5 KPI metrics render as a hero card + 4 bento grid tiles with count-up hooks."""
+        from spotify_ai.analytics.schemas import TotalStats
+
+        stats = TotalStats(
+            total_plays=5432,
+            total_hours=123.4,
+            unique_tracks=321,
+            unique_artists=87,
+            timespan_years=3.5,
+            avg_daily_plays=15.2,
+        )
+        html = _jinja_env.get_template("partials/_stats_bar.html").render(
+            stats=stats,
+            period_label="30 days",
+            refreshed_at="2026-11-10T22:00:00Z",
+            refreshed_display="22:00",
+            data_generation="rev-1",
+            db_offline=False,
+        )
+        assert 'class="stats-bar bento"' in html
+        assert 'class="bento-hero stat-hero"' in html
+        assert 'class="bento-grid"' in html
+        assert 'id="stat-total-plays"' in html
+        assert 'id="stat-total-hours"' in html
+        assert 'id="stat-unique-artists"' in html
+        assert 'id="stat-years"' in html
+        assert 'id="stat-unique-tracks"' in html
+        # Exactly 5 KPI stat-value elements with count-up hooks
+        assert html.count('class="stat-tile-value stat-value"') == 5
+
+    def test_dashboard_count_up_script_present(self) -> None:
+        """The dashboard template includes count-up animation logic with requestAnimationFrame."""
+        from types import SimpleNamespace
+
+        dummy_data = SimpleNamespace(
+            top_artists=[],
+            top_tracks=[],
+            platform_breakdown=[],
+        )
+        html = _jinja_env.get_template("dashboard.html").render(
+            user=None,
+            data=dummy_data,
+            db_offline=False,
+            period_slug="30d",
+            period_label="30 days",
+            refreshed_at="2026-11-10T22:00:00Z",
+            refreshed_display="22:00",
+            data_generation="rev-1",
+            now_playing_poll=10,
+            enrichment_state="pending",
+            enrichment_ready=False,
+            request=SimpleNamespace(
+                url=SimpleNamespace(path="/"),
+                query_params={},
+                cookies={},
+                app=SimpleNamespace(
+                    state=SimpleNamespace(queue_playback_enabled=False)
+                ),
+            ),
+        )
+        assert "function animateCountUp" in html
+        assert "function setupCountUp" in html
+        assert "requestAnimationFrame" in html

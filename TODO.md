@@ -23,9 +23,9 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 
 ## Track 3: R3 — Dashboard Bento Grid, Top Artists Deduplication & Discover Sliders (@data-views-lead)
 
-- [ ] [R3-1] Convert 5 Dashboard KPI cards into a 2-column mobile Bento grid with count-up animations.
-- [ ] [R3-2] Deduplicate Top Artists SQL aggregation query (eliminate duplicate artist rows like Thrice) and replace right-clipped green bars with full-width progress bars.
-- [ ] [R3-3] Align Discover Novelty and Diversity range slider labels directly above sliders and connect `0%–100%` dragging to real-time recommendation re-ranking.
+- [x] [R3-1] Convert 5 Dashboard KPI cards into a 2-column mobile Bento grid with count-up animations.
+- [x] [R3-2] Deduplicate Top Artists SQL aggregation query (eliminate duplicate artist rows like Thrice) and replace right-clipped green bars with full-width progress bars.
+- [x] [R3-3] Align Discover Novelty and Diversity range slider labels directly above sliders and connect `0%–100%` dragging to real-time recommendation re-ranking.
 
 ## Track 4: R4 — Memory <-> Hindsight Unification & You Tab (@memory-hindsight-lead)
 

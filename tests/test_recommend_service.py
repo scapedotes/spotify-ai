@@ -450,3 +450,37 @@ class TestFeedbackEffect:
             )
         )
         assert effect["applied"] is False
+
+
+class TestDiscoverSlidersTemplate:
+    def test_for_you_sliders_alignment_and_debounced_reranking(self) -> None:
+        """Novelty and Diversity sliders are vertically grouped with labels above sliders and debounced re-ranking."""
+        from types import SimpleNamespace
+
+        from spotify_ai.web.pages import _jinja_env
+
+        html = _jinja_env.get_template("recommend.html").render(
+            user=None,
+            db_offline=False,
+            request=SimpleNamespace(
+                url=SimpleNamespace(path="/recommend"),
+                query_params={},
+                cookies={},
+                app=SimpleNamespace(
+                    state=SimpleNamespace(queue_playback_enabled=False)
+                ),
+            ),
+        )
+        # Vertical control groups
+        assert 'class="fy-control-group"' in html
+        assert 'class="fy-control-label"' in html
+        assert 'for="fy-novelty"' in html
+        assert 'for="fy-diversity"' in html
+        assert 'id="fy-novelty"' in html
+        assert 'id="fy-diversity"' in html
+        # Labels sit directly above sliders in their group
+        assert html.find('for="fy-novelty"') < html.find('id="fy-novelty"')
+        assert html.find('for="fy-diversity"') < html.find('id="fy-diversity"')
+        # Debounced re-ranking without screen wipe
+        assert "forYouDebounceTimer" in html
+        assert "loadForYou(false)" in html

@@ -14,6 +14,12 @@
    the four tiles are a 2x2 grid under it; from 768px the tiles join the parent
    grid (display: contents) so studio.css's `span 2` hero sits beside the first
    tile and the other three fill the second row — a bento, never five rows. */
+.stats-bar.bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
 .bento .bento-grid {
   grid-column: 1 / -1;
   display: grid;
@@ -119,20 +125,51 @@
   margin-block-start: var(--space-3xs);
 }
 
-/* Artists carry the count *on* the bar (C-6: the number on the bar equals the
-   number in the label), so their track is tall enough to hold it. */
+/* Artists carry full-width embedded background progress bars across the entire row
+   (C-6: the number on the bar equals the number in the label). */
+[data-ranked-list="artists"] .ranked-item {
+  position: relative;
+  overflow: hidden;
+  z-index: 0;
+}
+
 [data-ranked-list="artists"] .ranked-bar-track {
-  block-size: var(--space-md);
-  background: var(--meter-track);
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
 
 [data-ranked-list="artists"] .ranked-bar {
-  min-inline-size: var(--space-3xl);
-  background: var(--accent-gradient);
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  block-size: 100%;
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  border-inline-end: 2px solid var(--color-accent);
+  transition: width var(--transition);
+  z-index: 0;
 }
 
 [data-ranked-list="artists"] .ranked-bar-count {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
   font-variant-numeric: tabular-nums;
+}
+
+[data-ranked-list="artists"] .rank-number,
+[data-ranked-list="artists"] .ranked-avatar,
+[data-ranked-list="artists"] .ranked-info,
+[data-ranked-list="artists"] .ranked-metrics {
+  position: relative;
+  z-index: 1;
 }
 
 .ranked-item .ranked-metrics {
