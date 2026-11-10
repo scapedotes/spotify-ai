@@ -79,10 +79,16 @@ SESSION_COOKIE_NAME = "spotify_ai_session"
 
 #: Paths that answer with no session at all.  ``/health`` is here because the
 #: uptime check (``A-9``) must never need an interactive login, and ``/static/``
-#: because the login page cannot render without its own stylesheet.  Asserted
+#: because the login page cannot render without its own stylesheet.
+#: ``/sw.js`` is here because the service worker must be fetchable while the
+#: owner's session is expired: a worker script request that comes back 302 to
+#: the login form fails ``register()``, and the *old* worker then keeps serving
+#: its old cached stylesheet forever — the browser cannot ask the server for a
+#: new one without a session, which is exactly how the redesign shipped
+#: half-styled to a phone while the desktop still looked right.  Asserted
 #: **exactly** by ``tests/test_session_auth.py``: widening this set fails there,
 #: and no data surface may ever be added to it.
-SESSION_EXEMPT_PATHS = frozenset({"/health"})
+SESSION_EXEMPT_PATHS = frozenset({"/health", "/sw.js"})
 SESSION_EXEMPT_PREFIXES = ("/static/",)
 
 #: The login machinery itself.  Not "exempt" in the sense above — these cannot
