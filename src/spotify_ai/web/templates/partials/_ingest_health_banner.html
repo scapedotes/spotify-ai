@@ -3,17 +3,32 @@
    Rendered by GET /ingest-health/banner. Body is empty when every category is
    fresh, so a healthy rail adds no markup. Each stale category is named with
    why it is marked: a category that never ran and one that last failed read as
-   different problems, and the owner needs to tell them apart. #}
+   different problems, and the owner needs to tell them apart.
+
+   S1 · the long comma list wrapped over four lines on a phone and pushed the
+   page's first card below the fold. The headline and the count stay visible;
+   the names live one tap away, and the sentence is still in the HTML for a
+   test or a screen reader. #}
 {% if stale %}
 <div class="ui-banner ui-banner-warning" role="status"
      data-testid="ingest-stale-banner"
      data-surface="{{ surface or 'all' }}">
-  <strong>Ingest is behind</strong>
+  <div class="ui-banner-head">
+    <strong>Ingest is behind</strong>
+    <span class="ui-badge ui-badge-warning">{{ stale | length }} stale</span>
+  </div>
   <p>
-    {% for entry in stale %}{{ entry.label }} ({{ entry.overdue_label }}){% if not loop.last %}, {% endif %}{% endfor %}
-    &mdash; {{ "these categories are" if stale|length > 1 else "this category is" }} stale,
-    so data on this page may be out of date.
-    <a href="/system-status">Ingest health</a>
+    {{ "These categories are" if stale|length > 1 else "This category is" }}
+    stale, so data on this page may be out of date.
   </p>
+  <details class="ui-banner-details">
+    <summary>{{ "Which categories" if stale|length > 1 else "Which category" }}</summary>
+    <ul>
+      {% for entry in stale %}
+      <li>{{ entry.label }} ({{ entry.overdue_label }})</li>
+      {% endfor %}
+    </ul>
+  </details>
+  <a href="/settings#ingest">Ingest health</a>
 </div>
 {% endif %}

@@ -348,6 +348,80 @@ html[data-theme="light"] {
    390 px (phones, phase target) falls below --bp-sm and needs no query. */
 
 
+/* ── Studio layer (S1) ───────────────────────────────────────────────────
+   The overlay vocabulary the redesigned shell, cards, pills and rows draw
+   with.  Every value here is derived from a colour token with ``color-mix``
+   so a single definition adapts to both themes — no second palette block to
+   drift, and no colour literal in any consumer.
+   ───────────────────────────────────────────────────────────────────────── */
+
+:root,
+[data-theme="dark"] {
+  /* Geometry */
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+  --header-height: 58px;
+  --tabbar-height: 62px;
+  --content-max: 1180px;
+  --nav-float-inset: var(--space-sm);
+
+  /* Glass — a raised surface, thinned so the page tint reads through it. */
+  --glass-bg: color-mix(in srgb, var(--color-surface-raised) 68%, transparent);
+  --glass-bg-strong: color-mix(
+    in srgb,
+    var(--color-surface-raised) 88%,
+    transparent
+  );
+  --glass-border: color-mix(in srgb, var(--border-strong) 45%, transparent);
+  --glass-blur: 20px;
+  --glass-sheen: color-mix(in srgb, var(--color-text) 5%, transparent);
+  --scrim: color-mix(in srgb, var(--color-surface) 78%, transparent);
+
+  /* Wash + tints */
+  --surface-tint: color-mix(in srgb, var(--color-text) 4%, transparent);
+  --surface-tint-strong: color-mix(in srgb, var(--color-text) 8%, transparent);
+  --meter-track: color-mix(in srgb, var(--border-color) 80%, transparent);
+  --ring-accent: 0 0 0 3px
+    color-mix(in srgb, var(--color-accent) 26%, transparent);
+
+  /* Gradients */
+  --hero-gradient: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--color-accent) 16%, transparent) 0%,
+    transparent 62%
+  );
+  --accent-gradient: linear-gradient(
+    120deg,
+    var(--color-accent) 0%,
+    var(--color-success) 100%
+  );
+  --page-gradient:
+    radial-gradient(
+      ellipse 90% 50% at 12% -12%,
+      color-mix(in srgb, var(--color-accent) 13%, transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      ellipse 70% 40% at 92% 4%,
+      color-mix(in srgb, var(--color-purple) 11%, transparent),
+      transparent 62%
+    );
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px color-mix(in srgb, #000 22%, transparent),
+    0 10px 30px -18px color-mix(in srgb, #000 60%, transparent);
+  --shadow-float: 0 14px 38px -14px color-mix(in srgb, #000 70%, transparent);
+  --shadow-nav: 0 -10px 32px -16px color-mix(in srgb, #000 75%, transparent);
+
+  /* Avatar tints — deterministic initials placeholders. */
+  --avatar-1: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-input));
+  --avatar-2: color-mix(in srgb, var(--color-purple) 26%, var(--color-surface-input));
+  --avatar-3: color-mix(in srgb, var(--color-info) 26%, var(--color-surface-input));
+  --avatar-4: color-mix(in srgb, var(--color-warning) 24%, var(--color-surface-input));
+  --avatar-5: color-mix(in srgb, var(--color-danger) 22%, var(--color-surface-input));
+  --avatar-6: color-mix(in srgb, var(--color-success) 22%, var(--color-surface-input));
+}
+
 /* ── Base element defaults (inherited by every page) ─────────────────── */
 html {
   font-size: 14px;

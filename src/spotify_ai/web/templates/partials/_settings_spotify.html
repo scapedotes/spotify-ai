@@ -1,0 +1,86 @@
+{# S5 · the Spotify connection's measured state.
+
+   ``spotify`` is what the token broker answered when the page rendered:
+   ``state`` is ``connected`` (a token exists), ``unavailable`` (the broker
+   answered and produced none) or ``unknown`` (the reader itself failed — a
+   third answer, not the same as "no token").
+
+   The token value is *never* passed here: the route reports the source, the
+   expiry and the scope coverage, and nothing that could be replayed.  A scope
+   the token lacks is named with the capability it belongs to, because "the
+   feature is hidden" and "the scope is missing" are the same fact stated twice
+   and the owner should read it once.
+
+   There is no in-app Spotify sign-in to link to — the app takes its token from
+   the broker — so a missing token says where the reconnection actually
+   happens, and the live probes stay one click away on Status. #}
+<div class="settings-spotify" data-spotify-state="{{ spotify.state }}"
+     data-testid="spotify-panel">
+  <div class="settings-spotify-head">
+    {% if spotify.state == 'connected' %}
+    <span class="ui-badge ui-badge-accent" data-testid="spotify-connected">connected</span>
+    <span class="settings-spotify-claim">A Spotify access token is available.</span>
+    {% elif spotify.state == 'unavailable' %}
+    <span class="ui-badge ui-badge-warning" data-testid="spotify-unavailable">no token</span>
+    <span class="settings-spotify-claim">No access token could be produced, so the Spotify-backed pages have nothing to read.</span>
+    {% else %}
+    <span class="ui-badge ui-badge-danger" data-testid="spotify-unknown">could not read</span>
+    <span class="settings-spotify-claim">The token broker could not be read at all — that is not the same as “no token”, and nothing below is a measurement.</span>
+    {% endif %}
+  </div>
+
+  <dl class="settings-facts">
+    <div class="settings-fact">
+      <dt>Read from</dt>
+      <dd>{{ spotify.source or 'no source — nothing answered' }}</dd>
+    </div>
+    <div class="settings-fact">
+      <dt>Token expires</dt>
+      <dd>{{ spotify.expires_at or 'unknown' }}</dd>
+    </div>
+    <div class="settings-fact">
+      <dt>Scopes granted</dt>
+      <dd>
+        {% if spotify.measured %}
+        {{ spotify.granted_count }} of {{ spotify.required_count }} required
+        {% else %}
+        not measured — the token carries no scope string
+        {% endif %}
+      </dd>
+    </div>
+    {% if spotify.checked_at %}
+    <div class="settings-fact">
+      <dt>Measured at</dt>
+      <dd>{{ spotify.checked_at }}</dd>
+    </div>
+    {% endif %}
+  </dl>
+
+  <p class="settings-hint">
+    The token lives in the app's token broker — this app has no Spotify
+    sign-in page of its own, so reconnection is a broker-side re-consent. The
+    live probes (owner profile, playback and scope coverage) are on
+    <a href="/system-status">Status</a>.
+  </p>
+
+  {% if spotify.error %}
+  <p class="settings-hint" data-testid="spotify-error">
+    The reader's own words: <code>{{ spotify.error }}</code>
+  </p>
+  {% endif %}
+
+  {% if spotify.missing %}
+  <p class="settings-hint">
+    {{ spotify.missing | length }} scope{{ '' if spotify.missing | length == 1 else 's' }}
+    of the {{ spotify.required_count }} this app asks for
+    {{ 'is' if spotify.missing | length == 1 else 'are' }} not on the token,
+    so the features built on {{ 'it' if spotify.missing | length == 1 else 'them' }}
+    are hidden rather than offered and failing:
+  </p>
+  <ul class="settings-missing-scopes" data-testid="spotify-missing-scopes">
+    {% for row in spotify.missing %}
+    <li><code>{{ row.scope }}</code> — {{ row.capability_label }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>

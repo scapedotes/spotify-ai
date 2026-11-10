@@ -30,7 +30,7 @@
   var OFFLINE_LABEL = 'You are offline';
   var OFFLINE_DETAIL =
     'Showing what was loaded before the connection dropped; nothing here is live.';
-  var ONLINE_LABEL = 'Connected — live data';
+  var ONLINE_LABEL = 'Connected to Spotify';
 
   var root = document.documentElement;
   var status = document.getElementById('connection-status');

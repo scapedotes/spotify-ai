@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+
+{% block title %}Settings — Spotify AI Analytics{% endblock %}
+
+{#
+  S5 · the settings page.
+
+  Five sections, one rule for all of them: every control either calls the
+  endpoint that already owns the state, or renders as a *labelled fact* about a
+  value this page cannot change.  There is no switch that writes nothing and no
+  green dot nobody measured.
+
+    #models      the three chat rails (Test probes /api/system/llm/health,
+                 Use posts /api/system/llm, key clear posts .../key/clear),
+                 each rendered *unchecked* because a page load runs no probe;
+    #ingest      the G-7 table — one renderer of the fragment the guarded
+                 Sync now also returns — plus a strip of how many categories
+                 are behind;
+    #spotify     the broker's answer about the owner's token: present or not,
+                 when it expires, which required scopes it carries — the value
+                 itself is never rendered;
+    #memory      the H-9 windows stated read-only, with the totals the memory
+                 store holds right now; no toggle, because nothing persists one;
+    #appearance  the B-7 theme choice as a segment of three links.
+
+  Each section is a card; the sub-nav at the top links to them and settings.js
+  scroll-spies it.  Every async action disables its button while in flight and
+  answers in an inline result line — errors name the endpoint that failed.
+#}
+
+{% block body_attrs %} data-settings-page="true"{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Settings</h1>
+    <p class="page-subtitle">Models, data, memory and appearance.</p>
+  </div>
+</header>
+
+{# S5 · the in-page sub-nav: five large blocks, each one anchor away, and
+   settings.js keeps the link you are between marked. #}
+<nav class="settings-subnav" data-settings-subnav aria-label="Settings sections"
+     data-testid="settings-subnav">
+  <a class="settings-subnav-link" href="#models">Models</a>
+  <a class="settings-subnav-link" href="#ingest">Ingest</a>
+  <a class="settings-subnav-link" href="#spotify">Spotify</a>
+  <a class="settings-subnav-link" href="#memory">Memory</a>
+  <a class="settings-subnav-link" href="#appearance">Appearance</a>
+</nav>
+
+{% if db_offline %}
+<div class="degraded-banner" role="alert">
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The ingest rail cannot be read while the database is down, so its table says exactly that rather than an empty rail. The model, Spotify, memory and appearance sections do not need it and are shown normally.</p>
+  </div>
+</div>
+{% endif %}
+
+{# ────────────────────────── 1 · #models ───────────────────────────────── #}
+<section class="card settings-section" id="models" data-testid="settings-llm">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Language model rails</h3>
+      <p class="settings-section-lede">
+        The three rails the chat surface can talk to. <strong>Test</strong> asks
+        the rail for its model list right now; <strong>Use</strong> makes it the
+        rail the next chat turn goes out on. Nothing is probed on page load, so
+        every rail starts out <em>not checked</em> — a state this page states
+        rather than guesses at.
+      </p>
+    </div>
+    <button class="ui-btn ui-btn-secondary" type="button"
+            data-settings-check-all data-testid="settings-check-all">
+      Check all rails
+    </button>
+  </div>
+
+  <div class="card-body">
+    <div class="settings-rail-list" data-testid="settings-rails">
+      {% for rail in llm.rails %}
+      {% include "partials/_settings_rail.html" %}
+      {% else %}
+      <p class="ui-text-secondary">The provider registry is empty, so there is no rail to show.</p>
+      {% endfor %}
+    </div>
+
+    <div class="settings-picker" data-testid="settings-picker">
+      <h3 class="settings-subtitle">Provider and model</h3>
+      <p class="settings-section-lede">
+        Any provider in the registry, not just the three rails above. Changing
+        the provider applies that provider's default model; changing the model
+        applies the model in the box.
+      </p>
+      <div class="settings-picker-grid">
+        <div class="ui-field">
+          <label class="ui-label" for="settings-provider">Provider</label>
+          <select class="ui-select" id="settings-provider" data-settings-provider>
+            {% for provider in llm.providers %}
+            <option value="{{ provider.provider }}"
+                    data-default-model="{{ provider.default_model }}"
+                    {% if llm.selection and llm.selection.provider == provider.provider %}selected{% endif %}>
+              {{ provider.label }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="ui-field">
+          <label class="ui-label" for="settings-model">Model</label>
+          <input class="ui-input" id="settings-model" type="text"
+                 value="{{ llm.selection.model if llm.selection else llm.default_model }}"
+                 data-settings-model autocomplete="off" spellcheck="false">
+        </div>
+        <div class="settings-picker-actions">
+          <button class="ui-btn ui-btn-primary" type="button"
+                  data-settings-apply data-testid="settings-apply">Apply</button>
+          <button class="ui-btn ui-btn-secondary" type="button"
+                  data-settings-reset data-testid="settings-reset">
+            Use the deployment default
+          </button>
+        </div>
+      </div>
+      <p class="settings-active" data-settings-active aria-live="polite"
+         data-testid="settings-active">
+        {% if llm.selection %}
+        In use: <strong>{{ llm.selection.provider }}</strong> · <code>{{ llm.selection.model }}</code>
+        {% else %}
+        No runtime selection — the deployment default applies:
+        <strong>{{ llm.default_provider }}</strong> · <code>{{ llm.default_model }}</code>
+        {% endif %}
+      </p>
+    </div>
+  </div>
+</section>
+
+{# ────────────────────────── 2 · #ingest ───────────────────────────────── #}
+<section class="card settings-section" id="ingest" data-testid="settings-ingest">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Ingest &amp; sync</h3>
+      <p class="settings-section-lede">
+        Every category's last <em>successful</em> run, the interval it runs on
+        and why a category is marked stale. <strong>Sync now</strong> runs every
+        due category — and it is safe to press twice: the second press starts
+        nothing and the table says so instead of starting a second run.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    {% if ingest.health %}
+    <p class="settings-summary" data-testid="ingest-summary">
+      {{ ingest.health | selectattr("stale") | list | length }} of
+      {{ ingest.health | length }} categories are behind their own interval
+      right now.
+    </p>
+    {% endif %}
+    <div id="ingest-health-panel" data-testid="settings-ingest-panel"
+         hx-get="/ingest-health/table"
+         hx-trigger="every 60s"
+         hx-swap="innerHTML">
+      {# the G-7 fragment is the one renderer of this table — here server-side,
+         after a press of Sync now, and on the 60s refresh — so the page and the
+         button's response cannot drift apart.  A read that failed folds into
+         the table's degraded flag, which is how "we could not read it" stays
+         distinct from "nothing is registered". #}
+      {% with health = ingest.health, db_offline = (db_offline or ingest.read_failed), sync_outcome = none %}
+        {% include "partials/_ingest_health_table.html" %}
+      {% endwith %}
+    </div>
+    <p class="settings-hint">
+      The last runs of every job, with rows in and out and the verdict each one
+      earned, are on <a href="/jobs">Job history</a>.
+    </p>
+  </div>
+</section>
+
+{# ────────────────────────── 3 · #spotify ──────────────────────────────── #}
+<section class="card settings-section" id="spotify" data-testid="settings-spotify">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Spotify connection</h3>
+      <p class="settings-section-lede">
+        Read from the token broker when this page rendered — a measurement of
+        the token that exists right now, not a cached flag. The shell's
+        “Connected — live data” mark above is about the app's link to Spotify
+        data; this is about the token it rests on.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    {% include "partials/_settings_spotify.html" %}
+  </div>
+</section>
+
+{# ────────────────────────── 4 · #memory ───────────────────────────────── #}
+<section class="card settings-section" id="memory" data-testid="settings-memory">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Memory &amp; retention</h3>
+      <p class="settings-section-lede">
+        These windows are <strong>read-only here</strong>. They are deployment
+        constants — <code>{{ retention.source }}</code> — that the sweeps and
+        the export bucket's lifecycle rule read, so this page shows them and
+        does not pretend to change them. There is no switch for them on purpose.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    <dl class="settings-facts settings-facts--wide" data-testid="retention-windows">
+      {% for window in retention.windows %}
+      <div class="settings-fact settings-fact--block" data-retention="{{ window.key }}">
+        <dt>{{ window.label }}</dt>
+        <dd class="settings-fact-value">
+          {% if window.days is none %}kept forever{% else %}{{ window.days }} days{% endif %}
+        </dd>
+        <dd class="settings-fact-note">{{ window.note }}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+
+    <div class="settings-totals">
+      {% if memory_counts %}
+      <p class="settings-summary" data-testid="memory-counts">
+        What is stored right now: <strong>{{ memory_counts.total }}</strong>
+        memor{{ 'y' if memory_counts.total == 1 else 'ies' }}
+        {%- if memory_counts.retired %}, {{ memory_counts.retired }} retired{%- endif -%}
+        {%- if memory_counts.last_write %}, newest written {{ memory_counts.last_write }}{%- endif %}.
+      </p>
+      {% else %}
+      <p class="settings-summary" data-testid="memory-counts">
+        The memory totals could not be read
+        {%- if db_offline %} — the database is unreachable{% else %} — the query failed{% endif %};
+        nothing is invented for it here.
+      </p>
+      {% endif %}
+    </div>
+
+    <p class="settings-hint">
+      To review, edit or retire an individual memory, use
+      <a href="/memory">Memory</a> — retiring one stops it being recalled and
+      keeps it readable, which is a reversible act this page cannot perform for
+      you.
+    </p>
+  </div>
+</section>
+
+{# ────────────────────────── 5 · #appearance ───────────────────────────── #}
+<section class="card settings-section" id="appearance" data-testid="settings-theme">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Appearance</h3>
+      <p class="settings-section-lede">
+        The same B-7 control the sidebar carries, stated once more where the
+        rest of the settings are. The choice is a plain link — <code>?theme=</code>
+        is what the server resolves before the first paint — and
+        <code>theme.js</code> stores it for later pages.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="settings-choice-group" role="group" aria-label="Theme"
+         data-testid="theme-choices" data-current-theme="{{ theme_choice.current }}">
+      {% for choice in theme_choice.choices %}
+      <a class="settings-choice{% if theme_choice.current == choice.value %} is-current{% endif %}"
+         href="/settings?theme={{ choice.value }}"
+         data-testid="theme-choice-{{ choice.value }}"
+         {% if theme_choice.current == choice.value %}aria-current="true"{% endif %}>
+        <span class="settings-choice-head">
+          <span class="settings-choice-label">{{ choice.label }}</span>
+          {% if theme_choice.current == choice.value %}
+          <span class="settings-choice-badge">in use</span>
+          {% endif %}
+        </span>
+        <span class="settings-choice-detail">{{ choice.detail }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% if theme_choice.current == 'auto' %}
+    <p class="settings-hint" data-testid="theme-current">
+      Currently <strong>auto</strong>: no theme is stored, so the page follows
+      this device's colour scheme. Picking Dark or Light stores an explicit
+      choice; picking Auto again clears it.
+    </p>
+    {% else %}
+    <p class="settings-hint" data-testid="theme-current">
+      Currently <strong>{{ theme_choice.current }}</strong>, stored as an
+      explicit choice. Picking Auto clears it and returns to the device's colour
+      scheme.
+    </p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/settings.js" defer></script>
+{% endblock %}

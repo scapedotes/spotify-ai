@@ -23,12 +23,15 @@
 {% from "_macros.html" import track_actions with context %}
 {% if playlist %}
 {% for track in playlist.rows %}
+{% set _words = (track.name or "").strip().split() %}
+{% set _initials = ((_words[0][0] if _words else "") ~ (_words[1][0] if _words|length > 1 else "")) | upper %}
 <li class="ranked-item playlist-row" data-playlist-row
     data-playlist-id="{{ playlist.id }}"
     data-position="{{ track.position }}"
     data-playlist-track-id="{{ track.playlist_track_id }}"
     data-track-id="{{ track.track_id }}">
-  <span class="ui-text-muted playlist-row-position" data-testid="playlist-row-position" aria-hidden="true">{{ track.position }}</span>
+  <span class="rank-number playlist-row-position" data-testid="playlist-row-position" aria-hidden="true">{{ track.position }}</span>
+  <span class="ranked-avatar ranked-avatar-track" data-tint="{{ loop.index0 % 6 + 1 }}" aria-hidden="true">{{ _initials }}</span>
   <div class="ranked-info">
     <span class="ranked-name">{{ track.name }}</span>
     <span class="ranked-sub">{{ track.artist_name }}</span>

@@ -1,0 +1,59 @@
+{# S5 · one LLM rail row on the settings page.
+
+   Server-rendered from ``runtime_llm`` with no probe: the state chip starts as
+   ``not checked yet`` because nothing measured it, and ``settings.js`` is the
+   only thing that can change it — by asking ``/api/system/llm/health`` and
+   printing that answer.  A page that drew a green dot here would be claiming a
+   reachability it never checked.
+
+   ``rail.active`` is the persisted runtime selection, so "in use" is the
+   server's answer rather than a script's guess; ``Use`` re-posts the selection
+   and the chip moves when the API answers — and for the rail already in use
+   the button is disabled, because re-selecting what is selected is a no-op.
+   The key badge comes from ``has_key``, which is that rail's own answer; the
+   stored key's value is never on the page. #}
+<article class="settings-rail" data-rail="{{ rail.provider }}"
+         data-rail-active="{{ 'true' if rail.active else 'false' }}"
+         data-rail-needs-key="{{ 'true' if rail.needs_key else 'false' }}"
+         data-rail-has-key="{{ 'true' if rail.has_key else 'false' }}"
+         data-testid="settings-rail-{{ rail.provider }}">
+  <div class="settings-rail-main">
+    <div class="settings-rail-head">
+      <span class="settings-rail-label">{{ rail.label }}</span>
+      {% if rail.active %}
+      <span class="ui-badge ui-badge-accent" data-rail-active-badge>in use</span>
+      {% endif %}
+      <span class="settings-state" data-rail-state data-state="unchecked">
+        <span class="settings-state-dot" aria-hidden="true"></span>
+        <span data-rail-state-label>not checked yet</span>
+      </span>
+    </div>
+    <div class="settings-rail-meta">
+      <span class="settings-key" data-testid="rail-key-{{ rail.provider }}"
+            data-key-present="{{ 'true' if rail.has_key else 'false' }}">{% if rail.has_key %}key present{% else %}no key{% endif %}</span>
+      <code class="settings-rail-model" data-rail-model>{{ rail.model }}</code>
+      <span class="settings-rail-url" data-rail-url title="{{ rail.base_url }}">{{ rail.base_url or 'no base URL — set it in the environment' }}</span>
+    </div>
+    <p class="settings-rail-note">
+      {{ rail.note }}
+      {% if rail.needs_key and not rail.has_key %}
+      <span class="settings-rail-warn">No key is stored for this rail, so a test will most likely come back as a rejected key.</span>
+      {% endif %}
+    </p>
+  </div>
+  <div class="settings-rail-actions">
+    <button class="ui-btn ui-btn-secondary" type="button"
+            data-settings-rail-test="{{ rail.provider }}"
+            data-testid="settings-test-{{ rail.provider }}">Test</button>
+    <button class="ui-btn ui-btn-primary" type="button"
+            data-settings-rail-use="{{ rail.provider }}"
+            data-testid="settings-use-{{ rail.provider }}"
+            {% if rail.active %}disabled{% endif %}>Use</button>
+    {% if rail.has_key %}
+    <button class="ui-btn ui-btn-danger" type="button"
+            data-settings-key-clear="{{ rail.provider }}"
+            data-testid="settings-key-clear-{{ rail.provider }}">Clear key</button>
+    {% endif %}
+  </div>
+  <p class="settings-rail-result" data-rail-result aria-live="polite"></p>
+</article>

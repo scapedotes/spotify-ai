@@ -176,6 +176,38 @@ async def ingest_health_banner(
 
 
 @router.get(
+    "/ingest-health/pill", response_class=HTMLResponse, include_in_schema=False
+)
+async def ingest_health_pill(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> HTMLResponse:
+    """The header's one-line statement of the rail, or of its unreadability.
+
+    Same inputs and same honesty rule as the banner: ``health is None`` means
+    the read failed, which the pill names as *unknown* rather than reporting a
+    healthy rail it could not see.
+    """
+    health = await _health(request, db)
+    known = health or []
+    # Scope the count exactly as the banner does: the header must not claim
+    # "7 stale" over a page whose banner names 3.  The pill is fetched from the
+    # page it sits on, so HTMX's own ``hx-current-url`` is the surface.
+    surface = surface_for(
+        request.headers.get("hx-current-url") or request.headers.get("referer")
+    )
+    stale = (
+        ingest_health.stale_sources(known)
+        if surface is None
+        else ingest_health.surface_staleness(known, surface)
+    )
+    return _render(
+        request,
+        "partials/_ingest_health_pill.html",
+        {"health": health, "stale": stale, "surface": surface},
+    )
+
+
+@router.get(
     "/ingest-health/table", response_class=HTMLResponse, include_in_schema=False
 )
 async def ingest_health_table(

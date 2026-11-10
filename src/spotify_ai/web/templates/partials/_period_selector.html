@@ -6,16 +6,50 @@
 
   `extra_query` lets a screen keep its own state across the choice (the explorer passes chart_type).
 
-  The inline rules below exist because `.period-btn` was written for <button> in static/style.css,
-  which another task owns this wave; they move there when it is free. Every value is a token, so the
-  spacing census sees no new literal.
+  S2 · the label and the control are one row on desktop and the control owns the row on a phone
+  (studio.css already makes `.period-selector` full width below 768px).  The five values are
+  equal-width pills inside one rounded track; the active one is the track's own fill, never a
+  boxy button.  Every value is a token, so the spacing census sees no new literal.
 #}
 {% with extra_query = extra_query|default("") %}
 <style>
-  a.period-btn { text-decoration: none; }
-  .period-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
-  .period-bar-label { font-size: var(--font-size-sm); color: var(--text-secondary); }
-  .period-note { font-size: var(--font-size-sm); color: var(--text-secondary); }
+  .period-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-block-end: var(--space-md);
+  }
+  .period-bar-label {
+    font-size: var(--font-size-2xs);
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+  .period-bar .period-selector {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .period-bar .period-btn {
+    flex: 1 1 0;
+    padding-inline: var(--space-xs);
+    text-decoration: none;
+  }
+  .period-note {
+    flex-basis: 100%;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+  }
+  @media (max-width: 767px) {
+    .period-bar {
+      flex-wrap: wrap;
+      gap: var(--space-2xs);
+    }
+    .period-bar-label {
+      flex-basis: 100%;
+    }
+  }
 </style>
 <div class="period-bar" data-testid="period-selector">
   <span class="period-bar-label">Period</span>

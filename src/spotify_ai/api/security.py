@@ -100,6 +100,7 @@ UI_READONLY_API_PATHS = (
     "/api/system/scheduler",
     "/api/system/learning",
     "/api/system/llm",  # chat.html — the provider registry + active choice
+    "/api/system/llm/health",  # chat.html — rail reachability for the header tooltip
 )
 
 

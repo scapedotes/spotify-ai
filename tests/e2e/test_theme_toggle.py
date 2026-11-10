@@ -71,6 +71,20 @@ def _colour(page, selector: str, prop: str) -> str:
     )
 
 
+def _channels(colour: str) -> tuple[float, float, float]:
+    """The RGB channels of any computed colour, 0–255.
+
+    The shell's surfaces are glass — ``color(srgb 1 1 1 / 0.88)`` — so an exact
+    string match against the opaque token would fail on a tint that is
+    nonetheless the light surface.  Compositing is the palette's business; this
+    only asks which side of the scale the paint sits on.
+    """
+    numbers = [float(n) for n in re.findall(r"[\d.]+", colour)]
+    if colour.startswith("color(srgb"):
+        return (numbers[0] * 255, numbers[1] * 255, numbers[2] * 255)
+    return (numbers[0], numbers[1], numbers[2])
+
+
 # ---------------------------------------------------------------------------
 # Isolation: the choice lives on the profile now, and this module clicks it
 # ---------------------------------------------------------------------------
@@ -201,7 +215,8 @@ class TestTheRenderedColours:
             # The sidebar is painted from the *legacy* names in style.css;
             # this is the assertion that the light override really reaches
             # the shell and not only the component layer.
-            assert _colour(page, ".sidebar", "backgroundColor") == LIGHT_SIDEBAR
+            light = _channels(_colour(page, ".sidebar", "backgroundColor"))
+            assert min(light) > 200, f"the light shell tinted dark: {light}"
             assert (
                 page.evaluate("getComputedStyle(document.documentElement).colorScheme")
                 == "light"
@@ -219,7 +234,8 @@ class TestTheRenderedColours:
             page.goto(f"{BASE_URL}{PAGE_PATH}", wait_until="domcontentloaded")
             assert _theme(page) == "dark"
             assert _colour(page, "body", "backgroundColor") == DARK_SURFACE
-            assert _colour(page, ".sidebar", "backgroundColor") == DARK_SIDEBAR
+            dark = _channels(_colour(page, ".sidebar", "backgroundColor"))
+            assert max(dark) < 60, f"the dark shell tinted light: {dark}"
         finally:
             context.close()
 

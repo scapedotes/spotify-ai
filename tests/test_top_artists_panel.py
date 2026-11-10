@@ -125,7 +125,7 @@ def _bar_count(block: str) -> int:
 
 def _label_count(block: str) -> int:
     """The number rendered in the row's own label (``N plays``)."""
-    match = re.search(r'class="ranked-plays"[^>]*>\s*([\d,]+)\s*plays', block)
+    match = re.search(r'class="ranked-plays"[^>]*>\s*([\d,]+)\s*plays?', block)
     assert match is not None, f"no count in the label:\n{block}"
     return int(match.group(1).replace(",", ""))
 
@@ -362,6 +362,64 @@ class TestTheRowsAreTheLiveQuerys:
         )
         assert _names(body) == [row.name for row in rows]
         assert [_bar_count(b) for b in _row_blocks(body)] == [row.plays for row in rows]
+
+
+class TestDuplicateArtistRowsAreMerged:
+    """S2 · one artist is one row, whatever the ``artists`` table holds.
+
+    The live table can carry two ``artists`` rows with the same name (one per
+    ingest source), and the leaderboard query counts plays through whichever id
+    each play resolved to — so ``Thrice`` could be drawn at #2 *and* #8.  The
+    service merges same-name rows before ranking, and the panel can therefore
+    never render a duplicate.
+    """
+
+    class _DuplicateRows(_ArtistSession):
+        """The leaderboard answers two ``Thrice`` rows and one other artist."""
+
+        async def execute(
+            self, stmt: Any, params: dict[str, Any] | None = None
+        ) -> _Result:
+            sql = str(stmt)
+            if "AS artist_id" in sql and "LATERAL" in sql:
+                return await super().execute(stmt, params)  # get_artist_header
+            if "AS track_id" in sql or "AS tracks" in sql:
+                return await super().execute(stmt, params)
+            days = stmt.compile().params.get("period_days")
+            return _Result(
+                ["artist_id", "name", "plays", "hours", "genre_hint", "period_days"],
+                [
+                    (11, "Thrice", 40, 3.0, "post-hardcore", days),
+                    (13, "Thursday", 30, 2.0, "emo", days),
+                    (12, " thrice ", 25, 2.5, None, days),
+                ],
+            )
+
+    def test_two_same_name_rows_become_one_with_summed_plays(self) -> None:
+        service = _service_with_session(self._DuplicateRows())
+        rows = asyncio.run(service.top_artists(period_days=30, limit=20))
+        assert [row.name.lower() for row in rows] == ["thrice", "thursday"]
+        merged = rows[0]
+        assert merged.plays == 65  # 40 + 25, the two rows' plays
+        assert merged.hours == 5.5
+        # The busiest row's id (the page a listener would open) and the first
+        # non-null genre survive the merge.
+        assert merged.artist_id == 11
+        assert merged.genre_hint == "post-hardcore"
+
+    def test_the_limit_counts_distinct_artists_after_the_merge(self) -> None:
+        service = _service_with_session(self._DuplicateRows())
+        rows = asyncio.run(service.top_artists(period_days=30, limit=1))
+        assert len(rows) == 1
+        assert rows[0].name.lower() == "thrice"  # merged 65 beats Thursday's 30
+
+    def test_the_panel_renders_no_duplicate_row(self) -> None:
+        service = _service_with_session(self._DuplicateRows())
+        rows = asyncio.run(service.top_artists(period_days=30, limit=20))
+        html = _panel(rows, DEFAULT_PERIOD)
+        names = _names(html)
+        assert names == [row.name for row in rows]
+        assert len(names) == len(set(n.lower() for n in names)) == 2
 
 
 class TestTheCountOnTheBarEqualsTheCountInTheLabel:

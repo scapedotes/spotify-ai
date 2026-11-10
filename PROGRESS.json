@@ -1,0 +1,49 @@
+{
+  "phase": "round-4 critic measuring; period wiring fixed",
+  "wave": "wave-1 (shell + design system)",
+  "updated_at": "2026-11-10T04:54:26.515271+00:00",
+  "critic_score": 8.3,
+  "critic_history": [],
+  "narrative": {
+    "done": [
+      "baseline: live app mapped, four defect clusters reproduced at 390x844",
+      "qa.sh + env-pinned pytest baseline (1 known pre-existing failure)"
+    ],
+    "working": [
+      "S1 design system: tokens, studio.css, header bar, bottom navigation, safe areas"
+    ],
+    "next": [
+      "S2 dashboard bento + artist rows",
+      "S3 memory read-only cards",
+      "S4 chat composer + provider selector",
+      "S5 settings page"
+    ]
+  },
+  "total_tasks": 23,
+  "completed_tasks": 22,
+  "remaining_tasks": 1,
+  "percent_complete": 96,
+  "completed": [
+    "Memory/You: read-only glass cards, category + mood badges, relative",
+    "Memory: fix the sentiment: 0.502026-11-09 concatenation defect.",
+    "[S3/Orch] Memory feed starts on the first screen: one swipeable filter row",
+    "Chat: sticky bottom composer, streaming bubbles, starter chips,",
+    "Settings page: /settings route + view (LLM rails with live test buttons,",
+    "Playwright audit: every tab at 390x844 and 1440x900, DOM boxes, screenshots.",
+    "[Orch] ruff check + env-pinned pytest on the UI/route/security suites.",
+    "[Orch] Live curl: /, /chat, /memory, /settings, /library, /discover,"
+  ],
+  "active": [
+    "Critic score >= 8.0/10 in every rubric category, with evidence."
+  ],
+  "next_up": [],
+  "updated": "2026-11-10T01:57:41Z",
+  "in_progress": [
+    "critic scoring",
+    "explorer interaction sweep"
+  ],
+  "next": [
+    "apply critic blockers",
+    "re-score to >=8.0"
+  ]
+}

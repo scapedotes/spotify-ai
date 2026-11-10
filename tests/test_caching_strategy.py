@@ -265,7 +265,7 @@ class TestWritesInvalidateWhatTheyMust:
 
         SpotifyIngestService.sync_recently_played(MagicMock(), limit=5)
 
-        assert global_query_cache.get("total_stats") is None
+        assert global_query_cache.get("period_totals:30") is None
         assert caching.data_generation() == before + 1
 
     def test_a_poll_that_found_nothing_leaves_the_cache_warm(
@@ -433,6 +433,29 @@ class _CachedDashboardService:
         global_query_cache.set("total_stats", stats)
         return stats
 
+    async def period_totals(self, period_days: int = 30) -> TotalStats:
+        """The KPI row is windowed now; the stub answers over the same window.
+
+        The invalidation contract is unchanged: the real service caches under
+        ``period_totals`` and the writers drop that prefix too, so the stub
+        read-throughs the windowed key the way ``total_stats`` does.
+        """
+        key = f"period_totals:{period_days}"
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+        self.db_reads += 1
+        stats = TotalStats(
+            total_plays=self.total_plays,
+            total_hours=56.75,
+            timespan_years=2.5,
+            unique_artists=99,
+            unique_tracks=321,
+            avg_daily_plays=3.4,
+        )
+        global_query_cache.set(key, stats)
+        return stats
+
     async def dashboard_summary(self) -> DashboardSummary:
         return DashboardSummary(
             top_artists=[],
@@ -494,7 +517,9 @@ class TestTheDashboardRefreshIsHonest:
     ) -> None:
         client = _dashboard_client(_CachedDashboardService(1234))
         client.get("/dashboard/stats-bar")  # warm the cache
-        assert global_query_cache.get("total_stats") is not None
+        # The KPI row is windowed (S2/round-3): the fragment now reads through
+        # ``period_totals:<days>``, so that is the key the refresh must drop.
+        assert global_query_cache.get("period_totals:30") is not None
         before = caching.data_generation()
 
         response = client.post("/dashboard/refresh")

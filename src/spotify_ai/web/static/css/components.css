@@ -727,6 +727,8 @@ body[data-chat-sheet="open"] .ui-chat-fab {
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
+}
+
 /* ── Playback history (C-5) ──────────────────────────────────────────── */
 /* The rows of a history page and of the track context page reuse the ranked
    list's frame; what is added here is the meta line — the server-rendered
@@ -1120,4 +1122,277 @@ body[data-chat-sheet="open"] .ui-chat-fab {
 .offline-surface {
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
+}
+
+/* =========================================================================
+   Chat rail bar (LLM-1) + in-chat memory browser (F-6b)
+   =========================================================================
+   The page surface's header: a two-state view switch and one chip per LLM
+   rail.  Health is painted on the chip dot from ``/api/system/llm/health``;
+   the tooltip is the only place the resolved endpoint and active model are
+   spelled out, so a hover answers "which rail am I on, and is it alive?".
+   Everything here is token-driven — no colour literals.
+   ========================================================================= */
+
+.chat-railbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--color-surface);
+}
+
+.chat-tabs {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  padding: var(--space-3xs);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-input);
+}
+
+.chat-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  min-height: var(--tap-min);
+  padding: var(--space-3xs) var(--space-md);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.chat-tab:hover {
+  color: var(--color-text);
+  background: var(--color-surface-card-hover);
+}
+
+.chat-tab.is-active {
+  color: var(--color-text-inverse);
+  background: var(--color-accent);
+}
+
+.chat-rails {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.chat-rail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--tap-min);
+  padding: var(--space-3xs) var(--space-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-input);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.chat-rail-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--color-text);
+}
+
+.chat-rail-chip.is-active {
+  border-color: var(--color-accent);
+  color: var(--color-text);
+  box-shadow: var(--shadow-sm);
+}
+
+.chat-rail-dot {
+  flex: none;
+  width: var(--space-xs);
+  height: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+}
+
+.chat-rail-dot[data-state="ok"] {
+  background: var(--color-success);
+}
+
+.chat-rail-dot[data-state="auth"] {
+  background: var(--color-warning);
+}
+
+.chat-rail-dot[data-state="unreachable"],
+.chat-rail-dot[data-state="error"] {
+  background: var(--color-danger);
+}
+
+.chat-rail-tooltip {
+  position: absolute;
+  top: calc(100% + var(--space-2xs));
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  width: max-content;
+  max-width: 36ch;
+  padding: var(--space-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.chat-rail-tooltip[hidden] {
+  display: none;
+}
+
+.chat-rail-tooltip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.chat-rail-tooltip-state {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  text-transform: uppercase;
+}
+
+.chat-rail-tooltip-state[data-state="ok"] {
+  color: var(--color-success);
+}
+
+.chat-rail-tooltip-state[data-state="auth"] {
+  color: var(--color-warning);
+}
+
+.chat-rail-tooltip-state[data-state="unreachable"],
+.chat-rail-tooltip-state[data-state="error"] {
+  color: var(--color-danger);
+}
+
+.chat-rail-tooltip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.chat-rail-tooltip-row span:first-child {
+  color: var(--color-text-muted);
+}
+
+.chat-rail-tooltip-row code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  overflow-wrap: anywhere;
+}
+
+.chat-rail-tooltip-note {
+  margin: var(--space-3xs) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+/* ── The memory view ─────────────────────────────────────────────────── */
+
+.chat-layout[data-chat-view="memory"] .chat-messages,
+.chat-layout[data-chat-view="memory"] .ui-chat-model,
+.chat-layout[data-chat-view="memory"] .chat-input-bar {
+  display: none;
+}
+
+.chat-memory {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+}
+
+.chat-memory[hidden] {
+  display: none;
+}
+
+.chat-memory-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.chat-memory-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chat-memory-search {
+  width: 100%;
+}
+
+.chat-memory-status {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.chat-memory-status[data-state="error"] {
+  color: var(--color-danger);
+}
+
+.chat-memory-list {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.chat-memory-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-card);
+}
+
+.chat-memory-row-main {
+  min-width: 0;
+}
+
+.chat-memory-row-text {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.chat-memory-row-meta {
+  margin: var(--space-3xs) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.chat-memory-delete {
+  flex: none;
 }

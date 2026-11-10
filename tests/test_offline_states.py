@@ -478,6 +478,18 @@ def _environment() -> Environment:
         autoescape=True,
     )
     env.globals.update(TEMPLATE_GLOBALS)
+    # The app's own row formatters (platform/source labels) live on
+    # ``pages._jinja_env``; a harness that renders the same partial needs them,
+    # or a template that formats its values fails here instead of in the app.
+    from spotify_ai.web import pages as _pages
+
+    env.filters.update(
+        {
+            name: func
+            for name, func in _pages._jinja_env.filters.items()
+            if name in {"platform_label", "source_label"}
+        }
+    )
     return env
 
 

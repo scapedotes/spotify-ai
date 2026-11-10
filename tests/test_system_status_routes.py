@@ -42,7 +42,8 @@ def test_get_system_status_page(client):
     resp = client.get("/system-status")
     assert resp.status_code == 200
     assert "System Observability" in resp.text
-    assert "Cache Hit Ratio" in resp.text
+    # The page now uses the app's sentence-case labels (S1 vocabulary).
+    assert "Cache hit ratio" in resp.text
 
 
 def test_get_system_status_api(client):

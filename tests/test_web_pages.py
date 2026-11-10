@@ -114,6 +114,12 @@ class StubService:
         self._maybe_fail()
         return TOTAL_STATS
 
+    async def period_totals(self, period_days: int = 30) -> TotalStats:
+        """The KPI row is windowed now, so the double answers for the window."""
+        self._maybe_fail()
+        self._record("period_totals", period_days)
+        return TOTAL_STATS
+
     async def top_artists(self, *, period_days: int = 30, limit: int = 10) -> list[Any]:
         self._maybe_fail()
         self._record("top_artists", period_days)

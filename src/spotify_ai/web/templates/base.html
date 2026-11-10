@@ -49,7 +49,10 @@
   <input type="hidden" name="theme" value="{{ other }}">
   <input type="hidden" name="next" value="{{ action }}">
   <button class="ui-btn ui-btn-secondary" type="submit" data-testid="theme-toggle">
-    Switch to the {{ other }} theme
+    {# ``auto`` follows the operating system, so "switch to the light theme"
+       can describe a page that is already light.  In that state the button
+       states the explicit choice it makes instead of claiming a switch. #}
+    {% if current == "auto" %}Use the {{ other }} theme{% else %}Switch to the {{ other }} theme{% endif %}
   </button>
 </form>
 {% endmacro %}
@@ -75,12 +78,21 @@
   <link rel="stylesheet" href="/static/css/design-tokens.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/style.css">
+  {# S1 · the studio layer, then the page layers.  Each is a file one lane
+     owns, so a page can be rebuilt without touching the shell. #}
+  <link rel="stylesheet" href="/static/css/studio.css">
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+  <link rel="stylesheet" href="/static/css/memory.css">
+  <link rel="stylesheet" href="/static/css/chat.css">
+  <link rel="stylesheet" href="/static/css/settings.css">
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   {# B-7 · the only thing the toggle needs a script for: remembering, in the
        ``spotify_theme`` cookie the server reads above, the choice the form
        just made.  Without it the toggle still switches the theme for the page
        it lands on. #}
   <script src="/static/js/theme.js" defer></script>
+  {# S1 · the shell's own behaviour — the Ask button's scroll-away rule. #}
+  <script src="/static/js/shell.js" defer></script>
   {# B-4 · the visible connection state: the server renders it, this keeps it
        true after the page has been delivered (navigator.onLine + the
        online/offline events, and a stale mark on every data surface while the
@@ -147,7 +159,7 @@
   </script>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if chat_page_surface %} data-chat-page="true"{% endif %}{% block body_attrs %}{% endblock %}>
   {#
     B-8 · the skip link — the first focusable element in the document, so a
     keyboard user reaches it before the sidebar's twelve links and can jump
@@ -242,13 +254,14 @@
       "id": "you",
       "label": "You",
       "href": "/memory",
-      "paths": ["/memory", "/compatibility", "/system-status", "/digest", "/jobs"],
+      "paths": ["/memory", "/compatibility", "/system-status", "/digest", "/jobs", "/settings"],
       "pages": [
         {"href": "/memory", "label": "Memory"},
         {"href": "/compatibility", "label": "Blend"},
         {"href": "/system-status", "label": "Status"},
         {"href": "/digest", "label": "Digest"},
         {"href": "/jobs", "label": "Jobs"},
+        {"href": "/settings", "label": "Settings"},
       ],
     },
   ] %}
@@ -284,21 +297,14 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>Chat</span>
         </a>
+        <p class="sidebar-group-title">Library</p>
+        <a href="/library" class="sidebar-link {% if request.url.path == '/library' %}active{% endif %}" data-tooltip="Playlist grid — the library's front door">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Playlists</span>
+        </a>
         <a href="/insights" class="sidebar-link {% if request.url.path == '/insights' %}active{% endif %}" data-tooltip="Deep listening insights">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Insights</span>
-        </a>
-        <a href="/discover" class="sidebar-link {% if request.url.path == '/discover' %}active{% endif %}" data-tooltip="Discovery hub — five ways in">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-          <span>Discover</span>
-        </a>
-        <a href="/recommend" class="sidebar-link {% if request.url.path == '/recommend' %}active{% endif %}" data-tooltip="Track recommendations">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          <span>Recommend</span>
-        </a>
-        <a href="/memory" class="sidebar-link {% if request.url.path == '/memory' %}active{% endif %}" data-tooltip="Memory browser">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-          <span>Memory</span>
         </a>
         <a href="/explore" class="sidebar-link {% if request.url.path == '/explore' %}active{% endif %}" data-tooltip="Interactive analytics explorer">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
@@ -312,9 +318,31 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span>History</span>
         </a>
+        <p class="sidebar-group-title">Discover</p>
+        <a href="/discover" class="sidebar-link {% if request.url.path == '/discover' %}active{% endif %}" data-tooltip="Discovery hub — five ways in">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Discover</span>
+        </a>
+        <a href="/recommend" class="sidebar-link {% if request.url.path == '/recommend' %}active{% endif %}" data-tooltip="Track recommendations">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span>Recommend</span>
+        </a>
         <a href="/cultural" class="sidebar-link {% if request.url.path == '/cultural' %}active{% endif %}" data-tooltip="External Cultural Discovery">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
           <span>Cultural</span>
+        </a>
+        <a href="/quiz" class="sidebar-link {% if request.url.path == '/quiz' %}active{% endif %}" data-tooltip="Interactive Music Vibe Quiz">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Quiz</span>
+        </a>
+        <p class="sidebar-group-title">You</p>
+        <a href="/memory" class="sidebar-link {% if request.url.path == '/memory' %}active{% endif %}" data-tooltip="Memory browser">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          <span>Memory</span>
+        </a>
+        <a href="/compatibility" class="sidebar-link {% if request.url.path == '/compatibility' %}active{% endif %}" data-tooltip="Taste Compatibility & AI Blend">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Blend</span>
         </a>
         <a href="/system-status" class="sidebar-link {% if request.url.path == '/system-status' %}active{% endif %}" data-tooltip="System Observability & Status">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
@@ -328,14 +356,11 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span>Jobs</span>
         </a>
-        <a href="/compatibility" class="sidebar-link {% if request.url.path == '/compatibility' %}active{% endif %}" data-tooltip="Taste Compatibility & AI Blend">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span>Blend</span>
+        <a href="/settings" class="sidebar-link sidebar-link-settings {% if request.url.path == '/settings' %}active{% endif %}" data-tooltip="Settings — models, ingest, memory, theme">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
         </a>
-        <a href="/quiz" class="sidebar-link {% if request.url.path == '/quiz' %}active{% endif %}" data-tooltip="Interactive Music Vibe Quiz">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <span>Quiz</span>
-        </a>
+      
       </div>
 
 
@@ -359,6 +384,32 @@
     {# B-8 · ``tabindex="-1"`` is what lets the skip link put focus *inside*
        the landmark rather than merely scrolling the page to it. #}
     <main class="main-content" id="main-content" tabindex="-1">
+      {# S1 · the header bar: brand, where you are, the ingest rail's state and
+         the way into Settings.  Sticky, glass, and the same on every page.
+         A <div>, not a <header>: every page already renders its own
+         `<header class="page-header">`, and two unnamed banner landmarks fail
+         axe's landmark-unique. #}
+      <div class="app-header" data-testid="app-header">
+        <a class="app-brand" href="/" aria-label="Spotify AI Analytics — home">
+          <span class="app-brand-mark" aria-hidden="true">♪</span>
+          <span class="app-brand-text">
+            <span class="app-brand-name">Spotify AI</span>
+            <span class="app-brand-sub">{{ current.label | default('Analytics') }}</span>
+          </span>
+        </a>
+        <div class="app-header-actions">
+          <span id="app-ingest-pill" class="app-header-pill"
+                hx-get="/ingest-health/pill"
+                hx-trigger="load, every 60s"
+                hx-swap="innerHTML"></span>
+          <a class="app-icon-btn{% if path == '/settings' %} is-active{% endif %}"
+             href="/settings" data-testid="settings-link"
+             aria-label="Settings" title="Settings">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </a>
+        </div>
+      </div>
+      <div class="page-shell{% if chat_page_surface %} page-shell--full{% endif %}">
       {#
         B-2 · the section switcher: the pages inside the tab you are on, one tap
         away, so every page is at most "tab, then one link" from any other.
@@ -406,6 +457,7 @@
            hx-trigger="load, every 60s"
            hx-swap="innerHTML"></div>
       {% block content %}{% endblock %}
+      </div>
     </main>
   </div>
 
@@ -420,23 +472,23 @@
   #}
   <nav class="tabbar" data-testid="tabbar" aria-label="Primary navigation">
     <a class="tabbar-link{% if current.id == 'home' %} is-current{% endif %}" href="/" data-tab="home" data-href="/"{% if current.id == 'home' %} aria-current="page"{% endif %}>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      <span class="tabbar-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
       <span class="tabbar-label">Home</span>
     </a>
     <a class="tabbar-link{% if current.id == 'library' %} is-current{% endif %}" href="/library" data-tab="library" data-href="/library"{% if current.id == 'library' %} aria-current="page"{% endif %}>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      <span class="tabbar-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
       <span class="tabbar-label">Library</span>
     </a>
     <a class="tabbar-link{% if current.id == 'discover' %} is-current{% endif %}" href="/discover" data-tab="discover" data-href="/discover"{% if current.id == 'discover' %} aria-current="page"{% endif %}>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+      <span class="tabbar-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
       <span class="tabbar-label">Discover</span>
     </a>
     <a class="tabbar-link{% if current.id == 'chat' %} is-current{% endif %}" href="/chat" data-tab="chat" data-href="/chat"{% if current.id == 'chat' %} aria-current="page"{% endif %}>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span class="tabbar-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
       <span class="tabbar-label">Chat</span>
     </a>
     <a class="tabbar-link{% if current.id == 'you' %} is-current{% endif %}" href="/memory" data-tab="you" data-href="/memory"{% if current.id == 'you' %} aria-current="page"{% endif %}>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span class="tabbar-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
       <span class="tabbar-label">You</span>
     </a>
   </nav>

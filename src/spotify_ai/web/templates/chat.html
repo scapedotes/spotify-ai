@@ -18,6 +18,11 @@
   were (``#chat-form``, ``#chat-input``, ``#chat-messages``, ``#chat-error``):
   the streaming tests drive them by name.
 
+  S4 · the page is a column, not a document: the header is the rail bar, the
+  transcript is the only thing that scrolls, and the composer is the column's
+  last child, so it sits above the floating tab bar on a phone without any
+  ``100vh`` arithmetic (see ``css/chat.css``).
+
   ``chat_page_surface`` is set by the route (``web/pages.py``), not here: a
   child template's top-level ``{% set %}`` is not visible to the parent.
 #}
@@ -38,26 +43,98 @@
   data-chat-new-thread-url="/api/chat/thread/new"
   data-chat-threads-url="/api/chat/threads"
   data-chat-history-url="/api/chat/history"
+  data-chat-view="chat"
 >
+  {#
+    LLM-1 · header: what you are looking at (Chat | Memory) on the left, which
+    rail answers you (LiteLLM | OpenCode Go | 9Router) on the right, and the
+    caption line under both naming the model the active rail will use.  Each
+    chip carries a reachability dot painted from ``/api/system/llm/health``.
+    The tooltip is a sibling of the chips so a hover on any chip can fill it
+    without the text moving under the pointer.
+  #}
+  <header class="chat-railbar" data-chat-role="railbar">
+    <div class="chat-railbar-row">
+      <div class="chat-tabs" role="group" aria-label="Chat views">
+        <button type="button" class="chat-tab is-active" data-chat-role="tab-chat" aria-pressed="true">Chat</button>
+        <button type="button" class="chat-tab" data-chat-role="tab-memory" aria-pressed="false">Memory</button>
+      </div>
+      <div class="chat-rails" data-chat-role="rails" role="group" aria-label="LLM provider">
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="litellm" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="LiteLLM — reachability unknown">
+          <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
+          <span class="chat-rail-label">LiteLLM</span>
+        </button>
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="opencode_go" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="OpenCode Go — reachability unknown">
+          <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
+          <span class="chat-rail-label">OpenCode Go</span>
+        </button>
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="9router" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="9Router — reachability unknown">
+          <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
+          <span class="chat-rail-label">9Router</span>
+        </button>
+        <div class="chat-rail-tooltip" id="chat-rail-tooltip" data-chat-role="rail-tooltip" role="tooltip" hidden></div>
+      </div>
+    </div>
+    {#
+      The caption line: ``LiteLLM · vertex-gemini-3.8-flash``.  It is the
+      runtime model panel's own summary (LLM-1), collapsed — the model id and
+      the stored-key controls stay one tap away without putting a form on the
+      page at rest.
+    #}
+    <div class="chat-railbar-meta">
+      {% include "partials/_chat_model.html" %}
+    </div>
+  </header>
+
   <!-- Chat messages -->
-  <div class="chat-messages" id="chat-messages" data-chat-role="messages" role="log" aria-label="Chat messages">
+  <div class="chat-messages" id="chat-messages" data-chat-role="messages" role="log" aria-label="Chat messages" aria-live="polite">
     <div class="chat-welcome">
-      <svg width="48" height="48" viewBox="0 0 168 168" fill="none" aria-hidden="true">
-        <circle cx="84" cy="84" r="84" fill="#1DB954"/>
-        <circle cx="84" cy="84" r="42" fill="#121212"/>
-        <path d="M84 54c-16.6 0-30 13.4-30 30s13.4 30 30 30 30-13.4 30-30-13.4-30-30-30Zm12.8 43.3c-.5.8-1.5 1.1-2.4.6-6.7-4.1-15.1-5-25.1-2.7-.9.2-1.9-.3-2.1-1.3-.2-.9.3-1.9 1.3-2.1 10.4-2.4 19.4-1.4 26.6 3 .9.5 1.1 1.6.7 2.5Zm3.4-8.2c-.6 1-1.9 1.4-2.9.8-7.7-4.7-19.5-6.1-28.6-3.3-1.1.3-2.2-.3-2.5-1.4-.3-1.1.3-2.2 1.4-2.5 10.6-3.2 23.6-1.6 32.6 3.9 1 .6 1.4 1.9.8 2.9l-.8.5Zm.3-8.5c-9.2-5.5-24.4-6-32.4-3.3-1.3.4-2.7-.3-3.1-1.6-.4-1.3.3-2.7 1.6-3.1 9.3-3 26.3-2.5 37 3.7 1.2.7 1.6 2.2.9 3.4-.7 1.2-2.2 1.6-3.4.9h-.6Z" fill="#1DB954"/>
-      </svg>
-      <h2>Ask about your music</h2>
-      <p>Ask questions about your listening history in natural language. For example:</p>
+      <div class="chat-welcome-mark" aria-hidden="true">♪</div>
+      <h2 class="chat-welcome-title">Ask about your music</h2>
+      <p class="chat-welcome-copy">Your listening history, answered in plain language — with the numbers behind it.</p>
       <div class="chat-suggestions">
-        <button class="suggestion-chip" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
-        <button class="suggestion-chip" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
-        <button class="suggestion-chip" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
-        <button class="suggestion-chip" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
-        <button class="suggestion-chip" data-query="How has my music taste changed over the years?">How has my music taste changed over the years?</button>
+        <button type="button" class="suggestion-chip" data-query="What artists did I listen to most this month?">What artists did I listen to most this month?</button>
+        <button type="button" class="suggestion-chip" data-query="Show me my top 10 tracks of all time">Show me my top 10 tracks of all time</button>
+        <button type="button" class="suggestion-chip" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
+        <button type="button" class="suggestion-chip" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
       </div>
     </div>
   </div>
+
+  {# F-6b · Memory / Hindsight.  The page surface gets its own browser for the
+     store the chat recalls from: search, category filter and a delete per row.
+     It is fetched lazily on first activation, never on page load. #}
+  <section
+    class="chat-memory"
+    id="chat-memory-panel"
+    data-chat-role="memory-panel"
+    aria-label="Memory and Hindsight"
+    hidden
+  >
+    <div class="chat-memory-toolbar">
+      <label class="chat-memory-field">
+        <span class="ui-visually-hidden">Search memories</span>
+        <input
+          class="ui-input chat-memory-search"
+          type="search"
+          id="chat-memory-search"
+          data-chat-role="memory-search"
+          placeholder="Search memories…"
+          autocomplete="off"
+          spellcheck="false"
+        >
+      </label>
+      <label class="chat-memory-field">
+        <span class="ui-visually-hidden">Filter by category</span>
+        <select class="ui-select" id="chat-memory-filter" data-chat-role="memory-filter">
+          <option value="">All categories</option>
+        </select>
+      </label>
+      <button type="button" class="ui-btn ui-btn-secondary" id="chat-memory-refresh" data-chat-role="memory-refresh">Refresh</button>
+    </div>
+    <p class="chat-memory-status" data-chat-role="memory-status" role="status" aria-live="polite">Loading…</p>
+    <ul class="chat-memory-list" data-chat-role="memory-list"></ul>
+  </section>
 
   <!-- Error toast -->
   <div class="chat-error" id="chat-error" data-chat-role="error" role="alert" hidden>
@@ -66,27 +143,33 @@
     <button class="chat-error-dismiss" id="chat-error-dismiss" data-chat-role="error-dismiss" aria-label="Dismiss error">&times;</button>
   </div>
 
-  {# LLM-1 · pick the model this surface talks to, and store its key. #}
-  {% include "partials/_chat_model.html" %}
-
-  <!-- Input bar -->
-  <div class="chat-input-bar">
-    <form class="chat-input-form" id="chat-form" data-chat-role="form" autocomplete="off">
-      <textarea
-        class="chat-input"
-        id="chat-input"
-        data-chat-role="input"
-        rows="1"
-        placeholder="Ask about your listening history..."
-        aria-label="Message"
-        enterkeyhint="send"
-      ></textarea>
-      {# U-6 · stop: a turn that is streaming can be aborted, and the transcript
-         keeps what already arrived. #}
-      <button class="ui-btn ui-btn-secondary chat-stop-btn" id="chat-stop-btn" data-chat-role="stop" type="button" hidden>Stop</button>
-      <button class="chat-send-btn" id="chat-send-btn" type="submit" data-chat-role="send" aria-label="Send message" disabled>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-      </button>
+  {#
+    S4 · the composer: the column's last child, so it is pinned to the bottom of
+    the transcript area and sits above the floating tab bar.  The accessible
+    name of the whole composer is "Ask about your music"; the field keeps the
+    name the accessibility suite pins (``aria-label="Message"``), because a
+    label is a promise made to a test as much as to a reader.
+  #}
+  <div class="chat-composer chat-input-bar">
+    <form class="chat-input-form" id="chat-form" data-chat-role="form" aria-label="Ask about your music" autocomplete="off">
+      <div class="chat-composer-field">
+        <textarea
+          class="chat-input"
+          id="chat-input"
+          data-chat-role="input"
+          rows="1"
+          placeholder="Ask about your listening history…"
+          aria-label="Message"
+          enterkeyhint="send"
+        ></textarea>
+        {# U-6 · stop: a turn that is streaming can be aborted, and the
+           transcript keeps what already arrived. #}
+        <button class="ui-btn ui-btn-secondary chat-stop-btn" id="chat-stop-btn" data-chat-role="stop" type="button" hidden>Stop</button>
+        <button class="chat-send-btn" id="chat-send-btn" type="submit" data-chat-role="send" aria-label="Send message" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+        </button>
+      </div>
+      <p class="chat-composer-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</p>
     </form>
   </div>
 </div>
@@ -95,4 +178,5 @@
 {% block scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/sql.min.js"></script>
+<script src="/static/js/chat-page.js" defer></script>
 {% endblock %}

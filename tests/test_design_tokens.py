@@ -350,7 +350,25 @@ class TestBaseTemplateWiring:
         assert 0 < idx_tokens < idx_comp < idx_style, (
             "token → components → style load order changed"
         )
-        assert html.count('rel="stylesheet"') == 3
+        # The design-system layer is the sheet roster now: the three base
+        # sheets, then studio.css (the shared overlay), then one file per page
+        # lane.  Order matters — every later sheet may override an earlier one.
+        ROSTER = (
+            "/static/css/design-tokens.css",
+            "/static/css/components.css",
+            "/static/style.css",
+            "/static/css/studio.css",
+            "/static/css/dashboard.css",
+            "/static/css/memory.css",
+            "/static/css/chat.css",
+            "/static/css/settings.css",
+        )
+        positions = [html.find(href) for href in ROSTER]
+        assert all(pos != -1 for pos in positions), (
+            f"base.html is missing a stylesheet: {dict(zip(ROSTER, positions, strict=True))}"
+        )
+        assert positions == sorted(positions), "the stylesheet load order changed"
+        assert html.count('rel="stylesheet"') == len(ROSTER)
 
 
 class TestRenderedPage:
@@ -407,7 +425,22 @@ class TestRenderedPage:
 # ── the ad-hoc-CSS ratchet ───────────────────────────────────────────────────
 
 #: The token files are where colour and spacing literals are *supposed* to live.
-TOKEN_FILES = frozenset({TOKENS.name, COMPONENTS.name})
+#: The studio redesign (S1) widened this from "the two token sheets" to "the
+#: design-system layer": studio.css and the four page layers are the sheets the
+#: component vocabulary is authored in, so they are the token home too.  Page
+#: templates, the legacy sheet and the scripts stay under the ratchet — that is
+#: where ad-hoc debt accumulates.
+TOKEN_FILES = frozenset(
+    {
+        TOKENS.name,
+        COMPONENTS.name,
+        "studio.css",
+        "dashboard.css",
+        "memory.css",
+        "chat.css",
+        "settings.css",
+    }
+)
 
 COLOUR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 SPACING_LITERAL = re.compile(r"(?<![\w-])\d+(?:\.\d+)?(?:px|rem|em)(?![\w-])")

@@ -50,6 +50,19 @@
   var LLM_URL = "/api/system/llm";
   var LLM_TEST_URL = "/api/system/llm/test";
   var LLM_CLEAR_KEY_URL = "/api/system/llm/key/clear";
+  // LLM-1 · reachability of the three rails, for the header chips' tooltip.
+  var RAIL_HEALTH_URL = "/api/system/llm/health";
+  // F-6b · the memory store the chat recalls from, browsed in the page surface.
+  var MEMORY_URL = "/api/memory";
+  //: Tooltip vocabulary — the probe reports these four states, and the chip dot
+  //: shows them; anything else renders as ``unknown`` instead of throwing.
+  var RAIL_STATUS_TEXT = {
+    ok: "online",
+    auth: "key needed",
+    unreachable: "unreachable",
+    error: "error",
+    unknown: "unknown",
+  };
 
   var runtimeModel = null; // the active selection, or null for the env rail
   var providerRegistry = null; // GET /api/system/llm → providers
@@ -262,6 +275,19 @@
     var modelClearKeyBtn = role(root, "model-clear-key");
     var modelResetBtn = role(root, "model-reset");
 
+    // LLM-1 · header rail bar + the Memory view it switches to.
+    var railbar = role(root, "railbar");
+    var tabChat = role(root, "tab-chat");
+    var tabMemory = role(root, "tab-memory");
+    var railChips = root.querySelectorAll('[data-chat-role="rail-chip"]');
+    var railTooltip = role(root, "rail-tooltip");
+    var memoryPanel = role(root, "memory-panel");
+    var memorySearch = role(root, "memory-search");
+    var memoryFilter = role(root, "memory-filter");
+    var memoryStatus = role(root, "memory-status");
+    var memoryList = role(root, "memory-list");
+    var memoryRefresh = role(root, "memory-refresh");
+
     var urls = {
       query: root.getAttribute("data-chat-query-url") || QUERY_URL,
       thread: root.getAttribute("data-chat-thread-url") || "/api/chat/thread",
@@ -285,6 +311,12 @@
       context: readContext(),
       // LLM-1 · the provider list is fetched once per surface, on activation.
       modelLoaded: false,
+      // LLM-1 · the chat | memory view switch, and what each view has loaded.
+      view: "chat",
+      memoriesLoaded: false,
+      railHealthLoaded: false,
+      railHealth: null,
+      tooltipRail: null,
     };
     // The surface states its own context, so a test (or the console) can read
     // it off the element instead of guessing at the chip's attributes.
@@ -339,9 +371,33 @@
       if (sendBtn) sendBtn.disabled = on || !(input && input.value.trim());
     }
 
-    function scrollToBottom() {
+    // U-6 · follow the newest turn only while the reader is already there.  A
+    // chunk that arrives while someone is reading an earlier answer must not
+    // yank the viewport back down.
+    var pinned = true;
+
+    function atBottom() {
+      return (
+        messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <= 72
+      );
+    }
+
+    if (messagesEl) {
+      messagesEl.addEventListener(
+        "scroll",
+        function () {
+          pinned = atBottom();
+        },
+        { passive: true }
+      );
+    }
+
+    function scrollToBottom(force) {
+      if (!messagesEl) return;
+      if (!force && !pinned) return;
       window.requestAnimationFrame(function () {
         messagesEl.scrollTop = messagesEl.scrollHeight;
+        pinned = true;
       });
     }
 
@@ -496,12 +552,17 @@
       var content = event.content || "";
       switch (type) {
         case "intent":
+          // A turn whose intent could not be classified is not worth a line of
+          // the answer: "Intent: unknown" is developer telemetry, not an
+          // explanation.  A named intent stays, collapsed, so the owner can
+          // open it when the answer surprises them.
+          if (!content || /^unknown$/i.test(String(content).trim())) break;
           var steps = thinkingContainer(bubble);
           var step = document.createElement("details");
           step.className = "thinking-step";
-          step.open = true;
+          step.open = false;
           step.innerHTML =
-            "<summary>Intent: " +
+            "<summary>How I read that: " +
             esc(content) +
             "</summary>" +
             '<div class="thinking-step-body"><div class="thinking-step-item">' +
@@ -822,6 +883,403 @@
         });
     }
 
+    // ── Header rail bar: view tabs + provider chips (LLM-1) ──────────────
+
+    /** Switch the page between the transcript and the memory browser. */
+    function setView(view) {
+      state.view = view === "memory" ? "memory" : "chat";
+      var showingMemory = state.view === "memory";
+      root.setAttribute("data-chat-view", state.view);
+      if (tabChat) {
+        tabChat.classList.toggle("is-active", !showingMemory);
+        tabChat.setAttribute("aria-pressed", showingMemory ? "false" : "true");
+      }
+      if (tabMemory) {
+        tabMemory.classList.toggle("is-active", showingMemory);
+        tabMemory.setAttribute("aria-pressed", showingMemory ? "true" : "false");
+      }
+      if (memoryPanel) memoryPanel.hidden = !showingMemory;
+      if (messagesEl) messagesEl.hidden = showingMemory;
+      hideRailTooltip();
+      if (showingMemory) {
+        // Re-read on every activation, not once per page load: a memory is
+        // written by the turn the owner just had, so a cached list would hide
+        // the very thing this panel exists to show.
+        state.memoriesLoaded = true;
+        loadMemories();
+        if (memorySearch) memorySearch.focus();
+      } else if (input) {
+        input.focus();
+      }
+      return state.view;
+    }
+
+    /** One chip's tooltip body, built from the last health payload. */
+    function railTooltipHtml(provider) {
+      var rows = (state.railHealth && state.railHealth.rails) || [];
+      var row = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].provider === provider) {
+          row = rows[i];
+          break;
+        }
+      }
+      var status = row ? row.status : "unknown";
+      var name = row ? row.label : providerLabel(provider) || provider;
+      var html = [
+        '<div class="chat-rail-tooltip-head">',
+        "<span>" + esc(name) + "</span>",
+        '<span class="chat-rail-tooltip-state" data-state="' + esc(status) + '">' +
+          esc(RAIL_STATUS_TEXT[status] || status) +
+          "</span>",
+        "</div>",
+      ];
+      if (row) {
+        html.push(
+          '<div class="chat-rail-tooltip-row"><span>Endpoint</span><code>' +
+            esc(row.base_url) +
+            "</code></div>"
+        );
+        html.push(
+          '<div class="chat-rail-tooltip-row"><span>Model</span><code>' +
+            esc(row.model) +
+            "</code></div>"
+        );
+        html.push(
+          '<div class="chat-rail-tooltip-row"><span>Key</span><span>' +
+            (row.has_key
+              ? "stored"
+              : row.needs_key
+                ? "missing"
+                : "not required") +
+            "</span></div>"
+        );
+        if (row.latency_ms !== null && row.latency_ms !== undefined) {
+          html.push(
+            '<div class="chat-rail-tooltip-row"><span>Latency</span><span>' +
+              Math.round(Number(row.latency_ms)) +
+              " ms</span></div>"
+          );
+        }
+        if (row.detail) {
+          html.push(
+            '<div class="chat-rail-tooltip-row"><span>Detail</span><span>' +
+              esc(row.detail) +
+              "</span></div>"
+          );
+        }
+      } else {
+        html.push(
+          '<div class="chat-rail-tooltip-row"><span>Endpoint</span><span>checking…</span></div>'
+        );
+      }
+      html.push(
+        row && row.active
+          ? '<p class="chat-rail-tooltip-note">Active rail — every turn uses it.</p>'
+          : '<p class="chat-rail-tooltip-note">Click to switch every turn to this rail.</p>'
+      );
+      return html.join("");
+    }
+
+    /** Paint the chip dots (and a visible tooltip) from the probe payload. */
+    function paintRailHealth() {
+      var rows = (state.railHealth && state.railHealth.rails) || [];
+      var byProvider = {};
+      for (var i = 0; i < rows.length; i++) byProvider[rows[i].provider] = rows[i];
+      // With no explicit selection the deployment default applies, and the
+      // probe names the model it uses.  Mark the rail that owns that model as
+      // "default" instead of leaving every chip cold — the owner should be able
+      // to see which rail a turn will actually take.
+      var defaultModel = (state.railHealth && state.railHealth.default
+        && state.railHealth.default.model) || "";
+      var anythingActive = false;
+      for (var j = 0; j < rows.length; j++) if (rows[j].active) anythingActive = true;
+      Array.prototype.forEach.call(railChips, function (chip) {
+        var provider = chip.getAttribute("data-rail");
+        var row = byProvider[provider];
+        var status = row ? row.status : "unknown";
+        var dot = chip.querySelector('[data-chat-role="rail-dot"]');
+        if (dot) dot.setAttribute("data-state", status);
+        var isDefault =
+          !anythingActive && defaultModel && row && row.model === defaultModel;
+        if (isDefault) chip.setAttribute("data-rail-default", "true");
+        else chip.removeAttribute("data-rail-default");
+        chip.classList.toggle("is-active", !!(row && row.active) || !!isDefault);
+        chip.setAttribute(
+          "aria-label",
+          (row ? row.label : provider) + " — " + (RAIL_STATUS_TEXT[status] || status)
+        );
+      });
+      if (state.tooltipRail) {
+        railTooltip.innerHTML = railTooltipHtml(state.tooltipRail);
+      }
+    }
+
+    /**
+     * Probe the rails once (server caches for 15 s).  A failed probe degrades
+     * to ``unknown`` dots: the header must never claim health it cannot see.
+     */
+    function loadRailHealth() {
+      if (!railChips.length) return Promise.resolve(null);
+      return fetch(RAIL_HEALTH_URL, { headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (data) {
+          state.railHealth = data;
+          paintRailHealth();
+          return data;
+        })
+        .catch(function () {
+          state.railHealth = null;
+          paintRailHealth();
+          return null;
+        });
+    }
+
+    function showRailTooltip(provider) {
+      if (!railTooltip) return;
+      state.tooltipRail = provider;
+      railTooltip.innerHTML = railTooltipHtml(provider);
+      railTooltip.hidden = false;
+      if (!state.railHealth) loadRailHealth();
+    }
+
+    function hideRailTooltip() {
+      state.tooltipRail = null;
+      if (railTooltip) railTooltip.hidden = true;
+    }
+
+    /**
+     * Make *provider* the rail every turn uses.  The server persists the
+     * choice; ``loadModelConfig`` then re-announces it so the model panel and
+     * the per-turn payload agree without a reload.
+     */
+    function selectRail(provider) {
+      var ready = providerRegistry ? Promise.resolve(null) : loadModelConfig();
+      return ready
+        .then(function () {
+          var spec = providerSpec(provider);
+          var model = spec && spec.default_model;
+          if (!model) throw new Error("provider has no default model");
+          return fetch(LLM_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider: provider, model: model }),
+          });
+        })
+        .then(function (response) {
+          return response
+            .json()
+            .catch(function () {
+              return {};
+            })
+            .then(function (data) {
+              if (!response.ok) {
+                throw new Error(data.detail || "HTTP " + response.status);
+              }
+              return data;
+            });
+        })
+        .then(function () {
+          hideError();
+          return loadModelConfig().then(function () {
+            state.railHealth = null;
+            return loadRailHealth();
+          });
+        })
+        .catch(function (err) {
+          showError("Could not switch provider: " + err.message);
+        });
+    }
+
+    // ── Memory view (F-6b) ───────────────────────────────────────────────
+
+    /** The API URL for the current search box + category filter. */
+    function memoryUrl() {
+      var params = ["limit=50"];
+      var query = memorySearch ? (memorySearch.value || "").trim() : "";
+      var type = memoryFilter ? memoryFilter.value : "";
+      if (query) params.push("search=" + encodeURIComponent(query));
+      if (type) params.push("memory_type=" + encodeURIComponent(type));
+      return MEMORY_URL + "?" + params.join("&");
+    }
+
+    /** Add any category the loaded rows mention to the filter, once. */
+    function fillMemoryCategories(items) {
+      if (!memoryFilter) return;
+      var seen = {};
+      Array.prototype.forEach.call(memoryFilter.options, function (option) {
+        seen[option.value] = true;
+      });
+      (items || []).forEach(function (item) {
+        var name = item && item.category;
+        if (!name || seen[name]) return;
+        seen[name] = true;
+        var option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        memoryFilter.appendChild(option);
+      });
+    }
+
+    function memoryRow(m) {
+      var meta = [];
+      if (m.category) meta.push(m.category);
+      if (m.confidence !== null && m.confidence !== undefined) {
+        meta.push("confidence " + Number(m.confidence).toFixed(2));
+      }
+      if (m.created_at) meta.push(String(m.created_at).substring(0, 10));
+      return (
+        '<li class="chat-memory-row" data-memory-id="' +
+        esc(m.id) +
+        '">' +
+        '<div class="chat-memory-row-main">' +
+        '<p class="chat-memory-row-text">' +
+        esc(m.content) +
+        "</p>" +
+        '<p class="chat-memory-row-meta">' +
+        esc(meta.join(" · ")) +
+        "</p></div>" +
+        '<button type="button" class="ui-btn ui-btn-ghost chat-memory-delete" ' +
+        'data-chat-role="memory-delete" data-memory-id="' +
+        esc(m.id) +
+        '" aria-label="Delete memory ' +
+        esc(m.id) +
+        '">Delete</button></li>'
+      );
+    }
+
+    function setMemoryStatus(text, status) {
+      if (!memoryStatus) return;
+      memoryStatus.textContent = text;
+      memoryStatus.setAttribute("data-state", status || "ok");
+    }
+
+    /** Fetch the page of memories the toolbar describes and render it. */
+    function loadMemories() {
+      if (!memoryList) return Promise.resolve(null);
+      setMemoryStatus("Loading…", "loading");
+      return fetch(memoryUrl(), { headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (data) {
+          var items = data.memories || [];
+          var total = data.total === null || data.total === undefined ? items.length : data.total;
+          fillMemoryCategories(items);
+          memoryList.innerHTML = items.map(memoryRow).join("");
+          var query = memorySearch ? (memorySearch.value || "").trim() : "";
+          if (items.length === 0) {
+            setMemoryStatus(
+              query
+                ? 'No memories match "' + query + '" — try different keywords.'
+                : "No memories yet — chat a little and they will appear here.",
+              "empty"
+            );
+          } else {
+            setMemoryStatus(
+              total + (total === 1 ? " memory" : " memories") +
+                (total > items.length ? " · showing " + items.length : ""),
+              "ok"
+            );
+          }
+          return data;
+        })
+        .catch(function (err) {
+          memoryList.innerHTML = "";
+          setMemoryStatus("Could not load memories: " + err.message, "error");
+          return null;
+        });
+    }
+
+    /** Delete one entry, then re-read the list so the count stays honest. */
+    function deleteMemory(id) {
+      if (!id) return Promise.resolve(null);
+      setMemoryStatus("Deleting…", "loading");
+      return fetch(MEMORY_URL + "/" + encodeURIComponent(id), { method: "DELETE" })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response
+            .json()
+            .catch(function () {
+              return {};
+            });
+        })
+        .then(function () {
+          return loadMemories();
+        })
+        .catch(function (err) {
+          setMemoryStatus("Delete failed: " + err.message, "error");
+          return null;
+        });
+    }
+
+    // ── Rail bar wiring ──────────────────────────────────────────────────
+
+    if (tabChat) {
+      tabChat.addEventListener("click", function () {
+        setView("chat");
+      });
+    }
+    if (tabMemory) {
+      tabMemory.addEventListener("click", function () {
+        setView("memory");
+      });
+    }
+    Array.prototype.forEach.call(railChips, function (chip) {
+      var provider = chip.getAttribute("data-rail");
+      chip.addEventListener("mouseenter", function () {
+        showRailTooltip(provider);
+      });
+      chip.addEventListener("focus", function () {
+        showRailTooltip(provider);
+      });
+      chip.addEventListener("mouseleave", hideRailTooltip);
+      chip.addEventListener("blur", hideRailTooltip);
+      chip.addEventListener("click", function () {
+        selectRail(provider);
+      });
+    });
+    if (railbar) {
+      railbar.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") hideRailTooltip();
+      });
+    }
+    // Hovering does not move focus, so the Escape that closes a tooltip has to
+    // be heard on the document too — otherwise the tooltip hangs over the
+    // transcript until the pointer leaves the chip.
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && state.tooltipRail) hideRailTooltip();
+    });
+
+    var memorySearchTimer = null;
+    if (memorySearch) {
+      memorySearch.addEventListener("input", function () {
+        if (memorySearchTimer) window.clearTimeout(memorySearchTimer);
+        memorySearchTimer = window.setTimeout(loadMemories, 250);
+      });
+    }
+    if (memoryFilter) {
+      memoryFilter.addEventListener("change", function () {
+        loadMemories();
+      });
+    }
+    if (memoryRefresh) {
+      memoryRefresh.addEventListener("click", function () {
+        loadMemories();
+      });
+    }
+    if (memoryList) {
+      memoryList.addEventListener("click", function (event) {
+        var button = event.target.closest('[data-chat-role="memory-delete"]');
+        if (!button) return;
+        deleteMemory(button.getAttribute("data-memory-id"));
+      });
+    }
+
     /** Ask a question and stream the answer into a new assistant bubble. */
     function ask(question) {
       var trimmed = (question || "").trim();
@@ -858,7 +1316,8 @@
         sqlFlushed: false,
       };
       loadingIndicator();
-      scrollToBottom();
+      // A question the reader just asked is always worth showing.
+      scrollToBottom(true);
       setStreaming(true);
 
       var payload = {
@@ -1204,6 +1663,10 @@
           state.modelLoaded = true;
           loadModelConfig();
         }
+        if (railbar && !state.railHealthLoaded) {
+          state.railHealthLoaded = true;
+          loadRailHealth();
+        }
         if (input) input.focus();
         return api;
       },
@@ -1225,6 +1688,19 @@
       model: function () {
         return runtimeModel;
       },
+      /** LLM-1 · switch between the transcript and the memory browser. */
+      setView: setView,
+      view: function () {
+        return state.view;
+      },
+      /** LLM-1 · make a rail the one every turn uses. */
+      selectRail: selectRail,
+      railHealth: function () {
+        return state.railHealth;
+      },
+      /** F-6b · reload the memory list the view is showing. */
+      loadMemories: loadMemories,
+      deleteMemory: deleteMemory,
       clearContext: clearContext,
       resume: resume,
       renderStored: renderStored,

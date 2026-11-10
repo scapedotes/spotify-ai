@@ -13,34 +13,59 @@
   <span id="top-tracks-loading" class="htmx-indicator loading-spinner"></span>
   {% if _state == "ready" %}
   {% set peak = tracks | map(attribute="plays") | max %}
+  {# The catalogue can carry two rows for one recording (the same title, artist
+     and duration under two ids), so this list draws each (title, artist) once,
+     in the query's own order — the first row is the one the ranking put
+     highest.  The provenance footer counts what is actually drawn. #}
+  {% set _seen = namespace(keys=[], rows=[]) %}
+  {% for _row in tracks %}
+  {% set _key = ((_row.name or "") ~ " | " ~ (_row.artist_name or "")) | lower %}
+  {% if _key not in _seen.keys %}
+  {% set _seen.keys = _seen.keys + [_key] %}
+  {% set _seen.rows = _seen.rows + [_row] %}
+  {% endif %}
+  {% endfor %}
   <ol class="ranked-list"
       data-ranked-list="tracks"
       {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}
       {% if _window_label %}data-period-label="{{ _window_label }}"{% endif %}>
-    {% for track in tracks %}
+    {% for track in _seen.rows %}
+    {# S2 · same row language as the artist list: rank, initials avatar, name,
+       subtitle, a full-width bar under the name, and the metrics pinned right. #}
+    {% set _words = (track.name or "").strip().split() %}
+    {% set _initials = ((_words[0][0] if _words else "") ~ (_words[1][0] if _words|length > 1 else "")) | upper %}
     <li class="ranked-item">
       <span class="rank-number">{{ loop.index }}</span>
-      <div class="ranked-info">
+      <span class="ranked-avatar ranked-avatar-track" data-tint="{{ loop.index0 % 6 + 1 }}" aria-hidden="true">{{ _initials }}</span>
+      <span class="ranked-info">
         <span class="ranked-name">{{ track.name }}</span>
         <span class="ranked-sub">{{ track.artist_name }}</span>
+        <span class="ranked-bar-track">
+          <span class="ranked-bar" style="width: {{ ((track.plays / peak * 100) if peak else 0) | round(1) }}%"></span>
+        </span>
+        {# The one shared dual-action row (B-6), kept on the row it acts on and
+           laid out as a single scrollable strip so the ranking above it keeps
+           its own line. #}
         {{ track_actions(track) }}
-      </div>
-      <div class="ranked-metrics">
-        <span class="ranked-plays">{{ track.plays }} plays</span>
-        <span class="ranked-hours">{{ track.hours }}h</span>
-      </div>
-      <div class="ranked-bar-wrapper">
-        <div class="ranked-bar" style="width: {{ ((track.plays / peak * 100) if peak else 0) | round(1) }}%"></div>
-      </div>
+      </span>
+      <span class="ranked-metrics">
+        <span class="ranked-plays">{{ track.plays }} play{{ "" if track.plays == 1 else "s" }}</span>
+        <span class="ranked-hours">{{ '%.1f'|format(track.hours) }}h</span>
+      </span>
     </li>
     {% endfor %}
   </ol>
   {# C-13 · the chart states its own query, window, row count and coverage. #}
   {{ chart_provenance("get_top_tracks",
-                      rows=tracks|length,
+                      rows=_seen.rows|length,
                       period_days=_window_days,
                       period_label=_window_label,
-                      note="the query's own top-N rows — every row it returned is drawn") }}
+                      covered=_seen.rows|length,
+                      total=tracks|length,
+                      unit="rows",
+                      verb="are",
+                      subject="drawn",
+                      note="every title drawn once — duplicate catalogue entries for the same recording are not repeated") }}
   {% elif _state == "error" %}
   {{ surface_state_block("error", "Track data is unavailable while the database cannot be read.", surface="top-tracks", title="Unavailable") }}
   {% else %}

@@ -198,6 +198,7 @@
   {% if covered is not none and total is not none %}
   {% set _percent = (covered / total * 100.0) if total else 0.0 %}
   <span class="chart-provenance-fact" data-testid="chart-coverage">{{ '%.2f'|format(_percent) }} % of {{ '{:,}'.format(total) }} {{ unit }} {{ verb }} {{ subject }}</span>
+  {% if note %}<span class="chart-provenance-fact">{{ note }}</span>{% endif %}
   {% elif note %}
   <span class="chart-provenance-fact" data-testid="chart-coverage">{{ note }}</span>
   {% else %}

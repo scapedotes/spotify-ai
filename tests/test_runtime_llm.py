@@ -327,3 +327,138 @@ class TestLLMRoutes:
         data = resp.json()
         assert data["ok"] is False
         assert "upstream refused" in data["error"]
+
+
+class TestRailHealth:
+    """``GET /api/system/llm/health`` — the header chips' probe.
+
+    The probe is monkeypatched: this suite must never make a network call, and
+    what matters is the payload shape the tooltip reads, the cache behaviour,
+    and that no key can leak into it.
+    """
+
+    @pytest.fixture()
+    def probed(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """Replace the probe and reset the module cache; returns probed URLs."""
+        from spotify_ai.api import llm_routes
+
+        probed: list[str] = []
+
+        async def fake_probe(base_url: str, api_key: str) -> dict[str, object]:
+            probed.append(base_url)
+            return {
+                "status": "ok",
+                "ok": True,
+                "http_status": 200,
+                "latency_ms": 1.0,
+                "detail": "1 models",
+            }
+
+        monkeypatch.setattr(llm_routes, "_probe_rail", fake_probe)
+        monkeypatch.setattr(
+            llm_routes, "_health_cache", {"key": "", "at": 0.0, "payload": None}
+        )
+        return probed
+
+    def test_reports_the_three_rails_in_display_order(
+        self, client: TestClient, probed: list[str]
+    ) -> None:
+        resp = client.get("/api/system/llm/health")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert [rail["provider"] for rail in data["rails"]] == [
+            "litellm",
+            "opencode_go",
+            "9router",
+        ]
+        assert all(rail["status"] == "ok" for rail in data["rails"])
+        assert all(rail["base_url"] for rail in data["rails"])
+        assert data["cached"] is False
+        assert len(probed) == 3
+
+    def test_second_call_is_served_from_cache(
+        self, client: TestClient, probed: list[str]
+    ) -> None:
+        client.get("/api/system/llm/health")
+        resp = client.get("/api/system/llm/health")
+
+        assert resp.status_code == 200
+        assert resp.json()["cached"] is True
+        assert len(probed) == 3  # no second fan-out
+
+    def test_never_serialises_a_key(
+        self, client: TestClient, settings: Settings, probed: list[str]
+    ) -> None:
+        runtime_llm.set_selection(
+            settings,
+            provider="opencode_go",
+            model="deepseek-v4.1-flash",
+            api_key="sk-super-secret-value",
+        )
+
+        resp = client.get("/api/system/llm/health")
+
+        assert resp.status_code == 200
+        assert "sk-super-secret-value" not in resp.text
+        assert "api_key" not in resp.text
+        rails = {rail["provider"]: rail for rail in resp.json()["rails"]}
+        assert rails["opencode_go"]["has_key"] is True
+
+    def test_a_failing_probe_degrades_to_unreachable(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from spotify_ai.api import llm_routes
+
+        async def fake_probe(base_url: str, api_key: str) -> dict[str, object]:
+            return {
+                "status": "unreachable",
+                "ok": False,
+                "http_status": None,
+                "latency_ms": 2.5,
+                "detail": "ConnectError",
+            }
+
+        monkeypatch.setattr(llm_routes, "_probe_rail", fake_probe)
+        monkeypatch.setattr(
+            llm_routes, "_health_cache", {"key": "", "at": 0.0, "payload": None}
+        )
+
+        resp = client.get("/api/system/llm/health")
+
+        assert resp.status_code == 200
+        assert all(rail["status"] == "unreachable" for rail in resp.json()["rails"])
+
+
+class TestProviderKeyAliases:
+    """A rail must not look key-less when its documented alias is exported."""
+
+    def test_ninerouter_alias_key_is_read(
+        self, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("NINEROUTER_API_KEY", raising=False)
+        monkeypatch.delenv("NINE_ROUTER_API_KEY", raising=False)
+        monkeypatch.setenv("NINEROUTER_KEY", "alias-secret")
+
+        assert runtime_llm.provider_key(settings, "9router") == "alias-secret"
+
+    def test_documented_env_name_wins_over_alias(
+        self, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NINEROUTER_API_KEY", "documented")
+        monkeypatch.setenv("NINEROUTER_KEY", "alias")
+
+        assert runtime_llm.provider_key(settings, "9router") == "documented"
+
+    def test_stored_key_wins_over_every_env_name(
+        self, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NINEROUTER_API_KEY", "documented")
+        runtime_llm.set_selection(
+            settings,
+            provider="9router",
+            model="gemini-3.6-strict",
+            api_key="stored-secret",
+        )
+
+        assert runtime_llm.provider_key(settings, "9router") == "stored-secret"

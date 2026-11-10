@@ -856,12 +856,69 @@ def track_duration(milliseconds: int | None) -> str:
     )
 
 
+def _humanise_enum(text: str) -> str:
+    """``Partner Google cast_tv`` → ``Partner Google Cast TV``.
+
+    The platform column carries Spotify's own machine names in snake_case, and
+    one of them (``cast_tv``) is the only product segment that still read as an
+    enum after the separator fix.  Acronyms stay uppercase.
+    """
+    acronyms = {"tv", "hd", "os", "ios", "usb", "pc"}
+    words = []
+    for chunk in text.split("_"):
+        for word in chunk.split():
+            if word.lower() in acronyms:
+                words.append(word.upper())
+            elif word.islower():
+                words.append(word[:1].upper() + word[1:])
+            else:
+                words.append(word)
+    return " ".join(words) if words else text
+
+
+def platform_label(raw: str | None) -> str:
+    """A play's platform as one human line, from Spotify's own ``;`` triple.
+
+    The column holds ``product;reason;version`` — ``Partner Spotify Web
+    Player;;1.0.0``, ``Partner Android Auto;Android Auto;4.2`` — and the history
+    row printed it verbatim, so users saw ``;;`` where a separator belongs and a
+    repeated product name where there was nothing new to say.  Keep the product,
+    drop a segment that repeats it, keep a version, and join with ``·``.
+    """
+    if not raw:
+        return ""
+    parts = [part.strip() for part in str(raw).split(";") if part.strip()]
+    if not parts:
+        return ""
+    product = _humanise_enum(parts[0])
+    version = ""
+    rest = parts[1:]
+    if rest and rest[-1].replace(".", "").isdigit():
+        version = rest[-1]
+    return f"{product} · {version}" if version else product
+
+
+def source_label(raw: str | None) -> str:
+    """Name a play's ingest source without leaking the fixture's internal name.
+
+    Seeded development rows carry ``fixture`` in the ``source`` column; printing
+    that as if it were a platform told the reader nothing true about their
+    listening, so it reads as what it is.
+    """
+    name = (raw or "").strip()
+    if not name:
+        return ""
+    return "sample data" if name.lower() == "fixture" else name
+
+
 # The template builds every sheet link through the one function above.
 _jinja_env.globals["library_href"] = library_href
 # ...and every card's cover through the one path builder (``web/covers.py``).
 _jinja_env.globals["cover_path"] = cover_path
 _jinja_env.filters["library_duration"] = library_duration
 _jinja_env.filters["track_duration"] = track_duration
+_jinja_env.filters["platform_label"] = platform_label
+_jinja_env.filters["source_label"] = source_label
 
 
 async def _discard_failed_read(db: AsyncSession) -> None:
@@ -1043,16 +1100,26 @@ async def page_dashboard(
         request, service.dashboard_summary, _empty_dashboard(), what="dashboard_summary"
     )
     clock = await _safe(request, service.listening_clock, None, what="listening_clock")
-    # C-13 · the trend card keeps its own 30-day window (its three buttons are
-    # hardcoded in the template), so its series is resolved here with the same
-    # window the query is measured over — one point per day, gaps included.
+    # C-13 / S2 · the trend card draws the *page's* window.  It used to be pinned
+    # to 30 days while every other card honoured the selector, so a page at
+    # ``?period=7d`` showed a 7-day KPI row above a 30-day chart and said so in
+    # both headers.  Resolve the period first, then measure the series over it —
+    # one point per day, gaps included.
+    period_ctx = _period_context(period)
     trend_series = await _safe(
         request,
-        lambda: service.daily_trend_series(days=30, period_label="30 days"),
+        lambda: service.daily_trend_series(
+            days=period_ctx["period"], period_label=period_ctx["period_label"]
+        ),
         None,
         what="daily_trend",
     )
-    period_ctx = _period_context(period)
+    period_stats = await _safe(
+        request,
+        lambda: service.period_totals(period_ctx["period"]),
+        _EMPTY_TOTAL_STATS,
+        what="stats_bar",
+    )
     return _render(
         request,
         "dashboard.html",
@@ -1060,6 +1127,7 @@ async def page_dashboard(
             "data": data,
             "clock": clock,
             "trend_series": trend_series,
+            "period_stats": period_stats,
             **period_ctx,
             # F-2 · the dashboard's numbers are counted over this window, so the
             # sheet can say which window "this period" is.
@@ -1172,6 +1240,15 @@ async def page_insights(
         None,
         what="stats_home",
     )
+    # The page's KPI bento must speak the same window as its ranked lists: it
+    # used to render lifetime totals under a "· 7 days" label while the lists
+    # below were windowed (round-4 critic, major).
+    period_stats = await _safe(
+        request,
+        lambda: service.period_totals(context["period"]),
+        _EMPTY_TOTAL_STATS,
+        what="stats_bar",
+    )
     mood_map = await _safe(
         request,
         lambda: service.mood_map(period_days=context["period"]),
@@ -1200,6 +1277,7 @@ async def page_insights(
         {
             "data": data,
             "stats_home": home,
+            "period_stats": period_stats,
             "mood_map": mood_map,
             "clock": clock,
             "tempo_breakdown": tempo,
@@ -3179,6 +3257,299 @@ async def page_system_status(request: Request) -> HTMLResponse:
     return _render(request, "system_status.html")
 
 
+# ---------------------------------------------------------------------------
+# Settings (S5) — the five things the owner can change, on one page
+# ---------------------------------------------------------------------------
+# The page owns no state of its own: every control either calls the endpoint
+# that already owns the state (``/api/system/llm``, ``/ingest-health/sync-now``)
+# or is a *statement* about a value this app cannot change from the browser
+# (the retention windows, which live in ``services/data_lifecycle.py``).  That
+# is the whole honesty rule of this surface: a control that looks settable and
+# writes nothing is worse than a labelled fact.
+
+#: The explicit themes ``design-tokens.css`` defines.  ``auto`` is not one of
+#: them — it is the *absence* of a choice, which ``prefers-color-scheme``
+#: resolves, and the segment offers it so the owner can undo a choice.
+_EXPLICIT_THEMES: tuple[str, ...] = ("dark", "light")
+
+
+def get_owner_token_reader() -> Callable[..., Any]:
+    """The broker token read the Spotify section reports on.
+
+    A dependency rather than a call inside the handler, so the suite can render
+    the page without a broker — and therefore without waiting out the reader's
+    15-second timeout — the same way ``ingest_health_routes`` injects its sync
+    runner.
+    """
+    from spotify_ai.services import spotify_scopes
+
+    return spotify_scopes.load_owner_token
+
+
+def _page_settings(request: Request) -> Settings:
+    """The settings this app was started with (kept for test injection)."""
+    candidate = getattr(request.app.state, "session_settings", None)
+    if isinstance(candidate, Settings):
+        return candidate
+    return _settings
+
+
+def _llm_section(request: Request) -> dict[str, Any]:
+    """The three chat rails, the active selection and the picker's options.
+
+    No probe runs while rendering.  Reachability is the ``Test`` button's job,
+    and a page load that spent three HTTP round-trips inside a 2.5-second
+    timeout would be slow to say nothing — so every rail renders *unchecked*,
+    in those words, rather than with a green dot nothing measured.
+    """
+    from spotify_ai.ai import runtime_llm
+    from spotify_ai.api.llm_routes import RAIL_PROVIDERS, rail_base_url
+
+    settings = _page_settings(request)
+    selection = runtime_llm.get_selection(settings)
+    providers = {row["provider"]: row for row in runtime_llm.list_providers(settings)}
+    rails: list[dict[str, Any]] = []
+    for name in RAIL_PROVIDERS:
+        spec = providers.get(name)
+        if spec is None:  # a rail the registry dropped: nothing to draw
+            continue
+        active = selection is not None and selection.provider == name
+        rails.append(
+            {
+                "provider": name,
+                "label": spec["label"],
+                "note": spec["note"],
+                "needs_key": spec["needs_key"],
+                "has_key": spec["has_key"],
+                "default_model": spec["default_model"],
+                "model": (selection.model if active and selection is not None else None)
+                or spec["default_model"],
+                "base_url": rail_base_url(name, settings, selection),
+                "active": active,
+            }
+        )
+    return {
+        "rails": rails,
+        "providers": [providers[name] for name in providers],
+        "selection": selection.as_public() if selection is not None else None,
+        "default_provider": settings.llm_provider,
+        "default_model": settings.llm_model,
+    }
+
+
+def _retention_section() -> dict[str, Any]:
+    """The retention windows, read from the one module that defines them.
+
+    Nothing here is settable from this page, and the template says so: the
+    windows are deployment constants (``services/data_lifecycle.RETENTION``)
+    that the sweeps and the export bucket's lifecycle rule read, so a switch
+    that appeared to change them would be a lie with a thumb on it.
+    """
+    from spotify_ai.services import data_lifecycle as lifecycle
+
+    retention = lifecycle.RETENTION
+    return {
+        "source": "spotify_ai.services.data_lifecycle.RETENTION",
+        "windows": [
+            {
+                "key": "memory",
+                "label": "Chat memories",
+                "days": retention.memory_days,
+                "note": "Older entries are retired by the sweep; until then they "
+                "list and can be retired by hand on the memory page.",
+            },
+            {
+                "key": "logs",
+                "label": "Job history",
+                "days": retention.logs_days,
+                "note": "Enough to read a quarter of ingest and learn passes.",
+            },
+            {
+                "key": "exports",
+                "label": "Stored exports",
+                "days": retention.exports_days,
+                "note": "The same number the export bucket's lifecycle rule uses.",
+            },
+            {
+                "key": "audit",
+                "label": "Erasure audit",
+                "days": retention.audit_days,
+                "note": "Kept forever: sweeping the proof of a deletion would "
+                "defeat the point of writing it.",
+            },
+        ],
+    }
+
+
+async def _memory_counts(request: Request, db: AsyncSession) -> dict[str, Any] | None:
+    """The store's size and newest write, or ``None`` when they cannot be read.
+
+    Brief section 4 bans a toggle nothing persists, and the honest inverse of a
+    switch is a *number*.  These totals are read here — the same rows the
+    memory page lists, one source of truth — so a failed read is said ("could
+    not be read") rather than replaced with a zero that looks like an empty
+    store; an empty store and an unreadable one are different answers.
+    """
+    if _db_offline(request):
+        return None
+    try:
+        row = (
+            await db.execute(
+                select(func.count(), func.max(ConversationMemory.created_at))
+            )
+        ).first()
+    except Exception as exc:  # noqa: BLE001 — a page must not 500 here
+        log.warning("memory totals unreadable on /settings (%s)", exc)
+        return None
+    if row is None:
+        return None
+    total, last_write = row
+    try:
+        retired = await memory_lifecycle.count_retired(db)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("retired count unreadable on /settings (%s)", exc)
+        return None
+    return {
+        "total": int(total or 0),
+        "retired": int(retired or 0),
+        "last_write": (
+            last_write.strftime("%Y-%m-%d %H:%M UTC") if last_write else None
+        ),
+    }
+
+
+async def _spotify_section(
+    request: Request, reader: Callable[..., Any]
+) -> dict[str, Any]:
+    """Whether the owner's Spotify token is there, and which scopes it carries.
+
+    The token itself never reaches this dict, let alone the template: the
+    section reports the broker's *answer* (source, expiry, the scope string
+    measured into a report) and nothing that could be replayed.
+    """
+    from spotify_ai.services import spotify_scopes
+
+    settings = _page_settings(request)
+    try:
+        owner = await asyncio.to_thread(reader, settings)
+    except Exception as exc:  # noqa: BLE001 — "could not read it" is an answer
+        log.warning("owner token read failed (%s) — settings says so", exc)
+        return {
+            "state": "unknown",
+            "error": f"{type(exc).__name__}: {exc}",
+            "source": None,
+            "expires_at": None,
+            "measured": False,
+            "granted_count": 0,
+            "required_count": len(spotify_scopes.REQUIRED_SCOPES),
+            "missing": [
+                {"scope": scope, "capability_label": "—"}
+                for scope in spotify_scopes.REQUIRED_SCOPES
+            ],
+            "checked_at": None,
+        }
+
+    report = spotify_scopes.token_report(owner)
+    rows = report.scope_rows()
+    return {
+        "state": "connected" if owner.token else "unavailable",
+        "error": owner.error,
+        "source": owner.source,
+        "expires_at": owner.expires_at,
+        "measured": report.measured,
+        "granted_count": len(report.granted),
+        "required_count": len(rows),
+        "missing": [
+            {
+                "scope": row["scope"],
+                "capability_label": row["capability_label"],
+            }
+            for row in rows
+            if not row["granted"]
+        ],
+        "checked_at": report.checked_at.isoformat(timespec="seconds"),
+    }
+
+
+def _theme_section(request: Request) -> dict[str, Any]:
+    """The theme in force, and the three states the segment offers.
+
+    The precedence is ``base.html``'s, restated here only so the segment can
+    mark the current choice: ``?theme=`` beats the page's own theme, which beats
+    the stored cookie, and nothing resolved means ``auto``.
+    """
+    requested = request.query_params.get("theme")
+    route_theme = getattr(request.state, "profile_theme", None)
+    stored = request.cookies.get("spotify_theme")
+    if requested in _EXPLICIT_THEMES:
+        current = requested
+    elif route_theme in _EXPLICIT_THEMES:
+        current = route_theme
+    elif stored in _EXPLICIT_THEMES:
+        current = stored
+    else:
+        current = "auto"
+    return {
+        "current": current,
+        "choices": [
+            {
+                "value": "auto",
+                "label": "Auto",
+                "detail": "Follow this device's colour scheme",
+            },
+            {"value": "dark", "label": "Dark", "detail": "Always the dark palette"},
+            {"value": "light", "label": "Light", "detail": "Always the light palette"},
+        ],
+    }
+
+
+async def _ingest_section(request: Request, db: AsyncSession) -> dict[str, Any]:
+    """The ingest rail's state, with the same three-way honesty as its table.
+
+    ``read_failed`` and ``health == []`` are different answers: the table draws
+    the error state for the first and "nothing registered" for the second, and
+    a page that printed one for the other would be the false comfort
+    ``ingest_health_routes`` exists to avoid.
+    """
+    from spotify_ai.services import ingest_health
+
+    if _db_offline(request):
+        return {"health": None, "read_failed": True}
+    try:
+        return {"health": await ingest_health.collect_health(db), "read_failed": False}
+    except Exception as exc:  # noqa: BLE001 — a page must not 500 here
+        log.warning("ingest health read failed on /settings (%s)", exc)
+        return {"health": None, "read_failed": True}
+
+
+@router.get("/settings", response_class=HTMLResponse, include_in_schema=False)
+async def page_settings(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    reader: Callable[..., Any] = Depends(get_owner_token_reader),
+) -> HTMLResponse:
+    """The one page for the five things that are actually configurable.
+
+    LLM rails (with a live Test and a Use per rail), the ingest/sync manager
+    whose ``Sync now`` posts the guarded route, the Spotify connection's real
+    scope coverage, the memory/retention windows stated as read-only facts, and
+    the theme control.  Every control either calls the endpoint that owns the
+    state or renders as a labelled fact — none of them is a place to pretend.
+    """
+    return _render(
+        request,
+        "settings.html",
+        {
+            "llm": _llm_section(request),
+            "ingest": await _ingest_section(request, db),
+            "spotify": await _spotify_section(request, reader),
+            "retention": _retention_section(),
+            "memory_counts": await _memory_counts(request, db),
+            "theme_choice": _theme_section(request),
+        },
+    )
+
+
 @router.get("/digest", response_class=HTMLResponse, include_in_schema=False)
 async def page_digest(
     request: Request, db: AsyncSession = Depends(get_db)
@@ -4607,10 +4978,21 @@ async def fragment_stats_bar(
     stamps the render time and the data generation, so a value that has been
     served from a warm cache says so instead of posing as live.
     """
+    # The KPI row is counted over the page's window, not lifetime: a dashboard at
+    # ?period=7d that reports the same 16 plays as "All time" is telling two
+    # different stories on one screen (its trend card already follows the chips).
+    period_ctx = _period_context(request.query_params.get("period"))
     stats = await _safe(
-        request, service.total_stats, _EMPTY_TOTAL_STATS, what="stats_bar"
+        request,
+        lambda: service.period_totals(period_ctx["period"]),
+        _EMPTY_TOTAL_STATS,
+        what="stats_bar",
     )
-    return _render(request, "partials/_stats_bar.html", {"stats": stats})
+    return _render(
+        request,
+        "partials/_stats_bar.html",
+        {"stats": stats, "period_label": period_ctx["period_label"], **period_ctx},
+    )
 
 
 @router.post("/dashboard/refresh", include_in_schema=False)

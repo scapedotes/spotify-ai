@@ -33,32 +33,55 @@
   .library-search-input { min-width: 0; }
   .library-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-md);
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  .library-card { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
+  @media (min-width: 768px) {
+    .library-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1200px) {
+    .library-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  .library-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+    padding: var(--space-2xs);
+    border-radius: var(--radius-lg);
+    transition: background var(--transition);
+  }
+  .library-card:hover { background: var(--surface-tint); }
   .library-card-cover {
     display: block;
     aspect-ratio: 1 / 1;
     overflow: hidden;
     border-radius: var(--radius-md);
     background: var(--color-surface-input);
+    box-shadow: var(--shadow-sm);
   }
   .library-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
   .library-card-name {
     margin: 0;
     font-size: var(--font-size-sm);
-    line-height: 1.3;
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-tight);
     overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .library-card-name a { color: var(--color-text); text-decoration: none; }
-  .library-card-name a:hover { text-decoration: underline; }
+  .library-card-name a:hover { color: var(--color-accent); }
   .library-card-meta {
     margin: 0;
-    font-size: var(--font-size-xs);
+    font-size: var(--font-size-2xs);
+    line-height: var(--line-height-normal);
     color: var(--color-text-secondary);
   }
   .library-card-ownership {
@@ -168,9 +191,20 @@
     {% elif grid.filter != 'all' %}
     No playlist in the library is {{ filter_label | lower }}.
     {% else %}
-    The library has no playlists yet.
+    No playlists are recorded yet. That is the data speaking, not a verdict on
+    your account: the playlist categories above are stale or have never synced,
+    so an empty list here can mean &ldquo;not ingested&rdquo; rather than
+    &ldquo;none&rdquo;. Run an ingest, then reload.
     {% endif %}
   </p>
+  {% if not grid.query and not filters_labels and grid.filter == 'all' %}
+  {# The copy above already says an empty list may mean "not ingested"; this is
+     the one action that would change it, so the empty state ends in a way
+     forward instead of an instruction to go and find the ingest page. #}
+  <a class="ui-btn ui-btn-secondary" href="/settings#ingest" data-testid="library-empty-sync">
+    Open the ingest manager
+  </a>
+  {% endif %}
 </div>
 {% endif %}
 {% endblock %}

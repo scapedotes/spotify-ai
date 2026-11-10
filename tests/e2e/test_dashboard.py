@@ -28,7 +28,10 @@ class TestDashboardPage:
     def test_sidebar_nav_links(self, page: Page, server: None) -> None:
         """All main navigation links should be present in the sidebar."""
         page.goto(f"{BASE_URL}/", wait_until="domcontentloaded")
-        sidebar = page.locator("aside.sidebar")
+        # The shell has always rendered the sidebar as a <nav>: ``aside`` is
+        # reserved for the auxiliary column, and asserting it here tested a tag
+        # the template never had.
+        sidebar = page.locator("nav.sidebar")
         expect(sidebar).to_be_visible()
 
         links = sidebar.locator("a.sidebar-link")
@@ -104,30 +107,52 @@ class TestDashboardPage:
         assert "Daily Listening Trend" in card_title.text_content()
 
     def test_period_selector_buttons(self, page: Page, server: None) -> None:
-        """The Top Artists card offers the three windows it can actually serve.
+        """The screen's single period control offers the five windows C-1 resolves.
 
-        This asserted ``1y`` and ``All`` as well, which the card has never had:
-        dashboard.html wires exactly three buttons, each to
-        ``/dashboard/top-artists?period=<days>``.  Assert the wiring and the
-        default, not just the labels — three buttons all fetching the same
-        period would satisfy a label-only check.
+        The Top Artists card used to carry a private three-button strip; the
+        redesign replaced it with one control per screen whose choice lives in
+        the URL, so every widget below it re-renders from the same resolved
+        period.  Assert that contract: five plain links (no JS needed), the
+        slider's default marked active, and no period the resolver lacks.
         """
         page.goto(f"{BASE_URL}/", wait_until="domcontentloaded")
         degraded = page.locator(".degraded-banner")
         if degraded.is_visible():
             pytest.skip("DB unavailable — period selectors not rendered")
 
-        card = page.locator("#top-artists-card")
-        buttons = card.locator(".period-btn")
-        expect(buttons).to_have_count(3)
-        assert [t.strip() for t in buttons.all_text_contents()] == ["7d", "30d", "90d"]
-        assert [b.get_attribute("hx-get") for b in buttons.all()] == [
-            "/dashboard/top-artists?period=7",
-            "/dashboard/top-artists?period=30",
-            "/dashboard/top-artists?period=90",
+        control = page.locator(".period-selector[role='tablist']")
+        buttons = control.locator(".period-btn")
+        expect(buttons).to_have_count(5)
+        assert [t.strip() for t in buttons.all_text_contents()] == [
+            "7 days",
+            "30 days",
+            "90 days",
+            "12 months",
+            "All time",
         ]
-        # 30 days is the card's default, so it is the button shown as active.
+        assert [b.get_attribute("href") for b in buttons.all()] == [
+            "?period=7d",
+            "?period=30d",
+            "?period=90d",
+            "?period=1y",
+            "?period=all",
+        ]
+        # 30 days is the default window, so it is the tab shown as selected.
+        assert buttons.nth(1).get_attribute("aria-selected") == "true"
         assert "active" in (buttons.nth(1).get_attribute("class") or "")
+        assert [b.get_attribute("aria-selected") for b in buttons.all()] == [
+            "false",
+            "true",
+            "false",
+            "false",
+            "false",
+        ]
+
+        # Picking another window is a navigation, and the page keeps the choice.
+        buttons.nth(0).click()
+        page.wait_for_load_state("domcontentloaded")
+        assert "period=7d" in page.url
+        assert page.locator(".period-btn.active").get_attribute("data-period") == "7d"
 
     def test_genres_card(self, page: Page, server: None) -> None:
         """The genres card should have a heading."""

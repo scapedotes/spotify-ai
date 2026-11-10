@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Serve the app locally on http://127.0.0.1:8765 (and 0.0.0.0 so a Windows
+# browser can reach it through WSL2's localhost forwarding).
+#
+# Why this exists: this WSL shell exports LLM_MODEL / GCP_PASSWORD at the
+# session level, and a process environment variable always beats `.env` in
+# pydantic Settings.  Without pinning them here, the app talks to whatever the
+# surrounding agent shell happens to have set and chat fails with
+# "Invalid model name passed in model=meta-llama/...".
+#
+# Usage:
+#   bash scripts/serve_local.sh              # foreground uvicorn on :8765
+#   PORT=9000 bash scripts/serve_local.sh    # different port
+#   RELOAD=1 bash scripts/serve_local.sh     # uvicorn --reload
+#
+# Requires a local PostgreSQL 18 + pgvector with the app role/database already
+# created (see scripts/bootstrap_schema.py / apply_migrations.py / seed_dev_fixture.py).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ENV_FILE="$ROOT/.env"
+PORT="${PORT:-8765}"
+
+[[ -f "$ENV_FILE" ]] || { echo "serve_local.sh: $ENV_FILE not found" >&2; exit 1; }
+
+# Read one key from .env without echoing it.
+envget() {
+    local key="$1"
+    grep -m1 "^${key}=" "$ENV_FILE" | cut -d= -f2-
+}
+
+# The app's own .env values win over anything the surrounding shell exported.
+export GCP_PASSWORD="$(envget GCP_PASSWORD)"
+export LLM_PROVIDER="$(envget LLM_PROVIDER)"
+export LLM_ENDPOINT="$(envget LLM_ENDPOINT)"
+export LLM_MODEL="$(envget LLM_MODEL)"
+export LLM_API_KEY="$(envget LLM_API_KEY)"
+export LLM_BACKGROUND_PROVIDER="$(envget LLM_BACKGROUND_PROVIDER)"
+export LLM_BACKGROUND_ENDPOINT="$(envget LLM_BACKGROUND_ENDPOINT)"
+export LLM_BACKGROUND_MODEL="$(envget LLM_BACKGROUND_MODEL)"
+export LLM_BACKGROUND_API_KEY="$(envget LLM_BACKGROUND_API_KEY)"
+
+cd "$ROOT"
+
+if [[ "${RELOAD:-0}" == "1" ]]; then
+    exec uv run uvicorn spotify_ai.api.main:create_app --factory \
+        --host 0.0.0.0 --port "$PORT" --reload
+fi
+
+exec uv run uvicorn spotify_ai.api.main:create_app --factory \
+    --host 0.0.0.0 --port "$PORT"

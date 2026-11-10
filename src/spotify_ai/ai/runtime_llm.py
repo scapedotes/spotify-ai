@@ -47,11 +47,19 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "note": "OpenCode Go router (DeepSeek, GLM, and others).",
     },
     "litellm": {
+        # S4 · the gateway this app actually talks to listens on :8000 (the
+        # litellm.service unit; ``LLM_ENDPOINT`` in .env points at the same
+        # port).  The rail used to advertise :4000 and a model called
+        # ``spotify-chat``, which nothing serves: the chat selector therefore
+        # showed the *default* rail as unreachable, and switching to it would
+        # have sent every turn to a closed port.  The default model is the one
+        # the gateway lists and the app is configured with.
         "label": "LiteLLM gateway",
         "kind": "openai_compatible",
-        "default_base_url": "http://127.0.0.1:4000/v1",
-        "default_model": "spotify-chat",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "default_model": "gemini-3.8-flash",
         "key_env": "LLM_API_KEY",
+        "key_env_aliases": ("LITELLM_API_KEY", "LITELLM_MASTER_KEY"),
         "needs_key": False,
         "note": "Self-hosted LiteLLM gateway on the app host.",
     },
@@ -61,6 +69,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "default_base_url": "http://127.0.0.1:20128/v1",
         "default_model": "gemini-3.6-strict",
         "key_env": "NINEROUTER_API_KEY",
+        "key_env_aliases": ("NINEROUTER_KEY", "NINE_ROUTER_API_KEY"),
         "needs_key": True,
         "note": "9Router passthrough with the rotating Gemini pool.",
     },
@@ -184,8 +193,22 @@ def _stored_key(settings: Settings, provider: str) -> str:
 
 
 def _env_key(spec: dict[str, Any]) -> str:
-    env_name = str(spec.get("key_env") or "")
-    return os.environ.get(env_name, "") if env_name else ""
+    """The provider's key from the environment, trying its documented aliases.
+
+    ``key_env`` is the name we document; deployments in the wild export the same
+    secret under a shorter alias (``NINEROUTER_KEY`` for ``NINEROUTER_API_KEY``).
+    Reading the aliases is what keeps a rail from looking key-less when it is
+    in fact configured.
+    """
+    names = [str(spec.get("key_env") or "")]
+    names.extend(str(name) for name in spec.get("key_env_aliases") or ())
+    for name in names:
+        if not name:
+            continue
+        value = os.environ.get(name, "")
+        if value:
+            return value
+    return ""
 
 
 # ── public API ──────────────────────────────────────────────────────────────
@@ -228,6 +251,18 @@ def get_selection(settings: Settings) -> RuntimeSelection | None:
     return RuntimeSelection(
         provider=provider, model=model, base_url=base_url, api_key=api_key
     )
+
+
+def provider_key(settings: Settings, provider: str) -> str:
+    """The stored or environment key for *provider*, or ``""``.
+
+    This is the only public read of a key: it exists so a connectivity probe can
+    authenticate.  Callers must never serialise the return value.
+    """
+    spec = PROVIDERS.get(provider)
+    if spec is None:
+        return ""
+    return _stored_key(settings, provider) or _env_key(spec)
 
 
 def set_selection(

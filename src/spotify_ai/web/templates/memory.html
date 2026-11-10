@@ -13,7 +13,7 @@
 {# F-11 · the page states the total and the last write time.  Both are counted
    server-side on every request, so the figure a returning owner reads is the
    store's, not a cached one. #}
-<p class="ui-facts" id="memory-facts">
+<p class="ui-facts mem-facts" id="memory-facts">
   {% if memory_total is not none %}
     <strong>{{ memory_total }}</strong> memories stored
     {%- if memory_retired %} · <strong>{{ memory_retired }}</strong> retired{% endif %}
@@ -43,7 +43,7 @@
    provenance; a per-day filter narrates what changed.  Two surfaces narrating the
    same memories would have been one nav destination too many, so they are the
    same destination with two ways in. #}
-<nav class="ui-filter-tabs" aria-label="Memory page filters">
+<nav class="ui-filter-tabs mem-viewtabs segmented" aria-label="Memory page filters">
   <a class="period-btn {% if view != 'journal' %}active{% endif %}"
      id="view-tab-memories"
      {% if view != 'journal' %}aria-current="page"{% endif %}
@@ -68,7 +68,7 @@
     </div>
     <div class="card-body ui-journal">
       {# The per-day filter: one link per night, the selected night marked. #}
-      <div class="ui-journal-days" aria-label="Filter the journal by night">
+      <div class="ui-journal-days segmented" aria-label="Filter the journal by night">
         {% for entry in journal %}
         <a class="period-btn {% if entry.day.isoformat() == journal_selected_day %}active{% endif %}"
            id="jday-{{ entry.day.isoformat() }}"
@@ -129,53 +129,86 @@
 {% endif %}
 
 {% if view != 'journal' %}
-<!-- ── Memory browser: a per-type filter, with provenance ──────────────────── -->
-<section class="dashboard-section" id="memory-panel">
-  <div class="card">
-    <div class="card-body">
-      <div class="ui-row">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input class="ui-input" type="search" id="memory-search" placeholder="Search memories…"
-               aria-label="Search memories" oninput="onSearchInput(this.value)">
-        <span class="ui-memory-meta" id="memory-count"></span>
-      </div>
+<!-- ── Memory browser: a read-only card feed, with the editor behind ⋯ ─────── -->
+<section class="dashboard-section mem-page" id="memory-panel">
+  <div class="mem-toolbar">
+    <div class="mem-search">
+      <svg class="mem-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input class="ui-input mem-search-input" type="search" id="memory-search"
+             placeholder="Search memories…" aria-label="Search memories"
+             autocomplete="off" enterkeyhint="search">
+      <button class="mem-search-clear" type="button" id="memory-search-clear" aria-label="Clear search" hidden>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
 
-      <!-- The three filters.  Links, not client-side filters: filtering the page
-           you happen to be on would hide every match that fell on another page.
-           Their hrefs are built in one Python function so a link for one filter
-           cannot drop the other two. -->
-      <div class="ui-filter-tabs" aria-label="Filter memories by type">
-        {% for link in memory_type_links %}
-        <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
-           href="{{ link.href }}">{{ link.label }}</a>
-        {% endfor %}
-      </div>
+    {# The three filters.  The type row is links, not client-side filters:
+       filtering the page you happen to be on would hide every match that fell
+       on another page, and the API's own count would disagree with the list.
+       Their hrefs are built in one Python function so a link for one filter
+       cannot drop the other two.  `Retired` is the one exception — see the
+       report: the listing has no retired parameter, so it is the only pill
+       that filters in the browser, over a bounded scan of the store. #}
+    {% set mem_pill_labels = {
+      'tab-any': 'All',
+      'tab-behavioral_pattern': 'Behavioral',
+      'tab-observation': 'Observations',
+      'tab-preference': 'Preferences',
+    } %}
+    <div class="segmented mem-pills" role="group" aria-label="Filter memories by type">
+      {% for link in memory_type_links|sort(attribute='id') %}
+      <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
+         href="{{ link.href }}">{{ mem_pill_labels.get(link.id, link.label) }}</a>
+      {% endfor %}
+      <button class="period-btn mem-pill-retired" type="button" id="tab-retired"
+              aria-pressed="false">Retired <span class="mem-pill-count" id="retired-count"></span></button>
+    </div>
+  </div>
 
-      <div class="ui-filter-tabs" aria-label="Filter memories by date">
+  <div class="mem-filters">
+    <div class="mem-filter">
+      <span class="segmented-label">When</span>
+      <div class="segmented mem-pills mem-pills--quiet" aria-label="Filter memories by date">
         {% for link in memory_period_links %}
         <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
            href="{{ link.href }}">{{ link.label }}</a>
         {% endfor %}
       </div>
-
-      <div class="ui-filter-tabs" aria-label="Filter memories by confidence">
+    </div>
+    <div class="mem-filter">
+      <span class="segmented-label">Trust</span>
+      <div class="segmented mem-pills mem-pills--quiet" aria-label="Filter memories by confidence">
         {% for link in memory_confidence_links %}
         <a class="period-btn {% if link.active %}active{% endif %}" id="{{ link.id }}"
            href="{{ link.href }}">{{ link.label }}</a>
         {% endfor %}
       </div>
-
-      <div class="ui-journal" id="memory-list"></div>
-      <p class="ui-text-muted" id="memory-loading">Loading memories…</p>
-
-      <!-- Pagination -->
-      <div class="ui-memory-actions ui-memory-pager">
-        <button class="ui-btn ui-btn-secondary" type="button" id="btn-prev" onclick="changePage(-1)" disabled>← Prev</button>
-        <span class="ui-memory-meta" id="page-label">Page 1</span>
-        <button class="ui-btn ui-btn-secondary" type="button" id="btn-next" onclick="changePage(1)">Next →</button>
-      </div>
     </div>
   </div>
+
+  <div class="mem-listhead">
+    <span class="ui-memory-meta mem-count" id="memory-count"></span>
+    <span class="mem-filter-note" id="mem-filter-note"></span>
+  </div>
+
+  {# The feed.  Everything below is filled by the page script: nothing a memory
+     holds is ever server-rendered into an attribute or an inline handler. #}
+  <div class="mem-feed" id="memory-list" aria-live="polite"></div>
+  <p class="mem-loading" id="memory-loading" hidden>Loading memories…</p>
+
+  <div class="mem-pager" id="memory-pager">
+    <button class="ui-btn ui-btn-secondary mem-pager-btn" type="button" id="btn-prev" disabled>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+      Prev
+    </button>
+    <span class="ui-memory-meta mem-page-label" id="page-label">Page 1</span>
+    <button class="ui-btn ui-btn-secondary mem-pager-btn" type="button" id="btn-next" disabled>
+      Next
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+  </div>
+
+  <p class="mem-toast" id="mem-toast" role="status" aria-live="polite" hidden></p>
 </section>
 {% endif %}
 
@@ -184,11 +217,22 @@
 
 {% block scripts %}
 {% if view != 'journal' and not db_offline %}
+<script src="/static/js/memory.js"></script>
 <script>
-  const PAGE_SIZE = 25;
+  /* The card feed.  Read-only by default: a card renders a badge, its text, a
+     confidence meter and two stamps; the editor is built only when ⋯ → Edit is
+     chosen, so no form control exists in the DOM until the owner asks for one. */
+  const PAGE_SIZE = 5;
+  /* The listing has no `retired` filter, so the Retired pill reads one bounded
+     window of the store and keeps the retired rows.  200 is the API's own cap. */
+  const RETIRED_SCAN_LIMIT = 200;
+
   let _total = 0;
   let _page = 0;
   let _search = '';
+  let _retiredOnly = false;
+  let _rows = [];
+  const _byId = new Map();
   // The three filters are server-side state (they are in the URL), so the JS only
   // carries them back to the API — paging and searching must not silently drop
   // one, or the list would quietly stop matching the URL that is on screen.
@@ -196,9 +240,8 @@
   let _period = {{ memory_period|tojson }};
   let _minConfidence = {{ memory_min_confidence|tojson }};
 
-  function buildUrl() {
-    const offset = _page * PAGE_SIZE;
-    let url = '/api/memory?limit=' + PAGE_SIZE + '&offset=' + offset;
+  function buildUrl(limit, offset) {
+    let url = '/api/memory?limit=' + limit + '&offset=' + offset;
     if (_search) url += '&search=' + encodeURIComponent(_search);
     if (_type) url += '&memory_type=' + encodeURIComponent(_type);
     if (_period && _period !== 'all') url += '&period=' + encodeURIComponent(_period);
@@ -208,117 +251,250 @@
     return url;
   }
 
+  function typeLabel(name) {
+    const badge = Mem.category(name);
+    return badge.label.toLowerCase();
+  }
+
+  const PERIOD_LABELS = { today: 'today', '7d': 'the last 7 days', '30d': 'the last 30 days', '365d': 'the last year' };
+
+  function filterNote() {
+    const bits = [];
+    if (_type) bits.push(typeLabel(_type));
+    if (_period && _period !== 'all') bits.push(PERIOD_LABELS[_period] || _period);
+    if (_minConfidence !== null && _minConfidence !== undefined) {
+      bits.push('trusted ' + Number(_minConfidence).toFixed(1) + '+');
+    }
+    if (_retiredOnly) bits.push('retired only');
+    return bits.length ? bits.join(' · ') : 'everything the app remembers';
+  }
+
+  async function fetchListing(url) {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('the memory API answered ' + resp.status);
+    return resp.json();
+  }
+
+  function countLabel(total) {
+    if (_retiredOnly) return total + ' retired memor' + (total === 1 ? 'y' : 'ies');
+    return total + ' memor' + (total === 1 ? 'y' : 'ies');
+  }
+
+  function emptyHtml() {
+    if (_search) {
+      return Mem.states.empty(
+        'No memory matches “' + _search + '”',
+        'Nothing the app remembers contains that word. Try a shorter phrase, or clear the search.');
+    }
+    if (_retiredOnly) {
+      return Mem.states.empty(
+        'Nothing is retired',
+        'Every memory the app holds is still in the recall set. Retiring one from its ⋯ menu moves it here, where it is kept but never recalled.');
+    }
+    if (_type) {
+      return Mem.states.empty(
+        'No ' + typeLabel(_type) + ' memories yet',
+        'This filter has no rows. Choose All to see everything the app remembers about you.');
+    }
+    return Mem.states.empty(
+      'No memories yet',
+      'The app has not learned anything about you yet. Memories are written from your conversations, so the first chat is what starts this page.',
+      '<a class="ui-btn ui-btn-primary mem-empty-cta" href="/chat">Start a chat</a>');
+  }
+
   async function loadMemories() {
     const list = document.getElementById('memory-list');
-    const loading = document.getElementById('memory-loading');
-    if (loading) loading.style.display = 'block';
+    if (!list) return;
+    list.setAttribute('aria-busy', 'true');
+    list.innerHTML = Mem.states.skeleton(3);
 
     try {
-      const resp = await fetch(buildUrl());
-      if (!resp.ok) {
-        list.innerHTML = '<p class="ui-text-muted">Failed to load memories.</p>';
-        return;
-      }
-      const data = await resp.json();
-      const memories = data.memories || [];
-      _total = data.total || 0;
-
-      // Deleting the last row of the last page leaves a valid-but-empty page.
-      // Step back one instead of rendering "no memories" under a non-zero
-      // count; each step lowers _page, so this cannot loop.
-      if (memories.length === 0 && _page > 0) {
-        _page = Math.max(0, _page - 1);
-        return loadMemories();
-      }
-
-      document.getElementById('memory-count').textContent =
-        _total + ' memor' + (_total === 1 ? 'y' : 'ies');
-
-      if (_total === 0 && !_search) {
-        // Enhanced empty state — no memories at all
-        list.innerHTML = [
-          '<div class="empty-state-full">',
-          '<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="ui-text-muted">',
-          '<path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/>',
-          '</svg>',
-          '<h2>No memories yet</h2>',
-          '<p>Start chatting to build your memory profile. Memories are extracted from your conversations and stored here for future context.</p>',
-          '<div class="chat-suggestions">',
-          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">What\'s my top genre?</span>',
-          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">How has my taste changed?</span>',
-          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">Recommend something new</span>',
-          '<span class="suggestion-chip" onclick="window.location.href=\'/chat\'">Compare my listening habits</span>',
-          '</div></div>',
-        ].join('');
-      } else if (memories.length === 0 && _search) {
-        // Empty search state
-        list.innerHTML = '<p class="ui-text-muted">No memories match &ldquo;' + escHtml(_search) + '&rdquo; &mdash; try different keywords</p>';
-      } else if (memories.length === 0) {
-        list.innerHTML = '<p class="ui-text-muted">No memories of this type.</p>';
+      let memories;
+      let retiredCount;
+      if (_retiredOnly) {
+        const data = await fetchListing(buildUrl(RETIRED_SCAN_LIMIT, 0));
+        const all = (data.memories || []).filter(m => m.retired);
+        _total = all.length;
+        retiredCount = data.retired;
+        if (_page * PAGE_SIZE >= _total) _page = 0;
+        memories = all.slice(_page * PAGE_SIZE, _page * PAGE_SIZE + PAGE_SIZE);
       } else {
-        list.innerHTML = memories.map(m => renderMemory(m)).join('');
+        const data = await fetchListing(buildUrl(PAGE_SIZE, _page * PAGE_SIZE));
+        memories = data.memories || [];
+        _total = data.total || 0;
+        retiredCount = data.retired;
+        // Deleting the last row of the last page leaves a valid-but-empty page.
+        // Step back one instead of rendering "no memories" under a non-zero
+        // count; each step lowers _page, so this cannot loop.
+        if (memories.length === 0 && _page > 0) {
+          _page = Math.max(0, _page - 1);
+          return loadMemories();
+        }
       }
 
-      document.getElementById('btn-prev').disabled = _page === 0;
-      document.getElementById('btn-next').disabled = (_page + 1) * PAGE_SIZE >= _total;
-      document.getElementById('page-label').textContent = 'Page ' + (_page + 1) + ' of ' + Math.max(1, Math.ceil(_total / PAGE_SIZE));
-    } catch (e) {
-      list.innerHTML = '<p class="ui-text-muted">Error: ' + escHtml(e.message) + '</p>';
+      _rows = memories;
+      _byId.clear();
+      memories.forEach(m => _byId.set(m.id, m));
+
+      const count = document.getElementById('memory-count');
+      if (count) count.textContent = countLabel(_total);
+      const note = document.getElementById('mem-filter-note');
+      if (note) note.textContent = filterNote();
+      setRetiredCount(retiredCount);
+
+      list.innerHTML = memories.length
+        ? memories.map((m, i) => renderMemory(m, i)).join('')
+        : emptyHtml();
+      // Synchronous on purpose: reading clientHeight flushes layout right away,
+      // and a background tab may never fire its rAF callbacks at all.
+      fitClamps();
+      updatePager();
+    } catch (err) {
+      _rows = [];
+      list.innerHTML = Mem.states.error(err && err.message);
+      const count = document.getElementById('memory-count');
+      if (count) count.textContent = '';
+      const pager = document.getElementById('memory-pager');
+      if (pager) pager.hidden = true;
     } finally {
-      if (loading) loading.style.display = 'none';
+      list.setAttribute('aria-busy', 'false');
     }
   }
 
-  function moodBadgeHtml(mood) {
-    if (!mood) return '';
-    const name = String(mood).toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    return '<span class="mood-badge mood-' + name + '">' + escHtml(mood) + '</span>';
+  function setRetiredCount(value) {
+    const badge = document.getElementById('retired-count');
+    if (!badge) return;
+    badge.textContent = (value === null || value === undefined) ? '' : '(' + value + ')';
   }
 
-  // Provenance: where the memory came from and when recall last used it.  An
-  // entry that has never been recalled is worth seeing — it is a memory the app
-  // is storing for nothing.
+  function updatePager() {
+    const pager = document.getElementById('memory-pager');
+    if (!pager) return;
+    pager.hidden = _total === 0;
+    const prev = document.getElementById('btn-prev');
+    const next = document.getElementById('btn-next');
+    const label = document.getElementById('page-label');
+    if (prev) prev.disabled = _page === 0;
+    if (next) next.disabled = (_page + 1) * PAGE_SIZE >= _total;
+    if (label) {
+      const pages = Math.max(1, Math.ceil(_total / PAGE_SIZE));
+      label.textContent = 'Page ' + (_page + 1) + ' of ' + pages;
+    }
+  }
+
+  // Clamp a card's text by what the layout actually does: two measured lines
+  // wherever the text is taller than the space, an expander only then.  A
+  // character threshold cannot see how big the viewport is; the scrollHeight can.
+  function fitClamps() {
+    const texts = document.querySelectorAll('.mem-text');
+    for (const text of texts) {
+      const card = text.closest('.mem-card');
+      if (!card) continue;
+      const expanded = text.classList.contains('is-open');
+      if (expanded) continue;
+      text.classList.add('is-clamped');
+      const overflowing = text.scrollHeight > text.clientHeight + 1;
+      const btn = card.querySelector('.mem-expand');
+      if (overflowing) {
+        if (!btn) {
+          const id = text.id.replace('mem-text-', '');
+          card.insertAdjacentHTML(
+            'beforeend',
+            '<button class="mem-expand" type="button" aria-expanded="false" aria-controls="mem-text-' +
+              id + '">Show more</button>');
+        }
+      } else {
+        text.classList.remove('is-clamped');
+        if (btn) btn.remove();
+      }
+    }
+  }
+
+  function confidenceText(value) {
+    return (value === null || value === undefined) ? 'confidence unknown' : Number(value).toFixed(2) + ' conf';
+  }
+
+  // Where the memory came from.  A retired row says when, because "retired" is
+  // the one state that changes what the app will do with the row.
   function provenanceHtml(m) {
     const bits = [];
-    if (m.session_id) bits.push('from session ' + escHtml(String(m.session_id).substring(0, 12)));
-    // The confidence the filter acts on is stated on the row itself, so a filtered
-    // list is readable without opening the API: unknown is said, not left blank.
-    if (m.confidence === null || m.confidence === undefined) {
-      bits.push('confidence unknown');
-    } else {
-      bits.push('confidence ' + Number(m.confidence).toFixed(2));
-    }
-    if (m.last_recalled_at) {
-      bits.push('last recalled ' + String(m.last_recalled_at).substring(0, 16).replace('T', ' '));
+    if (m.session_id) bits.push('from session ' + Mem.esc(String(m.session_id).substring(0, 14)));
+    if (m.retired_at) {
+      bits.push('retired ' + Mem.abs(m.retired_at));
+    } else if (m.last_recalled_at) {
+      bits.push('last recalled ' + Mem.rel(m.last_recalled_at));
     } else {
       bits.push('never recalled');
     }
-    if (m.retired_at) {
-      bits.push('retired ' + String(m.retired_at).substring(0, 16).replace('T', ' '));
-    }
-    return '<p class="ui-memory-provenance">' + bits.join(' · ') + '</p>';
+    return bits.join(' · ');
   }
 
-  // The editor is a plain form: one control per field the owner controls, each
-  // sized by the stylesheet so it is usable on a phone, and it posts only what
-  // it shows.
+  function renderMemory(m, index) {
+    const badge = Mem.category(m.category);
+    const retired = !!m.retired;
+    const conf = (m.confidence === null || m.confidence === undefined) ? null : Number(m.confidence);
+    const hasText = String(m.content || '').trim() !== '';
+    const id = m.id;
+
+    const actions = retired
+      ? '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="restore" data-id="' + id + '">Restore</button>'
+      : [
+          '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="edit" data-id="' + id + '">Edit</button>',
+          '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="retire" data-id="' + id + '">Retire</button>',
+          '<button class="mem-menu-item mem-menu-item-danger" type="button" role="menuitem" data-mem-action="delete" data-id="' + id + '">Delete</button>',
+        ].join('');
+
+    return [
+      '<article class="mem-card' + (retired ? ' is-retired' : '') + '" id="mem-' + id + '" data-id="' + id + '" style="--i:' + index + '">',
+      '<div class="mem-card-head">',
+      '<span class="ui-badge mem-badge mem-badge--' + badge.kind + '">' + Mem.esc(badge.label) + '</span>',
+      m.mood_tag ? '<span class="ui-badge mem-mood">mood: ' + Mem.esc(m.mood_tag) + '</span>' : '',
+      retired ? '<span class="ui-badge mem-badge-retired">Retired</span>' : '',
+      '<button class="mem-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false"',
+      ' aria-controls="mem-menu-' + id + '" aria-label="Actions for this memory" title="Memory actions">',
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">',
+      '<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
+      '</button>',
+      '</div>',
+      '<p class="mem-text' + (hasText ? '' : ' is-empty') + '" id="mem-text-' + id + '">' + (hasText ? Mem.esc(m.content) : 'No text was written for this memory.') + '</p>',
+      '<div class="mem-meter' + (conf === null ? ' is-unknown' : '') + '" role="img" aria-label="' + Mem.esc(confidenceText(conf)) + '">',
+      '<span class="mem-meter-fill" style="--mem-conf:' + (conf === null ? 0 : conf) + '"></span>',
+      '</div>',
+      '<div class="mem-meta">',
+      m.created_at ? '<time class="mem-when" datetime="' + Mem.esc(m.created_at) + '" title="' + Mem.esc(m.created_at) + '">' + Mem.esc(Mem.abs(m.created_at)) + '</time>' : '',
+      m.created_at ? '<span class="mem-sep" aria-hidden="true">·</span><span class="mem-ago">' + Mem.esc(Mem.rel(m.created_at)) + '</span>' : '',
+      '<span class="mem-sep" aria-hidden="true">·</span><span class="mem-conf">' + Mem.esc(confidenceText(conf)) + '</span>',
+      '</div>',
+      '<p class="mem-prov">' + provenanceHtml(m) + '</p>',
+      '<div class="mem-menu" id="mem-menu-' + id + '" role="menu" aria-label="Memory actions" hidden>' + actions + '</div>',
+      '<div class="mem-editor-slot" id="mem-editor-slot-' + id + '"></div>',
+      '</article>',
+    ].join('');
+  }
+
+  // The editor is a plain form, built only for the card whose ⋯ → Edit was
+  // chosen; it posts only what it shows.
   function editorHtml(m) {
     const options = ['preference', 'observation', 'behavioral_pattern'].map(function (name) {
-      return '<option value="' + name + '"' + (m.category === name ? ' selected' : '') + '>' + name + '</option>';
+      const label = Mem.category(name).label;
+      return '<option value="' + name + '"' + (m.category === name ? ' selected' : '') + '>' + label + '</option>';
     }).join('');
-    const sentiment = (m.sentiment_score != null ? m.sentiment_score : '');
+    const sentiment = (m.sentiment_score !== null && m.sentiment_score !== undefined)
+      ? Number(m.sentiment_score).toFixed(2)
+      : '';
     return [
-      '<div class="ui-memory-editor" id="mem-editor-' + m.id + '">',
-      '<label class="ui-label" for="mem-content-' + m.id + '">What the app should remember</label>',
-      '<textarea class="ui-textarea" id="mem-content-' + m.id + '" rows="3">' + escHtml(m.content) + '</textarea>',
+      '<div class="ui-memory-editor ui-memory-editor-open mem-editor" id="mem-editor-' + m.id + '">',
+      '<label class="ui-label mem-editor-label" for="mem-content-' + m.id + '">What the app should remember</label>',
+      '<textarea class="ui-textarea" id="mem-content-' + m.id + '" rows="3">' + Mem.esc(m.content) + '</textarea>',
       '<div class="ui-memory-editor-grid">',
       '<label class="ui-memory-editor-field">Type',
       '<select class="ui-select" id="mem-category-' + m.id + '">' + options + '</select></label>',
       '<label class="ui-memory-editor-field">Sentiment (0–1)',
       '<input class="ui-input" id="mem-sentiment-' + m.id + '" type="number" min="0" max="1" step="0.05" value="' + sentiment + '"></label>',
       '<label class="ui-memory-editor-field">Mood',
-      '<input class="ui-input" id="mem-mood-' + m.id + '" type="text" maxlength="32" value="' + escHtml(m.mood_tag || '') + '"></label>',
+      '<input class="ui-input" id="mem-mood-' + m.id + '" type="text" maxlength="32" value="' + Mem.esc(m.mood_tag || '') + '"></label>',
       '</div>',
+      '<p class="mem-editor-error" id="mem-error-' + m.id + '" hidden></p>',
       '<div class="ui-memory-editor-actions">',
       '<button class="ui-btn ui-btn-primary" type="button" onclick="saveMemory(' + m.id + ')">Save</button>',
       '<button class="ui-btn ui-btn-secondary" type="button" onclick="toggleEditor(' + m.id + ', false)">Cancel</button>',
@@ -326,60 +502,47 @@
     ].join('');
   }
 
-  function renderMemory(m) {
-    const date = m.created_at ? String(m.created_at).substring(0, 19).replace('T', ' ') : '';
-    const moodHtml = moodBadgeHtml(m.mood_tag);
-    const sentimentHtml = m.sentiment_score != null
-      ? '<span class="ui-memory-meta">sentiment: ' + Number(m.sentiment_score).toFixed(2) + '</span>'
-      : '';
-    const retiredHtml = m.retired
-      ? '<span class="ui-badge ui-badge-danger">retired — not recalled</span>'
-      : '';
-    const restoreAction = m.retired
-      ? '<button class="ui-btn ui-btn-secondary" type="button" onclick="restoreMemory(' + m.id + ')">Restore</button>'
-      : '<button class="ui-btn ui-btn-secondary" type="button" onclick="retireMemory(' + m.id + ')">Retire</button>';
-    const typeClass = 'ui-badge-type-' + String(m.category || 'unknown').replace(/_/g, '-');
-
-    return [
-      '<div class="card ui-memory-item' + (m.retired ? ' ui-memory-retired' : '') + '" id="mem-' + m.id + '">',
-      '<div class="ui-memory-body">',
-      '<div class="ui-memory-main">',
-      '<div class="ui-memory-head">',
-      '<span class="ui-badge ' + typeClass + '">' + escHtml(m.category || 'unknown') + '</span>',
-      moodHtml,
-      sentimentHtml,
-      retiredHtml,
-      '<span class="ui-memory-date">' + date + '</span>',
-      '</div>',
-      '<p class="ui-memory-text">' + escHtml(m.content) + '</p>',
-      provenanceHtml(m),
-      editorHtml(m),
-      '<div class="ui-memory-actions">',
-      '<button class="ui-btn ui-btn-secondary" type="button" onclick="toggleEditor(' + m.id + ', true)">Edit</button>',
-      restoreAction,
-      '</div>',
-      '</div>',
-      '<button class="btn-icon ui-memory-delete" type="button" title="Delete memory" onclick="deleteMemory(' + m.id + ')">',
-      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
-      '</button></div></div>',
-    ].join('');
-  }
-
-  function escHtml(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  function openEditor(id) {
+    const m = _byId.get(id);
+    const slot = document.getElementById('mem-editor-slot-' + id);
+    if (!m || !slot) return;
+    if (!slot.innerHTML.trim()) slot.innerHTML = editorHtml(m);
+    Mem.menu.close();
+    const field = document.getElementById('mem-content-' + id);
+    if (field) field.focus({ preventScroll: false });
+    const card = document.getElementById('mem-' + id);
+    if (card) card.classList.add('is-editing');
   }
 
   // The editor's visibility is the stylesheet's rule, so the button toggles a
   // class rather than an inline display value.
   function toggleEditor(id, open) {
-    const editor = document.getElementById('mem-editor-' + id);
-    if (editor) editor.classList.toggle('ui-memory-editor-open', !!open);
+    const slot = document.getElementById('mem-editor-slot-' + id);
+    const card = document.getElementById('mem-' + id);
+    if (!slot) return;
+    if (open) {
+      openEditor(id);
+      return;
+    }
+    slot.innerHTML = '';
+    if (card) {
+      card.classList.remove('is-editing');
+      const trigger = card.querySelector('.mem-menu-btn');
+      if (trigger) trigger.focus({ preventScroll: true });
+    }
+  }
+
+  function editorError(id, message) {
+    const box = document.getElementById('mem-error-' + id);
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = !message;
   }
 
   async function saveMemory(id) {
+    const content = document.getElementById('mem-content-' + id).value;
     const body = {
-      content: document.getElementById('mem-content-' + id).value,
+      content: content,
       category: document.getElementById('mem-category-' + id).value,
       mood_tag: (document.getElementById('mem-mood-' + id).value || null),
     };
@@ -395,73 +558,199 @@
       });
       if (!resp.ok) {
         const detail = await resp.text();
-        alert('Could not save the memory (' + resp.status + '). ' + detail.substring(0, 200));
+        editorError(id, 'Not saved — the API answered ' + resp.status + '. ' + detail.substring(0, 160));
         return;
       }
-      loadMemories();
+      toast('Memory saved');
+      await loadMemories();
     } catch (e) {
-      alert('Error: ' + e.message);
+      editorError(id, 'Not saved — ' + e.message);
     }
   }
 
   async function retireMemory(id) {
-    await memoryAction(id, 'retire');
+    await memoryAction(id, 'retire', 'Memory retired — it is kept but never recalled again');
   }
 
   async function restoreMemory(id) {
-    await memoryAction(id, 'restore');
+    // Coming out of the Retired view should not strand the owner on an empty
+    // list: restore returns to the full feed, where the row now lives again.
+    if (_retiredOnly) setRetiredOnly(false);
+    else await memoryAction(id, 'restore', 'Memory restored to the recall set');
   }
 
-  async function memoryAction(id, action) {
+  async function memoryAction(id, action, done) {
     try {
       const resp = await fetch('/api/memory/' + id + '/' + action, { method: 'POST' });
       if (!resp.ok) {
-        alert('Failed to ' + action + ' the memory (' + resp.status + ').');
+        toast('Could not ' + action + ' the memory (' + resp.status + ')');
         return;
       }
+      toast(done);
       // The header's retired count and the row's badge both changed.
-      loadMemories();
+      await loadMemories();
     } catch (e) {
-      alert('Error: ' + e.message);
+      toast('Could not ' + action + ' the memory — ' + e.message);
     }
   }
 
   async function deleteMemory(id) {
-    if (!confirm('Delete this memory?')) return;
     try {
       const resp = await fetch('/api/memory/' + id, { method: 'DELETE' });
-      if (resp.ok) {
-        // Reload rather than just dropping the row: the count and the paging
-        // buttons are derived from the server's total, which just changed.
-        loadMemories();
-      } else {
-        alert('Failed to delete memory.');
+      if (!resp.ok) {
+        toast('Could not delete the memory (' + resp.status + ')');
+        return;
       }
+      toast('Memory deleted');
+      // Reload rather than just dropping the row: the count and the paging
+      // buttons are derived from the server's total, which just changed.
+      await loadMemories();
     } catch (e) {
-      alert('Error: ' + e.message);
+      toast('Could not delete the memory — ' + e.message);
     }
   }
 
+  // Destructive actions ask once, inside the menu that offered them — never a
+  // browser dialog, which on a phone covers the memory being decided about.
+  function askDelete(id) {
+    const menu = document.getElementById('mem-menu-' + id);
+    if (!menu) return;
+    if (!menu.dataset.original) menu.dataset.original = menu.innerHTML;
+    menu.innerHTML = [
+      '<p class="mem-menu-note">Delete this memory for good?</p>',
+      '<button class="mem-menu-item mem-menu-item-danger" type="button" role="menuitem" data-mem-action="delete-yes" data-id="' + id + '">Delete it</button>',
+      '<button class="mem-menu-item" type="button" role="menuitem" data-mem-action="delete-no" data-id="' + id + '">Keep it</button>',
+    ].join('');
+    const first = menu.querySelector('[role="menuitem"]');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function cancelDelete(id) {
+    const menu = document.getElementById('mem-menu-' + id);
+    if (!menu || !menu.dataset.original) return;
+    menu.innerHTML = menu.dataset.original;
+    delete menu.dataset.original;
+    const trigger = document.querySelector('.mem-menu-btn[aria-controls="mem-menu-' + id + '"]');
+    Mem.menu.close();
+    if (trigger) trigger.focus({ preventScroll: true });
+  }
+
+  function toggleExpand(button) {
+    const target = document.getElementById(button.getAttribute('aria-controls'));
+    if (!target) return;
+    const open = button.getAttribute('aria-expanded') === 'true';
+    button.setAttribute('aria-expanded', open ? 'false' : 'true');
+    button.textContent = open ? 'Show more' : 'Show less';
+    target.classList.toggle('is-clamped', open);
+    target.classList.toggle('is-open', !open);
+  }
+
+  let _toastTimer = null;
+  function toast(message) {
+    const box = document.getElementById('mem-toast');
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = false;
+    box.classList.add('is-shown');
+    clearTimeout(_toastTimer);
+    _toastTimer = setTimeout(function () {
+      box.classList.remove('is-shown');
+      box.hidden = true;
+    }, 3200);
+  }
+
+  /* One delegated listener for the feed: a card's menu, its expander, the
+     retry button and the delete confirmation all arrive here after a re-render,
+     so nothing has to be re-bound. */
+  function wireFeed() {
+    const list = document.getElementById('memory-list');
+    if (!list) return;
+    list.addEventListener('click', function (event) {
+      const action = event.target.closest('[data-mem-action]');
+      if (action) {
+        // The menu rewrites itself in place (Delete asks once), so the click's
+        // own target may not outlive this handler; the document's outside-click
+        // closer must not see a detached node and close the menu underneath it.
+        event.stopPropagation();
+        const id = Number(action.getAttribute('data-id'));
+        const name = action.getAttribute('data-mem-action');
+        if (name === 'edit') { Mem.menu.close(); toggleEditor(id, true); }
+        else if (name === 'retire') { Mem.menu.close(); retireMemory(id); }
+        else if (name === 'restore') { Mem.menu.close(); restoreMemory(id); }
+        else if (name === 'delete') askDelete(id);
+        else if (name === 'delete-yes') { Mem.menu.close(); deleteMemory(id); }
+        else if (name === 'delete-no') cancelDelete(id);
+        return;
+      }
+      if (event.target.closest('#mem-retry')) {
+        loadMemories();
+        return;
+      }
+      const expand = event.target.closest('.mem-expand');
+      if (expand) toggleExpand(expand);
+    });
+  }
+
   let _searchTimer = null;
-  function onSearchInput(val) {
+  function onSearchInput(value) {
+    _search = value.trim();
+    const clear = document.getElementById('memory-search-clear');
+    if (clear) clear.hidden = _search === '';
     clearTimeout(_searchTimer);
-    _searchTimer = setTimeout(() => { _search = val; _page = 0; loadMemories(); }, 400);
+    _searchTimer = setTimeout(function () { _page = 0; loadMemories(); }, 350);
   }
 
   function clearSearch() {
-    document.getElementById('memory-search').value = '';
-    _search = '';
-    _page = 0;
-    loadMemories();
+    const input = document.getElementById('memory-search');
+    if (input) input.value = '';
+    onSearchInput('');
+    if (input) input.focus();
   }
 
   function changePage(delta) {
-    _page = Math.max(0, _page + delta);
+    const next = _page + delta;
+    if (next < 0 || next * PAGE_SIZE >= _total) return;
+    _page = next;
     loadMemories();
   }
 
-  // Initial load
-  document.addEventListener('DOMContentLoaded', loadMemories);
+  function setRetiredOnly(on) {
+    _retiredOnly = on;
+    _page = 0;
+    const pill = document.getElementById('tab-retired');
+    if (pill) {
+      pill.classList.toggle('active', on);
+      pill.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    loadMemories();
+  }
+
+  function wireControls() {
+    Mem.menu.init();
+    wireFeed();
+    const input = document.getElementById('memory-search');
+    if (input) {
+      input.addEventListener('input', function () { onSearchInput(input.value); });
+      input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); clearTimeout(_searchTimer); _page = 0; loadMemories(); }
+      });
+    }
+    const clear = document.getElementById('memory-search-clear');
+    if (clear) clear.addEventListener('click', clearSearch);
+    const prev = document.getElementById('btn-prev');
+    if (prev) prev.addEventListener('click', function () { changePage(-1); });
+    const next = document.getElementById('btn-next');
+    if (next) next.addEventListener('click', function () { changePage(1); });
+    const retired = document.getElementById('tab-retired');
+    if (retired) retired.addEventListener('click', function () { setRetiredOnly(!_retiredOnly); });
+    const note = document.getElementById('mem-filter-note');
+    if (note) note.textContent = filterNote();
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    wireControls();
+    loadMemories();
+  });
 </script>
 {% endif %}
 {% endblock %}

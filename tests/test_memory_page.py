@@ -708,3 +708,80 @@ class TestTheListingFilters:
             _run(_main)
         assert refused.value.status_code == 400
         assert "last-tuesday" in refused.value.detail
+
+
+# ---------------------------------------------------------------------------
+# Lane S3 — the read-only card feed
+# ---------------------------------------------------------------------------
+
+#: Everything between the page's own <script> blocks: the cards, the ⋯ menu and
+#: the editor are assembled in the browser from the API's rows, so the server's
+#: own markup proves no form control is in the page on load.
+_SCRIPT_RE = re.compile(r"<script\b.*?</script>", re.IGNORECASE | re.DOTALL)
+
+#: The concatenation bug this lane kills — a sentiment such as ``0.50`` reading
+#: as ``0.502026-11-09 23:57:28`` because the row's two spans were joined with
+#: no separator and the date was a raw ``datetime``.
+_GLUED_STAMP_RE = re.compile(r"\d\.\d{2}20\d{2}-\d{2}-\d{2}")
+
+
+class TestTheReadOnlyCardFeed:
+    """The memory cards are read-only markup; the editor exists on demand only.
+
+    Unlike the journal, the feed is client-rendered, so what this asserts about
+    the *server's* HTML is the absence of everything that used to always show:
+    a textarea, a sentiment input, and five stacked buttons per row.
+    """
+
+    @pytest.mark.live
+    def test_no_form_control_or_editor_ships_in_the_markup(
+        self, client: TestClient
+    ) -> None:
+        html = client.get("/memory").text
+        markup = _SCRIPT_RE.sub("", html)
+
+        # The page shell's own composer/controls stay; what must be absent is
+        # everything the memory editor used to render per row.
+        assert "ui-memory-editor" not in markup
+        assert "mem-menu-btn" not in markup
+        assert "mem-content-" not in markup
+        assert "mem-sentiment-" not in markup
+        assert ">Save<" not in markup
+        assert ">Retire<" not in markup
+        # The bare "Sentiment (0-1)" label outside an editor is gone with them.
+        assert "Sentiment (0" not in markup
+
+    @pytest.mark.live
+    def test_no_sentiment_fuses_with_a_date(self, client: TestClient) -> None:
+        html = client.get("/memory").text
+        glued = _GLUED_STAMP_RE.search(html)
+        assert glued is None, glued.group() if glued else ""
+
+    def test_the_pills_the_pager_and_the_states_are_on_the_page(
+        self, client: TestClient
+    ) -> None:
+        html = client.get("/memory").text
+
+        # The five type pills, including the retired view and its badge count.
+        for pill in (
+            "tab-any",
+            "tab-behavioral_pattern",
+            "tab-observation",
+            "tab-preference",
+            "tab-retired",
+        ):
+            assert f'id="{pill}"' in html, pill
+        assert "Observations" in html
+        assert "Preferences" in html
+
+        # The pager and the states the script fills.  The three states render
+        # from data, so the page ships their containers, not their copies.
+        assert 'id="memory-search"' in html
+        assert 'id="memory-list"' in html
+        assert 'id="btn-prev"' in html
+        assert 'id="btn-next"' in html
+        assert 'id="page-label"' in html
+
+    def test_the_page_loads_its_card_feed_script(self, client: TestClient) -> None:
+        html = client.get("/memory").text
+        assert '<script src="/static/js/memory.js"></script>' in html

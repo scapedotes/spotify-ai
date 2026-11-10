@@ -400,6 +400,7 @@ class TestEveryPageCallIsAllowed:
             ("/api/export", "GET"),
             ("/api/spotify/playlists/export", "GET"),
             ("/api/system/cache/flush", "POST"),
+            ("/api/system/llm/health", "GET"),
         ],
     )
     def test_page_surfaces_pass_with_a_same_origin_signal(
@@ -417,6 +418,7 @@ class TestEveryPageCallIsAllowed:
             ("/api/quiz/questions", "GET"),
             ("/api/export", "GET"),
             ("/api/system/cache/flush", "POST"),
+            ("/api/system/llm/health", "GET"),
         ],
     )
     def test_the_same_surfaces_still_need_a_key_off_a_page(

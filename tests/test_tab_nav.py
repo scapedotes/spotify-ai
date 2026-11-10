@@ -83,6 +83,9 @@ PAGE_SECTION: dict[str, str] = {
     # G-6's job history: the "You" tab already owns the surfaces that report on
     # the system (Status, Digest), and job runs are the third one.
     "/jobs": "you",
+    # S5 · Settings is a system surface: it lives beside Status and Jobs, and
+    # the header's gear reaches it from anywhere in one tap.
+    "/settings": "you",
 }
 
 #: Pages the router serves under two paths.  ``/dashboard`` is the same page as
@@ -104,7 +107,7 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
     ),
     "discover": ("/discover", "/recommend", "/cultural", "/quiz"),
     "chat": ("/chat",),
-    "you": ("/memory", "/compatibility", "/system-status", "/digest", "/jobs"),
+    "you": ("/memory", "/compatibility", "/system-status", "/digest", "/jobs", "/settings"),
 }
 
 #: The breakpoint query style.css is allowed to name: design-tokens.css tells
@@ -301,8 +304,9 @@ class TestTheMapping:
         # G-6's /jobs; 19 with C-11's /time-machine — the dated view belongs to
         # the Library tab, beside the history it walks back through; 20 with
         # C-12's /year-in-review (the export routes are two-segment downloads,
-        # so they are not pages here).
-        assert len(served) == 20, sorted(served)
+        # so they are not pages here); 21 with S5's /settings, the system
+        # surface the header gear opens.
+        assert len(served) == 21, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

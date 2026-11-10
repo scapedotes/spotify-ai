@@ -24,6 +24,12 @@
   </div>
 </header>
 
+{# S2 · the now-playing strip sits directly under the page header, above the
+   period control: it is the one live thing on the screen, and the floating tab
+   bar can never cover it from there.  The card keeps its id, poll and swap
+   target so the fragment route and the transport POSTs still land. #}
+
+
 {% include "partials/_period_selector.html" %}
 
 {% if db_offline %}
@@ -43,47 +49,32 @@
      cache hit that costs no database work.  The fragment carries its own
      last-refresh time and data revision (partials/_stats_bar.html). -->
 <section class="dashboard-section" id="stats-bar-section"
-         hx-get="/dashboard/stats-bar"
+         hx-get="/dashboard/stats-bar?period={{ period_slug }}"
          hx-trigger="every 30s"
          hx-swap="innerHTML"
          hx-target="#stats-bar-section">
-  {% with stats = data.total_stats %}
+  {% with stats = period_stats %}
     {% include "partials/_stats_bar.html" %}
   {% endwith %}
 </section>
 
-<!-- Now Playing (F-3) + Streak (two-column) -->
-<section class="dashboard-section">
-  <div class="dashboard-grid-2">
-    {# F-3 · the strip polls.  The panel is filled by a fragment rather than in
-       this render: reading the player state is a third-party round trip, and a
-       dashboard must not wait behind Spotify.  The trigger sits on this card,
-       which the fragment never replaces (``innerHTML``), so ``load`` fires once
-       and the interval simply continues.  The poll is gated on a *visible* tab
-       — A-13's constraint is that a phone unlocked dozens of times a day must
-       not wake an instance on every unlock — and ``now_playing_poll`` is
-       ``playback.POLL_INTERVAL_SECONDS``, registered on the environment in
-       ``pages.py`` so the number has one home. #}
-    <div class="card" id="now-playing-card"
-         hx-get="/dashboard/now-playing"
-         hx-trigger="load, every {{ now_playing_poll }}s [document.visibilityState === 'visible']"
-         hx-target="#now-playing-card"
-         hx-swap="innerHTML">
-      {% include "partials/_now_playing.html" %}
-    </div>
-    <!-- Streak (lazy-loaded via HTMX) -->
-    <div id="streak-section"
-         hx-get="/dashboard/streak"
-         hx-trigger="load"
-         hx-swap="innerHTML"
-         class="card"
-         style="min-height:180px;display:flex;align-items:center;justify-content:center;">
-      <span class="htmx-indicator loading-spinner"></span>
-    </div>
+<section class="dashboard-section dashboard-now-playing">
+  <div class="card" id="now-playing-card"
+       hx-get="/dashboard/now-playing"
+       hx-trigger="load, every {{ now_playing_poll }}s [document.visibilityState === 'visible']"
+       hx-target="#now-playing-card"
+       hx-swap="innerHTML">
+    {% include "partials/_now_playing.html" %}
   </div>
 </section>
 
-    </div>
+<!-- Listening streak (lazy-loaded via HTMX) -->
+<section class="dashboard-section">
+  <div class="dashboard-streak" id="streak-section"
+       hx-get="/dashboard/streak"
+       hx-trigger="load"
+       hx-swap="innerHTML">
+    <span class="htmx-indicator loading-spinner"></span>
   </div>
 </section>
 
@@ -116,7 +107,7 @@
 <!-- Daily Trend Chart -->
 <section class="dashboard-section">
   <div class="card" id="daily-trend-card">
-    {% with series = trend_series, days = 30 %}
+    {% with series = trend_series, days = period %}
     <div class="card-header">
       <h2 class="card-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -183,7 +174,7 @@
         Run the enrichment pipeline to fetch lyrics sentiment scores and
         cultural-relevance tags for tracks that still need them.
       </p>
-      <div style="display:flex; gap:0.75rem; margin-bottom:1rem;">
+      <div class="enrich-actions">
         <button id="enrich-run-btn" class="btn btn-primary"
                 onclick="startEnrichment()">
           Run Enrichment
@@ -194,13 +185,12 @@
         </button>
       </div>
       <div id="enrich-status-card"
-           class="card card--inset"
-           style="display:none; padding:0.75rem 1rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
+           class="card card--inset enrich-status">
+        <div class="enrich-status-row">
           <strong id="enrich-status-label">Status:</strong>
           <span id="enrich-status-badge" class="badge badge--info">pending</span>
         </div>
-        <div id="enrich-result-detail" style="margin-top:0.5rem; font-size:0.875rem;"></div>
+        <div id="enrich-result-detail" class="enrich-result-detail"></div>
       </div>
     </div>
   </div>
@@ -213,10 +203,19 @@
   /* ---- Count-up animation for stat values ---- */
 
   function animateCountUp(el, target, isFloat) {
-    const duration = 1200;
+    // A number that counts up is motion; a reader who asked the OS to reduce
+    // motion gets the number, not the count.
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = reduced ? 0 : 1200;
     const startTime = performance.now();
 
     function tick(now) {
+      if (duration === 0) {
+        el.textContent = isFloat
+          ? target.toFixed(1)
+          : Math.round(target).toLocaleString();
+        return;
+      }
       const elapsed = now - startTime;
       const progress = Math.min(elapsed / duration, 1);
       const eased = 1 - (1 - progress) * (1 - progress);

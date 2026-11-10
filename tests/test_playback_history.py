@@ -44,6 +44,7 @@ from spotify_ai.db.queries import (
 )
 from spotify_ai.web import pages
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
+from spotify_ai.web.pages import platform_label, source_label
 
 TEMPLATES = pages._TEMPLATES_DIR
 
@@ -346,6 +347,11 @@ class TestTheRelativeTimeIsRenderedServerSide:
         # app's environment.  Registering the same dict here keeps this harness
         # rendering exactly what the app renders.
         env.globals.update(TEMPLATE_GLOBALS)
+        # ...and the two row formatters ``web/pages.py`` registers: the partial
+        # now prints ``platform | platform_label`` and ``source | source_label``
+        # so a ``product;;version`` column cannot reach the page raw.
+        env.filters["platform_label"] = platform_label
+        env.filters["source_label"] = source_label
         template = env.from_string(
             '{% from "_macros.html" import track_actions with context %}'
             '{% include "partials/_history_rows.html" %}'

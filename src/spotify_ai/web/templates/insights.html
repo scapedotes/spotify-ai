@@ -39,7 +39,7 @@
 <!-- Stats Bar (reuse existing partial)                                  -->
 <!-- =================================================================== -->
 <section class="dashboard-section">
-  {% with stats = data.total_stats %}
+  {% with stats = period_stats if period_stats is defined and period_stats else data.total_stats %}
     {% include "partials/_stats_bar.html" %}
   {% endwith %}
 </section>

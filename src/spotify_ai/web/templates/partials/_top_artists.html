@@ -25,10 +25,15 @@
       {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}
       {% if _window_label %}data-period-label="{{ _window_label }}"{% endif %}>
     {% for artist in artists %}
+    {# S2 · the avatar is the artist's initials on a token tint that cycles 1..6
+       with the row, so ten rows read as ten identities rather than ten labels. #}
+    {% set _words = (artist.name or "").strip().split() %}
+    {% set _initials = ((_words[0][0] if _words else "") ~ (_words[1][0] if _words|length > 1 else "")) | upper %}
     <li class="ranked-item" data-artist-row
         {% if artist.artist_id %}data-artist-id="{{ artist.artist_id }}"{% endif %}>
       <span class="rank-number">{{ loop.index }}</span>
-      <div class="ranked-info">
+      <span class="ranked-avatar" data-tint="{{ loop.index0 % 6 + 1 }}" aria-hidden="true">{{ _initials }}</span>
+      <span class="ranked-info">
         {# An artist row links to its own page.  A row without an id (a payload built
            by hand, not by the query) stays unlinked rather than pointing at nothing. #}
         {% if artist.artist_id %}
@@ -36,19 +41,19 @@
            href="/artist/{{ artist.artist_id }}{% if _link_period %}?period={{ _link_period }}{% endif %}"
            data-artist-link>{{ artist.name }}</a>
         {% else %}
-        <span class="ranked-name">{{ artist.name }}</span>
+        <span class="ranked-name" data-artist-link>{{ artist.name }}</span>
         {% endif %}
         {% if artist.genre_hint %}
         <span class="ranked-sub">{{ artist.genre_hint.split(",")[0].strip() }}</span>
         {% endif %}
-      </div>
-      <div class="ranked-metrics">
-        <span class="ranked-plays" data-plays="{{ artist.plays }}">{{ artist.plays }} plays</span>
-        <span class="ranked-hours">{{ artist.hours }}h</span>
-      </div>
-      <div class="ranked-bar-wrapper">
-        <div class="ranked-bar" data-plays="{{ artist.plays }}" style="width: {{ ((artist.plays / peak * 100) if peak else 0) | round(1) }}%"><span class="ranked-bar-count">{{ artist.plays }}</span></div>
-      </div>
+        <span class="ranked-bar-track">
+          <span class="ranked-bar" data-plays="{{ artist.plays }}" style="width: {{ ((artist.plays / peak * 100) if peak else 0) | round(1) }}%"><span class="ranked-bar-count">{{ artist.plays }}</span></span>
+        </span>
+      </span>
+      <span class="ranked-metrics">
+        <span class="ranked-plays" data-plays="{{ artist.plays }}">{{ artist.plays }} play{{ "" if artist.plays == 1 else "s" }}</span>
+        <span class="ranked-hours">{{ '%.1f'|format(artist.hours) }}h</span>
+      </span>
     </li>
     {% endfor %}
   </ol>

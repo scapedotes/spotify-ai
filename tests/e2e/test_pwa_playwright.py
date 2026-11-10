@@ -110,7 +110,11 @@ class TestTheNavigationPathIsLive:
             )
 
             assert response is not None
-            assert response.status == 503, response.status
+            # B-4 (sw.js ``offlineNotice()`` → ``renderOfflineShell()``):
+            # offline, a navigation is the worker-drawn app shell served
+            # 200, superseding B-3's bare 503 notice.
+            assert response.status == 200, response.status
+            assert "data-offline-shell" in page.content()
             assert "You are offline" in page.content()
             # And emphatically not the authenticated page the online load
             # rendered: the worker stores no document, so there is none to
@@ -129,7 +133,9 @@ class TestTheNavigationPathIsLive:
             context.set_offline(True)
             page.goto(f"{BASE_URL}{PAGE_PATH}", wait_until="domcontentloaded")
             text = page.inner_text("body")
-            assert "live API" in text, text
+            # B-4 shell wording: it names every live surface as unavailable.
+            assert "Unavailable while offline" in text, text
+            assert "read live" in text, text
         finally:
             context.set_offline(False)
             context.close()

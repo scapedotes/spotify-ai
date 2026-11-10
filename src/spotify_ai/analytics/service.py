@@ -616,6 +616,29 @@ class AnalyticsService:
             )
             for r in rows
         ]
+        # S2 · the ``artists`` table can hold two rows with the same name (one per
+        # ingest source), and the query joins plays through whichever id it hit, so
+        # a leaderboard could show ``Thrice`` at #2 and #8.  One artist is one row:
+        # rows whose ``name.strip().casefold()`` match are merged — plays and hours
+        # summed, the id of the busiest row kept (that is the row a listener would
+        # open), the first non-null genre hint kept — and the ranking is re-sorted
+        # and re-sliced *after* the merge, so the limit counts distinct artists.
+        merged: dict[str, TopArtistResponse] = {}
+        for item in results:
+            name_key = item.name.strip().casefold()
+            existing = merged.get(name_key)
+            if existing is None:
+                merged[name_key] = item
+                continue
+            busiest = existing if existing.plays >= item.plays else item
+            merged[name_key] = TopArtistResponse(
+                name=busiest.name,
+                plays=existing.plays + item.plays,
+                hours=round(existing.hours + item.hours, 2),
+                genre_hint=existing.genre_hint or item.genre_hint,
+                artist_id=busiest.artist_id,
+            )
+        results = sorted(merged.values(), key=lambda a: a.plays, reverse=True)[:limit]
         global_query_cache.set(key, results)
         return results
 
@@ -734,6 +757,31 @@ class AnalyticsService:
             )
             for r in rows
         ]
+        # S2 · the same recording can exist as two catalogue rows (one per ingest
+        # source), so an all-time leaderboard drew "Glass Houses" twice and
+        # pushed a genuine eighth track off the list.  Merge rows whose title and
+        # artist match case-insensitively — plays and hours summed, the first
+        # playable id kept, re-sorted and re-sliced after the merge so the limit
+        # counts distinct recordings.  The dashboard's own partial deduplicated
+        # for display; this fixes it for every surface, including /insights.
+        merged_tracks: dict[tuple[str, str], TopTrackResponse] = {}
+        for item in results:
+            tkey = (item.name.strip().casefold(), (item.artist_name or "").strip().casefold())
+            kept = merged_tracks.get(tkey)
+            if kept is None:
+                merged_tracks[tkey] = item
+                continue
+            merged_tracks[tkey] = TopTrackResponse(
+                name=kept.name,
+                artist_name=kept.artist_name,
+                plays=kept.plays + item.plays,
+                hours=round(kept.hours + item.hours, 2),
+                spotify_id=kept.spotify_id or item.spotify_id,
+                spotify_uri=kept.spotify_uri or item.spotify_uri,
+            )
+        results = sorted(
+            merged_tracks.values(), key=lambda t: (-t.plays, -t.hours, t.name)
+        )[:limit]
         global_query_cache.set(key, results)
         return results
 
@@ -1294,6 +1342,43 @@ class AnalyticsService:
         ]
         global_query_cache.set(key, results)
         return results
+
+    async def period_totals(self, period_days: int) -> TotalStats:
+        """The same five KPI numbers, counted over the trailing window.
+
+        ``total_stats`` is lifetime, so the dashboard's KPI row ignored the
+        period selector: a page at ``?period=7d`` showed the same 16 plays as
+        "All time" while the trend chart on the same screen said 4.  Plays,
+        hours and both unique counts come from the range query here; the span
+        stays lifetime because it describes the dataset, not the window, and
+        the tile says so.
+        """
+        import datetime as _dt
+
+        window = max(1, int(period_days))
+        anchor = self._data_anchor_date
+        to_date = anchor if anchor is not None else _dt.date.today()
+        if isinstance(to_date, str):
+            to_date = _dt.date.fromisoformat(to_date)
+        from_date = to_date - _dt.timedelta(days=window - 1)
+
+        key = self._cache_key("period_totals", period_days=window, to=to_date.isoformat())
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stats = await self.listening_stats(from_date, to_date)
+        lifetime = await self.total_stats()
+        result = TotalStats(
+            total_plays=stats.total_plays,
+            total_hours=stats.total_hours,
+            timespan_years=lifetime.timespan_years,
+            unique_artists=stats.unique_artists,
+            unique_tracks=stats.unique_tracks,
+            avg_daily_plays=round(stats.total_plays / window, 2),
+        )
+        global_query_cache.set(key, result)
+        return result
 
     async def total_stats(self) -> TotalStats:
         """Return overall lifetime statistics.

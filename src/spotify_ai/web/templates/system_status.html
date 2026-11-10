@@ -5,39 +5,45 @@
 {% block content %}
 <header class="page-header">
   <div class="page-header-left">
-    <h1 class="page-title">System Observability & Query Cache Health</h1>
-    <p class="page-subtitle">Real-time telemetry tracking for Analytical Query Cache, LLM API costs, DB execution latency, and SSE streams</p>
+    <h1 class="page-title">System status</h1>
+    <p class="page-subtitle">System Observability: query cache, LLM spend and stream health for this instance.</p>
   </div>
   <div class="page-header-right">
-    <button class="btn btn-secondary" id="flush-cache-btn" onclick="flushQueryCache()" style="display: flex; align-items: center; gap: 8px;">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-      Flush Query Cache
+    {# Flushing is not undoable and every page load afterwards re-runs its
+       queries, so the button asks first instead of looking like a filter. #}
+    <button class="ui-btn ui-btn-secondary" id="flush-cache-btn" type="button"
+            onclick="if (confirm('Flush every cached query result? The next page loads will re-run their queries.')) flushQueryCache()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      Flush cache
     </button>
   </div>
 </header>
 
-<!-- Live Telemetry Stat Cards Grid -->
+{# The four numbers this page exists for, in the same bento vocabulary as the
+   dashboard: label above, value, then the qualifying detail. #}
 <section class="dashboard-section">
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px;">
-    <div class="stat-card" style="padding: 20px; border-left: 4px solid #1db954;">
-      <span class="stat-label">Cache Hit Ratio</span>
-      <div class="stat-value" id="val-cache-ratio">0.0%</div>
-      <span class="stat-detail" id="val-cache-hits">0 hits / 0 misses</span>
-    </div>
-    <div class="stat-card" style="padding: 20px; border-left: 4px solid #8b5cf6;">
-      <span class="stat-label">Active Query Entries</span>
-      <div class="stat-value" id="val-cache-entries">0</div>
-      <span class="stat-detail">In-Memory TTL (300s)</span>
-    </div>
-    <div class="stat-card" style="padding: 20px; border-left: 4px solid #38bdf8;">
-      <span class="stat-label">LLM Total Token Cost</span>
-      <div class="stat-value" id="val-llm-cost">$0.000000</div>
-      <span class="stat-detail" id="val-llm-calls">0 calls (0 tokens)</span>
-    </div>
-    <div class="stat-card" style="padding: 20px; border-left: 4px solid #f43f5e;">
-      <span class="stat-label">Active SSE Streams</span>
-      <div class="stat-value" id="val-sse-connections">0</div>
-      <span class="stat-detail" id="val-sse-messages">0 messages delivered</span>
+  <div class="bento">
+    <div class="bento-grid">
+      <div class="stat-tile">
+        <span class="stat-tile-label">Cache hit ratio</span>
+        <div class="stat-tile-value" id="val-cache-ratio">0.0%</div>
+        <span class="stat-tile-foot" id="val-cache-hits">0 hits / 0 misses</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">Cached queries</span>
+        <div class="stat-tile-value" id="val-cache-entries">0</div>
+        <span class="stat-tile-foot">300s TTL, in memory</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">LLM spend</span>
+        <div class="stat-tile-value" id="val-llm-cost">$0.000000</div>
+        <span class="stat-tile-foot" id="val-llm-calls">0 calls · 0 tokens</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">Open streams</span>
+        <div class="stat-tile-value" id="val-sse-connections">0</div>
+        <span class="stat-tile-foot" id="val-sse-messages">0 messages delivered</span>
+      </div>
     </div>
   </div>
 </section>
@@ -107,18 +113,30 @@
         var db = t.database || {};
         var sse = t.sse || {};
 
-        document.getElementById("val-cache-ratio").textContent = (c.hit_ratio_percent || 0).toFixed(1) + "%";
-        document.getElementById("val-cache-hits").textContent = (c.hits || 0) + " hits / " + (c.misses || 0) + " misses";
+        // A ratio and an average over zero samples are not zero, they are unknown:
+        // "0.0%" next to "0 hits / 0 misses" reads as a broken cache rather than
+        // an idle one, so the empty states say so.
+        var lookups = (c.hits || 0) + (c.misses || 0);
+        document.getElementById("val-cache-ratio").textContent = lookups === 0
+          ? "\u2014"
+          : (c.hit_ratio_percent || 0).toFixed(1) + "%";
+        document.getElementById("val-cache-hits").textContent = lookups === 0
+          ? "no lookups yet"
+          : (c.hits || 0) + " hits \u00b7 " + (c.misses || 0) + " misses";
         document.getElementById("val-cache-entries").textContent = c.active_entries || 0;
 
         document.getElementById("val-llm-cost").textContent = "$" + (llm.estimated_cost_usd || 0).toFixed(6);
-        document.getElementById("val-llm-calls").textContent = (llm.total_calls || 0) + " calls (" + (llm.total_tokens || 0) + " tokens)";
-        document.getElementById("val-llm-latency").textContent = (llm.avg_latency_ms || 0).toFixed(1) + " ms";
+        document.getElementById("val-llm-calls").textContent = (llm.total_calls || 0) + " calls · " + (llm.total_tokens || 0) + " tokens";
+        document.getElementById("val-llm-latency").textContent = (llm.total_calls || 0) === 0
+          ? "\u2014"
+          : (llm.avg_latency_ms || 0).toFixed(1) + " ms";
 
         document.getElementById("val-sse-connections").textContent = sse.active_connections || 0;
         document.getElementById("val-sse-messages").textContent = (sse.total_messages_sent || 0) + " messages delivered";
 
-        document.getElementById("val-db-latency").textContent = (db.avg_duration_ms || 0).toFixed(2) + " ms";
+        document.getElementById("val-db-latency").textContent = (db.query_count || db.total_queries || 0) === 0 && !(db.avg_duration_ms)
+          ? "\u2014"
+          : (db.avg_duration_ms || 0).toFixed(2) + " ms";
         document.getElementById("val-db-slow").textContent = db.slow_queries || 0;
 
         var eventsContainer = document.getElementById("events-log");

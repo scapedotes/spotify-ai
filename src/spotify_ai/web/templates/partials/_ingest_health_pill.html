@@ -1,0 +1,27 @@
+{# S1 · the ingest rail's state as one pill, in the header on every page.
+
+   States, in the order they matter:
+     ok       every category is inside its interval
+     warn     at least one category is behind, and the title names it
+     unknown  the rail could not be read (the database is down), so the pill
+              says so instead of claiming health it cannot see
+#}
+{% if health is none %}
+<a class="app-status-pill" data-state="unknown" href="/settings#ingest"
+   title="The ingest rail could not be read">
+  <span class="app-status-dot" aria-hidden="true"></span>
+  Ingest unknown
+</a>
+{% elif stale %}
+<a class="app-status-pill" data-state="warn" href="/settings#ingest"
+   title="{% for entry in stale %}{{ entry.label }}{% if not loop.last %}, {% endif %}{% endfor %}">
+  <span class="app-status-dot" aria-hidden="true"></span>
+  Ingest · {{ stale | length }} stale
+</a>
+{% else %}
+<a class="app-status-pill" data-state="ok" href="/settings#ingest"
+   title="Every ingest category is inside its interval">
+  <span class="app-status-dot" aria-hidden="true"></span>
+  Ingest live
+</a>
+{% endif %}
