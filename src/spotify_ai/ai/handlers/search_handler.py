@@ -13,15 +13,17 @@ def normalize_quotes(text_val: str) -> str:
     """Normalize typographic quotes and apostrophes (`'`, `’`, `"`, `` ` ``, `‘`, `“`, `”`) to standard ASCII."""
     if not text_val:
         return ""
-    table = str.maketrans({
-        "’": "'",
-        "‘": "'",
-        "`": "'",
-        "“": '"',
-        "”": '"',
-        "′": "'",
-        "´": "'",
-    })
+    table = str.maketrans(
+        {
+            "’": "'",
+            "‘": "'",
+            "`": "'",
+            "“": '"',
+            "”": '"',
+            "′": "'",
+            "´": "'",
+        }
+    )
     return text_val.translate(table)
 
 
@@ -120,7 +122,9 @@ class ArtistSearchHandler(HandlerBase):
                     },
                 )
                 cols_by = list(res_by.keys())
-                rows_by = [dict(zip(cols_by, r, strict=False)) for r in res_by.fetchall()]
+                rows_by = [
+                    dict(zip(cols_by, r, strict=False)) for r in res_by.fetchall()
+                ]
                 if rows_by:
                     return rows_by
 

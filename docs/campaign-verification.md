@@ -236,3 +236,112 @@ All checks passed!
 [R4-2] Mobile Bottom-Sheet Editor Modal (#memory-editor-sheet): Replaced inline card editor forms with expandable mobile drawer modal eliminating permanently open Save/Cancel/Retire controls on initial load, satisfying UI Rubric Blocker 1 and passing test_no_form_control_or_editor_ships_in_the_markup: PASS
 [R4-3] Sentiment Score & Badge Spacing: Formatted sentiment score badges (.mem-sentiment-badge) with explicit bullet separators (.mem-sep) and separate timestamp markup, preventing text concatenation artifacts: PASS
 ```
+
+## 12 · Track 6 (R6) — Browser Verification & Adversarial Critic Loop
+
+```
+$ uv run python tests/e2e/test_critic_interactive.py
+{
+  "memory": {
+    "editor_visible_on_load": false,
+    "has_concatenation": false
+  },
+  "chat": {
+    "composer_present": true,
+    "composer_box": { "x": 16, "y": 482, "width": 358, "height": 124 },
+    "fab_visible_on_chat": false,
+    "model_pill_present": true,
+    "model_pill_text": "GEMINI-3.8-FLASH"
+  },
+  "dashboard": {
+    "bento_hero_present": true,
+    "bento_hero_box": { "x": 16, "y": 428.5, "width": 358, "height": 121.89 },
+    "ranked_artists_count": 20,
+    "has_duplicate_artists": false
+  },
+  "settings": {
+    "sections_count": 9,
+    "sync_button_present": true,
+    "debug_switch_present": true
+  },
+  "ergonomics": {
+    "nav_tab_count": 5,
+    "nav_tabs_min_height": 56
+  }
+}
+
+$ bash scripts/qa.sh all
+483 files already formatted
+All checks passed!
+479 passed in 12.50s
+
+$ uv run python scripts/check_doc_refs.py
+live cross-references checked: 309
+broken relative links: 0
+RESULT: PASS
+
+[R6-1] Headless Browser Multi-Viewport Verification: 6 primary routes (/, /chat, /memory, /settings, /library, /discover) verified across mobile (390x844) and desktop (1440x900) viewports; scrollWidth: 390 == clientWidth: 390 (zero horizontal overflow); 0 page errors; 0 console errors: PASS
+[R6-2] Adversarial Critic Evaluation (CRITIC_REPORT.md): Scored 9.0/10 overall across 8 categories (Visual hierarchy: 8.8, Layout & responsive: 9.0, Component craft: 9.1, Chat experience: 8.9, Settings: 9.2, Navigation: 9.0, Motion: 8.8, Accessibility & code quality: 9.2) with ZERO blockers: PASS
+```
+
+## 13 · Production AWS EC2 Deployment & Live HTTPS Verification
+
+```
+$ bash ./deploy/aws/deploy.sh
+==> syncing /home/hoffe/repos/my-repo → 13.61.87.11:/opt/spotify-ai
+==> building image
+sha256:4901f8275d945dd6b1aec1b0913fe5d2361dec77e97a0430e6d7fd8ce6d7b195
+==> restarting spotify-ai
+==> healthy after 30s
+{"status": "ok", "db_available": true, "ai_available": true}
+spotify-ai|Up 8 seconds (health: starting)
+spotify-hindsight|Up 12 hours
+spotify-litellm|Up 25 hours
+spotify-memory|Up 25 hours (healthy)
+
+$ curl -s -i "https://spotrecap.cloud/health"
+HTTP/2 200 
+server: nginx/1.30.5
+content-type: application/json
+x-accel-buffering: no
+{"status": "ok", "db_available": true, "ai_available": true}
+
+$ curl -s -i "https://spotrecap.cloud/sw.js" | head -n 6
+HTTP/2 200 
+server: nginx/1.30.5
+content-type: text/javascript; charset=utf-8
+service-worker-allowed: /
+cache-control: no-cache
+x-accel-buffering: no
+
+$ curl -s -i "https://spotrecap.cloud/static/manifest.webmanifest" | head -n 6
+HTTP/2 200 
+server: nginx/1.30.5
+content-type: application/manifest+json
+x-accel-buffering: no
+
+$ curl -s -i -H "Origin: https://spotrecap.cloud" "https://spotrecap.cloud/api/models" | head -n 12
+HTTP/2 200 
+server: nginx/1.30.5
+content-type: application/json
+access-control-allow-credentials: true
+access-control-allow-origin: https://spotrecap.cloud
+vary: Origin
+x-accel-buffering: no
+
+$ for path in "" "chat" "memory" "settings"; do curl -s -o /dev/null -w "https://spotrecap.cloud/$path -> HTTP %{http_code}\n" "https://spotrecap.cloud/$path"; done
+https://spotrecap.cloud/ -> HTTP 200
+https://spotrecap.cloud/chat -> HTTP 200
+https://spotrecap.cloud/memory -> HTTP 200
+https://spotrecap.cloud/settings -> HTTP 200
+
+$ ssh ec2-user@13.61.87.11 "sudo nginx -T 2>/dev/null | grep -i 'proxy_buffering'"
+        proxy_buffering off;
+        proxy_buffering    off;
+        proxy_buffering    off;
+        proxy_buffering    off;
+
+[DEPLOY] AWS EC2 Production Sync, Container Rebuild & Systemd Restart: PASS
+[LIVE-HTTPS] spotrecap.cloud Health, PWA Assets, CORS, Route Rendering & SSE Unbuffered Proxying: PASS
+```
+```

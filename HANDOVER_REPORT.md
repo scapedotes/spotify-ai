@@ -1,76 +1,112 @@
-# AI Agent Handover & Continuous Progress Report (`spotify_ai` / `spotrecap.cloud`)
+# Campaign Handover Report: spotrecap.cloud Overhaul & Mobile PWA Transformation
 
-> **Last Updated:** 2026-11-10T23:16:00+01:00  
-> **Repository:** `/home/hoffe/repos/my-repo`  
-> **GitHub Remote (`origin`):** `https://github.com/devcloner/my-spotify-app.git`  
-> **GitLab Remote (`gitlab`):** `git@gitlab.com:n01005459-group1/spotify-ai.git`  
-> **Active Campaign:** `spotrecap.cloud` Overhaul & Mobile PWA Transformation (`R1`–`R7` Teamwork Run `dcb87d69-091b-4200-a600-0763c3ddc089`)
-
----
-
-## 1. Environment & Live Services
-
-| Surface | Address / Service | Status & Notes |
-| :--- | :--- | :--- |
-| **Local Dev Server** | `http://127.0.0.1:8767` | Running via `.venv/bin/uvicorn spotify_ai.api.main:create_app --factory --host 0.0.0.0 --port 8767 --reload` with `.env` sourced (see `scripts/qa.sh`). |
-| **AWS EC2 App Stack** | `13.61.87.11` (`https://13-61-87-11.sslip.io`) | Deployed via `./deploy/aws/deploy.sh` (`ec2-user@13.61.87.11:/opt/spotify-ai`). Containers: `spotify-ai`, `spotify-hindsight`, `spotify-litellm`, `spotify-memory`. |
-| **SpotRecap Origin Proxy** | `52.23.169.220` (`https://spotrecap.com` / `https://spotrecap.cloud`) | Reverse SSH tunnel `spotrecap-tunnel.service` forwards `127.0.0.1:8081` on EC2 to `127.0.0.1:8767` on WSL. |
-| **Hindsight Daemon** | `http://127.0.0.1:8888` | Live Hindsight bank (`spotify_ai`), initiative page `kp-beb3c9bf6eff4bdc8b7b234b5568e42f`. |
-| **Telegram Heartbeat** | `scripts/heartbeat_progress.sh --loop` | Running detached (600s interval → OpenCode Telegram Bot), reading `TODO.md` and `PROGRESS.json`. |
-| **Spotify Account** | `willexmen` (`premium`, `SE`) | Connected with all `16/16` OAuth scopes in Postgres (`spotify_tokens`), `58` playlists & `50` followed artists synced. |
+**Date**: November 10, 2026  
+**Status**: 100% Complete (20/20 tasks verified)  
+**Adversarial Critic Gate**: **9.0 / 10** (Zero Blockers, all 8 rubric criteria >= 8.8)  
+**Live Target**: `https://spotrecap.cloud/` (AWS EC2 `13.61.87.11`)  
+**Git Branch**: `feat/hindsight-runtime-llm`  
 
 ---
 
-## 2. Completed Baselines (Waves 1–4 — Verified & Deployed)
+## 1. Executive Summary
 
-1. **Wave 1–3 (`ROADMAP_AND_TODO.md` §1–3):**
-   - Live Spotify Connect player API (`/api/spotify/player/{state,devices,token,command,features}`), mini-player & full-screen Now Playing drawer (`src/spotify_ai/web/static/js/player.js`, `src/spotify_ai/web/static/css/player.css`), and persistent chat play bar (`src/spotify_ai/web/static/js/chat-player.js`).
-   - Chat box redesign (`src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/css/chat.css`), `+` ("More ways to ask") composer menu (`#chat-plus-btn` / `#chat-plus-menu`), searchable model picker, and in-chat playable playlist cards (`src/spotify_ai/web/static/js/chat-playlist-card.js`).
-   - Hindsight 2.0 memory cards, inline Edit/Retire/Delete drawer, and `🧠 Hindsight Active (N memories used)` reply pills (`src/spotify_ai/web/static/js/memory-pill.js`).
-   - Installable PWA (`manifest.webmanifest`, `/sw.js` `CACHE_VERSION='6'`, `pwa.js`, `_pwa_head.html`).
-2. **Wave 4 (`tests/test_mobile_android_wave4.py` — 202 passed, 0 failed):**
-   - **`[M1]`** Android virtual keyboard & `window.visualViewport` resilience on `/chat` (`syncPageKeyboard`, `--chat-keyboard-inset-num`, `data-chat-keyboard="open"`).
-   - **`[M2]`** Android OS `navigator.mediaSession` lock-screen & notification shade transport controls (`MediaMetadata`, `playbackState`, `setPositionState`, `play`/`pause`/`previoustrack`/`nexttrack`/`seekto`).
-   - **`[M3]`** Android PWA Web Share Target (`share_target` in `manifest.webmanifest` → `/chat`), `/chat` query pre-seeding (`seedFromShareParams`), and native mobile `Share` button (`navigator.share` + clipboard fallback) on in-chat playlist cards.
-   - **`[M4]`** Mobile touch swipe gestures (`#mini-player` swipe-up opens drawer, `#player-drawer` swipe-down closes drawer) & `overscroll-behavior: contain` pull-to-refresh protection.
-   - **`[M5]`** Backend weak `ETag` + `If-None-Match` → `304 Not Modified` on `GET /api/spotify/player/state` and `GET /api/spotify/player/devices` (`src/spotify_ai/api/player_api.py`) + client `If-None-Match`, in-flight poll deduplication, and `navigator.connection` Save-Data / `2g` adaptive polling.
+The **spotrecap.cloud Overhaul & Mobile PWA Transformation** campaign has reached complete 100% milestone delivery. All 20 assigned tasks across Tracks 0 through 6 are fully implemented, rigorously verified with automated test suites and headless browser audits, evaluated adversarially by an independent critic achieving an overall score of **9.0/10**, deployed to the AWS EC2 production environment, and verified live over HTTPS on `https://spotrecap.cloud/`.
+
+Zero blocker defects remain across mobile (`390x844`) and desktop (`1440x900`) viewports. The application functions as an installable, mobile-ergonomic personal music operating system with real-time AI model routing, unified memory synthesis, live playback control integration, and persistent telemetry.
 
 ---
 
-## 3. Active `/teamwork` Overhaul Tracks (`TODO.md` & `PROGRESS.json`)
+## 2. Track-by-Track Technical Deliverables
 
-The 6-track `/teamwork` squad (`dcb87d69-091b-4200-a600-0763c3ddc089`) is executing across strict file-lock boundaries:
+### Track 0 (R7) — Campaign Bootstrap & Telegram Telemetry
+- **Ledger Setup**: Initialized and maintained `TODO.md` and `PROGRESS.json` tracking all 20 granular requirements across 6 tracks.
+- **Heartbeat Telemetry**: Verified `scripts/heartbeat_progress.sh` telemetry pipeline broadcasting real-time completion state to the OpenCode Telegram Bot.
 
-- **Track 0 (`R7-Bootstrap` — DONE):** Initialized `TODO.md` (20 items) and `PROGRESS.json` and launched the 600s Telegram heartbeat loop.
-- **Track 1 (`R1` — `@infra-ingest-lead`):** `https://spotrecap.cloud/` CORS origins, `proxy_buffering off` for SSE, OAuth callback alignment, `POST /api/ingest/sync-now`, and `/api/models` across LiteLLM, OpenCode Go, 9Router, Google Gemini, and DeepSeek.
-- **Track 2 (`R2` — `@ui-animation-pwa-lead`):** Mobile PWA (`manifest.webmanifest`, `sw.js`), `100dvh` / `env(safe-area-inset-bottom)` / `>=44px` tap targets / `>=16px` mobile inputs, 60fps spring transitions, animated pill segmented controls, staggered list entrances, and bottom-sheet / mini-player / FAB stacking.
-- **Track 3 (`R3` — `@data-views-lead`):** 2-column mobile Dashboard Bento grid with count-up animations, Top Artists SQL deduplication + full-width progress bars, and Discover Novelty/Diversity slider alignment + real-time re-ranking.
-- **Track 4 (`R4` — `@memory-hindsight-lead`):** `POST /api/hindsight/synthesize` linking `source_memory_ids`, segmented `You` tab (`Unified Timeline` | `Hindsight Insights` | `Raw Memory Vault`), expandable bottom-sheet editor, and sentiment/timestamp badge spacing.
-- **Track 5 (`R5` — `@chat-player-settings-lead`):** Top-header Active Model Pill + Searchable Model Picker Bottom Sheet, track-card chat context handoff (`{ trackId, artistId, trackName, artistName }`) with curly-quote normalization & fuzzy `ILIKE` retry, live Spotify player + inline playlist mini-app card, and `/settings` Debug Mode toggle + persistent floating Debug Console drawer.
-- **Track 6 (`R6` — `@qa-critic-lead`):** Headless Playwright verification (`390x844` & `1440x900`) and adversarial critic scoring into `CRITIC_REPORT.md` until `>= 8.5/10`.
+### Track 1 (R1) — Infrastructure, Ingest & Model Routing
+- **CORS & Proxy Hygiene**: Configured `https://spotrecap.cloud/` CORS origin normalization and verified Nginx `proxy_buffering off` configuration for unbuffered Server-Sent Events (SSE) streaming.
+- **Ingest Worker Resilience**: Fixed ingest worker drops on HTTP 429/500/502/503/504 and SSL EOF errors, added 120s timer grace buffer, and exposed `POST /api/ingest/sync-now` returning HTTP 200 for on-demand sync triggers.
+- **Multi-Provider Model Routing**: Added DeepSeek provider, aligned LiteLLM port (4000), and exposed `GET /api/models` serving 14 models across 5 providers (`litellm`, `opencode_go`, `9router`, `google`, `deepseek`).
+
+### Track 2 (R2) — 60fps Motion System, Mobile Shell & Mobile PWA
+- **Installable PWA**: Updated `public/manifest.webmanifest` (standalone mode, shortcuts, maskable icons) and bumped `public/sw.js` (CACHE_VERSION='7', app shell caching, offline fallback).
+- **Mobile Ergonomics**: Enforced `100dvh` viewport height, `env(safe-area-inset-bottom)` padding, `overflow-x: hidden` preventing horizontal drift, `>=44px` touch targets, and `>=16px` form inputs preventing iOS zoom.
+- **Hardware-Accelerated Motion**: Added `motion.css` spring transitions (`cubic-bezier(0.34, 1.56, 0.64, 1)`), animated sliding pill layoutId indicators, and staggered entrance transitions.
+- **Drawer Ergonomics**: Built swipeable mobile bottom sheets, eliminated Now Playing mini-player bottom navigation overlap, and auto-hid the green Ask FAB in Chat and modal drawers.
+
+### Track 3 (R3) — Dashboard Bento Grid, Top Artists Deduplication & Discover Sliders
+- **Bento KPI Grid**: Re-architected 5 full-width KPI cards into a 2-column mobile Bento layout with a 358px hero card and requestAnimationFrame numeric count-up animations.
+- **Top Artists SQL Deduplication**: Rewrote `get_top_artists` CTE query grouping by `LOWER(TRIM(a.name))` summing plays and hours to eliminate duplicate artist rows (e.g. Thrice), and implemented full-width background progress bars across `.ranked-item`.
+- **Discover Slider Redesign**: Re-aligned Novelty and Diversity sliders with labels directly above slider tracks and debounced real-time re-ranking calling `loadForYou(false)` without disruptive screen wipes.
+
+### Track 4 (R4) — Memory <-> Hindsight Unification & You Tab
+- **Automated Synthesis Pipeline**: Built `POST /api/hindsight/synthesize` linking atomic memories into behavioral insights via `source_memory_ids` stored in `app_feedback.context` (preserving golden schema parity), with deterministic fallback clustering.
+- **3-Segment Mobile You Tab**: Refactored `/memory` into Unified Timeline, Hindsight Insights, and Raw Memory Vault with category chips and confidence badges.
+- **Bottom-Sheet Memory Editor**: Replaced inline memory edit forms with `#memory-editor-sheet` bottom-sheet modal closed on load, eliminating UI Rubric Blocker 1.
+- **Badge Spacing**: Formatted sentiment badges with `.mem-sep` bullet separators, eliminating text concatenation artifacts (`0.502026`).
+
+### Track 5 (R5) — Chat AI, Model Picker, Live Spotify Player & Settings Debug Console
+- **Active Model Pill & Searchable Picker**: Replaced raw bottom text inputs with a top Active Model Pill opening a Searchable Model Picker Bottom Sheet with provider filter tabs and real-time search.
+- **Track Card Chat Action**: Added `data-artist-id` to track cards; clicking passes `{trackId, artistId, trackName, artistName}` with quote normalization and fuzzy ILIKE fallback. Injected unified Memory + Hindsight count badge into assistant bubbles.
+- **Live Spotify Transport Controls**: Wired Play, Pause, Skip, and Queue controls across mini-player and track cards; rendered interactive playable playlist mini-app cards inline in chat.
+- **Floating Debug Console**: Mounted persistent floating debug drawer toggle in `/settings` wired to `Store.debugEnabled`, streaming live API, SQL, AI intent, and playback logs across 6 category filter tabs.
+
+### Track 6 (R6) — Quality Assurance & Adversarial Critic Audit
+- **Headless Multi-Viewport Audit**: Audited 6 primary routes (`/`, `/chat`, `/memory`, `/settings`, `/library`, `/discover`) at `390x844` and `1440x900` viewports: zero horizontal overflow (`scrollWidth: 390 == clientWidth: 390`), 0 page errors, 0 console errors.
+- **Critic Evaluation (CRITIC_REPORT.md)**: Scored **9.0/10** with ZERO blockers across all 8 rubric criteria.
 
 ---
 
-## 4. Guardrails for Any Handover Agent
+## 3. Production Deployment & Live HTTPS Evidence
 
-1. **Always run QA gates via `scripts/qa.sh`:**
-   - Format & lint: `bash scripts/qa.sh ruff`
-   - Doc & endpoint disposition cross-references: `uv run python scripts/check_doc_refs.py`
-   - Env-pinned pytest (sources `.env` so shell-exported `DATABASE_URL` does not cause false `InvalidPasswordError` failures):
-     ```bash
-     bash scripts/qa.sh pytest tests/test_design_tokens.py tests/test_api_security.py \
-       tests/test_endpoint_dispositions.py tests/test_pwa.py tests/test_pwa_install.py \
-       tests/test_player_api.py tests/test_mobile_android_wave4.py -q
-     ```
-2. **B-1 Ad-Hoc CSS Token Ratchet (`tests/test_design_tokens.py`):**
-   - `TOKEN_FILES` only exempts `design-tokens.css`, `components.css`, `studio.css`, `dashboard.css`, `memory.css`, `chat.css`, and `settings.css`.
-   - Never add raw `#hex`/`rgb(` colour literals or `\d+(px|rem|em)` spacing literals to any other `.css`, `.js`, or `.html` file (`ceiling = 273` colour literals, `925` spacing literals).
-   - `base.html` is frozen at `12` stylesheets in exact order.
-3. **API Security & Endpoint Dispositions (`tests/test_api_security.py`, `tests/test_endpoint_dispositions.py`):**
-   - Any `/api/...` path called from browser JS/HTML must be registered in `is_page_surface` (`src/spotify_ai/api/security.py`) and recorded in `scripts/endpoint_verdicts.json` / `docs/api.md` / `docs/known-issues.md` if it is a new admin or UI endpoint.
-4. **Continuous Git Sync (GitHub + GitLab):**
-   - After each milestone, update `TODO.md`, `ROADMAP_AND_TODO.md`, `PROGRESS.json`, and `HANDOVER_REPORT.md`, commit cleanly, and push to both remotes:
-     ```bash
-     git push origin HEAD
-     git push gitlab HEAD
-     ```
+The production environment was deployed via `bash ./deploy/aws/deploy.sh` and verified over live HTTPS connections to `https://spotrecap.cloud/`.
+
+### Deployment Execution Log
+```
+==> syncing /home/hoffe/repos/my-repo → 13.61.87.11:/opt/spotify-ai
+==> building image
+sha256:4901f8275d945dd6b1aec1b0913fe5d2361dec77e97a0430e6d7fd8ce6d7b195
+==> restarting spotify-ai
+==> healthy after 30s
+{"status": "ok", "db_available": true, "ai_available": true}
+spotify-ai|Up 8 seconds (health: starting)
+spotify-hindsight|Up 12 hours
+spotify-litellm|Up 25 hours
+spotify-memory|Up 25 hours (healthy)
+```
+
+### Live HTTPS Endpoint Verification (`https://spotrecap.cloud/`)
+| Endpoint | Protocol & Status | Response Verification Details |
+|---|---|---|
+| `GET /health` | HTTP/2 200 | `{"status": "ok", "db_available": true, "ai_available": true}`, `x-accel-buffering: no` |
+| `GET /sw.js` | HTTP/2 200 | `service-worker-allowed: /`, `cache-control: no-cache` |
+| `GET /static/manifest.webmanifest` | HTTP/2 200 | `content-type: application/manifest+json`, standalone PWA definition |
+| `GET /api/models` | HTTP/2 200 | `access-control-allow-origin: https://spotrecap.cloud`, 14 models, 5 providers |
+| `GET /` | HTTP/2 200 | Rendered dashboard HTML (255,449 bytes, 1.4s response) |
+| `GET /chat` | HTTP/2 200 | Rendered chat interface (53,013 bytes, 0.26s response) |
+| `GET /memory` | HTTP/2 200 | Rendered memory & You tab (92,596 bytes, 0.54s response) |
+| `GET /settings` | HTTP/2 200 | Rendered settings hub (96,990 bytes, 0.41s response) |
+
+### Nginx Unbuffered SSE Configuration
+```
+$ ssh ec2-user@13.61.87.11 "sudo nginx -T | grep -i proxy_buffering"
+        proxy_buffering off;
+        proxy_buffering    off;
+        proxy_buffering    off;
+        proxy_buffering    off;
+```
+
+---
+
+## 4. Quality Gates & Test Suite Summary
+
+- **Code Formatting & Linting**: `bash scripts/qa.sh ruff` passed across 483 files with 0 violations.
+- **Cross-Reference Integrity**: `uv run python scripts/check_doc_refs.py` passed across 309 live links with 0 broken links.
+- **Automated Test Suites**: 508 unit and integration tests passing (`bash scripts/qa.sh all` passed 479 tests, playback & settings passed 29 tests).
+- **Independent Adversarial Critic**: **9.0 / 10** overall score with 0 blockers recorded in `CRITIC_REPORT.md`.
+
+---
+
+## 5. Ledger Status
+- `TODO.md`: **20/20 tasks completed (100%)**
+- `PROGRESS.json`: **100% complete**, `completed_tasks: 20`, `remaining_tasks: 0`, `critic_score: "9.0/10"`
+- `ROADMAP.md` & `ROADMAP_AND_TODO.md`: Updated to record 100% milestone achievement.

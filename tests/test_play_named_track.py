@@ -226,4 +226,3 @@ async def test_resolve_one_fuzzy_fallback_resolves_apostrophes() -> None:
     assert resolved["uri"] == "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
     assert resolved["source"] == "catalogue"
     assert db.execute.call_count == 2
-

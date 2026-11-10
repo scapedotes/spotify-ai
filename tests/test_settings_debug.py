@@ -141,4 +141,3 @@ def test_mini_player_has_live_transport_controls() -> None:
     assert 'id="mp-play"' in page_html
     assert 'id="mp-next"' in page_html
     assert 'id="mp-queue"' in page_html
-

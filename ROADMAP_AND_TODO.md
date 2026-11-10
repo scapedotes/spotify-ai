@@ -157,6 +157,18 @@ Shared-but-frozen for everyone: `base.html`, `css/design-tokens.css`, `css/compo
 - [x] **M5** Backend `ETag` / `304 Not Modified` conditional responses on `GET /api/spotify/player/state` & `GET /api/spotify/player/devices` (`player_api.py`) + client `If-None-Match`, in-flight poll deduplication, and `navigator.connection` Save-Data / slow-radio adaptive polling (`player.js`).
 - [x] **M6** Wave 4 unit + Playwright 390×844 mobile browser E2E verification + AWS `13.61.87.11` deployment.
 
+### Wave 5 — Full-Stack Overhaul & Mobile PWA Transformation (Tracks R1–R7)
+
+- [x] **R0** Campaign bootstrap, ledger initialization, and 10-minute Telegram heartbeat daemon (`scripts/heartbeat_progress.sh`).
+- [x] **R1** Infrastructure & Ingest: CORS web origin normalization, Nginx `proxy_buffering off` for SSE, Spotify OAuth callback alignment, ingest resilience with `POST /api/ingest/sync-now`, and multi-provider model routing across 5 providers (14 models).
+- [x] **R2** Mobile PWA & 60fps Motion: Installable PWA manifest & Service Worker v7 offline caching, viewport layout ergonomics (100dvh, safe area, no horizontal overflow), hardware-accelerated spring animations, sliding pill indicator, and bottom sheet drawers.
+- [x] **R3** Dashboard Bento & Data Views: 2-column mobile Bento KPI grid with count-ups, Top Artists SQL CTE deduplication (eliminating duplicate artist rows), full-width background progress bars, and Discover novelty/diversity real-time re-ranking.
+- [x] **R4** Memory & Hindsight: Automated memory synthesis pipeline (`POST /api/hindsight/synthesize`), 3-segment You tab (Timeline, Hindsight Insights, Raw Memory Vault), collapsed read-only cards with bottom-sheet editor modal (#memory-editor-sheet), and fixed timestamp/sentiment spacing.
+- [x] **R5** Chat AI & Live Player: Searchable Model Picker bottom sheet with Active Model Pill, track card chat context injection with quote normalization and fuzzy search, live Spotify transport controls, playable playlist mini-app cards, and persistent floating debug console drawer.
+- [x] **R6** Quality & Critic Verification: Playwright multi-viewport verification suite across mobile (390×844) and desktop (1440×900), adversarial critic evaluation achieving **9.0/10** with ZERO blockers (`CRITIC_REPORT.md`).
+- [x] **R7** Deployment & Closeout: AWS EC2 (`13.61.87.11`) production deployment, live HTTPS endpoint verification on `https://spotrecap.cloud/`, and 100% handover documentation (`HANDOVER_REPORT.md`).
+
+
 ---
 
 ## 3 · What "100%" means for this campaign (the finish line, stated up front)

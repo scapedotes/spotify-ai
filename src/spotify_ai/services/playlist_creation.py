@@ -382,15 +382,17 @@ def normalize_quotes(text: str) -> str:
     """Normalize typographic quotes and apostrophes (`'`, `’`, `"`, `` ` ``, `‘`, `“`, `”`) to ASCII."""
     if not text:
         return ""
-    table = str.maketrans({
-        "’": "'",
-        "‘": "'",
-        "`": "'",
-        "“": '"',
-        "”": '"',
-        "′": "'",
-        "´": "'",
-    })
+    table = str.maketrans(
+        {
+            "’": "'",
+            "‘": "'",
+            "`": "'",
+            "“": '"',
+            "”": '"',
+            "′": "'",
+            "´": "'",
+        }
+    )
     return text.translate(table)
 
 
@@ -552,8 +554,14 @@ async def _resolve_one(
             )
             if retry_res.status_code == 200:
                 retry_body = retry_res.json()
-                retry_tracks = retry_body.get("tracks") if isinstance(retry_body, dict) else None
-                items = retry_tracks.get("items") if isinstance(retry_tracks, dict) else None
+                retry_tracks = (
+                    retry_body.get("tracks") if isinstance(retry_body, dict) else None
+                )
+                items = (
+                    retry_tracks.get("items")
+                    if isinstance(retry_tracks, dict)
+                    else None
+                )
         except Exception:  # noqa: BLE001
             pass
     if not items:

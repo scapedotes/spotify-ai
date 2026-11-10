@@ -79,6 +79,8 @@ UI_ACTION_API_PATHS = (
     # settings.html — "Disconnect" forgets the active account's stored token.
     # POST, our own button, reversible by signing in again.
     "/api/spotify/disconnect",
+    # memory.html — "Synthesize" pipeline button.
+    "/api/hindsight/synthesize",
 )
 
 
@@ -121,6 +123,8 @@ UI_READONLY_API_PATHS = (
     # token was granted, when it expires and whether /v1/me still proves it.
     # Metadata only; the token value is never in the answer.
     "/api/spotify/connection",
+    # chat.html — available models across providers for model picker
+    "/api/models",
 )
 
 

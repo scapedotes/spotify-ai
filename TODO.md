@@ -42,5 +42,6 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 
 ## Track 6: R6 — Browser Subagent & Adversarial Critic Loop (@qa-critic-lead)
 
-- [ ] [R6-1] Execute automated headless browser verification across mobile (`390x844`) and desktop (`1440x900`) viewports with zero errors.
-- [ ] [R6-2] Run adversarial critic loop and update `CRITIC_REPORT.md` until independent score reaches >= 8.5/10.
+- [x] [R6-1] Execute automated headless browser verification across mobile (`390x844`) and desktop (`1440x900`) viewports with zero errors.
+- [x] [R6-2] Run adversarial critic loop and update `CRITIC_REPORT.md` until independent score reaches >= 8.5/10.
+

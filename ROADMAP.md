@@ -9,6 +9,9 @@ repro commands), `docs/deployment-status.md` (live Google Cloud state), `docs/me
 (the memory decision) and `docs/image-inspiration-inventory.md` (what the 18 reference screenshots
 contain, image by image — this document cites it as `IMG-n`).
 
+> **Campaign Update (2026-11-10)**: The 6-track Full-Stack Overhaul & Mobile PWA Transformation campaign (Tracks R1–R7) is **100% complete** (20/20 tasks). Independent adversarial critic evaluation achieved **9.0/10** with zero blockers (see `CRITIC_REPORT.md`), and the release is live-deployed on AWS EC2 (`13.61.87.11`) serving `https://spotrecap.cloud/`. Full handover in `HANDOVER_REPORT.md`.
+
+
 ## 0. What changed from v2, and why
 
 v2 was organised as *"fix the cloud, then add features"*. That ordering was right and is kept. Three
