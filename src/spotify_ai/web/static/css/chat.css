@@ -188,7 +188,8 @@
   font-size: var(--font-size-2xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  min-height: var(--space-lg);
+  /* It is the only way into the model picker, so it clears the tap floor. */
+  min-height: var(--tap-min);
   text-align: left;
 }
 

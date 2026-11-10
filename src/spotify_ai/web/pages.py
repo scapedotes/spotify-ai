@@ -1260,6 +1260,17 @@ async def page_insights(
         None,
         what="stats_home",
     )
+    # C-22 · the monthly trend is the page's window too.  It read the whole
+    # archive while every sibling card honoured the selector, so ?period=7d
+    # showed three month-buckets under a seven-day label.
+    windowed_monthly = await _safe(
+        request,
+        lambda: service.monthly_trend(period_days=context["period"]),
+        None,
+        what="monthly_trend",
+    )
+    if windowed_monthly is not None:
+        data = data.model_copy(update={"monthly_trend": windowed_monthly})
     # The page's KPI bento must speak the same window as its ranked lists: it
     # used to render lifetime totals under a "· 7 days" label while the lists
     # below were windowed (round-4 critic, major).

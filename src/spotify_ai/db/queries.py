@@ -793,24 +793,33 @@ def get_timespan_years() -> TextClause:
     )
 
 
-def get_monthly_trend() -> TextClause:
-    """Return monthly play counts and hours over all history.
+def get_monthly_trend(days: int | None = None) -> TextClause:
+    """Return monthly play counts and hours.
 
-    Groups ``listening_history`` by year-month.
+    Groups ``listening_history`` by year-month.  ``days`` keeps the rows whose
+    play fell inside that window, so a page at ``?period=7d`` draws one bucket
+    instead of the whole archive — the card is the page's window or it is a
+    second, unlabelled window on the same screen.
     Columns: year_month, plays, hours
     """
+    where = ""
+    params: dict[str, object] = {}
+    if days is not None:
+        where = "WHERE lh.ts >= NOW() - make_interval(days => :days)"
+        params["days"] = int(days)
     return text(
-        """
+        f"""
         SELECT
             TO_CHAR(lh.ts, 'YYYY-MM')                                          AS year_month,
             CAST(DATE_TRUNC('month', lh.ts) AS DATE)                                   AS month_start,
             COUNT(*)                                                           AS plays,
             COALESCE(SUM(lh.ms_played), 0) / 3600000.0                        AS hours
         FROM listening_history lh
+        {where}
         GROUP BY DATE_TRUNC('month', lh.ts), TO_CHAR(lh.ts, 'YYYY-MM')
         ORDER BY month_start
         """
-    )
+    ).bindparams(**params)
 
 
 def get_day_of_week_breakdown() -> TextClause:

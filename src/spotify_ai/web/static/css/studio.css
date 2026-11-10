@@ -1841,17 +1841,16 @@ body .mem-filters.is-scrollable:not(.is-scrolled-end) {
 /* The library's sort/filter menus and the track-filter menus are the densest
    control cluster in the app and were rendering 34px rows — under the 44px tap
    floor the rest of the shell keeps. */
-@media (max-width: 767px) {
-  body .library-sheet-option,
-  body .track-filters-option,
-  body .library-sheet-option a,
-  body .track-filters-option a {
-    min-block-size: 44px;
-    /* A 3-column grid lands on 43.97px; the floor is a floor. */
-    min-inline-size: 44px;
-    display: flex;
-    align-items: center;
-  }
+body .library-sheet-option,
+body .track-filters-option,
+body .library-sheet-option a,
+body .track-filters-option a {
+  /* A 3-column grid lands on 43.97px; the floor is a floor.  These menus are
+     pointer targets on a desktop too, so the rule is not phone-only. */
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  display: flex;
+  align-items: center;
 }
 
 /* A select with ``appearance: none`` and no caret reads as a static value: the
@@ -1956,4 +1955,41 @@ body .ui-badge {
     flex: 1 1 auto;
     inline-size: 100%;
   }
+}
+
+/* A horizontally scrollable strip has to look scrollable: the section bar ran
+   its last chip off the right edge with the scrollbar hidden, so "SETTINGS" and
+   "TIME MACHINE" read as clipped rather than as one swipe away. */
+@media (max-width: 767px) {
+  body .section-bar {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+  }
+}
+
+/* Every disclosure row in the page body is a primary control, not a caption. */
+body main summary {
+  min-block-size: var(--tap-min);
+  display: flex;
+  align-items: center;
+}
+
+/* The last sub-11px holdouts on /insights: the profile ratio labels and the
+   listening-journal legend, both 0.72rem against a 14px root (10.08px). */
+body .profile-stat-label,
+body .ij-legend li,
+body .ij-legend span {
+  font-size: max(11px, var(--font-size-2xs));
+}
+
+/* Two last tap floors: the chat rail's model summary (a 24px disclosure that is
+   the only way into the model picker) and the desktop sidebar links (40px). */
+body .ui-chat-model-summary {
+  min-block-size: var(--tap-min);
+  display: flex;
+  align-items: center;
+}
+
+body .sidebar-link {
+  min-block-size: var(--tap-min);
 }

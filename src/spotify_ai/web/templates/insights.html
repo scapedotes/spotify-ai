@@ -131,7 +131,10 @@
         </div>
       </div>
       {% else %}
-      <p class="empty-state">No monthly trend data available.</p>
+      <p class="empty-state">
+        No plays in {{ period_label|default('this window') }} — the chart draws
+        the months inside the period you picked.
+      </p>
       {% endif %}
     </div>
   </div>

@@ -3377,17 +3377,19 @@ class AnalyticsService:
             profile_note=None if profile_version is not None else NO_PROFILE_NOTE,
         )
 
-    async def monthly_trend(self) -> list[MonthlyTrend]:
-        """Return monthly play counts and hours over all history.
+    async def monthly_trend(self, period_days: int | None = None) -> list[MonthlyTrend]:
+        """Return monthly play counts and hours.
 
-        Results are cached for 300 seconds (configurable via
-        ``global_query_cache``).
+        ``period_days`` restricts the buckets to the page's window; ``None``
+        means all history.  Results are cached for 300 seconds (configurable via
+        ``global_query_cache``), keyed by the window so a 7-day page cannot be
+        served the all-history buckets.
         """
-        key = self._cache_key("monthly_trend")
+        key = self._cache_key("monthly_trend", period_days=period_days)
         cached = global_query_cache.get(key)
         if cached is not None:
             return cached
-        rows = await self._fetch_all(get_monthly_trend())
+        rows = await self._fetch_all(get_monthly_trend(period_days))
         results = [
             MonthlyTrend(
                 year_month=r["year_month"],
