@@ -98,6 +98,7 @@
          actions (tests/test_action_row.py), and a chat seed is not one of
          them. -#}
      data-track-seed-id="{{ _link.track_id or '' }}"
+     data-track-seed-artist-id="{{ _link.artist_id or '' }}"
      data-track-seed-name="{{ _name }}"
      data-track-seed-artist="{{ _artist }}">
   {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _link.track_id or '' }}">Add to queue</button>
@@ -109,7 +110,9 @@
       what "pre-seeded with that track's context" means — the sheet posts a
       question naming this track, in the owner's own thread. -#}
   <button type="button" class="ui-btn ui-btn-ghost ui-track-ask" data-track-ask data-testid="track-ask"
-          data-track-id="{{ _link.track_id or '' }}" data-track-name="{{ _name }}" data-track-artist="{{ _artist }}"
+          data-track-id="{{ _link.track_id or '' }}"
+          data-artist-id="{{ _link.artist_id or '' }}"
+          data-track-name="{{ _name }}" data-track-artist="{{ _artist }}"
           aria-label="Ask the assistant about {{ _name }}{% if _artist %} by {{ _artist }}{% endif %}">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
   </button>

@@ -53,6 +53,7 @@
   // keeps the one in-page copy so every surface on the document agrees, and
   // attaches the choice to each turn as ``provider``/``model``.
   var LLM_URL = "/api/system/llm";
+  var MODELS_URL = "/api/models";
   var LLM_TEST_URL = "/api/system/llm/test";
   var LLM_CLEAR_KEY_URL = "/api/system/llm/key/clear";
   // LLM-1 · reachability of the three rails, for the header chips' tooltip.
@@ -69,18 +70,13 @@
     unknown: "unknown",
   };
 
-  // S3 · the model picker's provider tabs.  Each tab is a *view* over the
-  // registry ``GET /api/system/llm`` already returns — there is no second
-  // catalogue here, so a provider the registry gains appears under a tab
-  // without a code change.  The match is a substring test over the provider
-  // key, its label and its default model, because that is all the registry
-  // states; a provider that matches nothing lands under "Other" rather than
-  // disappearing.
+  // S3 & R5 · the model picker's provider tabs.
   var MODEL_TABS = [
+    { key: "all", label: "All", match: /.*/ },
     { key: "litellm", label: "LiteLLM", match: /litellm/i },
-    { key: "opencode", label: "OpenCode Go", match: /opencode/i },
+    { key: "opencode_go", label: "OpenCode Go", match: /opencode/i },
     { key: "9router", label: "9Router", match: /9router|nine[ _-]?router/i },
-    { key: "gemini", label: "Gemini", match: /gemini|google|vertex/i },
+    { key: "google", label: "Google", match: /google|gemini|vertex/i },
     { key: "deepseek", label: "DeepSeek", match: /deepseek/i },
   ];
 
@@ -132,6 +128,12 @@
 
   /** Human label for a registry key, falling back to the key itself. */
   function providerLabel(provider) {
+    var p = String(provider || "").toLowerCase();
+    if (p === "litellm") return "LiteLLM";
+    if (p === "opencode_go" || p === "opencode") return "OpenCode Go";
+    if (p === "9router") return "9Router";
+    if (p === "google" || p === "gemini") return "Google";
+    if (p === "deepseek") return "DeepSeek";
     var list = providerRegistry || [];
     for (var i = 0; i < list.length; i++) {
       if (list[i].provider === provider) return list[i].label;
@@ -1083,6 +1085,9 @@
         ? providerLabel(selection.provider) + " · " + selection.model
         : "deployment default" + (defaultModel ? " · " + defaultModel : "");
       if (modelCurrentEl) modelCurrentEl.textContent = label;
+      root.querySelectorAll('[data-chat-role="model-current"]').forEach(function (el) {
+        el.textContent = label;
+      });
       if (selection && modelProvider) modelProvider.value = selection.provider;
       if (selection && modelIdEl) modelIdEl.value = selection.model;
       if (modelKeyEl) {
@@ -1110,31 +1115,79 @@
         var stored = readStoredModel();
         if (stored) announceModel(stored);
       }
-      return fetch(LLM_URL, { headers: { Accept: "application/json" } })
+      return fetch(MODELS_URL, { headers: { Accept: "application/json" } })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
           return response.json();
         })
         .then(function (data) {
-          providerRegistry = data.providers || [];
-          defaultModel = (data.default && data.default.model) || "";
-          fillProviders(providerRegistry);
-          var picked = data.selection
-            ? data.selection.provider
-            : (data.default && data.default.provider) || "";
-          var spec = providerSpec(picked);
-          if (modelProvider && picked) modelProvider.value = picked;
-          if (modelIdEl && !data.selection && spec) {
-            modelIdEl.value = spec.default_model || "";
+          if (data && Array.isArray(data.models)) {
+            var providersMap = {};
+            data.models.forEach(function (m) {
+              var p = m.provider || "litellm";
+              if (!providersMap[p]) {
+                providersMap[p] = {
+                  provider: p,
+                  label: providerLabel(p) || p,
+                  default_model: m.id,
+                  models: [],
+                };
+              }
+              if (providersMap[p].models.indexOf(m.id) === -1) {
+                providersMap[p].models.push(m.id);
+              }
+            });
+            (data.providers || []).forEach(function (p) {
+              if (!providersMap[p]) {
+                providersMap[p] = {
+                  provider: p,
+                  label: providerLabel(p) || p,
+                  default_model: "",
+                  models: [],
+                };
+              }
+            });
+            providerRegistry = Object.keys(providersMap).map(function (k) {
+              return providersMap[k];
+            });
+            if (data.current_selection) {
+              announceModel(data.current_selection);
+            }
+            syncModelControls();
+            paintModelTabs();
+            paintModelOptions();
+            return data;
           }
-          announceModel(data.selection);
-          syncModelControls();
-          paintModelTabs();
-          paintModelOptions();
-          return data;
+          throw new Error("Invalid models structure");
+        })
+        .catch(function () {
+          // Fallback to /api/system/llm
+          return fetch(LLM_URL, { headers: { Accept: "application/json" } })
+            .then(function (response) {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return response.json();
+            })
+            .then(function (data) {
+              providerRegistry = data.providers || [];
+              defaultModel = (data.default && data.default.model) || "";
+              fillProviders(providerRegistry);
+              var picked = data.selection
+                ? data.selection.provider
+                : (data.default && data.default.provider) || "";
+              var spec = providerSpec(picked);
+              if (modelProvider && picked) modelProvider.value = picked;
+              if (modelIdEl && !data.selection && spec) {
+                modelIdEl.value = spec.default_model || "";
+              }
+              announceModel(data.selection);
+              syncModelControls();
+              paintModelTabs();
+              paintModelOptions();
+              return data;
+            });
         })
         .catch(function (err) {
-          setModelStatus("Could not load providers: " + err.message, "error");
+          setModelStatus("Could not load models: " + err.message, "error");
           return null;
         });
     }
@@ -1305,28 +1358,34 @@
 
     /** The tab a registry row belongs to. */
     function modelTabFor(row) {
+      var p = String(row.provider || "").toLowerCase();
+      if (p === "litellm") return "litellm";
+      if (p === "opencode_go" || p === "opencode") return "opencode_go";
+      if (p === "9router") return "9router";
+      if (p === "google" || p === "gemini") return "google";
+      if (p === "deepseek") return "deepseek";
       var haystack = [row.provider, row.label, row.default_model]
         .join(" ")
         .toLowerCase();
       for (var i = 0; i < MODEL_TABS.length; i++) {
-        if (MODEL_TABS[i].match.test(haystack)) return MODEL_TABS[i].key;
+        if (MODEL_TABS[i].key !== "all" && MODEL_TABS[i].match.test(haystack)) {
+          return MODEL_TABS[i].key;
+        }
       }
       return "other";
     }
 
-    /** Paint the tab bar from the registry (plus "All" and "Other"). */
+    /** Paint the tab bar with standard tabs: All, LiteLLM, OpenCode Go, 9Router, Google, DeepSeek. */
     function paintModelTabs() {
       if (!modelTabsEl) return;
-      var rows = providerRegistry || [];
-      var present = {};
-      rows.forEach(function (row) {
-        present[modelTabFor(row)] = true;
-      });
-      var tabs = [{ key: "all", label: "All" }];
-      MODEL_TABS.forEach(function (tab) {
-        if (present[tab.key]) tabs.push({ key: tab.key, label: tab.label });
-      });
-      if (present.other) tabs.push({ key: "other", label: "Other" });
+      var tabs = [
+        { key: "all", label: "All" },
+        { key: "litellm", label: "LiteLLM" },
+        { key: "opencode_go", label: "OpenCode Go" },
+        { key: "9router", label: "9Router" },
+        { key: "google", label: "Google" },
+        { key: "deepseek", label: "DeepSeek" },
+      ];
 
       modelTabsEl.innerHTML = "";
       tabs.forEach(function (tab) {
@@ -1354,7 +1413,11 @@
           return false;
         }
         if (!query) return true;
+        var inModels = (row.models || []).some(function (m) {
+          return String(m).toLowerCase().indexOf(query) !== -1;
+        });
         return (
+          inModels ||
           String(row.provider || "").toLowerCase().indexOf(query) !== -1 ||
           String(row.label || "").toLowerCase().indexOf(query) !== -1 ||
           String(row.default_model || "").toLowerCase().indexOf(query) !== -1
@@ -1393,7 +1456,7 @@
 
         var name = document.createElement("span");
         name.className = "ui-chat-model-option-name";
-        name.textContent = row.label;
+        name.textContent = row.label || providerLabel(row.provider);
         button.appendChild(name);
 
         var model = document.createElement("code");
@@ -1410,10 +1473,6 @@
         modelOptionsEl.appendChild(button);
       });
 
-      // A typed model id is a real choice even when the registry has no row for
-      // it: offer it as the last option rather than making the owner scroll
-      // back to the form.  The provider is the one the current tab (or the
-      // current selection) means — never a guess invented here.
       var query = (state.modelQuery || "").trim();
       var queryMatchesModel = options.some(function (option) {
         return String(option.model).toLowerCase().indexOf(query.toLowerCase()) !== -1;
@@ -1456,7 +1515,7 @@
       }
     }
 
-    /** One-click switch: POST the same body the form posts, then re-read. */
+    /** One-click switch: POST the same body the form posts, then re-read and close sheet. */
     function switchModel(provider, model) {
       if (!provider || !model) return Promise.resolve(null);
       setModelStatus("Switching to " + providerLabel(provider) + " \u00b7 " + model + "\u2026");
@@ -1479,6 +1538,8 @@
             });
         })
         .then(function () {
+          announceModel({ provider: provider, model: model });
+          if (modelPanel) modelPanel.open = false;
           return loadModelConfig().then(function () {
             setModelStatus(
               "Using " + providerLabel(provider) + " \u00b7 " + model + ".",
@@ -1550,6 +1611,21 @@
           button.getAttribute("data-model-provider"),
           button.getAttribute("data-model-id")
         );
+      });
+    }
+
+    var modelSheetClose = root.querySelector('[data-chat-role="model-sheet-close"]');
+    var modelBackdrop = root.querySelector('[data-chat-role="model-backdrop"]');
+    if (modelSheetClose) {
+      modelSheetClose.addEventListener("click", function (e) {
+        e.preventDefault();
+        if (modelPanel) modelPanel.open = false;
+      });
+    }
+    if (modelBackdrop) {
+      modelBackdrop.addEventListener("click", function (e) {
+        e.preventDefault();
+        if (modelPanel) modelPanel.open = false;
       });
     }
 
@@ -2224,10 +2300,11 @@
     }
 
     /** Ask a question and stream the answer into a new assistant bubble. */
-    function ask(question) {
+    function ask(question, trackPayload) {
       var trimmed = (question || "").trim();
       if (!trimmed || state.streaming) return;
 
+      var currentTrack = trackPayload || state.trackPayload || null;
       hideError();
       state.lastQuery = trimmed;
 
@@ -2268,6 +2345,12 @@
         show_sql: true,
         session_id: state.threadId,
       };
+      if (currentTrack) {
+        payload.trackId = currentTrack.trackId || currentTrack.id || "";
+        payload.artistId = currentTrack.artistId || "";
+        payload.trackName = currentTrack.trackName || currentTrack.name || "";
+        payload.artistName = currentTrack.artistName || currentTrack.artist || "";
+      }
       // F-2 · sent only while the chip is set.  Cleared means cleared: the
       // request carries no context at all, and the server then routes the
       // question exactly as it was typed.
@@ -2784,6 +2867,9 @@
       /** F-2 · the entity this surface is asking about, or null. */
       context: function () {
         return state.context;
+      },
+      setTrackContext: function (track) {
+        state.trackPayload = track;
       },
       /** LLM-1 · the runtime model this surface asks with, or null. */
       model: function () {

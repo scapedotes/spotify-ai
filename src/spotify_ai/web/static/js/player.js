@@ -642,6 +642,14 @@
 
     ["mp-prev", "pd-prev"].forEach(function (id) { on(id, "click", function () { command("previous"); }); });
     ["mp-next", "pd-next"].forEach(function (id) { on(id, "click", function () { command("next"); }); });
+    on("mp-queue", "click", function () {
+      var uri = lastState && lastState.track && lastState.track.uri;
+      if (uri) {
+        command("queue", { uri: uri });
+      } else {
+        openDrawer();
+      }
+    });
     ["mp-play", "pd-play"].forEach(function (id) {
       on(id, "click", function () {
         var playing = lastState && lastState.is_playing;
@@ -689,18 +697,29 @@
     // The per-card transport: one delegated listener, so HTMX-swapped rows and
     // chat-rendered cards work without rebinding.
     document.addEventListener("click", function (event) {
-      var play = event.target.closest("[data-play-uri]");
+      var play = event.target.closest("[data-play-uri], [data-track-action='play']");
       if (play && !play.disabled) {
-        var uri = play.getAttribute("data-play-uri");
+        var uri = play.getAttribute("data-play-uri") || play.getAttribute("data-track-uri");
+        if (!uri) {
+          var row = play.closest("[data-track-actions]");
+          uri = row ? (row.getAttribute("data-track-uri") || row.getAttribute("data-track-seed-id")) : "";
+        }
         var mine = lastState && lastState.track && lastState.track.uri === uri;
         var playing = lastState && lastState.is_playing;
         if (mine && playing) command("pause");
-        else command("play_uri", { uri: uri });
+        else if (uri) command("play_uri", { uri: uri });
         return;
       }
-      var queue = event.target.closest("[data-queue-uri]");
+      var queue = event.target.closest("[data-queue-uri], [data-track-action='queue']");
       if (queue && !queue.disabled) {
-        command("queue", { uri: queue.getAttribute("data-queue-uri") });
+        var qUri = queue.getAttribute("data-queue-uri") || queue.getAttribute("data-track-uri");
+        if (qUri) command("queue", { uri: qUri });
+        return;
+      }
+      var skip = event.target.closest("[data-track-action='skip'], [data-player-skip]");
+      if (skip) {
+        command("next");
+        return;
       }
     });
 

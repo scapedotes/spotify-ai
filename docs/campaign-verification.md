@@ -201,3 +201,17 @@ $ uv run pytest tests/test_top_artists_panel.py tests/test_stats_home.py tests/t
 [R3-2] Full-Width Embedded Background Progress Bars: re-architected .ranked-bar-track directly across .ranked-item with full row background fill, eliminating right clipping: PASS
 [R3-3] Discover Sliders Alignment & Re-ranking: Novelty & Diversity sliders vertically grouped with labels directly above sliders and debounced real-time re-ranking calling loadForYou(false) without screen wipe: PASS
 ```
+
+## 10 · Track 5 (R5) — Chat AI, Searchable Model Picker, Live Spotify Player & Settings Debug Console
+
+```
+$ uv run pytest tests/test_play_named_track.py tests/test_settings_debug.py tests/test_chat_tools.py tests/test_playback_service.py -q
+127 passed
+
+[R5-1] Searchable Model Picker: Raw bottom text-input form removed; top-header Active Model Pill opens responsive Searchable Model Picker Bottom Sheet with provider filter tabs (All, LiteLLM, OpenCode Go, 9Router, Google, DeepSeek), real-time search, 1-tap model switching via /api/models: PASS
+[R5-2] Track Card Chat Payload: data-artist-id added to _macros.html; clicking track chat seeds and dispatches {trackId, artistId, trackName, artistName}; normalized quotes/apostrophes and fuzzy ILIKE retry in playlist_creation.py and search_handler.py resolving names with apostrophes (e.g. "Liquor Sto'"): PASS
+[R5-2] Unified Memory + Hindsight Badge: memory-pill.js injects unified count badge with insight + memory breakdown into assistant bubbles: PASS
+[R5-3] Live Spotify Transport Controls: Prev, Play, Pause, Next, and Queue wired on persistent Mini-Player (#mp-queue) and document-level track card delegation ([data-play-uri], [data-queue-uri], [data-track-action="queue"]): PASS
+[R5-3] Playable Playlist Mini-App Cards: Interactive playlist cards render inline in chat upon playlist creation, with tracklist, playback controls, viewer modal, and share actions; template mounted in both chat.html and _chat_sheet.html: PASS
+[R5-4] Settings Debug / Verbose Mode: /settings Debug toggle wired to Store.debugEnabled mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs with 6 category filter tabs: PASS
+```

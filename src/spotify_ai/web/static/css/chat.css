@@ -1077,6 +1077,107 @@
   margin-block-end: var(--space-sm);
 }
 
+/* Active Model Pill */
+.ui-chat-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: var(--space-3xs) var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  border: var(--hairline) solid var(--border-subtle);
+  color: var(--color-text);
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.ui-chat-model-pill:hover {
+  background: var(--surface-tint-strong);
+  border-color: var(--border-strong);
+}
+
+.ui-chat-model-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-success, #22c55e);
+}
+
+/* Bottom Sheet Presentation */
+.ui-chat-model[open] .ui-chat-model-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 1000;
+  opacity: 1;
+}
+
+.ui-chat-model[open] .ui-chat-model-picker {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 640px;
+  margin: 0 auto;
+  max-height: min(78vh, 600px);
+  background: var(--surface-elevated, #181818);
+  border-top-left-radius: var(--radius-lg, 16px);
+  border-top-right-radius: var(--radius-lg, 16px);
+  border-top: var(--hairline) solid var(--border-strong);
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.6);
+  padding: var(--space-sm) var(--space-md) calc(var(--space-md) + env(safe-area-inset-bottom, 0px));
+  z-index: 1001;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  animation: slideUpSheet 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideUpSheet {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.ui-chat-model-sheet-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-3xs);
+}
+
+.ui-chat-model-sheet-grip {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+  opacity: 0.5;
+}
+
+.ui-chat-model-sheet-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.ui-chat-model-sheet-title {
+  margin: 0;
+  font-size: var(--font-size-md, 1rem);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.ui-chat-model-sheet-close {
+  padding: var(--space-3xs) var(--space-xs);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
 .ui-chat-model-tabs {
   display: flex;
   flex-wrap: wrap;

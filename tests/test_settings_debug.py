@@ -100,3 +100,45 @@ def test_resume_strip_states_nothing_it_did_not_read(html: str) -> None:
     # The line is filled from the Store at runtime; the server must not claim a
     # surface it has no way to know.
     assert "Last surface" not in strip
+
+
+def test_chat_model_picker_has_active_pill_and_no_raw_form() -> None:
+    """Verify Track 5 Chat Model Picker has removed raw form and added active pill + searchable sheet."""
+    app = FastAPI()
+    app.state.db_available = False
+    app.include_router(pages.router)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/chat")
+    assert response.status_code == 200, f"GET /chat -> {response.status_code}"
+    chat_html = response.text
+
+    assert 'data-chat-role="model-form"' not in chat_html
+    assert 'data-testid="chat-model-provider"' not in chat_html
+    assert 'data-testid="chat-model-id"' not in chat_html
+    assert 'data-testid="chat-model-key"' not in chat_html
+
+    assert 'data-chat-role="model-pill"' in chat_html
+    assert 'data-testid="chat-model-pill"' in chat_html
+    assert 'data-chat-role="model-tabs"' in chat_html
+    assert 'data-testid="chat-model-tabs"' in chat_html
+    assert 'data-chat-role="model-search"' in chat_html
+    assert 'data-testid="chat-model-search"' in chat_html
+    assert 'data-chat-role="model-options"' in chat_html
+    assert 'data-testid="chat-model-options"' in chat_html
+
+
+def test_mini_player_has_live_transport_controls() -> None:
+    """Verify live transport controls (prev, play, next, queue) on mini-player."""
+    app = FastAPI()
+    app.state.db_available = False
+    app.include_router(pages.router)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/settings")
+    assert response.status_code == 200
+    page_html = response.text
+
+    assert 'id="mp-prev"' in page_html
+    assert 'id="mp-play"' in page_html
+    assert 'id="mp-next"' in page_html
+    assert 'id="mp-queue"' in page_html
+

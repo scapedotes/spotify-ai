@@ -349,6 +349,60 @@ _LOCAL_LOOKUP_SQL = """
     LIMIT 5
 """
 
+#: R5 · Fuzzy ILIKE retry searching both tracks and artists simultaneously,
+#: with quotes and apostrophes normalized.
+_FUZZY_LOOKUP_SQL = """
+    SELECT
+        t.spotify_uri                       AS uri,
+        t.name                              AS track_name,
+        a.name                              AS artist_name,
+        CASE
+            WHEN lower(btrim(a.name)) = :artist_key THEN 0
+            WHEN a.name ILIKE :artist_pattern THEN 1
+            ELSE 2
+        END AS rank
+    FROM tracks t
+    JOIN artists a ON a.id = t.artist_id
+    WHERE (
+        t.name ILIKE :title_pattern
+        OR REPLACE(REPLACE(REPLACE(REPLACE(t.name, '''', ''), '’', ''), '`', ''), '"', '') ILIKE :stripped_title_pattern
+    )
+      AND (
+        :artist_pattern = '%%'
+        OR a.name ILIKE :artist_pattern
+        OR REPLACE(REPLACE(REPLACE(REPLACE(a.name, '''', ''), '’', ''), '`', ''), '"', '') ILIKE :stripped_artist_pattern
+      )
+      AND t.spotify_uri IS NOT NULL
+    ORDER BY rank, t.name
+    LIMIT 5
+"""
+
+
+def normalize_quotes(text: str) -> str:
+    """Normalize typographic quotes and apostrophes (`'`, `’`, `"`, `` ` ``, `‘`, `“`, `”`) to ASCII."""
+    if not text:
+        return ""
+    table = str.maketrans({
+        "’": "'",
+        "‘": "'",
+        "`": "'",
+        "“": '"',
+        "”": '"',
+        "′": "'",
+        "´": "'",
+    })
+    return text.translate(table)
+
+
+def strip_quotes(text: str) -> str:
+    """Strip quotes and apostrophes for fuzzy ILIKE matching."""
+    if not text:
+        return ""
+    normalized = normalize_quotes(text)
+    for ch in ("'", '"', "`", "′", "´"):
+        normalized = normalized.replace(ch, "")
+    return " ".join(normalized.split()).lower()
+
 
 async def find_track_uris(
     names: Sequence[Any],
@@ -429,6 +483,27 @@ async def _resolve_one(
         logger.warning("Catalogue lookup failed for %r: %s", row["name"], exc)
         matches = []
 
+    if not matches:
+        try:
+            norm_name = normalize_quotes(row["name"]).strip()
+            norm_artist = normalize_quotes(row["artist"]).strip()
+            result = await db.execute(
+                text(_FUZZY_LOOKUP_SQL),
+                {
+                    "title_pattern": f"%{norm_name}%",
+                    "stripped_title_pattern": f"%{strip_quotes(norm_name)}%",
+                    "artist_key": artist_key,
+                    "artist_pattern": f"%{norm_artist}%" if norm_artist else "%",
+                    "stripped_artist_pattern": (
+                        f"%{strip_quotes(norm_artist)}%" if norm_artist else "%"
+                    ),
+                },
+            )
+            matches = result.fetchall()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Fuzzy catalogue lookup failed for %r: %s", row["name"], exc)
+            matches = []
+
     if matches:
         best = matches[0]
         uri = getattr(best, "uri", None) or (best[0] if best else None)
@@ -440,9 +515,9 @@ async def _resolve_one(
     if spotify is None:
         return row
 
-    query = f"track:{row['name']}"
+    query = f"track:{normalize_quotes(row['name'])}"
     if row["artist"]:
-        query += f" artist:{row['artist']}"
+        query += f" artist:{normalize_quotes(row['artist'])}"
     endpoint = "/search"
     try:
         response = await spotify.client.get(
@@ -464,6 +539,23 @@ async def _resolve_one(
         return row
     tracks = body.get("tracks") if isinstance(body, dict) else None
     items = tracks.get("items") if isinstance(tracks, dict) else None
+    if not items and ("'" in row["name"] or "’" in row["name"] or "`" in row["name"]):
+        # Retry with quotes stripped
+        stripped_q = f"track:{strip_quotes(row['name'])}"
+        if row["artist"]:
+            stripped_q += f" artist:{strip_quotes(row['artist'])}"
+        try:
+            retry_res = await spotify.client.get(
+                f"{SPOTIFY_API_BASE}{endpoint}",
+                headers=spotify.headers,
+                params={"q": stripped_q, "type": "track", "limit": 1},
+            )
+            if retry_res.status_code == 200:
+                retry_body = retry_res.json()
+                retry_tracks = retry_body.get("tracks") if isinstance(retry_body, dict) else None
+                items = retry_tracks.get("items") if isinstance(retry_tracks, dict) else None
+        except Exception:  # noqa: BLE001
+            pass
     if not items:
         return row
     first = items[0] if isinstance(items[0], dict) else {}

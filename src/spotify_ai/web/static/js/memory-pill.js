@@ -49,13 +49,34 @@
     if (!payload || typeof payload !== "object") return null;
     var memories = Array.isArray(payload.memories) ? payload.memories.filter(Boolean) : [];
     var count = Number(payload.count);
-    if (!isFinite(count) || count < 0) count = memories.length;
-    if (!memories.length || count <= 0) return null;
-    return { count: count, memories: memories };
+    var memoryCount = Number(payload.memory_count !== undefined ? payload.memory_count : (payload.memoryCount !== undefined ? payload.memoryCount : 0));
+    var hindsightCount = Number(payload.hindsight_count !== undefined ? payload.hindsight_count : (payload.hindsightCount !== undefined ? payload.hindsightCount : 0));
+    if (!isFinite(count) || count < 0) {
+      count = (memoryCount + hindsightCount) || memories.length;
+    }
+    if ((!memories.length && count <= 0 && memoryCount <= 0 && hindsightCount <= 0) || count <= 0) {
+      return null;
+    }
+    return {
+      count: count,
+      memories: memories,
+      memoryCount: memoryCount,
+      hindsightCount: hindsightCount,
+    };
   }
 
-  function label(count) {
-    return "\uD83E\uDDE0 Hindsight Active (" + count + " " +
+  function label(count, payload) {
+    if (payload && (payload.hindsightCount > 0 || payload.memoryCount > 0)) {
+      var parts = [];
+      if (payload.hindsightCount > 0) {
+        parts.push(payload.hindsightCount + " " + (payload.hindsightCount === 1 ? "insight" : "insights"));
+      }
+      if (payload.memoryCount > 0) {
+        parts.push(payload.memoryCount + " " + (payload.memoryCount === 1 ? "memory" : "memories"));
+      }
+      return "\uD83E\uDDE0 Memory + Hindsight (" + parts.join(" \u00B7 ") + " used)";
+    }
+    return "\uD83E\uDDE0 Memory + Hindsight (" + count + " " +
       (count === 1 ? "memory" : "memories") + " used)";
   }
 
@@ -88,7 +109,7 @@
     mark.setAttribute("aria-hidden", "true");
     mark.textContent = "\uD83E\uDDE0";
     head.appendChild(mark);
-    head.appendChild(document.createTextNode(" Hindsight"));
+    head.appendChild(document.createTextNode(" Memory + Hindsight"));
     node.appendChild(head);
 
     var list = el("ul", "hindsight-list");
@@ -208,8 +229,11 @@
       button.setAttribute("aria-expanded", "false");
       wrap.appendChild(button);
     }
-    button.textContent = label(payload.count);
-    button.setAttribute("title", "Which memories shaped this answer");
+    button.textContent = label(payload.count, payload);
+    button.setAttribute("title", "Which memories and insights shaped this answer");
+    button.setAttribute("data-count", String(payload.count));
+    if (payload.memoryCount) button.setAttribute("data-memory-count", String(payload.memoryCount));
+    if (payload.hindsightCount) button.setAttribute("data-hindsight-count", String(payload.hindsightCount));
 
     if (!existing) bubbleEl.appendChild(wrap);
 

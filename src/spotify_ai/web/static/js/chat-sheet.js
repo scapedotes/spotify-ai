@@ -93,12 +93,16 @@
     if (sheet) {
       sheet.setAttribute("data-chat-seed", question);
       if (track) {
-        sheet.setAttribute("data-chat-seed-id", track.id || "");
-        sheet.setAttribute("data-chat-seed-name", track.name || "");
-        sheet.setAttribute("data-chat-seed-artist", track.artist || "");
+        sheet.setAttribute("data-chat-seed-id", track.trackId || track.id || "");
+        sheet.setAttribute("data-chat-seed-artist-id", track.artistId || "");
+        sheet.setAttribute("data-chat-seed-name", track.trackName || track.name || "");
+        sheet.setAttribute("data-chat-seed-artist", track.artistName || track.artist || "");
       }
     }
-    chat.ask(question);
+    if (chat && typeof chat.setTrackContext === "function") {
+      chat.setTrackContext(track);
+    }
+    chat.ask(question, track);
   }
 
   /** Close the layer and give the page back the scroll position it had. */
@@ -138,24 +142,42 @@
 
   /** Open the sheet from a track row — the swipe and the button both land here. */
   function seedFrom(values) {
-    var question = trackQuestion(values.name, values.artist);
+    var name = values.trackName || values.name || "";
+    var artist = values.artistName || values.artist || "";
+    var question = trackQuestion(name, artist);
     if (!question) return;
     open({ question: question, track: values });
   }
 
   function seedFromRow(row) {
+    var trackId = row.getAttribute("data-track-seed-id") || row.getAttribute("data-track-id") || "";
+    var artistId = row.getAttribute("data-track-seed-artist-id") || row.getAttribute("data-artist-id") || "";
+    var trackName = row.getAttribute("data-track-seed-name") || row.getAttribute("data-track-name") || "";
+    var artistName = row.getAttribute("data-track-seed-artist") || row.getAttribute("data-track-artist") || "";
     seedFrom({
-      id: row.getAttribute("data-track-seed-id") || "",
-      name: row.getAttribute("data-track-seed-name") || "",
-      artist: row.getAttribute("data-track-seed-artist") || "",
+      trackId: trackId,
+      artistId: artistId,
+      trackName: trackName,
+      artistName: artistName,
+      id: trackId,
+      name: trackName,
+      artist: artistName,
     });
   }
 
   function seedFromAsk(button) {
+    var trackId = button.getAttribute("data-track-id") || "";
+    var artistId = button.getAttribute("data-artist-id") || "";
+    var trackName = button.getAttribute("data-track-name") || "";
+    var artistName = button.getAttribute("data-track-artist") || "";
     seedFrom({
-      id: button.getAttribute("data-track-id") || "",
-      name: button.getAttribute("data-track-name") || "",
-      artist: button.getAttribute("data-track-artist") || "",
+      trackId: trackId,
+      artistId: artistId,
+      trackName: trackName,
+      artistName: artistName,
+      id: trackId,
+      name: trackName,
+      artist: artistName,
     });
   }
 

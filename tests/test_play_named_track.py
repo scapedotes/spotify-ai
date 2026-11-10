@@ -172,3 +172,58 @@ def test_a_resolved_name_becomes_the_uri_the_client_plays(handler, monkeypatch) 
     result = anyio.run(handler.execute, {"question": "Play Liquor Sto' by EARTHGANG"})
     assert played["uri"] == "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
     assert result.artifact["ok"] is True
+
+
+def test_quote_normalization_handles_curly_apostrophes_and_backticks() -> None:
+    from spotify_ai.ai.handlers.search_handler import (
+        normalize_quotes as search_norm,
+    )
+    from spotify_ai.ai.handlers.search_handler import (
+        strip_quotes as search_strip,
+    )
+    from spotify_ai.services.playlist_creation import normalize_quotes, strip_quotes
+
+    examples = [
+        ("Liquor Sto'", "Liquor Sto'"),
+        ("Liquor Sto’", "Liquor Sto'"),
+        ("Liquor Sto`", "Liquor Sto'"),
+        ("“Rock On”", '"Rock On"'),
+        ("‘Hello’", "'Hello'"),
+    ]
+    for raw, expected in examples:
+        assert normalize_quotes(raw) == expected
+        assert search_norm(raw) == expected
+
+    for raw, expected_stripped in [
+        ("Liquor Sto'", "liquor sto"),
+        ("Liquor Sto’", "liquor sto"),
+        ("`Don't Stop`", "dont stop"),
+    ]:
+        assert strip_quotes(raw) == expected_stripped
+        assert search_strip(raw) == expected_stripped
+
+
+@pytest.mark.anyio
+async def test_resolve_one_fuzzy_fallback_resolves_apostrophes() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from spotify_ai.services.playlist_creation import _resolve_one
+
+    db = MagicMock()
+    # First exact query returns empty, second fuzzy query returns row
+    first_result = MagicMock()
+    first_result.fetchall.return_value = []
+
+    second_result = MagicMock()
+    match_row = MagicMock()
+    match_row.uri = "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+    second_result.fetchall.return_value = [match_row]
+
+    db.execute = AsyncMock(side_effect=[first_result, second_result])
+
+    row = {"name": "Liquor Sto'", "artist": "EARTHGANG"}
+    resolved = await _resolve_one(row, db, spotify=None)
+    assert resolved["uri"] == "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+    assert resolved["source"] == "catalogue"
+    assert db.execute.call_count == 2
+

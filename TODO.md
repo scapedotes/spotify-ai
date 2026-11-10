@@ -35,10 +35,10 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 
 ## Track 5: R5 — Chat AI, Model Picker, Live Spotify Player & Settings/Debug Console (@chat-player-settings-lead)
 
-- [ ] [R5-1] Remove raw bottom text inputs (`Provider`, `Model id`, `API key`) and add top Active Model Pill opening Searchable Model Picker Bottom Sheet.
-- [ ] [R5-2] Add track card chat action sending `{ trackId, artistId, trackName, artistName }` with quote normalization, fuzzy ILIKE search, and Memory + Hindsight context badge.
-- [ ] [R5-3] Connect live Spotify transport controls (Play, Pause, Skip, Queue) on mini-player and track cards, and render inline playable playlist cards in chat.
-- [ ] [R5-4] Implement `/settings` Debug / Verbose Mode toggle mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs.
+- [x] [R5-1] Remove raw bottom text inputs (`Provider`, `Model id`, `API key`) and add top Active Model Pill opening Searchable Model Picker Bottom Sheet.
+- [x] [R5-2] Add track card chat action sending `{ trackId, artistId, trackName, artistName }` with quote normalization, fuzzy ILIKE search, and Memory + Hindsight context badge.
+- [x] [R5-3] Connect live Spotify transport controls (Play, Pause, Skip, Queue) on mini-player and track cards, and render inline playable playlist cards in chat.
+- [x] [R5-4] Implement `/settings` Debug / Verbose Mode toggle mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs.
 
 ## Track 6: R6 — Browser Subagent & Adversarial Critic Loop (@qa-critic-lead)
 
