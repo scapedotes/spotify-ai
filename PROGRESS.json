@@ -1,49 +1,41 @@
 {
-  "phase": "round-11 confirmation gate on 6c5daae; rounds 7-10 findings closed",
-  "wave": "wave-1 complete (shell, design system, 8 pages)",
-  "updated_at": "2026-11-10T08:24:31.480224+00:00",
-  "critic_score": 8.36,
-  "critic_history": [],
-  "narrative": {
-    "done": [
-      "design system: tokens, studio.css, sticky header Ask button, bottom tabbar",
-      "all 8 pages rebuilt: bento KPIs, read-only memory cards, chat rail, settings",
-      "windowed analytics: top artists/tracks, daily trend, monthly trend, KPI totals",
-      "104 e2e checks green across 15 modules; unit suite 0 new failures vs baseline",
-      "round 7-10 blockers closed: monthly trend anchored on the data, accent-fill ink 5.2:1",
-      "sub-11px sweep empty on / /insights /memory /settings at 380/390/1440"
-    ],
-    "working": [
-      "round-11 independent confirmation gate on 6c5daae"
-    ],
-    "next": [
-      "close the final rubric item if every category lands >=8.0"
-    ]
-  },
-  "total_tasks": 23,
-  "completed_tasks": 22,
-  "remaining_tasks": 1,
-  "percent_complete": 96,
-  "completed": [
-    "Memory/You: read-only glass cards, category + mood badges, relative",
-    "Memory: fix the sentiment: 0.502026-11-09 concatenation defect.",
-    "[S3/Orch] Memory feed starts on the first screen: one swipeable filter row",
-    "Chat: sticky bottom composer, streaming bubbles, starter chips,",
-    "Settings page: /settings route + view (LLM rails with live test buttons,",
-    "Playwright audit: every tab at 390x844 and 1440x900, DOM boxes, screenshots.",
-    "[Orch] ruff check + env-pinned pytest on the UI/route/security suites.",
-    "[Orch] Live curl: /, /chat, /memory, /settings, /library, /discover,"
+ "phase": "complete: independent gate 8.56/10 SHIP on 31bf3b2; post-gate fixes on 223def2",
+ "wave": "wave-1 complete (shell, design system, 8 pages)",
+ "updated_at": "2026-11-10T08:45:37.653275+00:00",
+ "critic_score": 8.56,
+ "critic_history": [],
+ "narrative": {
+  "done": [
+   "all 23 tasks closed; independent gate 8.56/10 with every rubric category >= 8.0",
+   "monthly trend windowed on the data anchor and accent-fill ink at 5.2:1 - both verified by the gate",
+   "sub-11px sweep empty on all 8 pages at 380/390/1440",
+   "dark-surface muted token and danger ink lifted above 4.5:1; memory menu flips up at the fold",
+   "unit suite 0 new failures vs baseline; 15 of 16 e2e modules green (mood_map needs audio-feature seed data)"
   ],
-  "active": [
-    "Critic score >= 8.0/10 in every rubric category, with evidence."
-  ],
-  "next_up": [],
-  "updated": "2026-11-10T01:57:41Z",
-  "in_progress": [
-    "round-11 confirmation gate"
-  ],
+  "working": [],
   "next": [
-    "apply critic blockers",
-    "re-score to >=8.0"
+   "stop the heartbeat - the ledger is at 100%"
   ]
+ },
+ "total_tasks": 23,
+ "completed_tasks": 23,
+ "remaining_tasks": 0,
+ "percent_complete": 100,
+ "completed": [
+  "[S3/Orch] Memory feed starts on the first screen: one swipeable filter row",
+  "Chat: sticky bottom composer, streaming bubbles, starter chips,",
+  "Settings page: /settings route + view (LLM rails with live test buttons,",
+  "Playwright audit: every tab at 390x844 and 1440x900, DOM boxes, screenshots.",
+  "[Orch] ruff check + env-pinned pytest on the UI/route/security suites.",
+  "[Orch] Live curl: /, /chat, /memory, /settings, /library, /discover,",
+  "dark --color-text-muted #878787->#949494 (3.90:1 -> 4.62:1 on raised cards)",
+  "dark --color-danger #ef5f4d->#f2725f (4.28:1 -> 4.91:1)",
+  "memory menu flips above its trigger when it would open under the fold",
+  "gate 8.56/10 SHIP: hierarchy 8.5, layout 8.5, components 9.0, chat 8.5, settings 8.5, nav 9.0, states 8.5, a11y 8.0"
+ ],
+ "active": [],
+ "next_up": [],
+ "updated": "2026-11-10T01:57:41Z",
+ "in_progress": [],
+ "next": []
 }

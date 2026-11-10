@@ -66,7 +66,7 @@ Grading gate: an independent critic sub-agent scores the rendered app against
 - [x] [Orch] Live curl: `/`, `/chat`, `/memory`, `/settings`, `/library`, `/discover`,
       `/insights`, `/compatibility`, `/system-status`, `/digest`, `/jobs` — all 200.
       `/api/system/llm/health` is session-gated (401 without the UI cookie, by design).
-- [ ] [C] Critic score >= 8.0/10 in every rubric category, with evidence.
+- [x] [C] Critic score >= 8.0/10 in every rubric category, with evidence. — 8.56 SHIP (hierarchy 8.5, layout 8.5, components 9.0, chat 8.5, settings 8.5, nav 9.0, states 8.5, a11y 8.0)
       Round 1: visual hierarchy 7.0 (no display tier; 8.75px row metrics), nav 8.5.
       Fixes since: hero 35px vs title 24px vs tile 20px, 11px type floor, /insights
       duplicate rows merged in the service, Settings debug badge + FAB removed,
