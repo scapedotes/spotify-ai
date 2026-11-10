@@ -698,7 +698,9 @@ body {
 .ui-btn-primary,
 .btn-primary {
   background: var(--color-accent);
-  color: var(--color-text-inverse);
+  /* The accent fill decides the ink: light-theme green is dark, dark-theme green
+     is bright, and --color-text-inverse on either measured 3.2:1 / 2.2:1. */
+  color: var(--color-on-accent);
   box-shadow: var(--shadow-accent);
 }
 
@@ -2017,4 +2019,13 @@ body .ui-banner-warning > p {
 body .ui-banner-warning .ui-banner-head,
 body .ui-banner-warning .ui-banner-details {
   flex: 0 0 auto;
+}
+
+/* An anchor styled as a primary button keeps the button's ink even when it sits
+   inside a row whose own link rule (`color: inherit`, same specificity) would
+   otherwise repaint it — "Open on Spotify" measured 3.2:1 from inherited text. */
+body a.ui-btn-primary,
+body a.btn-primary,
+body button.ui-btn-primary {
+  color: var(--color-on-accent);
 }

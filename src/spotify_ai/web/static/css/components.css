@@ -41,7 +41,9 @@
 
 .ui-btn-primary {
   background-color: var(--color-accent);
-  color: var(--color-text-inverse);
+  /* Not --color-text-inverse: that token is for text on inverted *surfaces*, and
+     on the accent fill it measured 3.2:1 (WCAG AA wants 4.5). */
+  color: var(--color-on-accent);
   font-weight: var(--font-weight-semibold);
 }
 

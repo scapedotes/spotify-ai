@@ -42,6 +42,7 @@
 
   /* ── Colour · brand + feedback ─────────────────────────────────────── */
   --color-accent: #1db954;
+  --color-on-accent: #121212;
   --color-accent-hover: #1ed760;
   --color-accent-dim: rgba(29, 185, 84, 0.15);
   --color-success: #1db954;
@@ -194,6 +195,9 @@ html[data-theme="light"] {
      text-safe green the shell already paints accent text with, one step darker
      on hover.  The dark ramp is untouched. */
   --color-accent: #0f7a37;
+  /* Text on an accent fill: the light theme's green is dark, the dark
+     theme's is bright, so the readable colour flips with the theme. */
+  --color-on-accent: #fafafa;
   --color-accent-hover: #0b5f2b;
   --color-accent-dim: rgba(29, 185, 84, 0.12);
   --color-info: #2f6fb3;
@@ -288,6 +292,9 @@ html[data-theme="light"] {
        text-safe green the shell already paints accent text with, one step
        darker on hover.  The dark ramp is untouched. */
     --color-accent: #0f7a37;
+  /* Text on an accent fill: the light theme's green is dark, the dark
+     theme's is bright, so the readable colour flips with the theme. */
+  --color-on-accent: #fafafa;
     --color-accent-hover: #0b5f2b;
     --color-accent-dim: rgba(29, 185, 84, 0.12);
     --color-info: #2f6fb3;

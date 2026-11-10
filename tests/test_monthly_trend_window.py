@@ -23,8 +23,12 @@ class TestTheQueryCarriesTheWindow:
     def test_with_a_window_it_cuts_at_the_horizon(self) -> None:
         statement = get_monthly_trend(90)
         sql = str(statement)
-        assert "lh.ts >= NOW() - make_interval(days => :days)" in sql
-        assert statement.compile().params == {"days": 90}
+        # Anchored on the newest play, not on NOW() (KI-006): a wall-clock window
+        # answers "no plays" for a dataset that stopped months ago, while the KPI
+        # row on the same page reports that window's plays.
+        assert "MAX(anchor_play.ts)" in sql
+        assert "NOW()" not in sql
+        assert statement.compile().params["days"] == 90
 
 
 class TestTheServiceForwardsIt:

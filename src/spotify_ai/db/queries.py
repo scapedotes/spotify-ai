@@ -805,8 +805,15 @@ def get_monthly_trend(days: int | None = None) -> TextClause:
     where = ""
     params: dict[str, object] = {}
     if days is not None:
-        where = "WHERE lh.ts >= NOW() - make_interval(days => :days)"
+        # Anchored on the data, not the wall clock (KI-006): this dataset stops in
+        # the past, so ``NOW() - 30 days`` answers "no plays" while every other
+        # card on the page reports the plays that window actually holds.
+        where = (
+            "WHERE lh.ts >= COALESCE(:data_anchor, "
+            f"{_ANCHOR_TS}) - INTERVAL '1' DAY * :days"
+        )
         params["days"] = int(days)
+        params["data_anchor"] = None
     return text(
         f"""
         SELECT
