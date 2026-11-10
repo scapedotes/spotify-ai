@@ -406,6 +406,13 @@
   box-shadow: var(--shadow-lg);
 }
 
+.mem-menu.is-open-up {
+  /* Hangs above its trigger instead of below it, for cards at the foot of the
+     viewport where the menu would otherwise run past the tab bar. */
+  inset-block-start: auto;
+  inset-block-end: calc(var(--space-md) + var(--tap-min));
+}
+
 .mem-menu[hidden] {
   display: none;
 }

@@ -37,7 +37,7 @@
      de-emphasised metadata.  #878787 clears AA (4.5 to 1) on surface, raised,
      card and sidebar while staying a step dimmer than --color-text-secondary,
      so the ramp keeps its order. */
-  --color-text-muted: #878787;
+  --color-text-muted: #949494;
   --color-text-inverse: #121212;
 
   /* ── Colour · brand + feedback ─────────────────────────────────────── */
@@ -46,7 +46,7 @@
   --color-accent-hover: #1ed760;
   --color-accent-dim: rgba(29, 185, 84, 0.15);
   --color-success: #1db954;
-  --color-danger: #ef5f4d;
+  --color-danger: #f2725f;
   --color-danger-hover: #ff6b5c;
   --color-danger-dim: rgba(231, 76, 60, 0.15);
   --color-warning: #f39c12;

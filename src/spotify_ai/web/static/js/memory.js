@@ -141,6 +141,14 @@
       // the part of the menu that hangs past it.
       var host = panel.closest('.mem-card');
       if (host) host.classList.add('has-open-menu');
+      // A card near the bottom of the viewport put the menu's last item under the
+      // tab bar ("Delete" sat 3px past the fold at 390x844), so measure where the
+      // panel actually landed and hang it upwards when it does not fit below.
+      panel.classList.remove('is-open-up');
+      var rect = panel.getBoundingClientRect();
+      var fitsBelow = rect.bottom <= window.innerHeight - 8;
+      var onScreen = rect.top >= 0;
+      if (onScreen && !fitsBelow) panel.classList.add('is-open-up');
       var first = panel.querySelector('[role="menuitem"]');
       if (first) first.focus({ preventScroll: true });
     },
@@ -149,6 +157,7 @@
       var panels = document.querySelectorAll('.mem-menu.is-open');
       for (var i = 0; i < panels.length; i++) {
         panels[i].classList.remove('is-open');
+        panels[i].classList.remove('is-open-up');
         panels[i].hidden = true;
       }
       var triggers = document.querySelectorAll('.mem-menu-btn[aria-expanded="true"]');
