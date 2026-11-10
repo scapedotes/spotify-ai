@@ -67,6 +67,34 @@ class MemoryItem(BaseModel):
     #: a memory written before F-9, which is why the browser's confidence filter
     #: treats unknown as *not* passing a threshold rather than as confident.
     confidence: float | None = None
+    source_memory_ids: list[int] = Field(default_factory=list)
+    topic: str | None = None
+
+
+class SynthesizeRequest(BaseModel):
+    """Body for POST /api/hindsight/synthesize."""
+
+    session_id: str | None = None
+    min_cluster_size: int = 2
+    force: bool = False
+
+
+class SynthesizedMemoryItem(BaseModel):
+    """One higher-level synthesized behavioral insight."""
+
+    insight_id: int
+    topic: str
+    content: str
+    source_memory_ids: list[int] = Field(default_factory=list)
+    created_at: str
+
+
+class SynthesizeResponse(BaseModel):
+    """Response model for POST /api/hindsight/synthesize."""
+
+    status: str = "success"
+    insights_created: int
+    synthesized_memories: list[SynthesizedMemoryItem]
 
 
 class MemoryUpdate(BaseModel):
@@ -267,7 +295,11 @@ def _parse_iso(value: str | None) -> datetime | None:
 
 
 def _memory_item(
-    row: ConversationMemory, retired: dict[int, str], confidence: float | None = None
+    row: ConversationMemory,
+    retired: dict[int, str],
+    confidence: float | None = None,
+    source_memory_ids: list[int] | None = None,
+    topic: str | None = None,
 ) -> MemoryItem:
     """Project a row plus its retirement state and confidence into the API's shape."""
     stamp = retired.get(row.id)
@@ -283,6 +315,8 @@ def _memory_item(
         retired=stamp is not None,
         retired_at=_parse_iso(stamp),
         confidence=confidence,
+        source_memory_ids=source_memory_ids or [],
+        topic=topic,
     )
 
 
@@ -377,11 +411,91 @@ async def list_memories(
     result = await db.execute(stmt)
     rows = result.all()
 
+    pattern_ids = [
+        str(row[0].id) for row in rows if row[0].memory_type == "behavioral_pattern"
+    ]
+    meta_map: dict[int, tuple[list[int], str | None]] = {}
+    if pattern_ids:
+        fb_stmt = select(AppFeedback.context).where(
+            AppFeedback.signal == MEMORY_SIGNAL,
+            AppFeedback.context["memory_id"].astext.in_(pattern_ids),
+        )
+        fb_res = await db.execute(fb_stmt)
+        for ctx in fb_res.scalars().all():
+            if isinstance(ctx, dict):
+                mid = ctx.get("memory_id")
+                if mid is not None:
+                    try:
+                        sids = ctx.get("source_memory_ids") or ctx.get(
+                            "details", {}
+                        ).get("source_memory_ids", [])
+                        topic = ctx.get("topic") or ctx.get("details", {}).get("topic")
+                        meta_map[int(mid)] = (
+                            [int(x) for x in sids] if isinstance(sids, list) else [],
+                            topic,
+                        )
+                    except ValueError, TypeError:
+                        pass
+
     retired = await memory_lifecycle.read_retired(db)
     return MemoryListResponse(
         total=total,
         retired=await memory_lifecycle.count_retired(db),
-        memories=[_memory_item(row[0], retired, row[1]) for row in rows],
+        memories=[
+            _memory_item(
+                row[0],
+                retired,
+                row[1],
+                source_memory_ids=meta_map.get(row[0].id, ([], None))[0],
+                topic=meta_map.get(row[0].id, ([], None))[1],
+            )
+            for row in rows
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/hindsight/synthesize — bridge atomic memories to behavioral insights
+# ---------------------------------------------------------------------------
+
+
+@router.post("/hindsight/synthesize", response_model=SynthesizeResponse)
+async def synthesize_hindsight(
+    body: SynthesizeRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> SynthesizeResponse:
+    """Synthesize atomic memories into higher-level behavioral patterns.
+
+    Deterministic fallback clustering guarantees HTTP 200 even when external
+    LLM providers are offline. Linkage metadata is stored in app_feedback.context
+    to maintain golden schema integrity.
+    """
+    from spotify_ai.ai.memory.hindsight import run_hindsight_synthesis
+
+    session_id = body.session_id if body and body.session_id else "global"
+    min_cluster_size = body.min_cluster_size if body and body.min_cluster_size else 2
+    force = body.force if body else False
+
+    results = await run_hindsight_synthesis(
+        db,
+        session_id=session_id,
+        min_cluster_size=min_cluster_size,
+        force=force,
+    )
+    items = [
+        SynthesizedMemoryItem(
+            insight_id=r["insight_id"],
+            topic=r["topic"],
+            content=r["content"],
+            source_memory_ids=r["source_memory_ids"],
+            created_at=r["created_at"],
+        )
+        for r in results
+    ]
+    return SynthesizeResponse(
+        status="success",
+        insights_created=len(items),
+        synthesized_memories=items,
     )
 
 

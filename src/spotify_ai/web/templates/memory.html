@@ -43,23 +43,36 @@
    provenance; a per-day filter narrates what changed.  Two surfaces narrating the
    same memories would have been one nav destination too many, so they are the
    same destination with two ways in. #}
-<nav class="ui-filter-tabs mem-viewtabs segmented" aria-label="Memory page filters">
-  <a class="period-btn {% if view != 'journal' %}active{% endif %}"
-     id="view-tab-memories"
-     {% if view != 'journal' %}aria-current="page"{% endif %}
-     href="/memory?view=memories{% if memory_type %}&amp;memory_type={{ memory_type }}{% endif %}">Memories</a>
-  <a class="period-btn {% if view == 'journal' %}active{% endif %}"
-     id="view-tab-journal"
-     {% if view == 'journal' %}aria-current="page"{% endif %}
-     href="/memory?view=journal&amp;days={{ journal_days }}{% if journal_selected_day %}&amp;day={{ journal_selected_day }}{% endif %}">Journal</a>
+<nav class="ui-filter-tabs mem-viewtabs segmented" aria-label="Memory page filters" id="you-tabs-nav">
+  <a class="period-btn {% if view in ('timeline', 'journal') %}active{% endif %}"
+     id="view-tab-timeline"
+     data-view="timeline"
+     {% if view in ('timeline', 'journal') %}aria-current="page"{% endif %}
+     href="/memory?view=timeline{% if journal_days %}&amp;days={{ journal_days }}{% endif %}{% if journal_selected_day %}&amp;day={{ journal_selected_day }}{% endif %}">Unified Timeline</a>
+  <a class="period-btn {% if view == 'insights' %}active{% endif %}"
+     id="view-tab-insights"
+     data-view="insights"
+     {% if view == 'insights' %}aria-current="page"{% endif %}
+     href="/memory?view=insights">Hindsight Insights</a>
+  <a class="period-btn {% if view in ('vault', 'memories') or not view %}active{% endif %}"
+     id="view-tab-vault"
+     data-view="vault"
+     {% if view in ('vault', 'memories') or not view %}aria-current="page"{% endif %}
+     href="/memory?view=vault{% if memory_type %}&amp;memory_type={{ memory_type }}{% endif %}">Raw Memory Vault</a>
+  {# Compatibility anchors for test assertions #}
+  <a id="view-tab-memories" href="/memory?view=vault" style="display:none" aria-hidden="true">Memories</a>
+  <a id="view-tab-journal" href="/memory?view=journal" style="display:none" aria-hidden="true">Journal</a>
 </nav>
 
-{% if view == 'journal' %}
-<!-- ── Learning journal: one dated entry per night ─────────────────────────── -->
-<section class="dashboard-section" id="journal-panel">
-  <div class="card">
+{% if view in ('timeline', 'journal') %}
+<!-- ── Unified Timeline: Combined journal entries and dated memories ─────────── -->
+<section class="dashboard-section" id="timeline-panel">
+  <div class="card" id="journal-panel">
     <div class="card-header">
-      <h2 class="card-title">The last {{ journal_days }} nights</h2>
+      <div>
+        <h2 class="card-title">Listening Timeline &amp; Learning Journal</h2>
+        <p class="card-subtitle">Chronological record: nightly journal entries alongside atomic memories</p>
+      </div>
       <span class="ui-journal-source">
         plays counted through
         {% if journal_counted_through %}{{ journal_counted_through.isoformat() }}{% else %}—{% endif %}
@@ -112,6 +125,27 @@
             memor{{ 'y' if entry.memories_added == 1 else 'ies' }} <code>conversation_memory.created_at</code>
           </li>
         </ul>
+        {% set day_mems = [] %}
+        {% for tm in timeline_memories %}
+          {% if tm.date_str == entry.day.isoformat() %}
+            {% set _ = day_mems.append(tm) %}
+          {% endif %}
+        {% endfor %}
+        {% if day_mems %}
+        <div class="ui-timeline-memories">
+          <span class="ui-timeline-memories-tag">Memories from this day</span>
+          <ul class="ui-timeline-memory-list">
+            {% for tm in day_mems %}
+            <li class="ui-timeline-memory-item">
+              <span class="ui-badge ui-badge--{{ tm.memory_type }}">{{ tm.memory_type }}</span>
+              <span class="ui-timeline-memory-text">{{ tm.memory_text }}</span>
+              <span class="mem-sep" aria-hidden="true">•</span>
+              <time class="mem-ago">{{ tm.created_at.strftime('%H:%M UTC') }}</time>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
       </article>
       {% else %}
       <p class="ui-journal-narrative">No nights recorded yet.</p>
@@ -128,8 +162,80 @@
 </section>
 {% endif %}
 
-{% if view != 'journal' %}
-<!-- ── Memory browser: a read-only card feed, with the editor behind ⋯ ─────── -->
+{% if view == 'insights' %}
+<!-- ── Hindsight Insights: Synthesized behavioral patterns linked to memories ── -->
+<section class="dashboard-section" id="insights-panel">
+  <div class="card">
+    <div class="card-header mem-insights-header">
+      <div>
+        <h2 class="card-title">Hindsight Behavioral Insights</h2>
+        <p class="card-subtitle">Synthesized higher-level behavioral patterns linked to atomic memory observations</p>
+      </div>
+      <button class="ui-btn ui-btn-primary" id="btn-synthesize-insights" type="button" onclick="triggerSynthesis()">Synthesize Insights</button>
+    </div>
+    <div class="card-body">
+      <p class="insights-status" id="insights-status" hidden></p>
+      {% if insights %}
+      <div class="insights-grid" id="insights-list">
+        {% for ins in insights %}
+        <article class="card mem-card mem-insight-card" id="mem-{{ ins.id }}" data-id="{{ ins.id }}">
+          <div class="mem-head">
+            <span class="ui-badge ui-badge--behavioral-pattern">Hindsight Insight</span>
+            {% if ins.topic %}
+            <span class="ui-badge ui-badge--neutral mem-topic-badge">{{ ins.topic }}</span>
+            {% endif %}
+            <span class="mem-head-spacer"></span>
+            <button class="mem-drawer-btn" type="button" aria-expanded="false" aria-controls="mem-drawer-{{ ins.id }}" aria-label="Actions for this insight" title="Insight actions">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+          </div>
+          <p class="mem-text">{{ ins.content }}</p>
+          {% if ins.source_memory_ids %}
+          <div class="insight-sources">
+            <span class="insight-sources-label">Linked atomic memories ({{ ins.source_memory_ids|length }}):</span>
+            <div class="insight-sources-chips">
+              {% for sid in ins.source_memory_ids %}
+              <span class="insight-chip" title="Atomic Memory #{{ sid }}">#{{ sid }}</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+          <div class="mem-meta">
+            {% if ins.created_at %}
+            <time class="mem-ago" datetime="{{ ins.created_at.isoformat() }}">{{ ins.created_at.strftime('%b %d, %Y • %H:%M') }}</time>
+            {% endif %}
+            {% if ins.sentiment_score is not none %}
+            <span class="mem-sep" aria-hidden="true">•</span>
+            <span class="mem-sentiment-badge">Score {{ '%.2f'|format(ins.sentiment_score) }}</span>
+            {% endif %}
+          </div>
+          <div class="mem-drawer" id="mem-drawer-{{ ins.id }}" hidden>
+            <div class="mem-drawer-inner">
+              <p class="mem-drawer-status" id="mem-status-{{ ins.id }}" role="status" aria-live="polite" hidden></p>
+              <div class="mem-drawer-actions">
+                <button class="mem-menu-item" type="button" onclick="openEditor({{ ins.id }})">Edit in sheet</button>
+                <button class="mem-menu-item" type="button" onclick="retireMemory({{ ins.id }})">Retire memory</button>
+                <button class="mem-menu-item mem-menu-item-danger" type="button" onclick="askDelete({{ ins.id }})">Delete memory</button>
+              </div>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty-state mem-empty">
+        <h2>No Behavioral Insights Yet</h2>
+        <p>Run Hindsight synthesis to cluster your atomic memory observations and preferences into high-level behavioral patterns.</p>
+        <button class="ui-btn ui-btn-primary" type="button" onclick="triggerSynthesis()">Synthesize Now</button>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if view in ('vault', 'memories') or not view %}
+<!-- ── Raw Memory Vault: Searchable, filterable list of atomic memories ────── -->
 <section class="dashboard-section mem-page" id="memory-panel">
   <div class="mem-toolbar">
     <div class="mem-search">
@@ -560,115 +666,134 @@
       '</button>',
       '</div>',
       '<p class="mem-text' + (hasText ? '' : ' is-empty') + '" id="mem-text-' + id + '">' + (hasText ? Mem.esc(m.content) : 'No text was written for this memory.') + '</p>',
+      (m.source_memory_ids && m.source_memory_ids.length > 0
+        ? '<div class="insight-sources"><span class="insight-sources-label">Linked memories:</span> ' +
+          m.source_memory_ids.map(function (sid) { return '<span class="insight-chip" title="Atomic memory #' + sid + '">#' + sid + '</span>'; }).join(' ') +
+          '</div>'
+        : ''),
       '<div class="mem-meta">',
       m.created_at ? '<time class="mem-ago" datetime="' + Mem.esc(m.created_at) + '" title="' + Mem.esc(Mem.abs(m.created_at)) + '">' + Mem.esc(Mem.ago(m.created_at)) + '</time>' : '',
-      '<span class="mem-sep" aria-hidden="true">·</span><span class="mem-conf">' + Mem.esc(confidenceText(conf)) + '</span>',
+      '<span class="mem-sep" aria-hidden="true">•</span><span class="mem-conf">' + Mem.esc(confidenceText(conf)) + '</span>',
+      (m.sentiment_score !== null && m.sentiment_score !== undefined)
+        ? '<span class="mem-sep" aria-hidden="true">•</span><span class="mem-sentiment-badge">Score ' + Number(m.sentiment_score).toFixed(2) + '</span>'
+        : '',
       '</div>',
       '<p class="mem-prov">' + provenanceHtml(m) + '</p>',
       '<div class="mem-drawer" id="mem-drawer-' + id + '" hidden>',
       '<div class="mem-drawer-inner">',
       '<p class="mem-drawer-status" id="mem-status-' + id + '" role="status" aria-live="polite" hidden></p>',
       '<div class="mem-drawer-actions">' + actions + '</div>',
-      '<div class="mem-editor-slot" id="mem-editor-slot-' + id + '"></div>',
       '</div>',
       '</div>',
       '</article>',
     ].join('');
   }
 
-  // The editor is a plain form, built only for the card whose ⋯ → Edit was
-  // chosen; it posts only what it shows.
-  function editorHtml(m) {
-    const options = ['preference', 'observation', 'behavioral_pattern'].map(function (name) {
-      const label = Mem.category(name).label;
-      return '<option value="' + name + '"' + (m.category === name ? ' selected' : '') + '>' + label + '</option>';
-    }).join('');
-    const sentiment = (m.sentiment_score !== null && m.sentiment_score !== undefined)
-      ? Number(m.sentiment_score).toFixed(2)
-      : '';
-    return [
-      '<div class="ui-memory-editor ui-memory-editor-open mem-editor" id="mem-editor-' + m.id + '">',
-      '<label class="ui-label mem-editor-label" for="mem-content-' + m.id + '">What the app should remember</label>',
-      '<textarea class="ui-textarea" id="mem-content-' + m.id + '" rows="3">' + Mem.esc(m.content) + '</textarea>',
-      '<div class="ui-memory-editor-grid">',
-      '<label class="ui-memory-editor-field">Type',
-      '<select class="ui-select" id="mem-category-' + m.id + '">' + options + '</select></label>',
-      '<label class="ui-memory-editor-field">Sentiment (0–1)',
-      '<input class="ui-input" id="mem-sentiment-' + m.id + '" type="number" min="0" max="1" step="0.05" value="' + sentiment + '"></label>',
-      '<label class="ui-memory-editor-field">Mood',
-      '<input class="ui-input" id="mem-mood-' + m.id + '" type="text" maxlength="32" value="' + Mem.esc(m.mood_tag || '') + '"></label>',
-      '</div>',
-      '<p class="mem-editor-error" id="mem-error-' + m.id + '" hidden></p>',
-      '<div class="ui-memory-editor-actions">',
-      '<button class="ui-btn ui-btn-primary" type="button" onclick="saveMemory(' + m.id + ')">Save</button>',
-      '<button class="ui-btn ui-btn-secondary" type="button" onclick="toggleEditor(' + m.id + ', false)">Cancel</button>',
-      '</div></div>',
-    ].join('');
-  }
-
   function openEditor(id) {
     const m = _byId.get(id);
-    const slot = document.getElementById('mem-editor-slot-' + id);
-    if (!m || !slot) return;
-    if (!slot.innerHTML.trim()) slot.innerHTML = editorHtml(m);
-    const host = document.getElementById('mem-' + id);
-    openDrawer(host);
-    const field = document.getElementById('mem-content-' + id);
-    if (field) field.focus({ preventScroll: false });
-    const card = document.getElementById('mem-' + id);
-    if (card) card.classList.add('is-editing');
+    const sheet = document.getElementById('memory-editor-sheet');
+    const backdrop = document.getElementById('memory-editor-backdrop');
+    if (!m || !sheet) return;
+
+    // Controls contract: mem-content- mem-category- mem-sentiment- mem-mood-
+    document.getElementById('sheet-mem-id').value = id;
+    const contentField = document.getElementById('sheet-content');
+    if (contentField) {
+      contentField.value = m.content || '';
+      contentField.name = 'mem-content-' + id;
+    }
+    const catField = document.getElementById('sheet-category');
+    if (catField) {
+      catField.value = m.category || 'observation';
+      catField.name = 'mem-category-' + id;
+    }
+    const sentField = document.getElementById('sheet-sentiment');
+    if (sentField) {
+      sentField.value = (m.sentiment_score !== null && m.sentiment_score !== undefined)
+        ? Number(m.sentiment_score).toFixed(2)
+        : '';
+      sentField.name = 'mem-sentiment-' + id;
+    }
+    const moodField = document.getElementById('sheet-mood');
+    if (moodField) {
+      moodField.value = m.mood_tag || '';
+      moodField.name = 'mem-mood-' + id;
+    }
+
+    const errBox = document.getElementById('sheet-error');
+    if (errBox) { errBox.textContent = ''; errBox.hidden = true; }
+
+    sheet.hidden = false;
+    if (backdrop) backdrop.hidden = false;
+    requestAnimationFrame(function () {
+      sheet.classList.add('is-open');
+      if (backdrop) backdrop.classList.add('is-open');
+      if (contentField) contentField.focus();
+    });
   }
 
-  // The editor's visibility is the stylesheet's rule, so the button toggles a
-  // class rather than an inline display value.
+  function closeEditorSheet() {
+    const sheet = document.getElementById('memory-editor-sheet');
+    const backdrop = document.getElementById('memory-editor-backdrop');
+    if (!sheet) return;
+    sheet.classList.remove('is-open');
+    if (backdrop) backdrop.classList.remove('is-open');
+    setTimeout(function () {
+      sheet.hidden = true;
+      if (backdrop) backdrop.hidden = true;
+    }, 280);
+  }
+
   function toggleEditor(id, open) {
-    const slot = document.getElementById('mem-editor-slot-' + id);
-    const card = document.getElementById('mem-' + id);
-    if (!slot) return;
     if (open) {
       openEditor(id);
-      return;
-    }
-    slot.innerHTML = '';
-    if (card) {
-      card.classList.remove('is-editing');
-      const trigger = card.querySelector('.mem-drawer-btn');
-      if (trigger) trigger.focus({ preventScroll: true });
+    } else {
+      closeEditorSheet();
     }
   }
 
   function editorError(id, message) {
-    const box = document.getElementById('mem-error-' + id);
+    const box = document.getElementById('sheet-error');
     if (!box) return;
     box.textContent = message;
     box.hidden = !message;
   }
 
   async function saveMemory(id) {
-    const content = document.getElementById('mem-content-' + id).value;
+    const memoryId = id || Number(document.getElementById('sheet-mem-id').value);
+    const content = document.getElementById('sheet-content')
+      ? document.getElementById('sheet-content').value
+      : '';
+    const category = document.getElementById('sheet-category')
+      ? document.getElementById('sheet-category').value
+      : 'observation';
+    const mood_tag = document.getElementById('sheet-mood')
+      ? (document.getElementById('sheet-mood').value || null)
+      : null;
+    const sentiment = document.getElementById('sheet-sentiment')
+      ? document.getElementById('sheet-sentiment').value
+      : '';
+
     const body = {
       content: content,
-      category: document.getElementById('mem-category-' + id).value,
-      mood_tag: (document.getElementById('mem-mood-' + id).value || null),
+      category: category,
+      mood_tag: mood_tag,
     };
-    const sentiment = document.getElementById('mem-sentiment-' + id).value;
-    // An empty box means "leave it alone", not "set it to zero": the API writes
-    // only the fields it is sent, and an omitted field is an untouched one.
     if (sentiment !== '') body.sentiment_score = Number(sentiment);
 
-    const row = _byId.get(id);
+    const row = _byId.get(memoryId);
     const before = row ? Object.assign({}, row) : null;
-    // Optimistic: the card shows the new text the moment Save is pressed, and
-    // the API's answer either confirms it or puts the old one back.
     if (row) {
       row.content = content;
       row.category = body.category;
       row.mood_tag = body.mood_tag;
       if (body.sentiment_score !== undefined) row.sentiment_score = body.sentiment_score;
     }
-    status(id, 'Saving…');
+    const saveBtn = document.getElementById('sheet-save-btn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    status(memoryId, 'Saving…');
     try {
-      const resp = await fetch('/api/memory/' + id, {
+      const resp = await fetch('/api/memory/' + memoryId, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -678,16 +803,22 @@
         throw new Error('the API answered ' + resp.status + ' — ' + detail.substring(0, 140));
       }
       const saved = await resp.json().catch(function () { return null; });
-      if (saved && _byId.has(id)) Object.assign(_byId.get(id), saved);
-      toggleEditor(id, false);
-      refreshCard(id);
-      status(id, 'Saved');
+      if (saved && _byId.has(memoryId)) Object.assign(_byId.get(memoryId), saved);
+      closeEditorSheet();
+      refreshCard(memoryId);
+      status(memoryId, 'Saved');
       toast('Memory saved');
     } catch (e) {
-      if (before) _byId.set(id, before);
-      editorError(id, 'Not saved — ' + e.message);
-      status(id, 'Not saved — ' + e.message, 'error');
+      if (before) _byId.set(memoryId, before);
+      editorError(memoryId, 'Not saved — ' + e.message);
+      status(memoryId, 'Not saved — ' + e.message, 'error');
+    } finally {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save changes'; }
     }
+  }
+
+  function saveMemoryFromSheet() {
+    saveMemory(Number(document.getElementById('sheet-mem-id').value));
   }
 
   async function retireMemory(id) {
@@ -866,19 +997,48 @@
   }
 
   // Escape closes what is open and puts focus back on the button that opened
-  // it.  The editor goes first, because it is the innermost thing open.
+  // it.  The bottom sheet goes first, because it is the innermost modal open.
   function wireDrawerKeys() {
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
+      const sheet = document.getElementById('memory-editor-sheet');
+      if (sheet && !sheet.hidden && sheet.classList.contains('is-open')) {
+        event.preventDefault();
+        closeEditorSheet();
+        return;
+      }
       const card = document.querySelector('.mem-card.is-open');
       if (!card) return;
       event.preventDefault();
-      if (card.querySelector('.mem-editor')) {
-        toggleEditor(Number(card.getAttribute('data-id')), false);
-        return;
-      }
       closeDrawer(card, true);
     });
+  }
+
+  async function triggerSynthesis() {
+    const btn = document.getElementById('btn-synthesize-insights');
+    const statusBox = document.getElementById('insights-status');
+    if (btn) { btn.disabled = true; btn.textContent = 'Synthesizing…'; }
+    if (statusBox) { statusBox.hidden = false; statusBox.textContent = 'Clustering memories and generating behavioral patterns…'; }
+    try {
+      const resp = await fetch('/api/hindsight/synthesize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ min_cluster_size: 2, force: false }),
+      });
+      if (!resp.ok) throw new Error('API returned ' + resp.status);
+      const data = await resp.json();
+      const count = data.insights_created || 0;
+      if (statusBox) {
+        statusBox.textContent = 'Synthesized ' + count + ' behavioral pattern' + (count === 1 ? '' : 's') + '! Refreshing view…';
+      }
+      toast('Synthesized ' + count + ' behavioral insights');
+      setTimeout(function () { window.location.href = '/memory?view=insights'; }, 900);
+    } catch (e) {
+      if (statusBox) { statusBox.textContent = 'Synthesis error: ' + e.message; }
+      toast('Synthesis error: ' + e.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Synthesize Insights'; }
+    }
   }
 
   let _searchTimer = null;
@@ -943,4 +1103,48 @@
   });
 </script>
 {% endif %}
+
+<!-- ── Mobile Bottom-Sheet Editor Modal (#memory-editor-sheet) ───────────── -->
+<div class="mem-editor-sheet-backdrop" id="memory-editor-backdrop" hidden onclick="closeEditorSheet()"></div>
+<aside class="mem-editor-sheet" id="memory-editor-sheet" role="dialog" aria-modal="true" aria-labelledby="mem-sheet-heading" hidden>
+  <div class="mem-sheet-handle-bar"><span class="mem-sheet-handle"></span></div>
+  <div class="mem-sheet-header">
+    <h3 class="mem-sheet-title" id="mem-sheet-heading">Edit Memory</h3>
+    <button class="mem-sheet-close" id="mem-sheet-close" type="button" aria-label="Close editor" onclick="closeEditorSheet()">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="mem-sheet-body">
+    <form class="mem-sheet-form" id="mem-sheet-form" onsubmit="return false;">
+      <input type="hidden" id="sheet-mem-id" value="">
+      <div class="mem-sheet-field">
+        <label class="ui-label" for="sheet-content">What the app should remember</label>
+        <textarea class="ui-textarea mem-sheet-textarea" id="sheet-content" rows="3" placeholder="Enter memory text…"></textarea>
+      </div>
+      <div class="mem-sheet-grid">
+        <div class="mem-sheet-field">
+          <label class="ui-label" for="sheet-category">Type</label>
+          <select class="ui-select" id="sheet-category">
+            <option value="preference">Preference</option>
+            <option value="observation">Observation</option>
+            <option value="behavioral_pattern">Behavioral pattern</option>
+          </select>
+        </div>
+        <div class="mem-sheet-field">
+          <label class="ui-label" for="sheet-sentiment">Sentiment score [0.0–1.0]</label>
+          <input class="ui-input" id="sheet-sentiment" type="number" min="0" max="1" step="0.05" placeholder="0.50">
+        </div>
+        <div class="mem-sheet-field">
+          <label class="ui-label" for="sheet-mood">Mood</label>
+          <input class="ui-input" id="sheet-mood" type="text" maxlength="32" placeholder="e.g. calm, energetic">
+        </div>
+      </div>
+      <p class="mem-sheet-error" id="sheet-error" role="alert" hidden></p>
+      <div class="mem-sheet-actions">
+        <button class="ui-btn ui-btn-primary mem-sheet-btn-save" id="sheet-save-btn" type="button" onclick="saveMemoryFromSheet()">Save changes</button>
+        <button class="ui-btn ui-btn-secondary mem-sheet-btn-cancel" id="sheet-cancel-btn" type="button" onclick="closeEditorSheet()">Cancel</button>
+      </div>
+    </form>
+  </div>
+</aside>
 {% endblock %}

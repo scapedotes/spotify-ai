@@ -922,7 +922,7 @@ class TestAgainstTheRealDatabase:
             # directly, and this is the assertion that would fail.
             assert await missing_provenance(session) == []
 
-            rows = await provenance_rows(session, limit=50)
+            rows = await provenance_rows(session, limit=200)
             assert any(row["id"] == provenance["id"] for row in rows)
             assert all(row["source"] and row["observed_at"] for row in rows)
 

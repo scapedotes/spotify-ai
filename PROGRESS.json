@@ -2,13 +2,13 @@
   "campaign": "spotrecap.cloud Overhaul & Mobile PWA Transformation",
   "phase": "Phase 1 — 6-Track Full-Stack Overhaul Active",
   "wave": "overhaul-r1-r7",
-  "updated_at": "2026-11-10T22:50:00Z",
+  "updated_at": "2026-11-10T23:55:00Z",
   "critic_score": null,
   "critic_target": 8.5,
   "total_tasks": 20,
-  "completed_tasks": 15,
-  "remaining_tasks": 5,
-  "percent_complete": 75,
+  "completed_tasks": 18,
+  "remaining_tasks": 2,
+  "percent_complete": 90,
   "narrative": {
     "done": [
       "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1–R7) at 5% progress and verified Telegram heartbeat daemon",
@@ -25,14 +25,15 @@
       "[R5-1] Removed raw bottom model form inputs and added top Active Model Pill opening Searchable Model Picker Bottom Sheet with provider filter tabs, real-time search, and 1-tap switching via /api/models",
       "[R5-2] Added data-artist-id to _macros.html track cards and passed {trackId, artistId, trackName, artistName} on click; normalized quotes/apostrophes and fuzzy ILIKE retry in playlist_creation.py and search_handler.py; injected unified Memory + Hindsight count badge",
       "[R5-3] Wired live Spotify transport controls (Play, Pause, Skip, Queue) on Mini-Player and track cards; rendered interactive playable playlist mini-app cards inline in chat with template in _chat_sheet.html",
-      "[R5-4] Verified /settings Debug / Verbose toggle wired to Store.debugEnabled mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs"
+      "[R5-4] Verified /settings Debug / Verbose toggle wired to Store.debugEnabled mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs",
+      "[R4-1] Built automated backfill and synthesis pipeline (POST /api/hindsight/synthesize) linking atomic memories via source_memory_ids in app_feedback.context with deterministic fallback clustering",
+      "[R4-2] Refactored You tab into 3 segmented views (Unified Timeline, Hindsight Insights, Raw Memory Vault) with mobile bottom-sheet modal (#memory-editor-sheet) satisfying UI Rubric Blocker 1",
+      "[R4-3] Fixed sentiment score and timestamp badge spacing to eliminate text concatenation artifacts with .mem-sep and .mem-sentiment-badge styling"
     ],
     "working": [
-      "@memory-hindsight-lead: R4 Memory <-> Hindsight unification & You tab refactor",
       "@qa-critic-lead: R6 Headless browser verification & adversarial critic scoring"
     ],
     "next": [
-      "[R4-1] Build automated backfill and real-time synthesis pipeline linking atomic Memories into behavioral insights",
       "[R6-1] Headless Playwright verification suite across mobile (390x844) and desktop (1440x900)"
     ]
   },

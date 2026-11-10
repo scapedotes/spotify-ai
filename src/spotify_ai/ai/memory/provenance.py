@@ -64,6 +64,7 @@ __all__ = [
     "MemoryProvenance",
     "MemorySource",
     "ProvenanceError",
+    "SYNTHESIS_SOURCE",
     "insert_provenance",
     "missing_provenance",
     "provenance_for",
@@ -91,6 +92,10 @@ class MemorySource(StrEnum):
     INGEST = "ingest"
     ENRICHMENT = "enrichment"
     FEEDBACK = "feedback"
+
+
+#: The source string for batch/hindsight synthesis insights
+SYNTHESIS_SOURCE = "synthesis"
 
 
 class ProvenanceError(ValueError):
@@ -128,13 +133,16 @@ class MemoryProvenance:
     def __post_init__(self) -> None:
         """Refuse anything that is not a complete, checkable provenance."""
         if not isinstance(self.source, MemorySource):
-            try:
-                object.__setattr__(self, "source", MemorySource(self.source))
-            except ValueError as exc:
-                known = ", ".join(sorted(m.value for m in MemorySource))
-                raise ProvenanceError(
-                    f"unknown memory source {self.source!r} (expected one of {known})"
-                ) from exc
+            if str(self.source) == SYNTHESIS_SOURCE:
+                object.__setattr__(self, "source", SYNTHESIS_SOURCE)
+            else:
+                try:
+                    object.__setattr__(self, "source", MemorySource(self.source))
+                except ValueError as exc:
+                    known = ", ".join(sorted(m.value for m in MemorySource))
+                    raise ProvenanceError(
+                        f"unknown memory source {self.source!r} (expected one of {known})"
+                    ) from exc
 
         if not isinstance(self.observed_at, datetime):
             raise ProvenanceError(
@@ -177,17 +185,25 @@ class MemoryProvenance:
         ``observed_at``/``confidence`` by name should find them without knowing
         that mapping.
         """
-        return {
+        payload: dict[str, Any] = {
             "kind": CONTEXT_KIND,
             "memory_id": int(memory_id),
             "memory_type": memory_type,
             "session_id": session_id,
-            "source": self.source.value,
+            "source": self.source.value
+            if hasattr(self.source, "value")
+            else str(self.source),
             "observed_at": self.observed_at.isoformat(),
             "confidence": float(self.confidence),
             "rule": self.rule,
-            **({"details": self.details} if self.details else {}),
         }
+        if self.details:
+            payload["details"] = self.details
+            if "source_memory_ids" in self.details:
+                payload["source_memory_ids"] = list(self.details["source_memory_ids"])
+            if "topic" in self.details:
+                payload["topic"] = str(self.details["topic"])
+        return payload
 
 
 # ── the row ──────────────────────────────────────────────────────────────────
@@ -234,7 +250,11 @@ async def insert_provenance(
             "user_id": user_id,
             "signal": MEMORY_SIGNAL,
             "confidence": float(provenance.confidence),
-            "source": provenance.source.value,
+            "source": (
+                provenance.source.value
+                if hasattr(provenance.source, "value")
+                else str(provenance.source)
+            ),
             "context": json.dumps(
                 provenance.context(memory_id, memory_type, session_id)
             ),

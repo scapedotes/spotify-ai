@@ -10,11 +10,12 @@ The wrapper's contract is narrow and worth pinning down:
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
-from spotify_ai.ai.memory.hindsight import HindsightMemoryStore
+from spotify_ai.ai.memory.hindsight import HindsightMemoryStore, cluster_memories
+from spotify_ai.db.models import ConversationMemory
 
 
 def _client(handler) -> httpx.AsyncClient:
@@ -156,3 +157,111 @@ class TestDelegation:
         local.merge_memory = AsyncMock(return_value="merged")
         store = HindsightMemoryStore(local, url="http://hindsight.test")
         assert store.merge_memory is local.merge_memory
+
+
+class TestClusterMemories:
+    def test_cluster_by_shared_keywords(self):
+        m1 = ConversationMemory(
+            id=101,
+            memory_type="preference",
+            memory_text="User loves late night jazz listening sessions",
+            sentiment_score=0.8,
+            mood_tag="calm",
+        )
+        m2 = ConversationMemory(
+            id=102,
+            memory_type="observation",
+            memory_text="User plays jazz playlists every evening",
+            sentiment_score=0.6,
+            mood_tag="relaxed",
+        )
+        clusters = cluster_memories([m1, m2], min_cluster_size=2)
+        assert len(clusters) == 1
+        cl = clusters[0]
+        assert cl["topic"] == "Jazz & Instrumental"
+        assert set(cl["source_memory_ids"]) == {101, 102}
+        assert 0.69 <= cl["avg_sentiment"] <= 0.71
+        assert "jazz" in cl["content"].lower()
+
+    def test_cluster_fallback_chunking(self):
+        m1 = ConversationMemory(
+            id=201,
+            memory_type="preference",
+            memory_text="Enjoys energetic morning workouts",
+            sentiment_score=0.75,
+            mood_tag="energetic",
+        )
+        m2 = ConversationMemory(
+            id=202,
+            memory_type="observation",
+            memory_text="Listens to podcast episodes while cooking dinner",
+            sentiment_score=0.55,
+            mood_tag="focused",
+        )
+        clusters = cluster_memories([m1, m2], min_cluster_size=2)
+        assert len(clusters) == 1
+        cl = clusters[0]
+        assert set(cl["source_memory_ids"]) == {201, 202}
+        assert cl["topic"] == "Eclectic Listening & Library Favorites"
+        assert 0.64 <= cl["avg_sentiment"] <= 0.66
+
+    def test_cluster_empty_and_insufficient_items(self):
+        assert cluster_memories([], min_cluster_size=2) == []
+        m = ConversationMemory(
+            id=301,
+            memory_type="preference",
+            memory_text="Solo memory item",
+            sentiment_score=0.5,
+        )
+        # Small sets under min_cluster_size fallback to unified cluster
+        res = cluster_memories([m], min_cluster_size=2)
+        assert len(res) == 1
+        assert res[0]["source_memory_ids"] == [301]
+        assert res[0]["topic"] == "Unified Music Preferences"
+
+
+class TestSynthesizeEndpoint:
+    def test_endpoint_returns_200_json(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from spotify_ai.api.ui_routes import router
+        from spotify_ai.db.session import get_db
+
+        app = FastAPI()
+        app.include_router(router)
+
+        fake_insights = [
+            {
+                "insight_id": 999,
+                "content": "Consistent preference for ambient acoustic music during work hours",
+                "topic": "ambient",
+                "source_memory_ids": [10, 11, 12],
+                "created_at": "2026-11-10T22:00:00Z",
+            }
+        ]
+
+        async def _mock_db():
+            yield MagicMock()
+
+        app.dependency_overrides[get_db] = _mock_db
+
+        with patch(
+            "spotify_ai.ai.memory.hindsight.run_hindsight_synthesis",
+            new_callable=AsyncMock,
+            return_value=fake_insights,
+        ):
+            client = TestClient(app, raise_server_exceptions=False)
+            resp = client.post(
+                "/api/hindsight/synthesize",
+                json={"min_cluster_size": 2, "force": True},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["status"] == "success"
+            assert data["insights_created"] == 1
+            assert len(data["synthesized_memories"]) == 1
+            item = data["synthesized_memories"][0]
+            assert item["insight_id"] == 999
+            assert item["source_memory_ids"] == [10, 11, 12]
+            assert item["topic"] == "ambient"

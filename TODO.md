@@ -29,9 +29,9 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 
 ## Track 4: R4 — Memory <-> Hindsight Unification & You Tab (@memory-hindsight-lead)
 
-- [ ] [R4-1] Build automated backfill and real-time synthesis pipeline (`POST /api/hindsight/synthesize`) linking atomic Memories (`source_memory_ids`) into behavioral insights.
-- [ ] [R4-2] Refactor You tab into segmented mobile view (`Unified Timeline` | `Hindsight Insights` | `Raw Memory Vault`) with collapsed read-only cards and expandable bottom-sheet editor.
-- [ ] [R4-3] Fix sentiment score and timestamp badge spacing to eliminate text concatenation artifacts.
+- [x] [R4-1] Build automated backfill and real-time synthesis pipeline (`POST /api/hindsight/synthesize`) linking atomic Memories (`source_memory_ids`) into behavioral insights.
+- [x] [R4-2] Refactor You tab into segmented mobile view (`Unified Timeline` | `Hindsight Insights` | `Raw Memory Vault`) with collapsed read-only cards and expandable bottom-sheet editor.
+- [x] [R4-3] Fix sentiment score and timestamp badge spacing to eliminate text concatenation artifacts.
 
 ## Track 5: R5 — Chat AI, Model Picker, Live Spotify Player & Settings/Debug Console (@chat-player-settings-lead)
 

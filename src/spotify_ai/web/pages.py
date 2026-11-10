@@ -159,9 +159,11 @@ from spotify_ai.services.learning_journal import (
 )
 from spotify_ai.services.period import PERIODS, parse_period, resolve_period
 from spotify_ai.services.playback import POLL_INTERVAL_SECONDS
+from spotify_ai.ai.memory.provenance import MEMORY_SIGNAL
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
     Album,
+    AppFeedback,
     ConversationMemory,
     LearningRun,
     ListeningHistory,
@@ -3124,7 +3126,9 @@ def _memory_type_options() -> list[tuple[str | None, str]]:
 async def page_memory(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    view: Annotated[str, Query(pattern="^(memories|journal)$")] = "memories",
+    view: Annotated[
+        str, Query(pattern="^(timeline|insights|vault|memories|journal)$")
+    ] = "memories",
     day: Annotated[str | None, Query()] = None,
     days: Annotated[int, Query(ge=1, le=JOURNAL_MAX_DAYS)] = JOURNAL_DAYS,
     memory_type: Annotated[
@@ -3152,6 +3156,8 @@ async def page_memory(
     """
     journal = None
     facts: dict[str, Any] = {"total": None, "last_write": None, "retired": None}
+    insights: list[dict[str, Any]] = []
+    timeline_memories: list[dict[str, Any]] = []
     if not _db_offline(request):
         try:
             journal = await build_journal(db, days=days)
@@ -3166,6 +3172,81 @@ async def page_memory(
         except Exception as exc:  # noqa: BLE001
             await _discard_failed_read(db)
             log.warning("memory facts query failed (%s) — rendering without them", exc)
+        try:
+            # Fetch synthesized behavioral patterns for Hindsight Insights view
+            b_stmt = (
+                select(ConversationMemory)
+                .where(ConversationMemory.memory_type == "behavioral_pattern")
+                .order_by(ConversationMemory.created_at.desc())
+                .limit(50)
+            )
+            b_rows = (await db.execute(b_stmt)).scalars().all()
+            if b_rows:
+                pattern_ids = [str(r.id) for r in b_rows]
+                fb_stmt = select(AppFeedback.context).where(
+                    AppFeedback.signal == MEMORY_SIGNAL,
+                    AppFeedback.context["memory_id"].astext.in_(pattern_ids),
+                )
+                fb_res = await db.execute(fb_stmt)
+                meta_map: dict[int, tuple[list[int], str | None]] = {}
+                for ctx in fb_res.scalars().all():
+                    if isinstance(ctx, dict):
+                        mid = ctx.get("memory_id")
+                        if mid is not None:
+                            try:
+                                sids = ctx.get("source_memory_ids") or ctx.get(
+                                    "details", {}
+                                ).get("source_memory_ids", [])
+                                topic = ctx.get("topic") or ctx.get("details", {}).get(
+                                    "topic"
+                                )
+                                meta_map[int(mid)] = (
+                                    [int(x) for x in sids]
+                                    if isinstance(sids, list)
+                                    else [],
+                                    topic,
+                                )
+                            except ValueError, TypeError:
+                                pass
+
+                for r in b_rows:
+                    sids, topic = meta_map.get(r.id, ([], None))
+                    insights.append(
+                        {
+                            "id": r.id,
+                            "content": r.memory_text,
+                            "created_at": r.created_at,
+                            "sentiment_score": r.sentiment_score,
+                            "mood_tag": r.mood_tag,
+                            "source_memory_ids": sids,
+                            "topic": topic or "Behavioral Insight",
+                        }
+                    )
+
+            # Fetch recent memories for Unified Timeline view
+            tm_stmt = (
+                select(ConversationMemory)
+                .order_by(ConversationMemory.created_at.desc())
+                .limit(40)
+            )
+            tm_rows = (await db.execute(tm_stmt)).scalars().all()
+            for r in tm_rows:
+                timeline_memories.append(
+                    {
+                        "id": r.id,
+                        "memory_type": r.memory_type,
+                        "memory_text": r.memory_text,
+                        "created_at": r.created_at,
+                        "date_str": r.created_at.strftime("%Y-%m-%d")
+                        if r.created_at
+                        else "",
+                        "sentiment_score": r.sentiment_score,
+                        "mood_tag": r.mood_tag,
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            await _discard_failed_read(db)
+            log.warning("insights/timeline query failed (%s)", exc)
 
     selected = parse_day(day) or (journal.newest_first_day if journal else None)
     entry = journal.on(selected) if (journal and selected is not None) else None
@@ -3213,6 +3294,8 @@ async def page_memory(
             "journal_counted_through": journal.counted_through if journal else None,
             "journal_days": days,
             "journal_selected_day": selected.isoformat() if selected else None,
+            "insights": insights,
+            "timeline_memories": timeline_memories,
             "job_history_path": _JOB_HISTORY_PATH,
         },
     )

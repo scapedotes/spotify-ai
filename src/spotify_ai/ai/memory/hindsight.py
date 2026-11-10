@@ -24,13 +24,25 @@ unset the app behaves exactly as before.
 """
 
 import asyncio
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
 import json
 import logging
 from typing import Any
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.ai.memory.provenance import (
+    GLOBAL_SESSION_ID,
+    MEMORY_SIGNAL,
+    SYNTHESIS_SOURCE,
+    MemoryProvenance,
+    insert_provenance,
+)
 from spotify_ai.ai.memory.store import MemoryStore
+from spotify_ai.db.models import AppFeedback, ConversationMemory
 
 log = logging.getLogger(__name__)
 
@@ -264,3 +276,292 @@ class HindsightMemoryStore:
                 response = await client.post(url, json=body)
         response.raise_for_status()
         return response.json()
+
+    async def synthesize(
+        self,
+        session: AsyncSession,
+        *,
+        min_cluster_size: int = 2,
+        force: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Run synthesis over atomic memories, creating insights in DB and Hindsight."""
+        return await run_hindsight_synthesis(
+            session,
+            session_id=GLOBAL_SESSION_ID,
+            min_cluster_size=min_cluster_size,
+            force=force,
+            store=self,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Synthesis Pipeline & Fallback Clustering
+# ---------------------------------------------------------------------------
+
+_GENRE_KEYWORDS: dict[str, str] = {
+    "rock": "Rock & Alternative",
+    "metalcore": "Metalcore & Heavy Rock",
+    "post-hardcore": "Post-Hardcore",
+    "hip-hop": "Hip-Hop & Rap",
+    "rap": "Hip-Hop & Rap",
+    "indie": "Indie & Bedroom Pop",
+    "electronic": "Electronic & Dance",
+    "ambient": "Ambient & Downtempo",
+    "pop": "Modern Pop",
+    "jazz": "Jazz & Instrumental",
+    "acoustic": "Acoustic & Folk",
+    "folk": "Folk & Singer-Songwriter",
+}
+
+
+def _create_cluster_payload(group: list[Any], topic: str) -> dict[str, Any]:
+    source_ids = sorted([int(m.id) for m in group])
+    sentiments = [
+        float(m.sentiment_score)
+        for m in group
+        if getattr(m, "sentiment_score", None) is not None
+    ]
+    avg_sentiment = round(sum(sentiments) / len(sentiments), 2) if sentiments else 0.70
+
+    moods = [
+        getattr(m, "mood_tag", None) for m in group if getattr(m, "mood_tag", None)
+    ]
+    mood_tag = Counter(moods).most_common(1)[0][0] if moods else "neutral"
+
+    content = (
+        f"Synthesized behavioral pattern: Consistent listening affinity for {topic} "
+        f"across {len(source_ids)} observations. Displays persistent repeat engagement, "
+        f"reinforcing core library preferences and sonic orientation."
+    )
+
+    return {
+        "topic": topic,
+        "content": content,
+        "memories": group,
+        "source_memory_ids": source_ids,
+        "avg_sentiment": avg_sentiment,
+        "mood_tag": mood_tag,
+    }
+
+
+def _update_cluster_payload(cluster: dict[str, Any]) -> None:
+    group = cluster["memories"]
+    topic = cluster["topic"]
+    source_ids = sorted([int(m.id) for m in group])
+    sentiments = [
+        float(m.sentiment_score)
+        for m in group
+        if getattr(m, "sentiment_score", None) is not None
+    ]
+    avg_sentiment = round(sum(sentiments) / len(sentiments), 2) if sentiments else 0.70
+
+    moods = [
+        getattr(m, "mood_tag", None) for m in group if getattr(m, "mood_tag", None)
+    ]
+    mood_tag = Counter(moods).most_common(1)[0][0] if moods else "neutral"
+
+    cluster["source_memory_ids"] = source_ids
+    cluster["avg_sentiment"] = avg_sentiment
+    cluster["mood_tag"] = mood_tag
+    cluster["content"] = (
+        f"Synthesized behavioral pattern: Consistent listening affinity for {topic} "
+        f"across {len(source_ids)} observations. Displays persistent repeat engagement, "
+        f"reinforcing core library preferences and sonic orientation."
+    )
+
+
+def cluster_memories(
+    memories: list[Any], min_cluster_size: int = 2
+) -> list[dict[str, Any]]:
+    """Deterministically cluster atomic memories into higher-level pattern groups.
+
+    Groups memories by detected genre/style, mood tag, or listening habit, with
+    a deterministic fallback that ensures every batch produces cohesive clusters.
+    """
+    if not memories:
+        return []
+
+    # If fewer than min_cluster_size, group all into one cluster
+    if len(memories) < min_cluster_size:
+        return [_create_cluster_payload(memories, topic="Unified Music Preferences")]
+
+    buckets: dict[str, list[Any]] = defaultdict(list)
+    assigned_ids: set[int] = set()
+
+    # 1. Match on genre / style keywords
+    for mem in memories:
+        text_lower = (getattr(mem, "memory_text", "") or "").lower()
+        matched_genre = None
+        for kw, genre_label in _GENRE_KEYWORDS.items():
+            if kw in text_lower:
+                matched_genre = genre_label
+                break
+        if matched_genre:
+            buckets[matched_genre].append(mem)
+            assigned_ids.add(mem.id)
+
+    # 2. For unassigned, match by mood_tag if present
+    for mem in memories:
+        if mem.id in assigned_ids:
+            continue
+        mood = (getattr(mem, "mood_tag", "") or "").strip().lower()
+        if mood and mood != "neutral":
+            buckets[f"{mood.title()} Mood Sessions"].append(mem)
+            assigned_ids.add(mem.id)
+
+    # 3. Collect remaining memories
+    unassigned = [m for m in memories if m.id not in assigned_ids]
+
+    # Collect clusters that meet min_cluster_size
+    clusters: list[dict[str, Any]] = []
+    leftovers: list[Any] = []
+
+    for topic, group in buckets.items():
+        if len(group) >= min_cluster_size:
+            clusters.append(_create_cluster_payload(group, topic=topic))
+        else:
+            leftovers.extend(group)
+
+    leftovers.extend(unassigned)
+    leftovers.sort(key=lambda m: getattr(m, "id", 0))
+
+    # Chunk leftovers into groups of min_cluster_size (up to 4)
+    chunk_size = max(min_cluster_size, 2)
+    for i in range(0, len(leftovers), chunk_size):
+        chunk = leftovers[i : i + chunk_size]
+        if len(chunk) >= min_cluster_size:
+            clusters.append(
+                _create_cluster_payload(
+                    chunk, topic="Eclectic Listening & Library Favorites"
+                )
+            )
+        elif clusters:
+            last = clusters[-1]
+            last["memories"].extend(chunk)
+            _update_cluster_payload(last)
+
+    return clusters
+
+
+async def run_hindsight_synthesis(
+    session: AsyncSession,
+    *,
+    session_id: str = GLOBAL_SESSION_ID,
+    min_cluster_size: int = 2,
+    force: bool = False,
+    store: HindsightMemoryStore | None = None,
+) -> list[dict[str, Any]]:
+    """Group related atomic memories and create/update higher-level behavioral insight entries.
+
+    Stores linkage metadata inside `app_feedback.context` to strictly preserve the
+    golden schema hash of `public.conversation_memory`.
+    """
+    stmt = (
+        select(ConversationMemory)
+        .where(ConversationMemory.memory_type.in_(["preference", "observation"]))
+        .order_by(ConversationMemory.id.asc())
+    )
+    res = await session.execute(stmt)
+    atomic_memories = list(res.scalars().all())
+    if not atomic_memories:
+        return []
+
+    candidates = atomic_memories
+    if not force:
+        # Find which memories are already part of a synthesized insight
+        fb_stmt = select(AppFeedback.context).where(
+            AppFeedback.signal == MEMORY_SIGNAL,
+            AppFeedback.source == SYNTHESIS_SOURCE,
+        )
+        fb_res = await session.execute(fb_stmt)
+        already_linked: set[int] = set()
+        for ctx in fb_res.scalars().all():
+            if isinstance(ctx, dict):
+                ids = ctx.get("source_memory_ids") or ctx.get("details", {}).get(
+                    "source_memory_ids", []
+                )
+                if isinstance(ids, list):
+                    for sid in ids:
+                        try:
+                            already_linked.add(int(sid))
+                        except ValueError, TypeError:
+                            pass
+        unlinked = [m for m in atomic_memories if m.id not in already_linked]
+        if unlinked:
+            candidates = unlinked
+
+    clusters = cluster_memories(candidates, min_cluster_size=min_cluster_size)
+    if not clusters:
+        return []
+
+    created_insights: list[dict[str, Any]] = []
+    for cl in clusters:
+        source_ids = cl["source_memory_ids"]
+        topic = cl["topic"]
+        content = cl["content"]
+        avg_sentiment = cl["avg_sentiment"]
+        mood = cl["mood_tag"]
+        now = datetime.now(UTC)
+
+        # 1. Insert behavioral_pattern into conversation_memory
+        insight_row = ConversationMemory(
+            session_id=session_id,
+            memory_type="behavioral_pattern",
+            memory_text=content,
+            sentiment_score=avg_sentiment,
+            mood_tag=mood,
+            created_at=now,
+        )
+        session.add(insight_row)
+        await session.flush()
+        insight_id = int(insight_row.id)
+
+        # 2. Insert provenance row into app_feedback
+        prov = MemoryProvenance(
+            source=SYNTHESIS_SOURCE,
+            observed_at=now,
+            confidence=0.92,
+            rule="hindsight.synthesis",
+            note=f"Synthesized from {len(source_ids)} memories: {topic}",
+            details={
+                "source_memory_ids": source_ids,
+                "topic": topic,
+                "cluster_size": len(source_ids),
+            },
+        )
+        await insert_provenance(
+            session,
+            memory_id=insight_id,
+            memory_type="behavioral_pattern",
+            session_id=session_id,
+            provenance=prov,
+        )
+        await session.flush()
+
+        # 3. Mirror to Hindsight if store provided
+        if store is not None:
+            try:
+                await store._retain(
+                    content,
+                    memory_id=insight_id,
+                    session_id=session_id,
+                    memory_type="behavioral_pattern",
+                    source_memory_ids=source_ids,
+                    topic=topic,
+                    sentiment_score=avg_sentiment,
+                    mood_tag=mood,
+                )
+            except Exception as exc:
+                log.warning("Hindsight retain failed in synthesis: %s", exc)
+
+        created_insights.append(
+            {
+                "insight_id": insight_id,
+                "topic": topic,
+                "content": content,
+                "source_memory_ids": source_ids,
+                "created_at": now.isoformat(),
+            }
+        )
+
+    return created_insights

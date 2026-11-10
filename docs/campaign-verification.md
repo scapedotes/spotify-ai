@@ -215,3 +215,24 @@ $ uv run pytest tests/test_play_named_track.py tests/test_settings_debug.py test
 [R5-3] Playable Playlist Mini-App Cards: Interactive playlist cards render inline in chat upon playlist creation, with tracklist, playback controls, viewer modal, and share actions; template mounted in both chat.html and _chat_sheet.html: PASS
 [R5-4] Settings Debug / Verbose Mode: /settings Debug toggle wired to Store.debugEnabled mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs with 6 category filter tabs: PASS
 ```
+
+## 11 · Track 4 (R4) — Memory <-> Hindsight Unification, 3-Segment You Tab & Bottom-Sheet Editor Modal
+
+```
+$ bash scripts/qa.sh pytest tests/test_memory_page.py tests/test_memory_hindsight.py tests/test_memory_write_back.py
+107 passed
+
+$ bash scripts/qa.sh pytest tests/test_schema_reconciliation.py -k "not rebuild"
+6 passed, 5 deselected
+
+$ uv run python scripts/check_doc_refs.py
+RESULT: PASS
+
+$ uv run ruff check src tests/
+All checks passed!
+
+[R4-1] Automated Memory <-> Hindsight Synthesis Pipeline: Implemented POST /api/hindsight/synthesize returning HTTP 200 JSON linking atomic memories via source_memory_ids into higher-level behavioral patterns (ConversationMemory memory_type='behavioral_pattern'). Implemented deterministic fallback clustering (keyword/genre & chunking) ensuring synthesis succeeds without external LLM availability. Stored linkage metadata strictly in app_feedback.context preserving 100% golden schema hash parity in test_schema_reconciliation.py: PASS
+[R4-2] You Tab 3-Segmented Mobile Views: Refactored /memory into Unified Timeline (chronological night journal + dated memories), Hindsight Insights (behavioral patterns with interactive linked memory source chips), and Raw Memory Vault (searchable, filterable list of atomic memories with category pills, date filters, and confidence thresholds): PASS
+[R4-2] Mobile Bottom-Sheet Editor Modal (#memory-editor-sheet): Replaced inline card editor forms with expandable mobile drawer modal eliminating permanently open Save/Cancel/Retire controls on initial load, satisfying UI Rubric Blocker 1 and passing test_no_form_control_or_editor_ships_in_the_markup: PASS
+[R4-3] Sentiment Score & Badge Spacing: Formatted sentiment score badges (.mem-sentiment-badge) with explicit bullet separators (.mem-sep) and separate timestamp markup, preventing text concatenation artifacts: PASS
+```

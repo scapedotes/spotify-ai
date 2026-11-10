@@ -1108,3 +1108,301 @@
     animation: none;
   }
 }
+
+/* ── Mobile Bottom-Sheet Editor Modal (#memory-editor-sheet) ─────────────── */
+
+.mem-editor-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  z-index: 998;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition, 0.25s ease);
+}
+
+.mem-editor-sheet-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mem-editor-sheet {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  max-block-size: 85dvh;
+  background: var(--color-surface, #181818);
+  border-block-start: var(--hairline, 1px) solid var(--glass-border, rgba(255, 255, 255, 0.1));
+  border-radius: var(--radius-lg, 16px) var(--radius-lg, 16px) 0 0;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.6);
+  z-index: 999;
+  transform: translateY(100%);
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow-y: auto;
+  padding: var(--space-sm) var(--space-md) calc(var(--space-md) + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+  .mem-editor-sheet {
+    max-inline-size: 580px;
+    inset-inline-start: 50%;
+    inset-inline-end: auto;
+    transform: translate(-50%, 100%);
+    border-inline: var(--hairline, 1px) solid var(--glass-border, rgba(255, 255, 255, 0.1));
+  }
+  .mem-editor-sheet.is-open {
+    transform: translate(-50%, 0);
+  }
+}
+
+.mem-editor-sheet.is-open {
+  transform: translateY(0);
+}
+
+@media (min-width: 768px) {
+  .mem-editor-sheet.is-open {
+    transform: translate(-50%, 0);
+  }
+}
+
+.mem-sheet-handle-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  block-size: var(--space-sm);
+  margin-block-end: var(--space-xs);
+  cursor: grab;
+}
+
+.mem-sheet-handle {
+  inline-size: 36px;
+  block-size: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-border, #444);
+}
+
+.mem-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-end: var(--space-sm);
+}
+
+.mem-sheet-title {
+  margin: 0;
+  font-size: var(--font-size-md, 18px);
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--color-text, #fff);
+}
+
+.mem-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--tap-min, 44px);
+  block-size: var(--tap-min, 44px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-full);
+}
+
+.mem-sheet-close:hover {
+  color: var(--color-text);
+  background: var(--surface-tint);
+}
+
+.mem-sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.mem-sheet-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.mem-sheet-textarea {
+  min-block-size: 80px;
+  resize: vertical;
+  font-size: max(16px, var(--font-size-sm));
+}
+
+.mem-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--space-sm);
+}
+
+.mem-sheet-grid .ui-input,
+.mem-sheet-grid .ui-select {
+  font-size: max(16px, var(--font-size-sm));
+  min-block-size: var(--tap-min, 44px);
+}
+
+.mem-sheet-error {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: rgba(220, 38, 38, 0.15);
+  color: var(--color-danger, #ef4444);
+  font-size: var(--font-size-xs);
+}
+
+.mem-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-block-start: var(--space-xs);
+}
+
+.mem-sheet-actions .ui-btn {
+  min-block-size: var(--tap-min, 44px);
+  font-size: max(16px, var(--font-size-sm));
+}
+
+/* ── Hindsight Insights View ─────────────────────────────────────────────── */
+
+.mem-insights-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-md);
+  margin-block-start: var(--space-md);
+}
+
+.mem-insight-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+}
+
+.mem-topic-badge {
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.02em;
+}
+
+.insight-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-block: var(--space-2xs);
+}
+
+.insight-sources-label {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+}
+
+.insight-chip,
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  border: var(--hairline) solid var(--glass-border);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-accent);
+}
+
+.insights-status {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
+
+/* ── Unified Timeline View ───────────────────────────────────────────────── */
+
+.ui-timeline-entry {
+  position: relative;
+  margin-block-end: var(--space-lg);
+}
+
+.ui-timeline-memories {
+  margin-block-start: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+  border-inline-start: 3px solid var(--color-accent);
+}
+
+.ui-timeline-memories-tag {
+  display: block;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  margin-block-end: var(--space-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ui-timeline-memory-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.ui-timeline-memory-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  font-size: var(--font-size-xs);
+  color: var(--color-text);
+}
+
+.ui-timeline-memory-text {
+  flex: 1 1 auto;
+}
+
+/* ── Badge & Timestamp Spacing Fix ───────────────────────────────────────── */
+
+.mem-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-xs);
+  margin-block-start: var(--space-xs);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mem-sep {
+  display: inline-block;
+  margin-inline: var(--space-3xs);
+  color: var(--color-border);
+  opacity: 0.6;
+}
+
+.mem-sentiment-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2xs);
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-secondary);
+}
