@@ -177,6 +177,25 @@
       </div>
     </div>
     <div class="card-body">
+      {# v4 · Hindsight visual intelligence: interactive relationship graph with a
+         list fallback, responsive at 390x844 (nodes are focusable buttons/list rows). #}
+      <div class="hindsight-graph" data-testid="hindsight-graph">
+        <div class="hindsight-graph-head">
+          <div class="hindsight-graph-title">
+            <strong>Memory Graph</strong>
+            <span class="hindsight-graph-meta" id="hindsight-graph-meta" role="status">Loading graph…</span>
+          </div>
+          <div class="hindsight-graph-modes" role="group" aria-label="Graph view mode">
+            <button type="button" class="period-btn active" id="hindsight-graph-mode-graph" aria-pressed="true">Graph</button>
+            <button type="button" class="period-btn" id="hindsight-graph-mode-list" aria-pressed="false">List</button>
+          </div>
+        </div>
+        <div class="hindsight-graph-stage">
+          <svg id="hindsight-graph-svg" viewBox="0 0 720 380" role="img" aria-label="Relationship graph of memories and Hindsight insights"></svg>
+          <ul id="hindsight-graph-list" class="hindsight-graph-list" hidden></ul>
+          <p id="hindsight-graph-empty" class="hindsight-graph-empty" hidden>No memories to graph yet — chat a little and the graph will fill in.</p>
+        </div>
+      </div>
       <p class="insights-status" id="insights-status" hidden></p>
       {% if insights %}
       <div class="insights-grid" id="insights-list">
@@ -411,9 +430,24 @@
       '<a class="ui-btn ui-btn-primary mem-empty-cta" href="/chat">Start a chat</a>');
   }
 
+  async function hydrateMemoryIndex() {
+    // The insights view has no vault list, but its cards still open the shared
+    // editor by id — so populate _byId from the same API when no list exists.
+    try {
+      const response = await fetchListing(buildUrl(200, 0));
+      _byId.clear();
+      (response.memories || []).forEach(m => _byId.set(m.id, m));
+    } catch (err) {
+      /* the graph / insights list has its own empty state */
+    }
+  }
+
   async function loadMemories() {
     const list = document.getElementById('memory-list');
-    if (!list) return;
+    if (!list) {
+      hydrateMemoryIndex();
+      return;
+    }
     list.setAttribute('aria-busy', 'true');
     list.innerHTML = Mem.states.skeleton(3);
 
@@ -966,9 +1000,9 @@
      retry button and the delete confirmation all arrive here after a re-render,
      so nothing has to be re-bound. */
   function wireFeed() {
-    const list = document.getElementById('memory-list');
-    if (!list) return;
-    list.addEventListener('click', function (event) {
+    // Delegate on the document so both the vault feed and the insights list
+    // (which has its own cards and buttons) reach the same handlers.
+    document.addEventListener('click', function (event) {
       const drawerBtn = event.target.closest('.mem-drawer-btn');
       if (drawerBtn) {
         event.preventDefault();
@@ -1146,9 +1180,259 @@
     if (note) note.textContent = filterNote();
   }
 
+  /* ── v4 · Hindsight memory graph ───────────────────────────────────────
+     Nodes are memories/insights; edges are the insight's source_memory_ids.
+     Layout is deterministic phyllotaxis (no layout library, no randomness),
+     scaled by viewBox so it stays sharp and tappable at 390 px. */
+  const GRAPH_COLORS = {
+    preference: 'var(--color-accent)',
+    observation: 'var(--color-info)',
+    behavioral_pattern: 'var(--color-purple)',
+    sentimental: 'var(--color-warning)',
+    insight: 'var(--color-purple)',
+  };
+
+  function graphCategory(item) {
+    if (item.source_memory_ids && item.source_memory_ids.length) return 'insight';
+    return item.category || 'observation';
+  }
+
+  function openGraphNode(id, fallbackItem) {
+    if (_byId.has(Number(id))) {
+      openEditor(Number(id));
+      return;
+    }
+    if (fallbackItem) {
+      _byId.set(Number(id), fallbackItem);
+      openEditor(Number(id));
+    }
+  }
+
+  function renderGraphList(items) {
+    const list = document.getElementById('hindsight-graph-list');
+    if (!list) return;
+    list.innerHTML = '';
+    items.slice(0, 60).forEach((item) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hindsight-graph-row';
+      btn.setAttribute('data-memory-id', String(item.id));
+      const dot = document.createElement('span');
+      dot.className = 'hindsight-graph-dot';
+      dot.style.background = GRAPH_COLORS[graphCategory(item)] || 'var(--color-info)';
+      const text = document.createElement('span');
+      text.className = 'hindsight-graph-row-text';
+      const cat = document.createElement('span');
+      cat.className = 'hindsight-graph-row-cat';
+      cat.textContent = graphCategory(item).replace('_', ' ');
+      const body = document.createElement('span');
+      body.textContent = String(item.content || '').slice(0, 140);
+      text.appendChild(cat);
+      text.appendChild(body);
+      btn.appendChild(dot);
+      btn.appendChild(text);
+      btn.addEventListener('click', () => openGraphNode(item.id, item));
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+  }
+
+  function setGraphMode(mode) {
+    const svg = document.getElementById('hindsight-graph-svg');
+    const list = document.getElementById('hindsight-graph-list');
+    const empty = document.getElementById('hindsight-graph-empty');
+    const graphBtn = document.getElementById('hindsight-graph-mode-graph');
+    const listBtn = document.getElementById('hindsight-graph-mode-list');
+    if (!svg || !list) return;
+    const hasContent = svg.getAttribute('data-has-nodes') === 'true';
+    if (!hasContent && empty) empty.hidden = false;
+    else if (empty) empty.hidden = true;
+    svg.hidden = mode === 'list' || !hasContent;
+    list.hidden = mode !== 'list' || !hasContent;
+    if (graphBtn) {
+      graphBtn.classList.toggle('active', mode === 'graph');
+      graphBtn.setAttribute('aria-pressed', mode === 'graph' ? 'true' : 'false');
+    }
+    if (listBtn) {
+      listBtn.classList.toggle('active', mode === 'list');
+      listBtn.setAttribute('aria-pressed', mode === 'list' ? 'true' : 'false');
+    }
+  }
+
+  async function renderHindsightGraph() {
+    const root = document.querySelector('[data-testid="hindsight-graph"]');
+    if (!root) return;
+    const svg = document.getElementById('hindsight-graph-svg');
+    const meta = document.getElementById('hindsight-graph-meta');
+    let items = [];
+    try {
+      const response = await fetch('/api/memory?limit=200&offset=0', {
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      items = Array.isArray(data.memories) ? data.memories : [];
+    } catch (err) {
+      if (meta) meta.textContent = 'Graph unavailable right now';
+      return;
+    }
+    if (!svg || !items.length) {
+      if (meta) meta.textContent = 'No memories to graph yet';
+      if (svg) svg.setAttribute('data-has-nodes', 'false');
+      if (!items.length) {
+        const empty = document.getElementById('hindsight-graph-empty');
+        if (empty) empty.hidden = false;
+      }
+      return;
+    }
+
+    // Keep the most meaningful nodes first if the store grows past the cap.
+    const sorted = items.slice().sort((a, b) => {
+      const score = (m) =>
+        (m.pinned ? 4 : 0) +
+        (m.source_memory_ids && m.source_memory_ids.length ? 3 : 0) +
+        (m.retired ? 0 : 1);
+      return score(b) - score(a);
+    });
+    const nodes = sorted.slice(0, 90);
+    const byId = new Map(nodes.map((m) => [Number(m.id), m]));
+    const edges = [];
+    const edgeKeys = new Set();
+    function addEdge(a, b) {
+      if (!a || !b || Number(a.id) === Number(b.id)) return;
+      const key =
+        Math.min(Number(a.id), Number(b.id)) +
+        ":" +
+        Math.max(Number(a.id), Number(b.id));
+      if (edgeKeys.has(key)) return;
+      edgeKeys.add(key);
+      edges.push([a, b]);
+    }
+    nodes.forEach((m) => {
+      (m.source_memory_ids || []).forEach((sid) => {
+        if (byId.has(Number(sid))) addEdge(m, byId.get(Number(sid)));
+      });
+    });
+    // Fallbacks so the graph stays connected when no synthesized insight
+    // exists yet: chain memories that share a session, and join memories
+    // that share a topic to the first one in that topic.
+    const bySession = new Map();
+    const byTopic = new Map();
+    nodes.forEach((m) => {
+      if (m.session_id && m.session_id !== "manual") {
+        if (!bySession.has(m.session_id)) bySession.set(m.session_id, []);
+        bySession.get(m.session_id).push(m);
+      }
+      if (m.topic) {
+        if (!byTopic.has(m.topic)) byTopic.set(m.topic, []);
+        byTopic.get(m.topic).push(m);
+      }
+    });
+    bySession.forEach((group) => {
+      for (let i = 1; i < group.length; i += 1) addEdge(group[i - 1], group[i]);
+    });
+    byTopic.forEach((group) => {
+      for (let i = 1; i < group.length; i += 1) addEdge(group[0], group[i]);
+    });
+    const insightCount = nodes.filter(
+      (m) => m.source_memory_ids && m.source_memory_ids.length,
+    ).length;
+    if (meta) {
+      meta.textContent =
+        nodes.length +
+        ' nodes · ' +
+        edges.length +
+        ' links · ' +
+        insightCount +
+        ' insights';
+    }
+
+    const NS = 'http://www.w3.org/2000/svg';
+    const cx = 360;
+    const cy = 190;
+    const rx = 300;
+    const ry = 156;
+    const positions = new Map();
+    nodes.forEach((m, i) => {
+      const angle = i * 2.399963229728653;
+      const radius = Math.sqrt((i + 1) / nodes.length);
+      positions.set(Number(m.id), {
+        x: cx + Math.cos(angle) * rx * radius,
+        y: cy + Math.sin(angle) * ry * radius,
+      });
+    });
+    svg.innerHTML = '';
+    svg.setAttribute('data-has-nodes', 'true');
+
+    edges.forEach(([a, b]) => {
+      const pa = positions.get(Number(a.id));
+      const pb = positions.get(Number(b.id));
+      if (!pa || !pb) return;
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', pa.x.toFixed(1));
+      line.setAttribute('y1', pa.y.toFixed(1));
+      line.setAttribute('x2', pb.x.toFixed(1));
+      line.setAttribute('y2', pb.y.toFixed(1));
+      line.setAttribute('stroke', 'var(--border-strong)');
+      line.setAttribute('stroke-width', '1');
+      line.setAttribute('opacity', '0.55');
+      svg.appendChild(line);
+    });
+
+    nodes.forEach((m) => {
+      const p = positions.get(Number(m.id));
+      if (!p) return;
+      const isInsight =
+        m.source_memory_ids && m.source_memory_ids.length > 0;
+      const g = document.createElementNS(NS, 'g');
+      g.setAttribute('class', 'hindsight-graph-node');
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('role', 'button');
+      g.setAttribute('aria-label', String(m.content || 'memory').slice(0, 120));
+      g.setAttribute('data-memory-id', String(m.id));
+      const r = isInsight ? 10 : m.pinned ? 8 : 5.5;
+      const hit = document.createElementNS(NS, 'circle');
+      hit.setAttribute('cx', p.x.toFixed(1));
+      hit.setAttribute('cy', p.y.toFixed(1));
+      hit.setAttribute('r', String(r + 7));
+      hit.setAttribute('fill', 'transparent');
+      const dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', p.x.toFixed(1));
+      dot.setAttribute('cy', p.y.toFixed(1));
+      dot.setAttribute('r', String(r));
+      dot.setAttribute('fill', GRAPH_COLORS[graphCategory(m)] || 'var(--color-info)');
+      dot.setAttribute('stroke', isInsight ? 'var(--color-text)' : 'transparent');
+      dot.setAttribute('stroke-width', isInsight ? '1.5' : '0');
+      if (m.retired) dot.setAttribute('opacity', '0.35');
+      const title = document.createElementNS(NS, 'title');
+      title.textContent =
+        graphCategory(m).replace('_', ' ') + ': ' + String(m.content || '').slice(0, 180);
+      g.appendChild(hit);
+      g.appendChild(dot);
+      g.appendChild(title);
+      g.addEventListener('click', () => openGraphNode(m.id, m));
+      g.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openGraphNode(m.id, m);
+        }
+      });
+      svg.appendChild(g);
+    });
+
+    renderGraphList(nodes);
+    setGraphMode('graph');
+    const graphBtn = document.getElementById('hindsight-graph-mode-graph');
+    const listBtn = document.getElementById('hindsight-graph-mode-list');
+    if (graphBtn) graphBtn.addEventListener('click', () => setGraphMode('graph'));
+    if (listBtn) listBtn.addEventListener('click', () => setGraphMode('list'));
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     wireControls();
     loadMemories();
+    renderHindsightGraph();
   });
 </script>
 {% endif %}

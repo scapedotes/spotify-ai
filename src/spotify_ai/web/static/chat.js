@@ -329,6 +329,10 @@
     // the + menu, the command chips that light up, and the model pill.
     var suggestionsEl = role(root, "suggestions");
     var suggestionsNote = role(root, "suggestions-note");
+    // v4 · always-on follow-up rail above the composer.
+    var followupsEl = role(root, "followups");
+    var followupChips = role(root, "followup-chips");
+    var followupsRefresh = role(root, "followups-refresh");
     var progressEl = role(root, "progress");
     var progressLabel = role(root, "progress-label");
     var plusToggle = role(root, "plus-toggle");
@@ -392,6 +396,9 @@
       modelQuery: "",
       // L2 · the welcome's derived starters, and whether one request is out.
       suggestionsLoading: false,
+      // v4 · the always-on rail above the composer.
+      followupLoading: false,
+      lastFollowups: [],
     };
     // The surface states its own context, so a test (or the console) can read
     // it off the element instead of guessing at the chip's attributes.
@@ -1356,6 +1363,10 @@
                 });
             }
           }
+          // v4 · refresh the always-on rail once the turn is complete.
+          window.setTimeout(function () {
+            loadFollowups(true);
+          }, 180);
           break;
       }
     }
@@ -2324,6 +2335,97 @@
     }
 
     /**
+     * v4 · the always-on follow-up rail.
+     *
+     * The welcome cards are removed with the welcome; these live above the
+     * composer for the whole thread.  Each assistant turn asks the suggestion
+     * service for a fresh 3-chip set built from listening history, saved
+     * memories and the page's active context.
+     */
+    function renderFollowups(payload) {
+      if (!followupsEl || !followupChips) return null;
+      var chips = payload && Array.isArray(payload.suggestions) ? payload.suggestions : [];
+      var seen = {};
+      var chosen = [];
+      chips.forEach(function (chip) {
+        if (!chip || !chip.query || seen[chip.query]) return;
+        seen[chip.query] = true;
+        chosen.push(chip);
+      });
+      followupChips.innerHTML = "";
+      if (!chosen.length) {
+        followupsEl.hidden = true;
+        state.lastFollowups = [];
+        return payload;
+      }
+      chosen.slice(0, 3).forEach(function (chip) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "suggestion-chip chat-followup-chip";
+        button.setAttribute("data-query", chip.query);
+        button.setAttribute("data-kind", chip.kind || "followup");
+        if (chip.why) button.title = chip.why;
+        var label = document.createElement("span");
+        label.className = "suggestion-label";
+        label.textContent = chip.label || chip.query;
+        button.appendChild(label);
+        followupChips.appendChild(button);
+      });
+      followupsEl.hidden = false;
+      followupsEl.setAttribute("data-followups-state", payload.degraded ? "degraded" : "live");
+      state.lastFollowups = chosen.map(function (chip) {
+        return chip.query;
+      });
+      return payload;
+    }
+
+    function loadFollowups(force) {
+      if (!followupsEl || !followupChips) return Promise.resolve(null);
+      if (!force && !messagesEl.querySelector(".chat-msg")) {
+        followupsEl.hidden = true;
+        return Promise.resolve(null);
+      }
+      if (state.followupLoading) return Promise.resolve(null);
+      state.followupLoading = true;
+      var surface = root.getAttribute("data-chat-surface") || "page";
+      var params = [
+        "surface=context",
+        "limit=3",
+        "session_id=" + encodeURIComponent(state.threadId || ""),
+      ];
+      if (state.context && state.context.kind) {
+        params.push("context_kind=" + encodeURIComponent(state.context.kind));
+        params.push("context_label=" + encodeURIComponent(state.context.label || ""));
+        params.push(
+          "context_reference=" + encodeURIComponent(state.context.reference || "")
+        );
+      }
+      var url =
+        (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
+        "?" +
+        params.join("&");
+      return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (payload) {
+          state.followupLoading = false;
+          return renderFollowups(payload);
+        })
+        .catch(function () {
+          state.followupLoading = false;
+          return null;
+        });
+    }
+
+    function hideFollowups() {
+      if (followupsEl) followupsEl.hidden = true;
+      if (followupChips) followupChips.innerHTML = "";
+      state.lastFollowups = [];
+    }
+
+    /**
      * Run a player action without an LLM round trip.
      *
      * @returns {boolean} false when there is no player on this page, so the
@@ -2954,6 +3056,8 @@
         messagesEl.appendChild(bubble);
       });
       scrollToBottom();
+      // v4 · a resumed thread gets follow-ups too, not just new entries.
+      loadFollowups(true);
     }
 
     /** Fetch a thread's turns into the transcript. */
@@ -3044,6 +3148,7 @@
               el.remove();
             });
           hideError();
+          hideFollowups();
           if (threadList) threadList.hidden = true;
           if (input) input.focus();
           return thread;
@@ -3099,6 +3204,11 @@
         if (messagesEl.querySelector(".chat-welcome")) {
           loadSuggestions();
         }
+      });
+    }
+    if (followupsRefresh) {
+      followupsRefresh.addEventListener("click", function () {
+        loadFollowups(true);
       });
     }
     if (slashMenu) {

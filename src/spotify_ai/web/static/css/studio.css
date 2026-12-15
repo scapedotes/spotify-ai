@@ -2842,13 +2842,165 @@ body {
   .query-info-popover { width: 100%; }
 }
 
+/* ── v4 · one-tap / bulk Liked Songs actions on track rows ──────────────── */
+.ui-track-save {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: 40px;
+  padding: var(--space-3xs) var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.ui-track-save:hover,
+.ui-track-save:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.ui-track-save.is-saved {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.ui-track-save-heart {
+  font-size: var(--font-size-sm);
+  line-height: 1;
+}
+
+.save-all-bar {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-2xs);
+}
+
+.ui-track-save-all {
+  min-height: 40px;
+  font-size: var(--font-size-xs);
+}
+
+.track-action-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabbar-height, 64px) + var(--space-lg));
+  z-index: 1800;
+  transform: translate(-50%, 12px);
+  padding: var(--space-xs) var(--space-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.track-action-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.track-action-toast[data-tone="error"] {
+  border-color: var(--danger);
+}
+
+@media (max-width: 767px) {
+  .ui-track-save-label {
+    display: none;
+  }
+  .ui-track-save {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: var(--space-2xs);
+  }
+}
+
+/* ── v4 · always-on follow-up rail above the composer ───────────────────── */
+.chat-followups {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin: 0 var(--space-md) var(--space-xs);
+  min-width: 0;
+}
+
+.chat-followup-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: var(--space-3xs) 0;
+}
+
+.chat-followup-chips::-webkit-scrollbar { display: none; }
+
+.chat-followup-chip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  max-width: 34ch;
+  padding: var(--space-2xs) var(--space-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.chat-followup-chip:hover,
+.chat-followup-chip:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--accent-dim);
+}
+
+.chat-followup-chip .suggestion-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-followups-refresh {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
+
+.chat-followups-refresh:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
 /* ── v0.2 Chat: Tune popover, slash menu, telemetry, prompt refresh ─────── */
 .chat-suggestions-refresh {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
   margin-top: var(--space-sm);
-  min-height: 36px;
+  min-height: 44px;
   padding: var(--space-2xs) var(--space-sm);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-full);
@@ -2872,7 +3024,7 @@ body {
 }
 
 .chat-composer-controls-btn {
-  min-height: 32px;
+  min-height: 44px;
   padding: var(--space-2xs) var(--space-sm);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-full);

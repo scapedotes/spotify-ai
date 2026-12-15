@@ -26,6 +26,18 @@
   {% set _seen.rows = _seen.rows + [_row] %}
   {% endif %}
   {% endfor %}
+  <div class="save-all-bar">
+    <button type="button" class="ui-btn ui-btn-ghost ui-track-save-all" data-create-playlist
+            data-playlist-scope="[data-ranked-list='tracks']"
+            aria-label="Create a playlist from the tracks shown">
+      <span aria-hidden="true">&#9834;</span> Create playlist
+    </button>
+    <button type="button" class="ui-btn ui-btn-secondary ui-track-save-all" data-save-all
+            data-save-scope="[data-ranked-list='tracks']"
+            aria-label="Save all shown tracks to Liked Songs">
+      <span aria-hidden="true">&#9825;</span> Save all shown
+    </button>
+  </div>
   <ol class="ranked-list"
       data-ranked-list="tracks"
       {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}

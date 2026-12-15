@@ -255,11 +255,16 @@
   opacity: 0.66;
 }
 
-.mem-card-head {
+.mem-card-head,
+.mem-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
+}
+
+.mem-head-spacer {
+  flex: 1 1 auto;
 }
 
 .mem-badge {
@@ -1283,9 +1288,135 @@
 
 .insights-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: var(--space-md);
   margin-block-start: var(--space-md);
+}
+
+/* v4 · Hindsight memory graph (SVG + list fallback, mobile-first). */
+.hindsight-graph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-input);
+}
+
+.hindsight-graph-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.hindsight-graph-title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+
+.hindsight-graph-meta {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hindsight-graph-modes {
+  display: inline-flex;
+  gap: var(--space-3xs);
+}
+
+.hindsight-graph-stage {
+  min-height: 0;
+}
+
+#hindsight-graph-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 380px;
+  touch-action: pan-y;
+}
+
+.hindsight-graph-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.hindsight-graph-node:focus-visible circle:last-of-type {
+  stroke: var(--color-text);
+  stroke-width: 2;
+}
+
+.hindsight-graph-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.hindsight-graph-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: var(--space-xs);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hindsight-graph-dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border-radius: var(--radius-full);
+}
+
+.hindsight-graph-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.hindsight-graph-row-cat {
+  font-size: var(--font-size-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.hindsight-graph-empty {
+  margin: 0;
+  padding: var(--space-md);
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+@media (max-width: 767px) {
+  .hindsight-graph {
+    padding: var(--space-sm);
+  }
+  #hindsight-graph-svg {
+    max-height: 240px;
+  }
 }
 
 .mem-insight-card {

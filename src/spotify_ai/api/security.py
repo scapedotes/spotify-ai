@@ -61,6 +61,9 @@ UI_API_PREFIXES = (
     # the drawer's local audio features and the SDK token.  Page-owned, so a
     # proven same-origin browser call carries no key (a key would be in the HTML).
     "/api/spotify/player/",
+    # v4 · one-tap and bulk Liked Songs writes from track rows/cards.
+    "/api/spotify/like",
+    "/api/spotify/saved",
 )
 
 

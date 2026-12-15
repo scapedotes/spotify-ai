@@ -1009,7 +1009,7 @@ def _sse_event(event_type: str, content: str = "") -> dict[str, str]:
 #   never byte-identical to the first.
 # ---------------------------------------------------------------------------
 
-SUGGESTION_SURFACES = ("page", "sheet")
+SUGGESTION_SURFACES = ("page", "sheet", "context")
 SUGGESTION_RECENT_PLAYS = 60
 SUGGESTION_LOOKBACK_DAYS = 30
 SUGGESTION_REDISCOVER_DAYS = 60
@@ -1121,6 +1121,20 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
         "read_only",
         "general",
     ),
+    # The always-on rail above the composer: continuity first, then the next
+    # action in the current surface, then the usual history signals.
+    "context": (
+        "memory",
+        "context",
+        "intent",
+        "recent_play",
+        "top_track",
+        "top_artist",
+        "rediscover",
+        "action",
+        "read_only",
+        "general",
+    ),
 }
 
 #: Per-session rotation bookkeeping.  Bounded so a long-lived process cannot
@@ -1153,6 +1167,11 @@ class SuggestionFacts:
     #: Tracks with no play in the rediscovery window, and the library size.
     rediscover_count: int = 0
     total_tracks: int = 0
+    #: Newest durable chat memories, ``{"text", "type"}`` — continuity signals.
+    memories: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    #: The entity the page the owner is looking at named (F-2 surface context).
+    active_context_kind: str | None = None
+    active_context_label: str | None = None
     #: Why the facts are empty, when they are.
     unavailable_reason: str | None = None
 
@@ -1276,6 +1295,38 @@ def build_suggestions(
             }
         )
 
+    # ── Continuity: what this chat already learned about the owner ──────
+    for memory in facts.memories[:2]:
+        text = _clean_name(memory.get("text"))
+        if len(text) < 8:
+            continue
+        snippet = text if len(text) <= 64 else text[:61].rstrip() + "…"
+        pool.append(
+            {
+                "label": f"You told me: {snippet}",
+                "query": (
+                    f'Given that I told you "{snippet}", what should I listen to next?'
+                ),
+                "kind": "memory",
+                "why": f"from your saved {memory.get('type') or 'chat'} memory",
+            }
+        )
+
+    # ── The entity the current page named (surface context) ─────────────
+    context_label = _clean_name(facts.active_context_label)
+    if context_label:
+        pool.append(
+            {
+                "label": f"What stands out about {context_label}?",
+                "query": (
+                    f"What stands out about {context_label}, and what should I "
+                    "listen to from there?"
+                ),
+                "kind": "context",
+                "why": f"you are looking at {context_label}",
+            }
+        )
+
     # ── The last turn's intent: the next question in that vein ──────────
     intent = (facts.last_intent or "").strip().lower()
     if intent in INTENT_PROMPTS:
@@ -1389,6 +1440,7 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
     from spotify_ai.db.models import (
         Artist,
         ChatMessage,
+        ConversationMemory,
         ListeningHistory,
         SpotifyToken,
         Track,
@@ -1497,6 +1549,24 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
             )
         ).scalar() or 0
 
+        # Continuity for the always-on rail: the newest durable memories.  One
+        # bounded query, newest first; the endpoint never scans the whole store.
+        memory_rows = (
+            await db.execute(
+                select(
+                    ConversationMemory.memory_text,
+                    ConversationMemory.memory_type,
+                )
+                .order_by(ConversationMemory.created_at.desc())
+                .limit(5)
+            )
+        ).all()
+        facts.memories = [
+            {"text": row.memory_text, "type": row.memory_type}
+            for row in memory_rows
+            if row.memory_text
+        ]
+
     return facts
 
 
@@ -1507,6 +1577,15 @@ async def chat_suggestions(
     limit: int = Query(4, ge=1, le=8, description="How many chips to return"),
     session_id: str | None = Query(
         None, description="Chat session the rotation belongs to (optional)"
+    ),
+    context_kind: str | None = Query(
+        None, description="Surface context kind the page named (optional)"
+    ),
+    context_label: str | None = Query(
+        None, description="Human label of the surface context (optional)"
+    ),
+    context_reference: str | None = Query(
+        None, description="Opaque reference for the surface context (optional)"
     ),
 ) -> JSONResponse:
     """The suggested prompts for a welcome screen, rotated per open.
@@ -1532,6 +1611,8 @@ async def chat_suggestions(
     else:
         try:
             facts = await load_suggestion_facts(session_id)
+            facts.active_context_kind = context_kind
+            facts.active_context_label = context_label or context_reference
             if not facts.plays and not facts.top_artists and not facts.top_tracks:
                 degraded = True
                 explanation = (

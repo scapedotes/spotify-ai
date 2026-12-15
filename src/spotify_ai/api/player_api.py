@@ -764,6 +764,13 @@ class LikeRequest(BaseModel):
     artist: str = Field(default="", max_length=256)
 
 
+class BulkLikeRequest(BaseModel):
+    """v4 · save or unsave up to 100 tracks in one request."""
+
+    spotify_ids: list[str] = Field(..., min_length=1, max_length=100)
+    liked: bool = True
+
+
 class CreatePlaylistRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     description: str = Field(default="", max_length=300)
@@ -891,6 +898,71 @@ async def player_unlike_track(
             missing_scopes=result.get("missing") or [],
         )
     return result
+
+
+@router.post("/api/spotify/like/bulk")
+async def player_bulk_like_tracks(
+    request: Request,
+    body: BulkLikeRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Save/un-save several tracks, reporting each outcome separately.
+
+    Partial success is a normal outcome: one expired URI must not roll back the
+    saves that did work.  The response always says how many succeeded.
+    """
+    for gate in (_token_gate(access), _scope_gate(access, "library_write")):
+        if gate is not None:
+            return gate
+    seen: set[str] = set()
+    ids: list[str] = []
+    for raw in body.spotify_ids:
+        tid = _normalise_track_id(raw)
+        if tid and tid not in seen:
+            seen.add(tid)
+            ids.append(tid)
+    if not ids:
+        return _error(
+            422, "No usable Spotify track ids in the request", reason="bad_parameters"
+        )
+
+    memory_store = _memory_store_from(request)
+    results: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        for tid in ids:
+            result = await toggle_liked_track(
+                access=access,
+                spotify_id=tid,
+                liked=body.liked,
+                memory_store=memory_store if body.liked else None,
+                http_client=client,
+            )
+            results.append(
+                {
+                    "spotify_id": tid,
+                    "ok": bool(result.get("ok")),
+                    "detail": str(result.get("detail") or ""),
+                    "reason": str(result.get("reason") or ""),
+                }
+            )
+    succeeded = sum(1 for row in results if row["ok"])
+    payload = {
+        "ok": succeeded == len(results),
+        "partial": 0 < succeeded < len(results),
+        "liked": body.liked,
+        "requested": len(results),
+        "succeeded": succeeded,
+        "failed": len(results) - succeeded,
+        "results": results,
+    }
+    if succeeded == 0:
+        first = results[0] if results else {}
+        return _error(
+            int(first.get("status_code") or 502) if isinstance(first, dict) else 502,
+            str(first.get("detail") or "No track could be saved"),
+            reason=str(first.get("reason") or "command_failed"),
+        )
+    return payload
 
 
 @router.get("/api/spotify/playlists/mine")
