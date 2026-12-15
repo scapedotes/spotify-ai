@@ -20,6 +20,7 @@ because "we do not print tokens" is a claim only a scan can keep true.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -369,6 +370,7 @@ def test_callback_uri_follows_the_request_host() -> None:
                 "path": "/api/spotify/login",
                 "headers": [(b"host", host.encode())],
                 "scheme": "https",
+                "app": SimpleNamespace(state=SimpleNamespace(session_settings=None)),
             }
         )
 
