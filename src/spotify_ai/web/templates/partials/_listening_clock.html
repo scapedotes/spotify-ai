@@ -20,7 +20,15 @@
      data-surface-state="{{ _state }}"
      data-peak-hour="{{ peak_h }}"
      data-peak-plays="{{ clock.peak_plays }}"
-     data-timezone="{{ clock.timezone }}">
+     data-timezone="{{ clock.timezone }}"
+     data-utc-hours="{{ clock.hours | map(attribute='plays') | list | tojson }}">
+
+  <div class="listening-clock-toolbar">
+    <div class="clock-tz-toggle" role="group" aria-label="Listening clock timezone">
+      <button type="button" class="clock-tz-btn is-active" data-clock-tz="local" aria-pressed="true">Local</button>
+      <button type="button" class="clock-tz-btn" data-clock-tz="utc" aria-pressed="false">UTC</button>
+    </div>
+  </div>
 
   <div class="listening-clock-headline" style="margin-bottom: var(--space-md);">
     <h3 class="listening-clock-sentence"
@@ -31,7 +39,7 @@
     <p class="listening-clock-meta"
        data-testid="listening-clock-meta"
        style="font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0;">
-      Peak volume: <strong style="color: var(--text-primary);">{{ '{:,}'.format(clock.peak_plays) }}</strong> plays at {{ '%02d:00'|format(peak_h) }}
+      Peak volume: <strong class="listening-clock-peak-count" style="color: var(--text-primary);">{{ '{:,}'.format(clock.peak_plays) }}</strong> plays at <span class="listening-clock-peak-hour">{{ '%02d:00'|format(peak_h) }}</span>
       <span class="listening-clock-tz" data-testid="listening-clock-tz">({{ clock.timezone }})</span>
     </p>
   </div>

@@ -113,7 +113,13 @@ class MemoryExtractor:
                     # The rule refused it (too short, an acknowledgement) or the
                     # write failed; either way it is not a stored memory.
                     continue
-                stored.append({"type": mem_type, "content": content})
+                stored.append(
+                    {
+                        "type": mem_type,
+                        "content": content,
+                        "id": str(memory_id),
+                    }
+                )
             except Exception:
                 logger.exception("Failed to store extracted memory")
 

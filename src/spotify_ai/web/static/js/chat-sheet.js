@@ -225,6 +225,7 @@
   }
 
   function onKeyDown(event) {
+    if (event.defaultPrevented) return;
     if ((event.metaKey || event.ctrlKey) && event.key && event.key.toLowerCase() === "k") {
       event.preventDefault();
       toggle();

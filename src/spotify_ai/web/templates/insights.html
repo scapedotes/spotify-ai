@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {# B-6 · the one dual-action row, rendered by the shared macro #}
-{% from "_macros.html" import track_actions, chart_provenance with context %}
+{% from "_macros.html" import track_actions, chart_provenance, ask_chat_link with context %}
 
 {% block title %}Insights — Spotify AI Analytics{% endblock %}
 
@@ -71,6 +71,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
         Monthly Listening Trend
       </h2>
+      {{ ask_chat_link("Explain my monthly listening trend over " ~ period_label) }}
     </div>
     <div class="card-body">
       {% set trend = data.monthly_trend %}
@@ -152,6 +153,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/></svg>
         Listening by Day of Week
       </h2>
+      {{ ask_chat_link("Which days of the week do I listen most, over " ~ period_label ~ "?") }}
     </div>
     <div class="card-body">
       {% set dow = data.day_of_week %}
@@ -205,6 +207,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         Skip Rate &amp; Consistency
       </h2>
+      {{ ask_chat_link("What is my skip rate and what does it say about my listening over " ~ period_label ~ "?") }}
     </div>
     <div class="card-body">
       {% set stats = data.total_stats %}
@@ -277,6 +280,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         Listening Clock
       </h2>
+      {{ ask_chat_link("What time of day do I listen most, and how has that shifted recently?") }}
     </div>
     {% include "partials/_listening_clock.html" %}
   </div>
@@ -292,6 +296,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         Tempo Breakdown
       </h2>
+      {{ ask_chat_link("Break down my tempo and energy listening profile over " ~ period_label) }}
       {% if tempo_breakdown and tempo_breakdown.period_label %}
       <span class="card-subtitle">{{ tempo_breakdown.period_label }}</span>
       {% endif %}
@@ -310,6 +315,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
         Streak Calendar
       </h2>
+      {{ ask_chat_link("How are my listening streaks and consistency looking this year?") }}
       {% if streak_calendar and streak_calendar.days %}
       <span class="card-subtitle">Last 12 months</span>
       {% endif %}
@@ -325,7 +331,7 @@
 
   <!-- Platform Breakdown (reuse partial, which includes card-header/body) -->
   <div class="card" id="platforms-insights-card">
-    {% with platforms = data.platform_breakdown %}
+    {% with platforms = data.platform_breakdown, platform_families = platform_families if platform_families is defined else none %}
       {% include "partials/_platforms.html" %}
     {% endwith %}
   </div>

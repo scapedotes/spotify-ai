@@ -1717,7 +1717,7 @@ class TestArtistContextBuilders:
         tracks = str(queries.get_artist_top_tracks(artist_id=1, period_days=90))
         for sql in (window, tracks):
             assert "t.artist_id = :artist_id" in sql
-            assert "lh.ts >= COALESCE(:data_anchor" in sql
+            assert "lh.ts >= COALESCE(CAST(:data_anchor AS DATE)" in sql
             assert ":period_days AS period_days" in sql
         # The artist page's numbers and its list come from one window, so the
         # heading over both is true of both.

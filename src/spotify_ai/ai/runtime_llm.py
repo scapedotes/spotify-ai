@@ -26,13 +26,32 @@ import json
 import logging
 import os
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from spotify_ai.config.settings import Settings
 
 log = logging.getLogger(__name__)
+
+
+def _litellm_base_url() -> str:
+    """Resolve the LiteLLM gateway URL for this deployment.
+
+    ``LITELLM_BASE_URL`` wins; otherwise the same host/port ``LLM_ENDPOINT``
+    already names (local dev serves it on :8000, production on :4000) is used;
+    the documented default is :4000.
+    """
+    explicit = os.environ.get("LITELLM_BASE_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    endpoint = os.environ.get("LLM_ENDPOINT", "").strip()
+    if endpoint:
+        base = endpoint.split("/chat/completions", 1)[0].rstrip("/")
+        if base.startswith(("http://", "https://")):
+            return base
+    return "http://127.0.0.1:4000/v1"
+
 
 #: Provider registry, ordered for the UI.  ``kind`` is the LLMClient provider
 #: name the abstraction layer understands.
@@ -45,11 +64,18 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "key_env": "OPENCODE_GO_API_KEY",
         "needs_key": True,
         "note": "OpenCode Go router (DeepSeek, GLM, and others).",
+        # The OpenCode Go console requires a session header on every chat call
+        # (MissingSessionID otherwise); the agent uses the same header.
+        "default_headers": {"x-opencode-session": "spotify-ai-chat"},
     },
     "litellm": {
         "label": "LiteLLM gateway",
         "kind": "openai_compatible",
-        "default_base_url": "http://127.0.0.1:4000/v1",
+        # Local dev serves LiteLLM on :8000 (the same endpoint LLM_ENDPOINT
+        # names); the production host serves it on :4000.  Keep the documented
+        # default (pinned by tests) and let a deployment override it with
+        # LITELLM_BASE_URL.
+        "default_base_url": _litellm_base_url(),
         "default_model": "gemini-3.8-flash",
         "key_env": "LLM_API_KEY",
         "key_env_aliases": ("LITELLM_API_KEY", "LITELLM_MASTER_KEY"),
@@ -124,6 +150,7 @@ class RuntimeSelection:
     model: str
     base_url: str = ""
     api_key: str = ""
+    extra_headers: dict[str, str] = field(default_factory=dict)
 
     @property
     def kind(self) -> str:
@@ -251,7 +278,11 @@ def get_selection(settings: Settings) -> RuntimeSelection | None:
     base_url = str(raw.get("base_url") or spec["default_base_url"])
     api_key = _stored_key(settings, provider) or _env_key(spec)
     return RuntimeSelection(
-        provider=provider, model=model, base_url=base_url, api_key=api_key
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        extra_headers=dict(spec.get("default_headers") or {}),
     )
 
 
@@ -339,6 +370,68 @@ def current_selection(settings: Settings) -> RuntimeSelection | None:
     return get_selection(settings)
 
 
+#: v0.2 · per-request generation controls (temperature / max tokens / effort /
+#: persona).  Like the model override these live in a ContextVar so one turn's
+#: popover settings never race another request.
+_GENERATION_OPTIONS: ContextVar[dict[str, Any] | None] = ContextVar(
+    "spotify_generation_options", default=None
+)
+
+PERSONA_PROMPTS: dict[str, str] = {
+    "analyst": "You are a precise music data analyst. Lead with numbers, cite the window you counted over, and keep the answer tight.",
+    "critic": "You are a sharp music critic. Write with taste and specificity, but stay grounded in the listening data you were given.",
+    "curator": "You are a playlist curator. Focus on sequencing, mood, and practical listening suggestions grounded in the data.",
+    "sql": "You are a SQL-minded analyst. Prefer exact counts over prose and show the query's shape when asked.",
+}
+
+_EFFORT_PROMPTS: dict[str, str] = {
+    "fast": "Answer as concisely as accuracy allows.",
+    "balanced": "",
+    "deep": "Think through the evidence carefully before answering; check edge cases and explain the reasoning briefly.",
+}
+
+
+def generation_from_request(
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str = "",
+    persona: str = "",
+) -> dict[str, Any] | None:
+    """Build the ContextVar payload from a chat request's generation controls."""
+    effort = (reasoning_effort or "").strip().lower()
+    if effort not in _EFFORT_PROMPTS:
+        effort = "balanced"
+    persona_key = (persona or "").strip().lower()
+    persona_prompt = PERSONA_PROMPTS.get(persona_key, "")
+    effort_prompt = _EFFORT_PROMPTS.get(effort, "")
+    extra = "\n".join(part for part in (persona_prompt, effort_prompt) if part) or None
+    if temperature is None and max_tokens is None and extra is None:
+        return None
+    return {
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "reasoning_effort": effort,
+        "persona": persona_key,
+        "persona_prompt": extra,
+    }
+
+
+def set_generation_options(options: dict[str, Any] | None) -> Token:
+    """Install per-request generation options; restore with :func:`reset_generation_options`."""
+    return _GENERATION_OPTIONS.set(options)
+
+
+def reset_generation_options(token: Token) -> None:
+    """Undo the matching :func:`set_generation_options`."""
+    _GENERATION_OPTIONS.reset(token)
+
+
+def get_generation_options() -> dict[str, Any] | None:
+    """Return the active turn's generation options, if any."""
+    return _GENERATION_OPTIONS.get()
+
+
 def set_override(selection: RuntimeSelection | None) -> Token:
     """Install a per-request selection; restore with :func:`reset_override`."""
     return _override.set(selection)
@@ -374,6 +467,7 @@ def selection_from_request(
         model=model,
         base_url=base_url or spec["default_base_url"],
         api_key=_stored_key(settings, provider) or _env_key(spec),
+        extra_headers=dict(spec.get("default_headers") or {}),
     )
 
 
@@ -423,6 +517,7 @@ def apply_to_config(
             "model": selection.model,
             "model_id": selection.model,
             "label": selection.provider,
+            "extra_headers": dict(selection.extra_headers),
         }
     )
     return merged

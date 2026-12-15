@@ -14,6 +14,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.analytics.cache import global_query_cache
+from spotify_ai.analytics.date_windows import (
+    normalize_window_days,
+    trailing_window_bounds,
+)
+from spotify_ai.analytics.platforms import normalize_platform_rows
 from spotify_ai.analytics.cursor import (
     InvalidCursor,
     decode_cursor,
@@ -145,6 +150,8 @@ from spotify_ai.analytics.schemas import (
     MoodQuadrant,
     NewReleases,
     PeriodRange,
+    PlatformDeviceItem,
+    PlatformFamilyItem,
     PlatformUsageItem,
     PlaybackHistoryPage,
     PlaybackHistoryRow,
@@ -1312,7 +1319,7 @@ class AnalyticsService:
         rows = await self.daily_trend(days=days)
         last_row_day = max((row.date for row in rows), default=None)
         window_end = self._data_anchor_date or last_row_day or date.today()
-        window_start = window_end - timedelta(days=max(days, 1) - 1)
+        window_start, window_end = trailing_window_bounds(window_end, days)
         label = period_label or f"last {days} days"
         return build_daily_series(
             ((row.date, row.plays, row.hours) for row in rows),
@@ -1346,6 +1353,44 @@ class AnalyticsService:
         global_query_cache.set(key, results)
         return results
 
+    async def platform_families(self) -> list[PlatformFamilyItem]:
+        """Return platform usage grouped into human families.
+
+        Raw Spotify device strings (``Windows 10 (10.0.18362``, ``iOS 17.4
+        (iPhone15,2)``, ``Partner Spotify Web Player;;1.0.0``) are normalised by
+        :mod:`spotify_ai.analytics.platforms`.  Each family carries its raw
+        devices so the UI can keep a "View raw devices (N)" drawer.
+        """
+        key = self._cache_key("platform_families")
+        cached = global_query_cache.get(key)
+        if cached is not None:
+            return cached
+
+        raw = await self.platform_breakdown()
+        families, _devices = normalize_platform_rows(
+            [(item.platform, item.plays, item.hours) for item in raw]
+        )
+        total_plays = sum(family.plays for family in families) or 1
+        results = [
+            PlatformFamilyItem(
+                family=family.family,
+                plays=family.plays,
+                hours=round(family.hours, 2),
+                share=round(family.plays / total_plays * 100.0, 1),
+                devices=[
+                    PlatformDeviceItem(
+                        label=device.label,
+                        plays=device.plays,
+                        hours=round(device.hours, 2),
+                    )
+                    for device in family.devices
+                ],
+            )
+            for family in families
+        ]
+        global_query_cache.set(key, results)
+        return results
+
     async def period_totals(self, period_days: int) -> TotalStats:
         """The same five KPI numbers, counted over the trailing window.
 
@@ -1358,12 +1403,12 @@ class AnalyticsService:
         """
         import datetime as _dt
 
-        window = max(1, int(period_days))
+        window = normalize_window_days(period_days)
         anchor = self._data_anchor_date
         to_date = anchor if anchor is not None else _dt.date.today()
         if isinstance(to_date, str):
             to_date = _dt.date.fromisoformat(to_date)
-        from_date = to_date - _dt.timedelta(days=window - 1)
+        from_date, to_date = trailing_window_bounds(to_date, window)
 
         key = self._cache_key(
             "period_totals", period_days=window, to=to_date.isoformat()

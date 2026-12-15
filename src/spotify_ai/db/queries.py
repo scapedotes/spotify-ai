@@ -37,7 +37,7 @@ _PERIOD_DAYS_COLUMN = ":period_days AS period_days"
 
 
 def _trailing_window() -> str:
-    """The ``WHERE`` clause naming the window: newest play minus *period_days*.
+    """The ``WHERE`` clause naming the window: an exact *period_days* calendar window.
 
     The three period-aware leaderboards share this one expression.  A surface
     rendering "7d" and a surface rendering "1y" therefore get their numbers from
@@ -45,8 +45,31 @@ def _trailing_window() -> str:
     That is the fix for C-2's caveat: ``artist_affinity`` is a global rolling
     matview with no period dimension, so it cannot answer a window at all and is
     deliberately not read by these queries.
+
+    The window is exact calendar days ending on the data anchor:
+    ``[anchor_date - (N - 1), anchor_date]`` — the same window
+    :func:`spotify_ai.analytics.date_windows.trailing_window_bounds` and the
+    KPI range query use, so a 30-day KPI card and the 30-day trend can never
+    disagree by one day (the 987-vs-1017 off-by-one).
     """
-    return f"COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days"
+    anchor_date = f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})"
+    return (
+        f"{anchor_date} - INTERVAL '1' DAY * :period_days + INTERVAL '1' DAY "
+        f"AND lh.ts < {anchor_date} + INTERVAL '1' DAY"
+    )
+
+
+def _trailing_date_window(column: str, days_param: str = "days") -> str:
+    """Shared SQL predicate for an exact *N*-calendar-day window on *column*.
+
+    ``column >= anchor - (N - 1)`` and ``column <= anchor`` inclusive.  ``column``
+    may be a date column (``day``) or a ``CAST(ts AS DATE)`` expression.
+    """
+    anchor_date = f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})"
+    return (
+        f"{column} >= {anchor_date} - INTERVAL '1' DAY * (:{days_param} - 1) "
+        f"AND {column} <= {anchor_date}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -704,7 +727,7 @@ def get_daily_trend(days: int = 30) -> TextClause:
             SUM(plays)                                    AS plays,
             SUM(hours_listened)                           AS hours
         FROM daily_listening
-        WHERE day >= COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE}) - INTERVAL '1' DAY * :days
+        WHERE {_trailing_date_window("day", "days")}
         GROUP BY day
         ORDER BY day
         """
@@ -723,7 +746,7 @@ def get_daily_skip_rate(days: int = 30) -> TextClause:
             CAST(SUM(CASE WHEN lh.skipped = TRUE THEN 1 ELSE 0 END) AS DOUBLE PRECISION)
                 / NULLIF(COUNT(*), 0)                     AS skip_rate
         FROM listening_history lh
-        WHERE lh.ts >= COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE}) - INTERVAL '1' DAY * :days
+        WHERE {_trailing_date_window("CAST(lh.ts AS DATE)", "days")}
         GROUP BY CAST(lh.ts AS DATE)
         ORDER BY date
         """
@@ -819,9 +842,10 @@ def get_monthly_trend(days: int | None = None) -> TextClause:
         # Anchored on the data, not the wall clock (KI-006): this dataset stops in
         # the past, so ``NOW() - 30 days`` answers "no plays" while every other
         # card on the page reports the plays that window actually holds.
+        anchor_date = f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})"
         where = (
-            "WHERE lh.ts >= COALESCE(:data_anchor, "
-            f"{_ANCHOR_TS}) - INTERVAL '1' DAY * :days"
+            f"WHERE lh.ts >= {anchor_date} - INTERVAL '1' DAY * (:days - 1) "
+            f"AND lh.ts < {anchor_date} + INTERVAL '1' DAY"
         )
         params["days"] = int(days)
         params["data_anchor"] = None

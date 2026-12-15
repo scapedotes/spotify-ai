@@ -48,6 +48,42 @@
   </div>
 </section>
 
+<!-- v0.2 · Deep AI & App Usage Telemetry -->
+<section class="dashboard-section" id="usage-telemetry">
+  <div class="bento">
+    <div class="bento-grid">
+      <div class="stat-tile">
+        <span class="stat-tile-label">Chat turns</span>
+        <div class="stat-tile-value" id="val-chat-turns">0</div>
+        <span class="stat-tile-foot" id="val-memories-saved">0 memories auto-saved</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">Latency p50 / p95</span>
+        <div class="stat-tile-value" id="val-llm-percentiles">&mdash;</div>
+        <span class="stat-tile-foot">LLM call latency</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">Fallback rate</span>
+        <div class="stat-tile-value" id="val-fallback-rate">0%</div>
+        <span class="stat-tile-foot" id="val-fallback-calls">0 fallbacks</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">Models used</span>
+        <div class="stat-tile-value" id="val-model-count">0</div>
+        <span class="stat-tile-foot">in this process</span>
+      </div>
+    </div>
+  </div>
+  <div class="card usage-distribution-card">
+    <div class="card-header">
+      <h3 class="card-title">Model distribution</h3>
+    </div>
+    <div class="card-body">
+      <div id="val-model-distribution" class="usage-list">No LLM calls recorded yet.</div>
+    </div>
+  </div>
+</section>
+
 <!-- Detailed Breakdown Tables -->
 <section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px;">
   <div class="card">
@@ -130,6 +166,37 @@
         document.getElementById("val-llm-latency").textContent = (llm.total_calls || 0) === 0
           ? "\u2014"
           : (llm.avg_latency_ms || 0).toFixed(1) + " ms";
+        document.getElementById("val-chat-turns").textContent = llm.chat_turns || 0;
+        document.getElementById("val-memories-saved").textContent =
+          (llm.memories_saved || 0) + " memories auto-saved";
+        document.getElementById("val-llm-percentiles").textContent = (llm.total_calls || 0) === 0
+          ? "\u2014"
+          : (llm.p50_latency_ms || 0).toFixed(0) + " / " + (llm.p95_latency_ms || 0).toFixed(0) + " ms";
+        document.getElementById("val-fallback-rate").textContent =
+          (llm.fallback_rate || 0).toFixed(1) + "%";
+        document.getElementById("val-fallback-calls").textContent =
+          (llm.fallback_calls || 0) + " fallbacks";
+        var distribution = llm.model_distribution || {};
+        var modelNames = Object.keys(distribution);
+        document.getElementById("val-model-count").textContent = modelNames.length;
+        var distributionEl = document.getElementById("val-model-distribution");
+        if (modelNames.length === 0) {
+          distributionEl.textContent = "No LLM calls recorded yet.";
+        } else {
+          var totalCalls = modelNames.reduce(function (sum, name) {
+            return sum + (distribution[name] || 0);
+          }, 0) || 1;
+          distributionEl.innerHTML = modelNames
+            .sort(function (a, b) { return distribution[b] - distribution[a]; })
+            .map(function (name) {
+              var count = distribution[name] || 0;
+              var pct = ((count / totalCalls) * 100).toFixed(1);
+              return '<div class="usage-row"><span class="usage-model-name">' + esc(name) +
+                '</span><span class="usage-bar"><span class="usage-bar-fill" style="width:' + pct + '%"></span></span>' +
+                '<span class="usage-model-count">' + count + ' \u00b7 ' + pct + '%</span></div>';
+            })
+            .join("");
+        }
 
         document.getElementById("val-sse-connections").textContent = sse.active_connections || 0;
         document.getElementById("val-sse-messages").textContent = (sse.total_messages_sent || 0) + " messages delivered";

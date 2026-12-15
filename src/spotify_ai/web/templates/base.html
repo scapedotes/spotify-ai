@@ -104,6 +104,7 @@
   <script src="/static/js/theme.js" defer></script>
   {# S1 · the shell's own behaviour — the Ask button's scroll-away rule. #}
   <script src="/static/js/shell.js" defer></script>
+  <script src="/static/js/clock.js" defer></script>
   {# B-4 · the visible connection state: the server renders it, this keeps it
        true after the page has been delivered (navigator.onLine + the
        online/offline events, and a stale mark on every data surface while the
@@ -125,6 +126,7 @@
        when there is none.  ``js/chat-sheet.js`` is the sheet's own chrome:
        the trigger, the gesture, the scroll it restores. #}
   <script src="/static/chat.js" defer></script>
+  <script src="/static/js/command-palette.js" defer></script>
   <script src="/static/js/chat-sheet.js" defer></script>
   <script>
     /* B-3 · PWA glue.  Both halves stay conservative: the theme colour is
@@ -297,9 +299,19 @@
           <path d="M84 54c-16.6 0-30 13.4-30 30s13.4 30 30 30 30-13.4 30-30-13.4-30-30-30Zm12.8 43.3c-.5.8-1.5 1.1-2.4.6-6.7-4.1-15.1-5-25.1-2.7-.9.2-1.9-.3-2.1-1.3-.2-.9.3-1.9 1.3-2.1 10.4-2.4 19.4-1.4 26.6 3 .9.5 1.1 1.6.7 2.5Zm3.4-8.2c-.6 1-1.9 1.4-2.9.8-7.7-4.7-19.5-6.1-28.6-3.3-1.1.3-2.2-.3-2.5-1.4-.3-1.1.3-2.2 1.4-2.5 10.6-3.2 23.6-1.6 32.6 3.9 1 .6 1.4 1.9.8 2.9l-.8.5Zm.3-8.5c-9.2-5.5-24.4-6-32.4-3.3-1.3.4-2.7-.3-3.1-1.6-.4-1.3.3-2.7 1.6-3.1 9.3-3 26.3-2.5 37 3.7 1.2.7 1.6 2.2.9 3.4-.7 1.2-2.2 1.6-3.4.9h-.6Z" fill="#1DB954"/>
         </svg>
         <span class="sidebar-title">Spotify AI</span>
+        <button type="button"
+                class="sidebar-collapse-btn"
+                id="sidebar-collapse"
+                aria-label="Collapse sidebar"
+                aria-pressed="false"
+                title="Collapse sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
       </div>
 
       <div class="sidebar-nav">
+        <details class="sidebar-group" open>
+          <summary class="sidebar-group-title">Core</summary>
         <a href="/" class="sidebar-link {% if request.url.path == '/' %}active{% endif %}" data-tooltip="Analytics dashboard">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
           <span>Dashboard</span>
@@ -308,7 +320,9 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>Chat</span>
         </a>
-        <p class="sidebar-group-title">Library</p>
+        </details>
+        <details class="sidebar-group" open>
+          <summary class="sidebar-group-title">Library</summary>
         <a href="/library" class="sidebar-link {% if request.url.path == '/library' %}active{% endif %}" data-tooltip="Playlist grid — the library's front door">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           <span>Playlists</span>
@@ -329,7 +343,9 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span>History</span>
         </a>
-        <p class="sidebar-group-title">Discover</p>
+        </details>
+        <details class="sidebar-group" open>
+          <summary class="sidebar-group-title">Discover</summary>
         <a href="/discover" class="sidebar-link {% if request.url.path == '/discover' %}active{% endif %}" data-tooltip="Discovery hub — five ways in">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           <span>Discover</span>
@@ -346,7 +362,9 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <span>Quiz</span>
         </a>
-        <p class="sidebar-group-title">You</p>
+        </details>
+        <details class="sidebar-group" open>
+          <summary class="sidebar-group-title">System</summary>
         <a href="/memory" class="sidebar-link {% if request.url.path == '/memory' %}active{% endif %}" data-tooltip="Memory browser">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
           <span>Memory</span>
@@ -371,7 +389,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Settings</span>
         </a>
-      
+        </details>
       </div>
 
 
@@ -387,7 +405,7 @@
           </button>
         </form>
         {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
-        <span class="sidebar-version">v0.1.0</span>
+        <span class="sidebar-version">v0.2.0</span>
       </div>
     </nav>
 
@@ -408,7 +426,32 @@
             <span class="app-brand-sub">{{ current.label | default('Analytics') }}</span>
           </span>
         </a>
+        {% set _build = build_info() %}
         <div class="app-header-actions">
+          <details class="build-info" data-testid="build-info">
+            <summary class="build-info-pill" title="Build, roadmap and last-updated status">
+              <span class="build-info-icon" aria-hidden="true">&#9202;</span>
+              <span class="build-info-label">{{ _build.updated_label or "Build info" }}</span>
+              <span class="build-info-percent">{{ _build.percent }}%</span>
+            </summary>
+            <div class="build-info-popover" role="status">
+              <strong class="build-info-title">v{{ _build.version }} · {{ _build.campaign }}</strong>
+              <p class="build-info-phase">{{ _build.phase }}</p>
+              <dl class="build-info-facts">
+                <div><dt>Roadmap</dt><dd>{{ _build.percent }}% ({{ _build.completed_tasks }}/{{ _build.total_tasks }} tasks)</dd></div>
+                {% if _build.critic_score %}<div><dt>Critic gate</dt><dd>{{ _build.critic_score }}</dd></div>{% endif %}
+                <div><dt>Last updated</dt><dd>{{ _build.updated_label }}</dd></div>
+              </dl>
+              <a class="build-info-link" href="/system-status">System status &rarr;</a>
+            </div>
+          </details>
+          <button type="button"
+                  class="app-icon-btn app-header-search"
+                  data-command-palette-open
+                  aria-label="Open command palette"
+                  title="Command palette (Ctrl/Cmd+K)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
           {# The debug console's one permanent affordance.  It reflects the
              persisted toggle (``localStorage`` wins on a cold start) and opens
              the overlay without leaving the page you are on. #}
@@ -557,6 +600,23 @@
      --------------------------------------------------------------------- #}
   {% include "partials/_mini_player.html" %}
   {% include "partials/_debug_console.html" %}
+
+  {# v0.2 · global command palette (Cmd/Ctrl+K): jump to any route, artist or
+     track, or run a chat command. #}
+  <div class="cmd-palette-backdrop" id="command-palette" hidden data-command-palette>
+    <div class="cmd-palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <input type="search"
+             class="cmd-palette-input"
+             id="command-palette-input"
+             data-command-palette-input
+             placeholder="Jump to a page, artist, track, or command…"
+             autocomplete="off"
+             spellcheck="false"
+             aria-label="Search commands and music">
+      <div class="cmd-palette-results" id="command-palette-results" role="listbox" aria-label="Results"></div>
+      <div class="cmd-palette-hint"><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</div>
+    </div>
+  </div>
 
   {# Shared client state + the root behaviours, in dependency order:
      store → player → debug console → memory pill → playlist card. #}

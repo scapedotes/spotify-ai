@@ -234,7 +234,96 @@
     { passive: true },
   );
 
+  /* v0.2 · Desktop collapsible sidebar (240px ↔ 64px icon rail).  The choice
+   * is remembered across navigations; on phones the sidebar is hidden anyway. */
+  const SIDEBAR_KEY = "spotify_sidebar_collapsed";
+  const applySidebar = (collapsed) => {
+    const sidebar = document.querySelector(".sidebar");
+    const btn = document.getElementById("sidebar-collapse");
+    if (!sidebar) return;
+    sidebar.classList.toggle("is-collapsed", collapsed);
+    document.body.classList.toggle("sidebar-collapsed", collapsed);
+    if (btn) {
+      btn.setAttribute("aria-pressed", collapsed ? "true" : "false");
+      btn.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+      btn.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    }
+  };
+  const initSidebarCollapse = () => {
+    const btn = document.getElementById("sidebar-collapse");
+    if (!btn) return;
+    let stored = false;
+    try {
+      stored = localStorage.getItem(SIDEBAR_KEY) === "1";
+    } catch (err) {
+      stored = false;
+    }
+    applySidebar(stored);
+    if (btn.dataset.bound === "1") return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const next = !document.body.classList.contains("sidebar-collapsed");
+      try {
+        localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
+      } catch (err) {
+        /* storage may be disabled */
+      }
+      applySidebar(next);
+    });
+  };
+
+  /* Query-info popovers open on hover (desktop) and on click/tap; clicking
+   * outside or pressing Escape closes the pinned state. */
+  const setQueryInfoOpen = (wrap, open) => {
+    const popover = wrap.querySelector(".query-info-popover");
+    const badge = wrap.querySelector(".query-info-badge");
+    if (!popover) return;
+    popover.hidden = !open;
+    wrap.classList.toggle("is-open", open);
+    if (badge) badge.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  const initQueryInfoHover = () => {
+    document.querySelectorAll(".chart-provenance .query-info").forEach((wrap) => {
+      if (wrap.dataset.hoverBound === "1") return;
+      wrap.dataset.hoverBound = "1";
+      const badge = wrap.querySelector(".query-info-badge");
+      let hoverTimer = 0;
+      let pinned = false;
+      if (badge) {
+        badge.addEventListener("click", (event) => {
+          event.stopPropagation();
+          pinned = !wrap.classList.contains("is-open");
+          setQueryInfoOpen(wrap, pinned);
+        });
+      }
+      wrap.addEventListener("mouseenter", () => {
+        if (window.matchMedia && !window.matchMedia("(hover: hover)").matches) return;
+        window.clearTimeout(hoverTimer);
+        setQueryInfoOpen(wrap, true);
+      });
+      wrap.addEventListener("mouseleave", () => {
+        if (window.matchMedia && !window.matchMedia("(hover: hover)").matches) return;
+        hoverTimer = window.setTimeout(() => {
+          if (!pinned && !wrap.contains(document.activeElement)) setQueryInfoOpen(wrap, false);
+        }, 140);
+      });
+      document.addEventListener("click", (event) => {
+        if (wrap.contains(event.target)) return;
+        pinned = false;
+        setQueryInfoOpen(wrap, false);
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          pinned = false;
+          setQueryInfoOpen(wrap, false);
+        }
+      });
+    });
+  };
+
   const initShell = () => {
+    initSidebarCollapse();
+    initQueryInfoHover();
     markAll();
     syncPlayerClearance();
     syncSheetState();

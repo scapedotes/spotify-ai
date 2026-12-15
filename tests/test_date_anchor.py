@@ -27,7 +27,6 @@ from spotify_ai.config.settings import (
 )
 from spotify_ai.db.queries import (
     _ANCHOR_DATE,
-    _ANCHOR_TS,
     get_daily_skip_rate,
     get_daily_trend,
     get_genre_distribution,
@@ -61,12 +60,12 @@ class TestQueryAnchorSQL:
         ]
 
     def test_top_artists_has_data_anchor(self) -> None:
-        assert f"COALESCE(:data_anchor, {_ANCHOR_TS})" in str(
+        assert f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})" in str(
             get_top_artists(period_days=30, limit=20)
         )
 
     def test_top_tracks_has_data_anchor(self) -> None:
-        assert f"COALESCE(:data_anchor, {_ANCHOR_TS})" in str(
+        assert f"COALESCE(CAST(:data_anchor AS DATE), {_ANCHOR_DATE})" in str(
             get_top_tracks(period_days=30, limit=20)
         )
 

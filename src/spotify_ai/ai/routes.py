@@ -244,6 +244,32 @@ class ChatQueryRequest(BaseModel):
         max_length=255,
         description="Runtime model override for this turn; empty as above.",
     )
+    temperature: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=2.0,
+        description="v0.2 · generation temperature for this turn (0–2).",
+    )
+    max_tokens: int | None = Field(
+        default=None,
+        ge=64,
+        le=8192,
+        description="v0.2 · maximum output tokens for this turn.",
+    )
+    reasoning_effort: str = Field(
+        "",
+        max_length=16,
+        description="v0.2 · fast | balanced | deep reasoning effort for this turn.",
+    )
+    persona: str = Field(
+        "",
+        max_length=32,
+        description="v0.2 · analyst | critic | curator | sql system persona for this turn.",
+    )
+    streaming: bool = Field(
+        True,
+        description="v0.2 · streaming toggle (SSE is always returned; echoed for the UI).",
+    )
 
 
 class ChatQueryResponse(BaseModel):
@@ -396,6 +422,17 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 model=body.model or None,
             )
         )
+        generation_token = runtime_llm.set_generation_options(
+            runtime_llm.generation_from_request(
+                temperature=body.temperature,
+                max_tokens=body.max_tokens,
+                reasoning_effort=body.reasoning_effort,
+                persona=body.persona,
+            )
+        )
+        turn_started = time.monotonic()
+        answer = ""
+        answer_latency_ms: float | None = None
         lifecycle.open_connection()
         global_telemetry.track_sse_connect()
         close_reason = REASON_COMPLETE
@@ -496,6 +533,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     answer = handler_result.answer
                 else:
                     answer = await router_inst.generate_response(handler_result)
+                answer_latency_ms = round((time.monotonic() - turn_started) * 1000, 1)
                 lifecycle.record_message()
                 global_telemetry.track_sse_message()
                 yield _sse_event("text", answer)
@@ -545,14 +583,63 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # here rather than surfacing as a stream error.  The extractor
                 # and the write-back both swallow their own failures too; this
                 # is the third and outermost guard, and the one a test pins.
+                saved_memories = 0
+                saved_memory_ids: list[str] = []
                 try:
                     extractor = svc.memory_extractor
-                    await extractor.extract(body.session_id, body.question, answer)
+                    stored = await extractor.extract(
+                        body.session_id, body.question, answer
+                    )
+                    if isinstance(stored, list):
+                        saved_memories = len(stored)
+                        saved_memory_ids = [
+                            str(item.get("id"))
+                            for item in stored
+                            if isinstance(item, dict) and item.get("id")
+                        ]
                 except Exception:  # noqa: BLE001 — remembering is decoration
                     logger.warning(
                         "Memory write-back failed for %s; the reply stands",
                         body.session_id,
                     )
+
+                # v0.2 · per-turn telemetry as an SSE comment so the client can
+                # draw a compact footer (model · latency · tokens · cost) without
+                # changing the typed event contract other clients/tests drive.
+                global_telemetry.record_chat_turn(saved_memories)
+                tokens_in = max(1, len(body.question) // 4)
+                tokens_out = max(1, len(answer) // 4)
+
+                def _meta_text(candidate: Any, fallback: Any) -> str:
+                    if isinstance(candidate, str) and candidate:
+                        return candidate
+                    if isinstance(fallback, str) and fallback:
+                        return fallback
+                    return "unknown"
+
+                meta = {
+                    "model": _meta_text(
+                        active_model,
+                        body.model or getattr(svc.llm.settings, "llm_model", ""),
+                    ),
+                    "provider": _meta_text(
+                        active_provider,
+                        body.provider or getattr(svc.llm.settings, "llm_provider", ""),
+                    ),
+                    "latency_ms": (
+                        answer_latency_ms
+                        if answer_latency_ms is not None
+                        else round((time.monotonic() - turn_started) * 1000, 1)
+                    ),
+                    "tokens_in": tokens_in,
+                    "tokens_out": tokens_out,
+                    "cost_usd": round(
+                        tokens_in * 0.000000075 + tokens_out * 0.00000030, 6
+                    ),
+                    "memories_saved": saved_memories,
+                    "memory_ids": saved_memory_ids,
+                }
+                yield {"comment": f"meta {json.dumps(meta)}"}
 
             # Normal completion: terminal event, then a clean end-of-response.
             lifecycle.record_message()
@@ -619,6 +706,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             # active-connection count cannot leak.  Nothing is yielded here: a
             # cancelled generator cannot write to a client that is gone.
             runtime_llm.reset_override(override_token)
+            runtime_llm.reset_generation_options(generation_token)
             lifecycle.close(close_reason)
             global_telemetry.track_sse_disconnect()
 

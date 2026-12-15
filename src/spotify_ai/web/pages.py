@@ -83,6 +83,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.web.build_info import build_info
 from spotify_ai.analytics.schemas import (
     DashboardSummary,
     InsightsSummary,
@@ -914,6 +915,7 @@ def source_label(raw: str | None) -> str:
 
 
 # The template builds every sheet link through the one function above.
+_jinja_env.globals["build_info"] = build_info
 _jinja_env.globals["library_href"] = library_href
 # ...and every card's cover through the one path builder (``web/covers.py``).
 _jinja_env.globals["cover_path"] = cover_path
@@ -1122,6 +1124,9 @@ async def page_dashboard(
         _EMPTY_TOTAL_STATS,
         what="stats_bar",
     )
+    platform_families = await _safe(
+        request, lambda: service.platform_families(), [], what="platform_families"
+    )
     # C-21 · the ranked lists are windowed too.  They came out of the memoised
     # summary, which measures a fixed 30 days, so a page at ``?period=7d`` showed
     # a four-play hero above a track with five plays — two different windows on
@@ -1150,6 +1155,7 @@ async def page_dashboard(
             "clock": clock,
             "trend_series": trend_series,
             "period_stats": period_stats,
+            "platform_families": platform_families,
             **period_ctx,
             # F-2 · the dashboard's numbers are counted over this window, so the
             # sheet can say which window "this period" is.
@@ -1282,6 +1288,9 @@ async def page_insights(
         _EMPTY_TOTAL_STATS,
         what="stats_bar",
     )
+    platform_families = await _safe(
+        request, lambda: service.platform_families(), [], what="platform_families"
+    )
     mood_map = await _safe(
         request,
         lambda: service.mood_map(period_days=context["period"]),
@@ -1311,6 +1320,7 @@ async def page_insights(
             "data": data,
             "stats_home": home,
             "period_stats": period_stats,
+            "platform_families": platform_families,
             "mood_map": mood_map,
             "clock": clock,
             "tempo_breakdown": tempo,
@@ -3336,6 +3346,12 @@ async def page_explore(
         ),
         "platforms": await _safe(
             request, service.platform_breakdown, [], what="explore_platforms"
+        ),
+        "platform_families": await _safe(
+            request,
+            lambda: service.platform_families(),
+            [],
+            what="explore_platform_families",
         ),
     }
     return _render(request, "explore.html", context)

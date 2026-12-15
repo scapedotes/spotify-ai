@@ -97,6 +97,14 @@ async def get_system_status(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/build", summary="Build date, roadmap progress and critic gate")
+async def get_build_info() -> dict[str, Any]:
+    """Return the same build/roadmap summary the header pill shows."""
+    from spotify_ai.web.build_info import build_info
+
+    return build_info()
+
+
 @router.get("/cost", summary="The month's cost, the budget alerts and the spend brake")
 async def get_cost_report(
     budget: float | None = Query(

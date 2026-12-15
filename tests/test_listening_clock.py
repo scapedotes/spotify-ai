@@ -78,6 +78,11 @@ class TestListeningClockComputation:
     async def test_timezone_is_explicit_and_configurable(self) -> None:
         """Configuring a timezone shifts the UTC hour bins by the appropriate offset."""
         service = AnalyticsService(AsyncMock(spec=AsyncSession))
+        # Pin the reference date to summer so Europe/Stockholm is deterministically
+        # UTC+2 regardless of when the suite runs.
+        import datetime as _dt
+
+        service._data_anchor_date = _dt.date(2026, 7, 1)
         # UTC peak is at 15:00
         patterns = [
             HourlyPattern(hour=h, plays=(800 if h == 15 else 10)) for h in range(24)

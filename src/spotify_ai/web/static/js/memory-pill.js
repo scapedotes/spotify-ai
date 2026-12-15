@@ -504,7 +504,7 @@
     }
     if (!bubbleEl || bubbleEl.nodeType !== 1) return null;
 
-    var wrap = existing || el("span", "hindsight-pill-wrap");
+    var wrap = existing || el("div", "hindsight-pill-wrap");
     var button = wrap.querySelector(".hindsight-pill");
     if (!button) {
       button = el("button", "hindsight-pill");

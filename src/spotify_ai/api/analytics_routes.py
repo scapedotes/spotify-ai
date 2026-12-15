@@ -19,6 +19,7 @@ from spotify_ai.analytics.schemas import (
     GenreDistribution,
     HourlyPattern,
     ListeningStats,
+    PlatformFamilyItem,
     PlatformUsageItem,
     SearchResult,
     TopArtistResponse,
@@ -219,6 +220,19 @@ async def get_platform_breakdown(
 ) -> list[PlatformUsageItem]:
     """Return aggregate listening metrics per platform."""
     return await service.platform_breakdown()
+
+
+@router.get(
+    "/platforms/families",
+    response_model=list[PlatformFamilyItem],
+    summary="Platform usage grouped into device families",
+)
+@degrade(backend_name="analytics")
+async def get_platform_families(
+    service: AnalyticsService = ServiceDep,
+) -> list[PlatformFamilyItem]:
+    """Return platform usage grouped into normalized families with raw devices."""
+    return await service.platform_families()
 
 
 # ---------------------------------------------------------------------------

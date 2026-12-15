@@ -146,11 +146,22 @@
 {{- "error" if db_offline else ("empty" if not rows else "ready") -}}
 {%- endmacro -%}
 
+{% macro ask_chat_link(question, label="Ask Chat about this") -%}
+<a class="ask-chat-link" href="/chat?q={{ question|urlencode }}" data-ask-chat>{{ label }}</a>
+{%- endmacro %}
+
 {% macro surface_state_block(state, message, surface="", title="") -%}
 <div class="ui-surface-state ui-surface-state--{{ state }}"
      data-surface-state="{{ state }}"
      {% if surface %}data-surface="{{ surface }}"{% endif %}
      role="{{ 'alert' if state == 'error' else 'status' }}">
+  {% if state == "loading" %}
+  <div class="ui-skeleton-stack" aria-hidden="true">
+    <span class="ui-skeleton ui-skeleton-line ui-skeleton-w-90"></span>
+    <span class="ui-skeleton ui-skeleton-line ui-skeleton-w-70"></span>
+    <span class="ui-skeleton ui-skeleton-line ui-skeleton-w-50"></span>
+  </div>
+  {% endif %}
   {% if title %}<span class="ui-surface-state-title">{{ title }}</span>{% endif %}
   <p class="ui-surface-state-message">{{ message }}</p>
 </div>
@@ -195,17 +206,22 @@
         {% if period_days is not none %}data-chart-period-days="{{ period_days }}"{% endif %}
         {% if period_label %}data-chart-period-label="{{ period_label }}"{% endif %}
         {% if covered is not none and total is not none %}data-chart-covered="{{ covered }}" data-chart-total="{{ total }}"{% endif %}>
-  <span class="chart-provenance-fact">Source: <code class="chart-provenance-query">{{ query }}</code></span>
-  {% if period_label %}<span class="chart-provenance-fact">{{ period_label }}</span>{% endif %}
-  {% if rows is not none %}<span class="chart-provenance-fact">{{ rows }} rows</span>{% endif %}
-  {% if covered is not none and total is not none %}
-  {% set _percent = (covered / total * 100.0) if total else 0.0 %}
-  <span class="chart-provenance-fact" data-testid="chart-coverage">{{ '%.2f'|format(_percent) }} % of {{ '{:,}'.format(total) }} {{ unit }} {{ verb }} {{ subject }}</span>
-  {% if note %}<span class="chart-provenance-fact">{{ note }}</span>{% endif %}
-  {% elif note %}
-  <span class="chart-provenance-fact" data-testid="chart-coverage">{{ note }}</span>
-  {% else %}
-  <span class="chart-provenance-fact" data-testid="chart-coverage">coverage complete — every row the query returned is drawn</span>
-  {% endif %}
+  <div class="query-info">
+    <button type="button" class="query-info-badge" aria-expanded="false" title="Query provenance details">&#9432; Query info</button>
+    <div class="query-info-popover" hidden>
+      <span class="chart-provenance-fact">Source: <code class="chart-provenance-query">{{ query }}</code></span>
+      {% if period_label %}<span class="chart-provenance-fact">{{ period_label }}</span>{% endif %}
+      {% if rows is not none %}<span class="chart-provenance-fact">{{ rows }} rows</span>{% endif %}
+      {% if covered is not none and total is not none %}
+      {% set _percent = (covered / total * 100.0) if total else 0.0 %}
+      <span class="chart-provenance-fact" data-testid="chart-coverage">{{ '%.2f'|format(_percent) }} % of {{ '{:,}'.format(total) }} {{ unit }} {{ verb }} {{ subject }}</span>
+      {% if note %}<span class="chart-provenance-fact">{{ note }}</span>{% endif %}
+      {% elif note %}
+      <span class="chart-provenance-fact" data-testid="chart-coverage">{{ note }}</span>
+      {% else %}
+      <span class="chart-provenance-fact" data-testid="chart-coverage">coverage complete — every row the query returned is drawn</span>
+      {% endif %}
+    </div>
+  </div>
 </footer>
 {%- endmacro -%}

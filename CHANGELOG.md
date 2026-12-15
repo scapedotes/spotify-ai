@@ -20,6 +20,30 @@ a released section is what marks that it shipped.
 
 Nothing has landed on `master` since `app:c7e4f35`; the running revision is `spotify-ai-00013-q27`.
 
+### v0.2.0 — Enterprise UI overhaul, shared date windows & chat telemetry (2026-12-15)
+
+- **Shared trailing calendar window** — `analytics/date_windows.py` + `db/queries.py`
+  now count the same exact N calendar days for the KPI row and `get_daily_trend`
+  (fixes the 987-vs-1017 off-by-one); platform, monthly and skip-rate queries share it.
+- **Normalized Platform Breakdown** — `analytics/platforms.py` groups raw Spotify
+  device strings into iOS / Android / Windows / macOS / Linux / Google Cast / Web
+  Player / Sonos / Other, cleans truncated labels, and adds a "View raw devices (N)"
+  drawer plus `GET /api/platforms/families`.
+- **Timezone-aware Listening Clock** — Local | UTC pill converts the 24 hour buckets
+  to the browser's timezone by default and remembers the choice.
+- **Design system polish** — collapsible desktop sidebar (240px ↔ 64px) with grouped
+  Core/Library/Discover/System sections, global `Ctrl/Cmd+K` command palette
+  (routes, artists, tracks, commands), tabular numerals, skeleton loaders for async
+  hydration, and `ⓘ Query info` popovers for chart provenance.
+- **Chat workspace** — generation controls popover (temperature, effort, max tokens,
+  persona, streaming), per-turn telemetry footer (model · latency · tokens · cost),
+  "Saved to Memory" pill with Edit/Undo, slash commands (`/recap`, `/compare`,
+  `/memory`, `/playlist`, `/sql`, `/clear`), prompt refresh, interactive memory
+  panel (pin/edit/enable/disable/delete) and "Pin to Memory" on answers.
+- **Deep usage telemetry** — `/system-status` shows chat turns, auto-saved memories,
+  p50/p95 LLM latency, fallback rate and model distribution; Insights charts gain
+  "Ask Chat about this" deep links.
+
 ### Live Spotify controller, chat tool-calling, PWA shell and Spotify sign-in (2026-11-10)
 
 The app stops being a viewer and becomes a controller, and the shell becomes installable. Every

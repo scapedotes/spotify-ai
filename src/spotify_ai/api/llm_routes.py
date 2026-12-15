@@ -48,16 +48,46 @@ RAIL_PROVIDERS: tuple[str, ...] = (
 #: a rail gained is one entry here — not a schema change and not a UI change.
 #: The registry's ``default_model`` is always included, first.
 MODEL_CATALOG: dict[str, tuple[str, ...]] = {
-    "opencode_go": ("deepseek-v4.1-flash", "glm-5.3-flash"),
+    # v0.2 · the exact installed-Hermes ladder (opencode-go rail): the primary
+    # DeepSeek V4.1 Flash, then GLM/MiMo fallbacks the Hermes agent itself runs.
+    "opencode_go": (
+        "deepseek-v4.1-flash",
+        "glm-5.3-flash",
+        "glm-5.3",
+        "mimo-v2.6-flash",
+    ),
+    # v0.2 · the LiteLLM gateway's live, working catalogue (verified against
+    # /v1/models on the host): Gemini 4/3.x family, the strict shims and the
+    # cascade routes, plus the OCG passthroughs.
     "litellm": (
         "gemini-3.8-flash",
-        "vertex-gemini-3.8-flash",
-        "gemini-cascade",
-        "gemini-3.6-strict",
-        "gemini-3.5-lite-strict",
+        "gemini-4-hydrogen",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-3.8-proxy",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
         "gemini-4-hydrogen-strict",
+        "gemini-3.8-strict",
+        "gemini-3.7-strict",
+        "gemini-3.6-strict",
+        "gemini-3.5-strict",
+        "gemini-3.5-lite-strict",
+        "gemini-3.1-flash-lite-strict",
+        "gemini-2.5-flash-strict",
+        "gemini-2.5-lite-strict",
+        "cascade-4-hydrogen",
+        "cascade-3.5-lite",
+        "gemini-cascade",
+        "Cascade",
         "gemini-lite-cascade",
+        "Cascade Lite",
+        "gemini-cascade-36",
         "ocg-deepseek-v4.1-flash",
+        "ocg-glm-5.3-flash",
     ),
     "9router": (
         "vx/gemini-3.8-flash",
@@ -73,8 +103,25 @@ MODEL_CATALOG: dict[str, tuple[str, ...]] = {
 
 MODEL_DISPLAY_NAMES: dict[str, str] = {
     "deepseek-v4.1-flash": "DeepSeek V4.1 Flash (1M)",
-    "glm-5.3-flash": "GLM 5.3 Flash",
+    "glm-5.3-flash": "GLM 5.3 Flash (Hermes fallback)",
+    "glm-5.3": "GLM 5.3 (Hermes fallback)",
+    "mimo-v2.6-flash": "MiMo v2.6 Flash (Hermes fallback)",
     "gemini-3.8-flash": "Google Gemini 3.8 Flash",
+    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "gemini-4-argon": "Gemini 4 Argon",
+    "gemini-4-carbon": "Gemini 4 Carbon",
+    "gemini-3.8-proxy": "Gemini 3.8 Proxy",
+    "gemini-3.7-flash": "Gemini 3.7 Flash",
+    "gemini-3.6-flash": "Gemini 3.6 Flash",
+    "gemini-3.5-flash": "Gemini 3.5 Flash",
+    "gemini-3.1-pro-preview": "Gemini 3.1 Pro Preview",
+    "gemini-3.1-flash-lite": "Gemini 3.1 Flash Lite",
+    "gemini-3.8-strict": "Gemini 3.8 Strict",
+    "gemini-3.7-strict": "Gemini 3.7 Strict",
+    "gemini-3.5-strict": "Gemini 3.5 Strict",
+    "cascade-4-hydrogen": "Cascade 4 Hydrogen",
+    "cascade-3.5-lite": "Cascade 3.5 Lite",
+    "ocg-glm-5.3-flash": "OCG GLM 5.3 Flash",
     "vertex-gemini-3.8-flash": "Vertex Gemini 3.8 Flash",
     "gemini-cascade": "Gemini Cascade",
     "gemini-3.6-strict": "Google Gemini 3.6 Strict",

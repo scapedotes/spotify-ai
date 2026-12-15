@@ -335,6 +335,13 @@
     var plusMenu = role(root, "plus-menu");
     var commandChips = root.querySelectorAll("[data-chat-role='command-chips'] .chat-command-chip");
     var modelPill = role(root, "model-pill");
+    // v0.2 · generation controls popover, slash menu, prompt refresh.
+    var controlsToggle = role(root, "controls-toggle");
+    var controlsPopover = role(root, "controls-popover");
+    var controlsReset = role(root, "controls-reset");
+    var suggestionsRefresh = role(root, "suggestions-refresh");
+    var slashMenu = role(root, "slash-menu");
+    var modelModeEl = role(root, "model-mode");
 
     // LLM-1 · header rail bar + the Memory view it switches to.
     var railbar = role(root, "railbar");
@@ -469,6 +476,17 @@
       if (!messagesEl) return;
       if (!force && !pinned) return;
       window.requestAnimationFrame(function () {
+        // v0.2 · on an empty transcript the welcome is taller than a phone's
+        // message area; pin its top so the heading is not scrolled under the
+        // play bar.  Only a transcript with turns pins to the newest message.
+        if (
+          messagesEl.querySelector(".chat-welcome") &&
+          !messagesEl.querySelector(".chat-msg")
+        ) {
+          messagesEl.scrollTop = 0;
+          pinned = true;
+          return;
+        }
         messagesEl.scrollTop = messagesEl.scrollHeight;
         pinned = true;
       });
@@ -525,6 +543,38 @@
           if (question) ask(question);
         });
         actions.appendChild(retry);
+        var pinToMemory = document.createElement("button");
+        pinToMemory.type = "button";
+        pinToMemory.className = "ui-btn ui-btn-ghost ui-chat-action";
+        pinToMemory.setAttribute("data-chat-action", "pin-memory");
+        pinToMemory.textContent = "Pin to Memory";
+        pinToMemory.addEventListener("click", function () {
+          var text = (content.textContent || "").trim().slice(0, 4000);
+          if (!text) return;
+          pinToMemory.disabled = true;
+          fetch("/api/memory", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              content: text,
+              category: "observation",
+              session_id: state.threadId || "default",
+            }),
+          })
+            .then(function (response) {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return response.json();
+            })
+            .then(function () {
+              pinToMemory.textContent = "Pinned";
+              toast("Saved to Memory", "ok");
+            })
+            .catch(function (err) {
+              pinToMemory.disabled = false;
+              toast("Could not save memory: " + err.message, "error");
+            });
+        });
+        actions.appendChild(pinToMemory);
       }
       div.appendChild(actions);
       return div;
@@ -577,6 +627,197 @@
         );
       }
       return container;
+    }
+
+    // v0.2 · generation controls (temperature / effort / max tokens / persona /
+    // streaming) persisted per browser and sent on every chat turn.
+    var CONTROLS_KEY = "spotify_chat_controls";
+    var CONTROL_DEFAULTS = {
+      temperature: 0.7,
+      max_tokens: 2048,
+      reasoning_effort: "balanced",
+      persona: "analyst",
+      streaming: true,
+    };
+
+    function controlInput(name) {
+      return root.querySelector('[data-chat-role="' + name + '"]');
+    }
+
+    function paintControlLabels() {
+      var temp = controlInput("temperature");
+      var tempOut = controlInput("temperature-value");
+      if (temp && tempOut) tempOut.textContent = Number(temp.value).toFixed(1);
+      var maxTokens = controlInput("max-tokens");
+      var maxOut = controlInput("max-tokens-value");
+      if (maxTokens && maxOut) maxOut.textContent = String(maxTokens.value);
+    }
+
+    function readGenerationControls() {
+      var temp = controlInput("temperature");
+      var effort = controlInput("effort");
+      var maxTokens = controlInput("max-tokens");
+      var persona = controlInput("persona");
+      var streaming = controlInput("streaming");
+      return {
+        temperature: temp ? parseFloat(temp.value) : CONTROL_DEFAULTS.temperature,
+        max_tokens: maxTokens ? parseInt(maxTokens.value, 10) : CONTROL_DEFAULTS.max_tokens,
+        reasoning_effort: effort ? effort.value : CONTROL_DEFAULTS.reasoning_effort,
+        persona: persona ? persona.value : CONTROL_DEFAULTS.persona,
+        streaming: streaming ? Boolean(streaming.checked) : CONTROL_DEFAULTS.streaming,
+      };
+    }
+
+    function applyGenerationControls(config) {
+      var merged = Object.assign({}, CONTROL_DEFAULTS, config || {});
+      var temp = controlInput("temperature");
+      var effort = controlInput("effort");
+      var maxTokens = controlInput("max-tokens");
+      var persona = controlInput("persona");
+      var streaming = controlInput("streaming");
+      if (temp) temp.value = String(merged.temperature);
+      if (effort) effort.value = String(merged.reasoning_effort);
+      if (maxTokens) maxTokens.value = String(merged.max_tokens);
+      if (persona) persona.value = String(merged.persona);
+      if (streaming) streaming.checked = Boolean(merged.streaming);
+      paintControlLabels();
+    }
+
+    function loadGenerationControls() {
+      var stored = null;
+      try {
+        stored = JSON.parse(localStorage.getItem(CONTROLS_KEY) || "null");
+      } catch (err) {
+        stored = null;
+      }
+      applyGenerationControls(stored || CONTROL_DEFAULTS);
+    }
+
+    function saveGenerationControls() {
+      try {
+        localStorage.setItem(CONTROLS_KEY, JSON.stringify(readGenerationControls()));
+      } catch (err) {
+        /* storage may be disabled */
+      }
+    }
+
+    // v0.2 · per-turn telemetry footer: model · latency · tokens · cost, plus a
+    // "Saved to Memory" pill with Edit / Undo when auto-hindsight stored facts.
+    function renderTurnTelemetry(bubble, meta) {
+      if (!bubble || !meta || typeof meta !== "object") return;
+      var el = bubble.querySelector('[data-chat-role="turn-telemetry"]');
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "chat-telemetry";
+        el.setAttribute("data-chat-role", "turn-telemetry");
+        var actions = bubble.querySelector('[data-chat-role="msg-actions"]');
+        bubble.insertBefore(el, actions || null);
+      }
+      el.innerHTML = "";
+      function add(className, text) {
+        var span = document.createElement("span");
+        span.className = className;
+        span.textContent = text;
+        el.appendChild(span);
+      }
+      if (meta.model) add("chat-telemetry-model", String(meta.model));
+      if (meta.latency_ms != null) add("chat-telemetry-chip", Math.round(Number(meta.latency_ms)) + " ms");
+      if (meta.tokens_in != null || meta.tokens_out != null) {
+        add("chat-telemetry-chip", (meta.tokens_in || 0) + " in / " + (meta.tokens_out || 0) + " out");
+      }
+      if (meta.cost_usd != null) add("chat-telemetry-chip", "$" + Number(meta.cost_usd).toFixed(5));
+
+      var saved = Number(meta.memories_saved || 0);
+      if (saved > 0) {
+        var pill = document.createElement("span");
+        pill.className = "chat-memory-saved";
+        pill.setAttribute("data-chat-role", "memory-saved-pill");
+        var label = document.createElement("span");
+        label.textContent = "Saved " + saved + " to Memory";
+        pill.appendChild(label);
+        var edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "chat-memory-saved-btn";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", function () {
+          if (tabMemory) tabMemory.click();
+        });
+        pill.appendChild(edit);
+        var ids = Array.isArray(meta.memory_ids) ? meta.memory_ids.slice() : [];
+        if (ids.length) {
+          var undo = document.createElement("button");
+          undo.type = "button";
+          undo.className = "chat-memory-saved-btn";
+          undo.textContent = "Undo";
+          undo.addEventListener("click", function () {
+            undo.disabled = true;
+            Promise.all(
+              ids.map(function (id) {
+                return fetch("/api/memory/" + encodeURIComponent(id), {
+                  method: "DELETE",
+                }).catch(function () {
+                  return null;
+                });
+              })
+            ).then(function () {
+              pill.remove();
+              toast("Memory removed", "ok");
+            });
+          });
+          pill.appendChild(undo);
+        }
+        el.appendChild(pill);
+      }
+      scrollToBottom();
+    }
+
+    // v0.2 · slash command prompts (the menu runs /clear and /memory directly).
+    var SLASH_COMMANDS = {
+      "/recap": "Give me a recap of my listening over the last 30 days, with the standout artists and tracks.",
+      "/compare": "Compare my listening this month with the previous month.",
+      "/playlist": "Create a playlist from what I listened to this week.",
+      "/sql": "Show me the SQL for my top artists this month.",
+    };
+
+    function runSlashCommand(command) {
+      var cmd = (command || "").trim().toLowerCase();
+      if (slashMenu) slashMenu.hidden = true;
+      if (cmd === "/clear") {
+        if (input) {
+          input.value = "";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        startNewThread();
+        return;
+      }
+      if (cmd === "/memory") {
+        if (input) input.value = "";
+        if (typeof setView === "function") setView("memory");
+        return;
+      }
+      var prompt = SLASH_COMMANDS[cmd];
+      if (!prompt) return;
+      if (input) {
+        input.value = prompt;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      ask(prompt);
+    }
+
+    function filterSlashMenu() {
+      if (!slashMenu || !input) return;
+      var value = input.value || "";
+      var show = value.charAt(0) === "/" && value.indexOf("\n") === -1 && value.trim().indexOf(" ") === -1;
+      slashMenu.hidden = !show;
+      if (!show) return;
+      var term = value.trim().toLowerCase();
+      var any = false;
+      Array.prototype.forEach.call(slashMenu.querySelectorAll(".chat-slash-item"), function (btn) {
+        var match = btn.getAttribute("data-slash").indexOf(term) === 0;
+        btn.hidden = !match;
+        if (match) any = true;
+      });
+      if (!any) slashMenu.hidden = true;
     }
 
     function loadingIndicator() {
@@ -2143,6 +2384,11 @@
       modelPill.title = runtimeModel
         ? "Answering with " + providerLabel(runtimeModel.provider) + " · " + runtimeModel.model
         : "Answering with the deployment default" + (defaultModel ? " · " + defaultModel : "");
+      if (modelModeEl) {
+        modelModeEl.textContent = runtimeModel
+          ? "Pin model: " + providerLabel(runtimeModel.provider) + " · " + runtimeModel.model
+          : "Auto-route (smart fallback)";
+      }
     }
 
     /** Show the model panel — the pill and the + menu both land here. */
@@ -2258,12 +2504,35 @@
         '<p class="chat-memory-row-meta">' +
         esc(meta.join(" · ")) +
         "</p></div>" +
+        '<div class="chat-memory-row-actions">' +
+        '<button type="button" class="ui-btn ui-btn-ghost chat-memory-action" ' +
+        'data-chat-role="memory-pin" data-memory-id="' +
+        esc(m.id) +
+        '" data-pinned="' +
+        (m.pinned ? "true" : "false") +
+        '" aria-pressed="' +
+        (m.pinned ? "true" : "false") +
+        '">' +
+        (m.pinned ? "Unpin" : "Pin") +
+        "</button>" +
+        '<button type="button" class="ui-btn ui-btn-ghost chat-memory-action" ' +
+        'data-chat-role="memory-edit" data-memory-id="' +
+        esc(m.id) +
+        '">Edit</button>' +
+        '<button type="button" class="ui-btn ui-btn-ghost chat-memory-action" ' +
+        'data-chat-role="memory-toggle" data-memory-id="' +
+        esc(m.id) +
+        '" data-retired="' +
+        (m.retired ? "true" : "false") +
+        '">' +
+        (m.retired ? "Enable" : "Disable") +
+        "</button>" +
         '<button type="button" class="ui-btn ui-btn-ghost chat-memory-delete" ' +
         'data-chat-role="memory-delete" data-memory-id="' +
         esc(m.id) +
         '" aria-label="Delete memory ' +
         esc(m.id) +
-        '">Delete</button></li>'
+        '">Delete</button></div></li>'
       );
     }
 
@@ -2388,11 +2657,106 @@
         loadMemories();
       });
     }
+    function patchMemory(id, body) {
+      if (!id) return Promise.resolve(null);
+      return fetch(MEMORY_URL + "/" + encodeURIComponent(id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function () {
+          return loadMemories();
+        })
+        .catch(function (err) {
+          setMemoryStatus("Could not update memory: " + err.message, "error");
+        });
+    }
+
+    function toggleMemoryPin(id) {
+      if (!id) return;
+      setMemoryStatus("Updating pin…", "loading");
+      fetch(MEMORY_URL + "/" + encodeURIComponent(id) + "/pin", { method: "POST" })
+        .then(function (response) {
+          if (response.status === 405 || response.status === 404) {
+            return fetch(MEMORY_URL + "/" + encodeURIComponent(id) + "/unpin", {
+              method: "POST",
+            });
+          }
+          return response;
+        })
+        .catch(function () {
+          return null;
+        })
+        .then(function () {
+          return loadMemories();
+        });
+    }
+
+    function toggleMemoryRetired(id, retired) {
+      if (!id) return;
+      setMemoryStatus(retired ? "Enabling…" : "Disabling…", "loading");
+      fetch(
+        MEMORY_URL +
+          "/" +
+          encodeURIComponent(id) +
+          (retired ? "/restore" : "/retire"),
+        { method: "POST" }
+      )
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return loadMemories();
+        })
+        .catch(function (err) {
+          setMemoryStatus("Could not update memory: " + err.message, "error");
+        });
+    }
+
     if (memoryList) {
       memoryList.addEventListener("click", function (event) {
-        var button = event.target.closest('[data-chat-role="memory-delete"]');
+        var button = event.target.closest("[data-chat-role]");
         if (!button) return;
-        deleteMemory(button.getAttribute("data-memory-id"));
+        var roleName = button.getAttribute("data-chat-role");
+        var id = button.getAttribute("data-memory-id");
+        if (roleName === "memory-delete") {
+          deleteMemory(id);
+          return;
+        }
+        if (roleName === "memory-toggle") {
+          toggleMemoryRetired(id, button.getAttribute("data-retired") === "true");
+          return;
+        }
+        if (roleName === "memory-pin") {
+          var pinnedNow = button.getAttribute("data-pinned") === "true";
+          fetch(
+            MEMORY_URL +
+              "/" +
+              encodeURIComponent(id) +
+              (pinnedNow ? "/unpin" : "/pin"),
+            { method: "POST" }
+          )
+            .then(function (response) {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return loadMemories();
+            })
+            .catch(function (err) {
+              setMemoryStatus("Could not update pin: " + err.message, "error");
+            });
+          return;
+        }
+        if (roleName === "memory-edit") {
+          var row = button.closest(".chat-memory-row");
+          var textEl = row ? row.querySelector(".chat-memory-row-text") : null;
+          if (!textEl) return;
+          var current = textEl.textContent || "";
+          var updated = window.prompt("Edit memory", current);
+          if (updated && updated.trim() && updated.trim() !== current.trim()) {
+            patchMemory(id, { content: updated.trim() });
+          }
+        }
       });
     }
 
@@ -2458,6 +2822,13 @@
         payload.provider = runtimeModel.provider;
         payload.model = runtimeModel.model;
       }
+      // v0.2 · generation controls from the composer's Tune popover.
+      var genControls = readGenerationControls();
+      payload.temperature = genControls.temperature;
+      payload.max_tokens = genControls.max_tokens;
+      payload.reasoning_effort = genControls.reasoning_effort;
+      payload.persona = genControls.persona;
+      payload.streaming = genControls.streaming;
 
       var request = {
         method: "POST",
@@ -2489,7 +2860,13 @@
           function pump() {
             return reader.read().then(function (result) {
               if (result.done) {
-                if (buffer.indexOf("data: ") === 0) {
+                if (buffer.indexOf(": meta ") === 0) {
+                  try {
+                    renderTurnTelemetry(bubble, JSON.parse(buffer.slice(7).trim()));
+                  } catch (err) {
+                    console.error("chat: failed to handle trailing telemetry", err);
+                  }
+                } else if (buffer.indexOf("data: ") === 0) {
                   try {
                     handleEvent(JSON.parse(buffer.slice(6).trim()), bubble);
                   } catch (err) {
@@ -2502,6 +2879,14 @@
               var lines = buffer.split("\n");
               buffer = lines.pop() || "";
               lines.forEach(function (line) {
+                if (line.indexOf(": meta ") === 0) {
+                  try {
+                    renderTurnTelemetry(bubble, JSON.parse(line.slice(7).trim()));
+                  } catch (err) {
+                    /* malformed telemetry never breaks the transcript */
+                  }
+                  return;
+                }
                 if (line.indexOf("data: ") !== 0) return;
                 var payload = line.slice(6).trim();
                 try {
@@ -2668,6 +3053,62 @@
         });
     }
 
+    // ── v0.2 · generation controls, slash menu, prompt refresh ──────────
+    loadGenerationControls();
+    ["temperature", "effort", "max-tokens", "persona", "streaming"].forEach(
+      function (name) {
+        var el = controlInput(name);
+        if (!el) return;
+        el.addEventListener("input", function () {
+          paintControlLabels();
+          saveGenerationControls();
+        });
+        el.addEventListener("change", function () {
+          paintControlLabels();
+          saveGenerationControls();
+        });
+      }
+    );
+    if (controlsToggle && controlsPopover) {
+      controlsToggle.addEventListener("click", function (event) {
+        event.stopPropagation();
+        var open = controlsPopover.hidden;
+        controlsPopover.hidden = !open;
+        controlsToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      document.addEventListener("click", function (event) {
+        if (controlsPopover.hidden) return;
+        if (
+          controlsPopover.contains(event.target) ||
+          controlsToggle.contains(event.target)
+        )
+          return;
+        controlsPopover.hidden = true;
+        controlsToggle.setAttribute("aria-expanded", "false");
+      });
+    }
+    if (controlsReset) {
+      controlsReset.addEventListener("click", function () {
+        applyGenerationControls(CONTROL_DEFAULTS);
+        saveGenerationControls();
+      });
+    }
+    if (suggestionsRefresh) {
+      suggestionsRefresh.addEventListener("click", function () {
+        if (!suggestionsEl) return;
+        if (messagesEl.querySelector(".chat-welcome")) {
+          loadSuggestions();
+        }
+      });
+    }
+    if (slashMenu) {
+      slashMenu.addEventListener("click", function (event) {
+        var btn = event.target.closest(".chat-slash-item");
+        if (!btn) return;
+        runSlashCommand(btn.getAttribute("data-slash"));
+      });
+    }
+
     // ── Composer wiring ──────────────────────────────────────────────────
 
     // LLM-1 · the model panel shares the composer's surface; bind it even when
@@ -2700,6 +3141,7 @@
         updateInputHeight();
         // L2 · the command chips light up when the typed text names a tool.
         paintCommandChips(input.value);
+        filterSlashMenu();
       });
       input.addEventListener("keydown", function (event) {
         // Enter sends; Shift+Enter is a newline; Ctrl/Cmd+Enter also sends, for

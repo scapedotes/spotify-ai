@@ -183,6 +183,28 @@ class PlatformUsageItem(BaseModel):
     hours: float = Field(ge=0, description="Total hours listened")
 
 
+class PlatformDeviceItem(BaseModel):
+    """One cleaned raw device row inside a platform family."""
+
+    label: str = Field(description="Display-safe raw device label")
+    plays: int = Field(ge=0, description="Total plays on this device")
+    hours: float = Field(ge=0, description="Total hours on this device")
+
+
+class PlatformFamilyItem(BaseModel):
+    """A grouped platform family (e.g. iOS, Windows) with its raw devices."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    family: str = Field(description="Normalized platform family")
+    plays: int = Field(ge=0, description="Total plays across the family")
+    hours: float = Field(ge=0, description="Total hours across the family")
+    share: float = Field(ge=0, le=100, description="Share of all plays, percent")
+    devices: list[PlatformDeviceItem] = Field(
+        default_factory=list, description="Raw devices rolled into this family"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Total stats
 # ---------------------------------------------------------------------------

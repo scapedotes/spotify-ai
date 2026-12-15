@@ -1,15 +1,49 @@
 {% from "_macros.html" import surface_state, surface_state_block, chart_provenance with context %}
 {# B-4 · the surface's own state — see _top_artists.html. #}
-{% set _state = surface_state(platforms, db_offline) %}
+{% set _families = platform_families if platform_families is defined and platform_families else [] %}
+{% set _rows = _families if _families else platforms %}
+{% set _state = surface_state(_rows, db_offline) %}
 <div class="card-body" data-surface="platforms" data-surface-state="{{ _state }}">
   {% if _state == "ready" %}
+  {% if _families %}
+  {% set top_families = _families[:8] %}
+  {% set max_plays = top_families[0].plays if top_families else 1 %}
+  <div class="platform-list platform-families">
+    {% for item in top_families %}
+    <div class="platform-item" data-family="{{ item.family }}">
+      <div class="platform-header">
+        <span class="platform-name">{{ item.family }}</span>
+        <span class="platform-stats">{{ "{:,}".format(item.plays) }} play{{ "" if item.plays == 1 else "s" }} &middot; {{ "%.1f"|format(item.hours) }}h &middot; {{ "%.1f"|format(item.share) }}%</span>
+      </div>
+      <div class="platform-bar-track">
+        <div class="platform-bar-fill" style="width: {{ (item.plays / max_plays * 100) if max_plays else 0 }}%"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% set all_devices = [] %}
+  {% for family in _families %}
+    {% for device in family.devices %}
+      {% set _ = all_devices.append(device) %}
+    {% endfor %}
+  {% endfor %}
+  <details class="platform-raw-drawer" data-testid="platform-raw-drawer">
+    <summary>View raw devices ({{ all_devices|length }})</summary>
+    <ul class="platform-raw-list">
+      {% for device in all_devices %}
+      <li class="platform-raw-row">
+        <span class="platform-raw-name">{{ device.label }}</span>
+        <span class="platform-raw-stats">{{ "{:,}".format(device.plays) }} play{{ "" if device.plays == 1 else "s" }} &middot; {{ "%.1f"|format(device.hours) }}h</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% else %}
   <div class="platform-list">
     {% set max_plays = platforms[0].plays if platforms else 1 %}
     {% for item in platforms %}
     <div class="platform-item">
       <div class="platform-header">
-        {# The column holds Spotify's ``product;reason;version`` triple: print it
-           through the same formatter the history rows use, and pluralise. #}
         <span class="platform-name">{{ item.platform | platform_label }}</span>
         <span class="platform-stats">{{ "{:,}".format(item.plays) }} play{{ "" if item.plays == 1 else "s" }} &middot; {{ "%.1f"|format(item.hours) }}h</span>
       </div>
@@ -19,12 +53,11 @@
     </div>
     {% endfor %}
   </div>
-  {# C-13 · the bar width is `plays / max(plays)` within this rendered set; the
-     footer names the query, the window and how many rows it returned. #}
+  {% endif %}
   {{ chart_provenance("get_platform_breakdown",
-                      rows=platforms|length,
+                      rows=_rows|length,
                       period_label="all time",
-                      note="every platform row the query returned is drawn, and the bar is plays / max(plays) within them") }}
+                      note="every platform row the query returned is grouped into device families; the bar is plays / max(plays) within the top families") }}
   {% elif _state == "error" %}
   {{ surface_state_block("error", "Platform data is unavailable while the database cannot be read.", surface="platforms", title="Unavailable") }}
   {% else %}

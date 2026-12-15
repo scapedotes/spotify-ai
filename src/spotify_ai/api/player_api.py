@@ -457,7 +457,9 @@ async def player_command(
         # on that device directly.  Nothing listed is still the honest 409.
         auto = _auto_target(body, state)
         if auto is not None:
-            return await run_in_threadpool(_command_reply, client, body, auto, auto=True)
+            return await run_in_threadpool(
+                _command_reply, client, body, auto, auto=True
+            )
         return _error(
             409,
             f"{body.action} needs an active Connect device; {playback.NO_DEVICE_REASON}",

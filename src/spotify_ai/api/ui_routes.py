@@ -353,6 +353,35 @@ def _confidence_column() -> Any:
     )
 
 
+class MemoryCreate(BaseModel):
+    """Body for POST /api/memory — a 1-click "Pin to Memory" from chat."""
+
+    content: str = Field(min_length=2, max_length=4000)
+    category: str = Field(default="observation", max_length=32)
+    session_id: str = Field(default="manual", max_length=128)
+
+
+@router.post("/memory", response_model=MemoryItem, status_code=201)
+@degrade(backend_name="memory")
+async def create_memory(
+    body: MemoryCreate,
+    db: AsyncSession = Depends(get_db),
+) -> MemoryItem:
+    """Create a manual memory entry (chat's "Pin to Memory" action)."""
+    category = (body.category or "observation").strip().lower()
+    if category not in MEMORY_TYPES:
+        category = "observation"
+    row = ConversationMemory(
+        session_id=body.session_id or "manual",
+        memory_type=category,
+        memory_text=body.content.strip(),
+    )
+    db.add(row)
+    await db.flush()
+    await db.refresh(row)
+    return _memory_item(row, {}, pinned={})
+
+
 @router.get("/memory", response_model=MemoryListResponse)
 @degrade(backend_name="memory")
 async def list_memories(

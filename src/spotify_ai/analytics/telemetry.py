@@ -41,6 +41,13 @@ class SystemTelemetryTracker:
         self.db = DatabaseTelemetry()
         self.sse = SSETelemetry()
         self.recent_events: List[Dict[str, Any]] = []
+        # v0.2 · deep usage telemetry: per-model distribution, latency
+        # percentiles, fallback frequency, chat turns and auto-saved memories.
+        self._llm_latencies_ms: List[float] = []
+        self._llm_models: Dict[str, int] = {}
+        self.llm_fallback_calls: int = 0
+        self.chat_turns: int = 0
+        self.memories_saved: int = 0
 
     def record_llm_call(
         self,
@@ -48,6 +55,7 @@ class SystemTelemetryTracker:
         completion_tokens: int,
         latency_ms: float,
         model: str = "gemini-2.5-flash",
+        fallback: bool = False,
     ) -> None:
         """Record an LLM invocation."""
         with self._lock:
@@ -55,6 +63,13 @@ class SystemTelemetryTracker:
             self.llm.prompt_tokens += prompt_tokens
             self.llm.completion_tokens += completion_tokens
             self.llm.total_latency_ms += latency_ms
+            self._llm_latencies_ms.append(float(latency_ms))
+            if len(self._llm_latencies_ms) > 500:
+                self._llm_latencies_ms.pop(0)
+            label = model or "unknown"
+            self._llm_models[label] = self._llm_models.get(label, 0) + 1
+            if fallback:
+                self.llm_fallback_calls += 1
             # Estimated pricing (~$0.075 per 1M input, $0.30 per 1M output tokens for Flash)
             cost = (prompt_tokens * 0.000000075) + (completion_tokens * 0.00000030)
             self.llm.estimated_cost_usd += cost
@@ -62,6 +77,29 @@ class SystemTelemetryTracker:
             self._add_event(
                 f"LLM Call ({model}): {prompt_tokens + completion_tokens} tokens in {latency_ms:.0f}ms (${cost:.6f})"
             )
+
+    def record_llm_fallback(self, model: str = "fallback") -> None:
+        """Record that a call fell through to a fallback rail/model."""
+        with self._lock:
+            self.llm_fallback_calls += 1
+            self._add_event(f"LLM fallback used ({model})")
+
+    def record_chat_turn(self, memories: int = 0) -> None:
+        """Record one completed chat turn and any memories auto-saved from it."""
+        with self._lock:
+            self.chat_turns += 1
+            if memories > 0:
+                self.memories_saved += int(memories)
+
+    @staticmethod
+    def _percentile(values: List[float], pct: float) -> float:
+        if not values:
+            return 0.0
+        ordered = sorted(values)
+        rank = max(
+            0, min(len(ordered) - 1, int(round((pct / 100.0) * (len(ordered) - 1))))
+        )
+        return round(ordered[rank], 1)
 
     def record_db_query(self, duration_ms: float, is_slow: bool = False) -> None:
         """Record a database query execution."""
@@ -117,6 +155,18 @@ class SystemTelemetryTracker:
                     "total_tokens": self.llm.prompt_tokens + self.llm.completion_tokens,
                     "estimated_cost_usd": round(self.llm.estimated_cost_usd, 6),
                     "avg_latency_ms": round(avg_llm_latency, 1),
+                    "p50_latency_ms": self._percentile(self._llm_latencies_ms, 50),
+                    "p95_latency_ms": self._percentile(self._llm_latencies_ms, 95),
+                    "model_distribution": dict(self._llm_models),
+                    "fallback_calls": self.llm_fallback_calls,
+                    "fallback_rate": round(
+                        (self.llm_fallback_calls / self.llm.total_calls) * 100.0
+                        if self.llm.total_calls
+                        else 0.0,
+                        1,
+                    ),
+                    "chat_turns": self.chat_turns,
+                    "memories_saved": self.memories_saved,
                 },
                 "database": {
                     "total_queries": self.db.total_queries,

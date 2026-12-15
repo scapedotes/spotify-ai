@@ -335,6 +335,21 @@ class LLMClient:
         # I-13: one span, one counter, one histogram per LLM call, on whatever
         # rail the call actually took — including a call a failover produced,
         # which is its own (nested) span on its own rail.
+        # v0.2 · apply this turn's generation controls (temperature / max tokens
+        # / reasoning effort / persona prompt) from the chat composer popover.
+        gen_options = runtime_llm.get_generation_options()
+        if gen_options:
+            persona_prompt = gen_options.get("persona_prompt")
+            if persona_prompt:
+                system_prompt = f"{persona_prompt}\n\n{system_prompt}"
+            temperature = gen_options.get("temperature")
+            if temperature is not None:
+                kwargs["temperature"] = float(temperature)
+            requested_max = gen_options.get("max_tokens")
+            if requested_max:
+                max_tokens = min(int(max_tokens), int(requested_max))
+            if gen_options.get("reasoning_effort") == "deep" and max_tokens < 3072:
+                max_tokens = 3072
         with llm_span(self, operation="invoke") as handle:
             text = await self._invoke_inner(
                 system_prompt, messages, max_tokens, **kwargs
@@ -455,6 +470,7 @@ class LLMClient:
         logger.info(
             "LLM invoke via failover rail: %s", self.settings.llm_fallback_model
         )
+        global_telemetry.record_llm_fallback(self.settings.llm_fallback_model)
         text = await fallback.invoke(system_prompt, messages, max_tokens, **kwargs)
         self._active_provider = fallback._active_provider
         self._active_model = fallback._active_model
@@ -475,6 +491,7 @@ class LLMClient:
             "LLM invoke via Bedrock Claude: %s",
             self._active_model,
         )
+        global_telemetry.record_llm_fallback(self._active_model)
         try:
             t0 = time.monotonic()
             text = await client.invoke(

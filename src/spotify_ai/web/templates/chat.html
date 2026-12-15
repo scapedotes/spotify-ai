@@ -122,6 +122,11 @@
         <button type="button" class="suggestion-chip" data-kind="fallback" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
         <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
       </div>
+      <button type="button"
+              class="chat-suggestions-refresh"
+              data-chat-role="suggestions-refresh"
+              aria-label="Refresh suggested prompts"
+              title="Regenerate suggested prompts from your listening, memories and insights">&#8635; Refresh prompts</button>
       <p class="chat-suggestions-note" data-chat-role="suggestions-note" hidden></p>
     </div>
   </div>
@@ -193,6 +198,14 @@
       <span class="chat-progress-dot" aria-hidden="true"></span>
       <span class="chat-progress-label" data-chat-role="progress-label">Thinking…</span>
     </div>
+    <div class="chat-slash-menu" data-chat-role="slash-menu" role="listbox" aria-label="Slash commands" hidden>
+      <button type="button" class="chat-slash-item" role="option" data-slash="/recap"><strong>/recap</strong><span>Recap your listening window</span></button>
+      <button type="button" class="chat-slash-item" role="option" data-slash="/compare"><strong>/compare</strong><span>Compare two periods</span></button>
+      <button type="button" class="chat-slash-item" role="option" data-slash="/memory"><strong>/memory</strong><span>Open the memory browser</span></button>
+      <button type="button" class="chat-slash-item" role="option" data-slash="/playlist"><strong>/playlist</strong><span>Create a playlist from your history</span></button>
+      <button type="button" class="chat-slash-item" role="option" data-slash="/sql"><strong>/sql</strong><span>Show the SQL for a question</span></button>
+      <button type="button" class="chat-slash-item" role="option" data-slash="/clear"><strong>/clear</strong><span>Start a fresh thread</span></button>
+    </div>
     <form class="chat-input-form" id="chat-form" data-chat-role="form" aria-label="Ask about your music" autocomplete="off">
       <div class="chat-composer-row">
         {# L2 · the leading + action menu: the four things that are not typing. #}
@@ -248,6 +261,53 @@
           data-testid="chat-model-pill"
           aria-label="Change the model answering this chat"
         >deployment default</button>
+        <button
+          type="button"
+          class="chat-composer-controls-btn"
+          data-chat-role="controls-toggle"
+          aria-expanded="false"
+          aria-controls="chat-controls-popover"
+          aria-label="Generation controls"
+          title="Generation controls">&#9998; Tune</button>
+        <div class="chat-controls-popover" id="chat-controls-popover" data-chat-role="controls-popover" hidden>
+          <div class="chat-controls-head">
+            <strong>Generation controls</strong>
+            <button type="button" class="chat-controls-reset" data-chat-role="controls-reset">Reset</button>
+          </div>
+          <label class="chat-control-row">
+            <span>Model mode</span>
+            <span class="chat-control-mode" data-chat-role="model-mode">Auto-route (smart fallback)</span>
+          </label>
+          <label class="chat-control-row">
+            <span>Temperature <output data-chat-role="temperature-value">0.7</output></span>
+            <input type="range" min="0" max="2" step="0.1" value="0.7" data-chat-role="temperature" aria-label="Temperature">
+          </label>
+          <label class="chat-control-row">
+            <span>Reasoning effort</span>
+            <select class="ui-select" data-chat-role="effort" aria-label="Reasoning effort">
+              <option value="fast">Fast</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="deep">Deep</option>
+            </select>
+          </label>
+          <label class="chat-control-row">
+            <span>Max tokens <output data-chat-role="max-tokens-value">2048</output></span>
+            <input type="range" min="256" max="8192" step="256" value="2048" data-chat-role="max-tokens" aria-label="Maximum output tokens">
+          </label>
+          <label class="chat-control-row">
+            <span>Persona</span>
+            <select class="ui-select" data-chat-role="persona" aria-label="System persona">
+              <option value="analyst" selected>Analyst</option>
+              <option value="critic">Music Critic</option>
+              <option value="curator">Playlist Curator</option>
+              <option value="sql">Raw SQL</option>
+            </select>
+          </label>
+          <label class="chat-control-row chat-control-check">
+            <span>Streaming</span>
+            <input type="checkbox" checked data-chat-role="streaming" aria-label="Stream responses">
+          </label>
+        </div>
       </div>
       <p class="chat-composer-hint" data-chat-role="kbd-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends too</p>
     </form>
