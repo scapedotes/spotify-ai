@@ -889,6 +889,44 @@
           break;
         }
 
+        case "tracks": {
+          var tracksPayload;
+          try {
+            tracksPayload = JSON.parse(content);
+          } catch (_) {
+            tracksPayload = null;
+          }
+          if (
+            !tracksPayload ||
+            typeof tracksPayload !== "object" ||
+            !Array.isArray(tracksPayload.tracks) ||
+            !tracksPayload.tracks.length
+          ) {
+            break;
+          }
+          var tracksSlot = bubble.querySelector('[data-chat-role="tracks-slot"]');
+          if (!tracksSlot) {
+            tracksSlot = document.createElement("div");
+            tracksSlot.className = "chat-playlist-slot";
+            tracksSlot.setAttribute("data-chat-role", "tracks-slot");
+            var tracksMsgActions = bubble.querySelector('[data-chat-role="msg-actions"]');
+            bubble.insertBefore(tracksSlot, tracksMsgActions || null);
+          }
+          var tracksCardApi = window.ChatPlaylistCard;
+          if (tracksCardApi && typeof tracksCardApi.renderTracks === "function") {
+            try {
+              if (!tracksCardApi.renderTracks(tracksPayload, tracksSlot)) tracksSlot.remove();
+            } catch (err) {
+              console.error("chat: tracks card failed", err);
+              tracksSlot.remove();
+            }
+          }
+          clearToolPills(bubble);
+          setProgress(null);
+          scrollToBottom();
+          break;
+        }
+
         case "player": {
           // S3 · the transport tool acted.  The strip owns its own rendering, so
           // this hands it the read-back state and nothing else; without a player
@@ -980,6 +1018,37 @@
             progress.textContent = TOOL_PILL_MEMORY_COUNT.replace(
               "%n",
               String(usedCount)
+            );
+          }
+          break;
+        }
+
+        case "memory_status": {
+          var memStatus;
+          try {
+            memStatus = JSON.parse(content);
+          } catch (_) {
+            memStatus = null;
+          }
+          if (!memStatus || typeof memStatus !== "object") break;
+          var memSource = String(memStatus.source || "postgres");
+          if (railbar) {
+            railbar.setAttribute("data-memory-source", memSource);
+          }
+          if (memoryStatus) {
+            memoryStatus.textContent =
+              memSource === "hindsight"
+                ? "Hindsight active"
+                : "Local memory fallback (" + (memStatus.reason || "Hindsight offline") + ")";
+            memoryStatus.setAttribute(
+              "data-state",
+              memSource === "hindsight" ? "ok" : "warn"
+            );
+          }
+          if (memSource !== "hindsight") {
+            toast(
+              "Using local memory fallback (" + (memStatus.reason || "Hindsight unreachable") + ")",
+              "error"
             );
           }
           break;
@@ -1122,16 +1191,24 @@
         })
         .then(function (data) {
           if (data && Array.isArray(data.models)) {
+            var railHealthMap =
+              data.rail_health && typeof data.rail_health === "object"
+                ? data.rail_health
+                : {};
             var providersMap = {};
             data.models.forEach(function (m) {
               var p = m.provider || "litellm";
+              var health = railHealthMap[p] || m.health || null;
               if (!providersMap[p]) {
                 providersMap[p] = {
                   provider: p,
                   label: providerLabel(p) || p,
                   default_model: m.id,
                   models: [],
+                  health: health,
                 };
+              } else if (!providersMap[p].health && health) {
+                providersMap[p].health = health;
               }
               if (providersMap[p].models.indexOf(m.id) === -1) {
                 providersMap[p].models.push(m.id);
@@ -1144,7 +1221,10 @@
                   label: providerLabel(p) || p,
                   default_model: "",
                   models: [],
+                  health: railHealthMap[p] || null,
                 };
+              } else if (!providersMap[p].health && railHealthMap[p]) {
+                providersMap[p].health = railHealthMap[p];
               }
             });
             providerRegistry = Object.keys(providersMap).map(function (k) {
@@ -1469,6 +1549,23 @@
           hint.className = "ui-chat-model-option-hint";
           hint.textContent = "key needed";
           button.appendChild(hint);
+        }
+        if (row.health && row.health.status) {
+          var badge = document.createElement("span");
+          badge.className = "ui-chat-model-health";
+          var healthState = String(row.health.status || "unknown");
+          badge.setAttribute("data-state", healthState);
+          if (row.health.ok) {
+            var msText =
+              row.health.latency_ms != null
+                ? " \u00B7 " + Math.round(Number(row.health.latency_ms)) + "ms"
+                : "";
+            badge.textContent = "ok" + msText;
+          } else {
+            badge.textContent = healthState;
+          }
+          if (row.health.detail) badge.title = String(row.health.detail);
+          button.appendChild(badge);
         }
         modelOptionsEl.appendChild(button);
       });

@@ -1,7 +1,7 @@
 """Handler base protocol, result types, and intent definitions for the agentic tool framework."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -66,6 +66,8 @@ class HandlerResult:
     #: browser ignores a type it does not know — so a new artifact can ship
     #: without a matching client, and a client can ship ahead of the server.
     artifact: dict[str, Any] | None = None
+    #: Additional structured artifacts emitted during a multi-tool agent turn.
+    extra_artifacts: list[dict[str, Any]] = field(default_factory=list)
 
 
 class HandlerBase(ABC):

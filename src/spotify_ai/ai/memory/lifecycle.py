@@ -41,8 +41,14 @@ log = logging.getLogger(__name__)
 #: ``sync_state.source`` under which the retired memory ids are recorded.
 RETIRED_SOURCE = "memory_retired"
 
+#: ``sync_state.source`` under which owner-pinned memory ids are recorded.
+PINNED_SOURCE = "memory_pinned"
+
 #: The key inside ``sync_state.details`` holding ``{memory_id: retired_at_iso}``.
 _RETIRED_KEY = "retired_at"
+
+#: The key inside ``sync_state.details`` holding ``{memory_id: pinned_at_iso}``.
+_PINNED_KEY = "pinned_at"
 
 #: The memory types the extractor writes.  Defined here, in the memory subsystem,
 #: rather than in the route module that exposes them, so the per-type filter the
@@ -91,18 +97,11 @@ _WHITESPACE = re.compile(r"\s+")
 _TRAILING = " \t\r\n.!?,;:…\"'”’"
 
 
-def retired_map(details: Any) -> dict[int, str]:
-    """Parse a stored ``details`` payload into ``{memory_id: retired_at}``.
-
-    Tolerant by design: a missing row, a ``None`` payload, a payload written by
-    an older shape or a garbage value all read as "nothing is retired" rather
-    than raising.  A corrupt flag must not take the recall path down with it —
-    the honest worst case is that a retired memory is recalled, which the owner
-    sees and can act on, not a chat that 500s.
-    """
+def _id_timestamp_map(details: Any, field_key: str) -> dict[int, str]:
+    """Parse ``details[field_key]`` into ``{memory_id: iso_timestamp}``, failing open."""
     if not isinstance(details, dict):
         return {}
-    raw = details.get(_RETIRED_KEY)
+    raw = details.get(field_key)
     if not isinstance(raw, dict):
         return {}
     out: dict[int, str] = {}
@@ -115,16 +114,67 @@ def retired_map(details: Any) -> dict[int, str]:
     return out
 
 
+def retired_map(details: Any) -> dict[int, str]:
+    """Parse a stored ``details`` payload into ``{memory_id: retired_at}``."""
+    return _id_timestamp_map(details, _RETIRED_KEY)
+
+
+def pinned_map(details: Any) -> dict[int, str]:
+    """Parse a stored ``details`` payload into ``{memory_id: pinned_at}``."""
+    return _id_timestamp_map(details, _PINNED_KEY)
+
+
 def is_retired(retired: dict[int, str], memory_id: object) -> bool:
     """Whether *memory_id* is in a parsed retirement map."""
     return memory_id in retired
 
 
+def is_pinned(pinned: dict[int, str], memory_id: object) -> bool:
+    """Whether *memory_id* is in a parsed pin map."""
+    return memory_id in pinned
+
+
+async def _read_sync_map(
+    db: AsyncSession, source: str, field_key: str
+) -> dict[int, str]:
+    stmt = select(SyncState.details).where(SyncState.source == source)
+    details = (await db.execute(stmt)).scalar_one_or_none()
+    return _id_timestamp_map(details, field_key)
+
+
+async def _upsert_sync_map(
+    db: AsyncSession,
+    source: str,
+    field_key: str,
+    memory_id: int,
+    enabled: bool,
+) -> bool:
+    current = await _read_sync_map(db, source, field_key)
+    if enabled:
+        current[memory_id] = datetime.now(UTC).isoformat()
+    else:
+        current.pop(memory_id, None)
+
+    stmt = pg_insert(SyncState).values(
+        source=source,
+        details={field_key: {str(key): value for key, value in current.items()}},
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[SyncState.source],
+        set_={"details": stmt.excluded.details},
+    )
+    await db.execute(stmt)
+    return enabled
+
+
 async def read_retired(db: AsyncSession) -> dict[int, str]:
     """Every retired memory id, mapped to the moment it was retired."""
-    stmt = select(SyncState.details).where(SyncState.source == RETIRED_SOURCE)
-    details = (await db.execute(stmt)).scalar_one_or_none()
-    return retired_map(details)
+    return await _read_sync_map(db, RETIRED_SOURCE, _RETIRED_KEY)
+
+
+async def read_pinned(db: AsyncSession) -> dict[int, str]:
+    """Every pinned memory id, mapped to the moment it was pinned."""
+    return await _read_sync_map(db, PINNED_SOURCE, _PINNED_KEY)
 
 
 async def count_retired(db: AsyncSession) -> int:
@@ -147,34 +197,13 @@ async def count_retired(db: AsyncSession) -> int:
 
 
 async def set_retired(db: AsyncSession, memory_id: int, retired: bool) -> bool:
-    """Retire or restore *memory_id*; return the state that was written.
+    """Retire or restore *memory_id*; return the state that was written."""
+    return await _upsert_sync_map(db, RETIRED_SOURCE, _RETIRED_KEY, memory_id, retired)
 
-    The caller owns the transaction: this writes the map and leaves the commit to
-    the request session (``get_db``) or the test that drives it.  Committing here
-    would expire the very row the route is about to render, and an expired ORM
-    object refreshed lazily inside an async request is a greenlet error, not a
-    stale field.
 
-    Idempotent: retiring an already-retired memory rewrites the same map, and
-    restoring one that is not retired leaves a valid map behind.  The write itself
-    is a single upsert, so the stored map is never half-written.
-    """
-    current = await read_retired(db)
-    if retired:
-        current[memory_id] = datetime.now(UTC).isoformat()
-    else:
-        current.pop(memory_id, None)
-
-    stmt = pg_insert(SyncState).values(
-        source=RETIRED_SOURCE,
-        details={_RETIRED_KEY: {str(key): value for key, value in current.items()}},
-    )
-    stmt = stmt.on_conflict_do_update(
-        index_elements=[SyncState.source],
-        set_={"details": stmt.excluded.details},
-    )
-    await db.execute(stmt)
-    return retired
+async def set_pinned(db: AsyncSession, memory_id: int, pinned: bool) -> bool:
+    """Pin or unpin *memory_id*; return the state that was written."""
+    return await _upsert_sync_map(db, PINNED_SOURCE, _PINNED_KEY, memory_id, pinned)
 
 
 def filter_unretired(
@@ -190,6 +219,19 @@ def filter_unretired(
     if not retired:
         return memories
     return [m for m in memories if not is_retired(retired, m.get("id"))]
+
+
+def prioritise_pinned(
+    memories: list[dict[str, Any]], pinned: dict[int, str]
+) -> list[dict[str, Any]]:
+    """Promote owner-pinned memories ahead of unpinned ones without dropping any."""
+    if not pinned or not memories:
+        return memories
+    pinned_rows = [m for m in memories if is_pinned(pinned, m.get("id"))]
+    if not pinned_rows:
+        return memories
+    other_rows = [m for m in memories if not is_pinned(pinned, m.get("id"))]
+    return [*pinned_rows, *other_rows]
 
 
 # ---------------------------------------------------------------------------

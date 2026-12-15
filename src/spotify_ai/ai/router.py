@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Any
 
+from spotify_ai.ai.agent import ToolCallingAgent
 from spotify_ai.ai.client import LLMClient
 from spotify_ai.ai.gate_validator import WaveGateValidator  # Import the validator
 from spotify_ai.ai.handlers import HandlerBase, HandlerResult, Intent, IntentResult
@@ -76,6 +77,7 @@ class Router:
         self.memory_store = memory_store
         self.classifier = IntentClassifier(llm=llm)
         self.gate_validator = WaveGateValidator()  # Instantiate the validator
+        self._agent = ToolCallingAgent(llm=llm, memory_store=memory_store)
         self._handlers: dict[Intent, HandlerBase] = {}
         self.post_process = (
             None  # Optional async callable(session_id, question, answer)
@@ -87,18 +89,31 @@ class Router:
         context: list[dict[str, Any]] | None = None,
         session_id: str = "default",
     ) -> tuple[IntentResult, HandlerResult]:
-        """Classify intent and dispatch to the appropriate handler.
+        """Execute via unified tool-calling agent when supported, else classify & dispatch."""
+        use_agent = (
+            isinstance(self.llm, LLMClient)
+            or getattr(self.llm, "supports_tool_calling", False) is True
+        )
+        if use_agent:
+            try:
+                intent, handler_result = await self._agent.run(
+                    question, context=context, session_id=session_id
+                )
+                return IntentResult(
+                    intent=intent, confidence=1.0, params={}
+                ), handler_result
+            except NotImplementedError:
+                logger.info(
+                    "LLM does not support tool calling; falling back to classifier"
+                )
+            except Exception as exc:  # noqa: BLE001 — degrade gracefully on transient agent failure
+                logger.warning(
+                    "ToolCallingAgent failed (%s: %s); falling back to classifier",
+                    type(exc).__name__,
+                    exc,
+                )
 
-        Args:
-            question: The user's raw input message.
-            context: Optional prior conversation turns for follow-up context.
-            session_id: Session identifier for memory operations.
-
-        Returns:
-            A tuple of (IntentResult, HandlerResult) so the caller can
-            emit appropriate SSE events for both classification and
-            tool execution.
-        """
+        # Fallback path for bare mocks, non-tool models, or classifier-patched tests.
         # Step 1: Classify
         intent_result = await self.classifier.classify(question)
         logger.info(

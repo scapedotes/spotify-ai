@@ -361,7 +361,7 @@ class TestMemoryEditing:
 
         row = _memory_row()
         mock_db = AsyncMock(spec=AsyncSession)
-        mock_db.execute.side_effect = [_result(row), _result(None)]
+        mock_db.execute.side_effect = [_result(row), _result(None), _result(None)]
 
         item = asyncio.run(
             update_memory(1, MemoryUpdate(content="edited on a phone"), db=mock_db)
@@ -381,7 +381,7 @@ class TestMemoryEditing:
 
         row = _memory_row()
         mock_db = AsyncMock(spec=AsyncSession)
-        mock_db.execute.side_effect = [_result(row), _result(None)]
+        mock_db.execute.side_effect = [_result(row), _result(None), _result(None)]
 
         asyncio.run(update_memory(1, MemoryUpdate(mood_tag=None), db=mock_db))
 
@@ -396,12 +396,13 @@ class TestMemoryEditing:
         row = _memory_row()
         stamp = {"retired_at": {"1": "2026-09-28T00:00:00+00:00"}}
         mock_db = AsyncMock(spec=AsyncSession)
-        # load, read the map, the upsert, read the map again
+        # load, read the map, the upsert, read the map again, read pinned map
         mock_db.execute.side_effect = [
             _result(row),
             _result(stamp),
             _result(None),
             _result(stamp),
+            _result(None),
         ]
 
         item = asyncio.run(retire_memory(1, db=mock_db))
@@ -419,6 +420,7 @@ class TestMemoryEditing:
         mock_db.execute.side_effect = [
             _result(row),
             _result({"retired_at": {"1": "2026-09-28T00:00:00+00:00"}}),
+            _result(None),
             _result(None),
             _result(None),
         ]

@@ -26,19 +26,37 @@ PORT="${PORT:-8765}"
 # Read one key from .env without echoing it.
 envget() {
     local key="$1"
-    grep -m1 "^${key}=" "$ENV_FILE" | cut -d= -f2-
+    grep -m1 "^${key}=" "$ENV_FILE" | cut -d= -f2- || true
+}
+
+export_if_set() {
+    local key="$1"
+    local val
+    val="$(envget "$key")"
+    if [[ -n "$val" ]]; then
+        export "${key}=${val}"
+    fi
 }
 
 # The app's own .env values win over anything the surrounding shell exported.
-export GCP_PASSWORD="$(envget GCP_PASSWORD)"
-export LLM_PROVIDER="$(envget LLM_PROVIDER)"
-export LLM_ENDPOINT="$(envget LLM_ENDPOINT)"
-export LLM_MODEL="$(envget LLM_MODEL)"
-export LLM_API_KEY="$(envget LLM_API_KEY)"
-export LLM_BACKGROUND_PROVIDER="$(envget LLM_BACKGROUND_PROVIDER)"
-export LLM_BACKGROUND_ENDPOINT="$(envget LLM_BACKGROUND_ENDPOINT)"
-export LLM_BACKGROUND_MODEL="$(envget LLM_BACKGROUND_MODEL)"
-export LLM_BACKGROUND_API_KEY="$(envget LLM_BACKGROUND_API_KEY)"
+export_if_set GCP_PASSWORD
+export_if_set LLM_PROVIDER
+export_if_set LLM_BASE_URL
+export_if_set LLM_ENDPOINT
+export_if_set LLM_MODEL
+export_if_set LLM_API_KEY
+export_if_set LLM_FALLBACK_PROVIDER
+export_if_set LLM_FALLBACK_BASE_URL
+export_if_set LLM_FALLBACK_ENDPOINT
+export_if_set LLM_FALLBACK_MODEL
+export_if_set LLM_FALLBACK_API_KEY
+export_if_set LLM_BACKGROUND_PROVIDER
+export_if_set LLM_BACKGROUND_BASE_URL
+export_if_set LLM_BACKGROUND_ENDPOINT
+export_if_set LLM_BACKGROUND_MODEL
+export_if_set LLM_BACKGROUND_API_KEY
+export_if_set HINDSIGHT_URL
+export_if_set HINDSIGHT_BANK
 
 cd "$ROOT"
 

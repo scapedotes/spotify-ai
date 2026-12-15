@@ -464,6 +464,39 @@
   background: var(--color-accent-hover);
 }
 
+.chat-player-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.chat-player-preview-badge {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2xs);
+  border-radius: var(--radius-full);
+  background: var(--color-accent-dim);
+  color: var(--color-accent);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+}
+
+.chat-player-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--space-3xs);
+}
+
+.chat-player-like[aria-pressed="true"] {
+  color: var(--color-accent);
+}
+
+.chat-player-like[aria-pressed="true"] .chat-player-icon-heart {
+  fill: currentColor;
+}
+
 /* ── compact: the composer has the keyboard on a phone ──────────────────── */
 
 /* The bar gives its height back to the transcript, but play/pause and the
@@ -496,4 +529,13 @@
   .chat-player-btn {
     transition: none;
   }
+}
+
+/* Phone: the title needs room, so the transport drops to its own row and the
+   artwork + meta + chevron keep the first one.  All controls stay reachable. */
+.chat-player-controls {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--space-3xs);
 }

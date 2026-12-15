@@ -253,15 +253,18 @@ class PlaylistHandler(HandlerBase):
             )
 
         written = [row for row in resolved if row.get("uri")]
-        card_tracks = [
-            {
+        card_tracks = []
+        for row in written:
+            entry: dict[str, Any] = {
                 "name": row["name"],
                 "artist": row["artist"],
                 "uri": row["uri"],
                 "duration_ms": row.get("duration_ms"),
             }
-            for row in written
-        ]
+            for opt in ("spotify_id", "image_url", "preview_url"):
+                if row.get(opt):
+                    entry[opt] = row[opt]
+            card_tracks.append(entry)
         card = _card(
             ok=True,
             name=created.get("name") or name,

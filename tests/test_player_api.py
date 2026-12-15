@@ -498,3 +498,166 @@ class TestTheCardTransport:
         )
         assert '<span class="play-card">' in markup
         assert "queue-btn" not in markup  # queue=false keeps the row to ▶ only
+
+
+class TestLikedSongsAndPlaylistsApi:
+    """Tests for /player/saved, /player/like, /playlists/mine, /create, /tracks."""
+
+    def test_saved_tracks_returns_boolean_map_and_checks_scope(
+        self, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import httpx
+
+        unscoped, _ = client_for(app, access=access_for("user-read-private"))
+        r403 = unscoped.get("/api/spotify/player/saved?ids=t1,spotify:track:t2")
+        assert r403.status_code == 403
+        assert "user-library-read" in r403.json()["missing_scopes"]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/v1/me/tracks/contains"
+            assert request.url.params["ids"] == "t1,t2"
+            return httpx.Response(200, json=[True, False])
+
+        orig_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            player_api.httpx,
+            "AsyncClient",
+            lambda *a, **kw: orig_client(transport=httpx.MockTransport(handler)),
+        )
+
+        client, _ = client_for(
+            app, access=access_for("user-library-read", "user-read-private")
+        )
+        res = client.get("/api/spotify/player/saved?ids=t1,spotify:track:t2")
+        assert res.status_code == 200
+        assert res.json() == {"saved": {"t1": True, "t2": False}, "source": "spotify"}
+
+    def test_like_and_unlike_require_scope_and_mirror_hindsight(
+        self, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import AsyncMock
+
+        import httpx
+
+        unscoped, _ = client_for(app, access=access_for("user-library-read"))
+        r403 = unscoped.put("/api/spotify/player/like", json={"spotify_id": "t1"})
+        assert r403.status_code == 403
+        assert r403.json()["reason"] == "missing_scope"
+        assert "user-library-modify" in r403.json()["missing_scopes"]
+
+        seen_methods: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_methods.append(request.method)
+            assert request.url.path == "/v1/me/tracks"
+            return httpx.Response(200)
+
+        orig_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            player_api.httpx,
+            "AsyncClient",
+            lambda *a, **kw: orig_client(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            player_api, "_sync_liked_track_local", AsyncMock(return_value=None)
+        )
+
+        fake_store = SimpleNamespace(store_memory=AsyncMock(return_value=1))
+        app.state.chat_services = SimpleNamespace(memory_store=fake_store)
+
+        client, _ = client_for(app, access=access_for("user-library-modify"))
+        put_res = client.put(
+            "/api/spotify/player/like",
+            json={"uri": "spotify:track:t1", "name": "Midnight", "artist": "M83"},
+        )
+        assert put_res.status_code == 200
+        assert put_res.json() == {"ok": True, "spotify_id": "t1", "liked": True}
+        fake_store.store_memory.assert_awaited_once()
+        assert "Midnight" in fake_store.store_memory.call_args.args[2]
+
+        del_res = client.delete("/api/spotify/player/like?spotify_id=t1")
+        assert del_res.status_code == 200
+        assert del_res.json() == {"ok": True, "spotify_id": "t1", "liked": False}
+        assert seen_methods == ["PUT", "DELETE"]
+
+    def test_playlists_mine_create_and_add_tracks(
+        self, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import AsyncMock
+
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/me/playlists":
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [
+                            {
+                                "id": "pl_1",
+                                "name": "Late Night",
+                                "tracks": {"total": 12},
+                                "images": [{"url": "https://img/1.jpg"}],
+                                "owner": {"display_name": "willexmen"},
+                                "public": False,
+                                "external_urls": {
+                                    "spotify": "https://open.spotify.com/playlist/pl_1"
+                                },
+                            }
+                        ]
+                    },
+                )
+            if request.url.path == "/v1/playlists/pl_1/tracks":
+                return httpx.Response(201, json={"snapshot_id": "snap_1"})
+            return httpx.Response(404)
+
+        orig_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            player_api.httpx,
+            "AsyncClient",
+            lambda *a, **kw: orig_client(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            player_api.playlist_creation,
+            "create_playlist",
+            AsyncMock(
+                return_value={
+                    "ok": True,
+                    "id": "pl_new",
+                    "name": "Quick Mix",
+                    "url": "https://open.spotify.com/playlist/pl_new",
+                    "track_count": 1,
+                }
+            ),
+        )
+        fake_store = SimpleNamespace(store_memory=AsyncMock(return_value=2))
+        app.state.chat_services = SimpleNamespace(memory_store=fake_store)
+
+        client, _ = client_for(
+            app,
+            access=access_for(
+                "playlist-read-private",
+                "playlist-read-collaborative",
+                "playlist-modify-public",
+                "playlist-modify-private",
+            ),
+        )
+
+        mine = client.get("/api/spotify/playlists/mine")
+        assert mine.status_code == 200
+        assert mine.json()["playlists"][0]["id"] == "pl_1"
+
+        created = client.post(
+            "/api/spotify/playlists/create",
+            json={"name": "Quick Mix", "uris": ["spotify:track:abc"]},
+        )
+        assert created.status_code == 200
+        assert created.json()["playlist"]["id"] == "pl_new"
+
+        added = client.post(
+            "/api/spotify/playlists/pl_1/tracks",
+            json={"uri": "t9", "name": "Track 9", "artist": "Artist"},
+        )
+        assert added.status_code == 200
+        assert added.json()["added"] == 1
+        assert added.json()["snapshot_id"] == "snap_1"

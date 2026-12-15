@@ -1139,3 +1139,22 @@ Commits: `734c30b` → `3a55559`.
 | Data | Counts above, measured live | — |
 | Deployment | Ready; analytics + pages work with an identity token | Image stale; no browser access yet — A-1's login is implemented locally but not deployed (KI-002, KI-003) |
 | Memory | Schema + taste model healthy | Coverage and retrieval quality (KI-009, KI-016) |
+
+---
+
+## 2026-12-15 · Mobile/Android optimization pass (branch `feat/hindsight-runtime-llm`)
+
+- Completed Wave 4 mobile/Android work and fixed mobile UX issues found in a real Chromium audit
+  (390×844 and 375×667, 24 pages): zero horizontal overflow, zero sub-16 px inputs, readable chat play bar,
+  responsive Time-machine controls, wrapped track actions, restored mobile Sign out, compact ingest pill.
+- Offloaded synchronous Spotify player/token HTTP work to the threadpool; `/settings` 5.22 s → 0.30 s and
+  page navigation no longer stalls while a mobile page polls the player.
+- Verification: focused suites green; full offline suite 6172 passed / 214 skipped with remaining failures
+  concentrated in DB-fixture password errors and Playwright e2e modules. Details and roadmap status:
+  [`PROGRESS_REPORT.md`](../PROGRESS_REPORT.md).
+
+| Area | Verified | Unverified |
+|---|---|---|
+| Mobile layout | 24 pages clean at 390×844 and 375×667; 0 overflow; 0 sub-16 px inputs | Real Android device run |
+| Server responsiveness | `/settings` 0.30 s, `/chat` 0.016 s; player endpoints off-loop | Live AWS deploy of this branch |
+| Feature parity | Mobile nav + section bars cover all desktop destinations; sign-out restored | Deployed URL parity |

@@ -1420,6 +1420,37 @@
   display: none;
 }
 
+@media (max-width: 767px) {
+  /* Let the last chip clear the viewport edge when the strip is swiped. */
+  .chat-rails,
+  .chat-command-chips {
+    padding-inline-end: var(--space-md);
+  }
+
+  /* Phone: the play bar's title needs room, so the transport drops to a
+     second row with the artwork + meta + chevron on the first. */
+  .chat-player-main {
+    flex-wrap: wrap;
+    row-gap: var(--space-3xs);
+  }
+
+  .chat-player-controls {
+    order: 1;
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  /* Constrain the rail bar to the column: its flex items otherwise take their
+     min-content width and push the model summary past the viewport edge. */
+  .chat-railbar-row,
+  .chat-railbar-meta,
+  .chat-railbar-meta .ui-chat-model,
+  .chat-railbar-meta .ui-chat-model-summary {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
 .chat-command-chip {
   display: inline-flex;
   align-items: center;
@@ -1639,21 +1670,14 @@
 }
 
 /* ── The shell's own mini player is fixed to the viewport ────────────────
-   ``player.js`` mounts a root-level dock that no page lane owns.  When it is
-   present it floats over the bottom edge, which on this column means over the
-   composer: the dock is the one thing the owner is typing into, so it keeps
-   its height and the column gives the shell's chrome its own space instead.
-   The presence test is ``:has()``, so a document without the dock pays
-   nothing. */
-body:has(.mini-player) .main-content:has(.chat-layout) .chat-layout {
-  padding-bottom: calc(var(--space-3xl) * 1.5);
-}
-
+   Wave 5 · the root mini bar is hidden on /chat (player.css), because the
+   column's own play bar sits above the composer.  The column therefore only
+   reserves the floating tab bar on a phone — the old rule reserved room for a
+   dock that is no longer drawn here and left a dead band under the composer. */
 @media (max-width: 767px) {
-  body:has(.mini-player) .main-content:has(.chat-layout) {
+  body[data-chat-page="true"] .main-content:has(.chat-layout) {
     padding-bottom: calc(
-      var(--tabbar-height) + var(--space-3xl) + var(--space-xs) +
-        var(--space-sm) + env(safe-area-inset-bottom)
+      var(--tabbar-height) + var(--space-sm) + env(safe-area-inset-bottom)
     );
   }
 }
@@ -1678,4 +1702,198 @@ body:has(.mini-player) .main-content:has(.chat-layout) .chat-layout {
   .chat-layout[data-chat-keyboard="open"] .chat-welcome {
     display: none;
   }
+
+  /* Enforce >=16px composer font size to prevent iOS/Android focus zoom */
+  .chat-input {
+    font-size: var(--font-size-md);
+  }
+}
+
+/* ── Interactive Hindsight Chips + Memory Inspect Sheet + Model Health ── */
+
+.hindsight-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-block-start: var(--space-xs);
+}
+
+.hindsight-mem-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  max-width: 100%;
+  min-block-size: var(--tap-min);
+  padding: var(--space-2xs) var(--space-sm);
+  border: var(--hairline) solid color-mix(in srgb, var(--color-accent) 28%, var(--glass-border));
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.hindsight-mem-chip:hover,
+.hindsight-mem-chip:focus-visible {
+  background: var(--color-accent-dim);
+  border-color: var(--color-accent);
+}
+
+.hindsight-mem-chip.is-pinned {
+  border-color: var(--color-accent);
+  background: var(--color-accent-dim);
+}
+
+.mem-chat-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--scrim);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+}
+
+.mem-chat-sheet-backdrop[hidden] {
+  display: none;
+}
+
+.mem-chat-sheet-panel {
+  width: 100%;
+  max-width: 36rem;
+  max-height: min(82dvh, 40rem);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md) calc(var(--space-md) + env(safe-area-inset-bottom, 0px));
+  background: var(--color-surface-raised);
+  border-top: var(--hairline) solid var(--border-strong);
+  border-top-left-radius: var(--radius-xl);
+  border-top-right-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+  overflow-y: auto;
+}
+
+.mem-chat-sheet-grip {
+  align-self: center;
+  inline-size: var(--space-xl);
+  block-size: var(--space-2xs);
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+}
+
+.mem-chat-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.mem-chat-sheet-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mem-chat-sheet-close {
+  min-inline-size: var(--tap-min);
+  min-block-size: var(--tap-min);
+  font-size: var(--font-size-lg);
+}
+
+.mem-chat-sheet-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.mem-chat-sheet-textarea {
+  width: 100%;
+  min-block-size: calc(var(--tap-min) * 2);
+  font-size: var(--font-size-md);
+}
+
+.mem-chat-sheet-status {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.mem-chat-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.mem-chat-sheet-actions .ui-btn {
+  flex: 1 1 auto;
+  min-block-size: var(--tap-min);
+}
+
+.mem-chat-sheet-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tap-min);
+  font-size: var(--font-size-xs);
+  color: var(--color-accent);
+  text-decoration: none;
+}
+
+/* Inline track heart & playlist buttons + 390px narrow row wrapping */
+.chat-playlist-track-btn--like.is-liked {
+  color: var(--color-accent);
+}
+
+@media (max-width: 479px) {
+  .chat-playlist-track {
+    flex-wrap: wrap;
+    row-gap: var(--space-3xs);
+  }
+
+  .chat-playlist-track-meta {
+    flex: 1 1 calc(100% - var(--space-2xl));
+  }
+
+  .chat-playlist-track-actions {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+  }
+}
+
+/* Live model rail health badges inside #model-options */
+.ui-chat-model-health {
+  margin-inline-start: auto;
+  padding: var(--space-3xs) var(--space-xs);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  background: var(--surface-tint-strong);
+  color: var(--color-text-secondary);
+}
+
+.ui-chat-model-health[data-state="ok"] {
+  background: var(--color-accent-dim);
+  color: var(--color-accent);
+}
+
+.ui-chat-model-health[data-state="auth"],
+.ui-chat-model-health[data-state="unreachable"],
+.ui-chat-model-health[data-state="timeout"] {
+  background: var(--color-danger-dim);
+  color: var(--color-danger);
+}
+
+.ui-chat-model-health[data-state="rate_limit"] {
+  background: var(--color-warning-dim);
+  color: var(--color-warning);
+}
+
+.chat-player-preview-badge {
+  letter-spacing: 0.04em;
 }

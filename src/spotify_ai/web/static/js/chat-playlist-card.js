@@ -49,6 +49,9 @@
     '<button type="button" class="ui-btn ui-btn-primary chat-playlist-action" data-role="play-all" ' +
     'data-needs-player="true">' +
     "Play entire playlist here</button>" +
+    '<button type="button" class="ui-btn ui-btn-secondary chat-playlist-action" data-role="queue-all" ' +
+    'data-testid="playlist-queue-all" data-needs-player="true">' +
+    "Queue All</button>" +
     '<button type="button" class="ui-btn ui-btn-secondary chat-playlist-action" data-role="viewer">' +
     "Open viewer</button>" +
     '<button type="button" class="ui-btn ui-btn-secondary chat-playlist-action" data-role="share">' +
@@ -154,9 +157,43 @@
 
   // ── Render ─────────────────────────────────────────────────────────────
 
+  function extractTrackId(track) {
+    if (!track) return "";
+    if (track.spotify_id) return String(track.spotify_id);
+    if (track.id) return String(track.id);
+    var uri = String(track.uri || "");
+    if (uri.indexOf("spotify:track:") === 0) return uri.slice("spotify:track:".length);
+    return "";
+  }
+
+  function syncSavedHearts(scope) {
+    var api = window.HermesPlayer;
+    if (!api || typeof api.isSaved !== "function") return;
+    var root = scope || document;
+    Array.prototype.forEach.call(
+      root.querySelectorAll('.chat-playlist-track-btn--like'),
+      function (btn) {
+        var row = btn.closest(".chat-playlist-track");
+        var tid = row ? row.getAttribute("data-track-id") : "";
+        var saved = !!(tid && api.isSaved(tid));
+        btn.setAttribute("aria-pressed", saved ? "true" : "false");
+        btn.classList.toggle("is-liked", saved);
+      }
+    );
+  }
+
   function renderTrackRow(track, index) {
     var item = node("li", "chat-playlist-track");
-    item.setAttribute("data-track-uri", text(track && track.uri));
+    var uri = text(track && track.uri);
+    var tid = extractTrackId(track);
+    item.setAttribute("data-track-uri", uri);
+    if (tid) item.setAttribute("data-track-id", tid);
+    if (track && track.preview_url) item.setAttribute("data-track-preview", text(track.preview_url));
+    if (track && track.name) item.setAttribute("data-track-name", text(track.name));
+    if (track && track.artist) item.setAttribute("data-track-artist", text(track.artist));
+    if (track && (track.image_url || track.cover_url)) {
+      item.setAttribute("data-track-image", text(track.image_url || track.cover_url));
+    }
 
     var position = node("span", "chat-playlist-track-index", String(index + 1));
     item.appendChild(position);
@@ -169,18 +206,37 @@
     var duration = formatDuration(track && track.duration_ms);
     if (duration) item.appendChild(node("span", "chat-playlist-track-time", duration));
 
-    var uri = track && track.uri;
-    if (uri) {
+    if (uri || tid) {
       var actions = node("span", "chat-playlist-track-actions");
 
-      var play = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "▶");
+      var play = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\u25B6");
       play.type = "button";
       play.setAttribute("data-track-action", "play");
       play.setAttribute("data-needs-player", "true");
       play.setAttribute("aria-label", "Play " + (track.name || "track"));
       actions.appendChild(play);
 
-      var queue = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "＋");
+      var likedNow = !!(
+        (track && track.liked) ||
+        (tid && window.HermesPlayer && typeof window.HermesPlayer.isSaved === "function" && window.HermesPlayer.isSaved(tid))
+      );
+      var likeBtn = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn chat-playlist-track-btn--like", likedNow ? "\u2665" : "\u2661");
+      likeBtn.type = "button";
+      likeBtn.setAttribute("data-testid", "track-like-btn");
+      likeBtn.setAttribute("data-track-action", "like");
+      likeBtn.setAttribute("aria-pressed", likedNow ? "true" : "false");
+      likeBtn.classList.toggle("is-liked", likedNow);
+      likeBtn.setAttribute("aria-label", "Save " + (track.name || "track") + " to Liked Songs");
+      actions.appendChild(likeBtn);
+
+      var addPl = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\u271A");
+      addPl.type = "button";
+      addPl.setAttribute("data-testid", "track-add-playlist-btn");
+      addPl.setAttribute("data-track-action", "add-playlist");
+      addPl.setAttribute("aria-label", "Add " + (track.name || "track") + " to playlist");
+      actions.appendChild(addPl);
+
+      var queue = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\uFF0B");
       queue.type = "button";
       queue.setAttribute("data-track-action", "queue");
       queue.setAttribute("data-needs-player", "true");
@@ -289,9 +345,34 @@
         event.preventDefault();
         var row = trackButton.closest(".chat-playlist-track");
         var uri = row ? row.getAttribute("data-track-uri") : "";
-        if (!uri) return;
+        var tid = row ? row.getAttribute("data-track-id") : "";
+        var trackObj = {
+          uri: uri,
+          spotify_id: tid,
+          name: row ? row.getAttribute("data-track-name") || "" : "",
+          artist: row ? row.getAttribute("data-track-artist") || "" : "",
+          image_url: row ? row.getAttribute("data-track-image") || "" : "",
+          preview_url: row ? row.getAttribute("data-track-preview") || "" : "",
+        };
         var verb = trackButton.getAttribute("data-track-action");
-        var sent = playerCommand(verb === "queue" ? "queue" : "play_uri", { uri: uri });
+        var api = player();
+        if (verb === "like") {
+          if (api && typeof api.toggleLike === "function") {
+            api.toggleLike(trackObj);
+          }
+          return;
+        }
+        if (verb === "add-playlist") {
+          if (api && typeof api.openPlaylistPicker === "function") {
+            api.openPlaylistPicker(trackObj);
+          }
+          return;
+        }
+        if (!uri) return;
+        var sent = playerCommand(
+          verb === "queue" ? "queue" : "play_uri",
+          verb === "queue" ? { uri: uri } : { uri: uri, track: trackObj }
+        );
         if (!sent) trackButton.setAttribute("title", PLAYER_MISSING);
         return;
       }
@@ -305,6 +386,16 @@
         if (!playerCommand("play_uri", { context_uri: payload.uri })) {
           role.setAttribute("title", PLAYER_MISSING);
         }
+      } else if (action === "queue-all") {
+        event.preventDefault();
+        var uris = (tracks || []).map(function (t) { return t && t.uri; }).filter(Boolean);
+        if (!uris.length) return;
+        role.disabled = true;
+        Promise.all(uris.slice(0, 20).map(function (u) { return playerCommand("queue", { uri: u }); }))
+          .finally(function () {
+            role.disabled = false;
+            role.textContent = "Queued (" + uris.length + ")";
+          });
       } else if (action === "viewer") {
         event.preventDefault();
         openViewer(payload);
@@ -384,7 +475,30 @@
     fillCard(card, payload);
     mount.appendChild(card);
     syncPlayerState(card);
+    var ids = (payload.tracks || []).map(extractTrackId).filter(Boolean);
+    if (ids.length && window.HermesPlayer && typeof window.HermesPlayer.checkSaved === "function") {
+      window.HermesPlayer.checkSaved(ids);
+    }
     return card;
+  }
+
+  function renderTracks(payload, mount) {
+    if (!payload || !Array.isArray(payload.tracks) || !payload.tracks.length) return null;
+    var first = payload.tracks[0] || {};
+    return render(
+      {
+        type: "playlist",
+        ok: true,
+        id: "tracks-" + Date.now(),
+        name: payload.title || "Recommended Tracks",
+        description: "Tap play to listen (or audition preview), heart to save, or + to add to a playlist.",
+        track_count: payload.tracks.length,
+        cover_urls: payload.tracks.map(function (t) { return t && (t.image_url || t.cover_url); }).filter(Boolean).slice(0, 4),
+        uri: first.uri || "",
+        tracks: payload.tracks,
+      },
+      mount
+    );
   }
 
   // ── The viewer ─────────────────────────────────────────────────────────
@@ -489,16 +603,19 @@
   if (typeof window.addEventListener === "function") {
     window.addEventListener("hermes:player-ready", refreshPlayerState);
     window.addEventListener("load", refreshPlayerState);
+    window.addEventListener("hermes:saved-updated", function () { syncSavedHearts(document); });
     setTimeout(refreshPlayerState, 1500);
   }
 
   window.ChatPlaylistCard = {
     render: render,
+    renderTracks: renderTracks,
     openViewer: openViewer,
     closeViewer: closeViewer,
     share: sharePlaylist,
+    sharePlaylist: sharePlaylist,
     refreshPlayerState: refreshPlayerState,
     formatDuration: formatDuration,
-    PLAYER_MISSING: PLAYER_MISSING
+    PLAYER_MISSING: PLAYER_MISSING,
   };
 })();

@@ -125,6 +125,7 @@ class TrackInfo:
     album: str | None = None
     image_url: str | None = None
     duration_ms: int | None = None
+    preview_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,7 @@ def _track_from_payload(payload: Any) -> TrackInfo | None:
         album=_text(album_payload.get("name")),
         image_url=image_url,
         duration_ms=duration if isinstance(duration, int) else None,
+        preview_url=_text(payload.get("preview_url")),
     )
 
 

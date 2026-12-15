@@ -32,22 +32,28 @@ client the strip already uses — rather than copying them, so the HTML strip an
 the JSON player can never disagree about what a token may do.
 """
 
+from datetime import UTC, datetime
 import hashlib
 import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+import httpx
+from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
-from spotify_ai.db.models import Track, TrackFeatures
-from spotify_ai.db.session import get_db
-from spotify_ai.services import playback, spotify_scopes
+from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
+from spotify_ai.ai.memory.scorer import score_memory_text
+from spotify_ai.db.models import SavedTrack, Track, TrackFeatures
+from spotify_ai.db.session import async_session_factory, get_db
+from spotify_ai.services import playback, playlist_creation, spotify_scopes
 from spotify_ai.services.playback import ConnectPlaybackClient, PlaybackState
+from spotify_ai.services.spotify_service import SPOTIFY_API_BASE
 from spotify_ai.web.player_routes import (
     PlaybackAccess,
     get_playback_access,
@@ -95,6 +101,7 @@ def _track_payload(track: playback.TrackInfo | None) -> dict[str, Any] | None:
     if track is None:
         return None
     return {
+        "id": track.spotify_id,
         "spotify_id": track.spotify_id,
         "uri": track.uri,
         "name": track.name,
@@ -102,6 +109,7 @@ def _track_payload(track: playback.TrackInfo | None) -> dict[str, Any] | None:
         "album": track.album,
         "cover_url": track.image_url,
         "duration_ms": track.duration_ms,
+        "preview_url": track.preview_url,
     }
 
 
@@ -240,7 +248,7 @@ async def player_state(
             return refusal
     if client is None:  # pragma: no cover - token_gate already covers this
         return _error(503, "no Spotify client could be built", reason="no_token")
-    state = client.read_state()
+    state = await run_in_threadpool(client.read_state)
     if not state.available:
         return _error(
             502,
@@ -265,7 +273,7 @@ async def player_devices(
             return refusal
     if client is None:  # pragma: no cover - token_gate already covers this
         return _error(503, "no Spotify client could be built", reason="no_token")
-    devices = client.read_devices()
+    devices = await run_in_threadpool(client.read_devices)
     active = next((device for device in devices if device.is_active), None)
     payload = {
         "devices": [_device_payload(device) for device in devices],
@@ -433,7 +441,7 @@ async def player_command(
     if client is None:  # pragma: no cover - token_gate already covers this
         return _error(503, "no Spotify client could be built", reason="no_token")
 
-    state = client.read_state()
+    state = await run_in_threadpool(client.read_state)
     if not state.available:
         return _error(
             502,
@@ -442,6 +450,14 @@ async def player_command(
         )
     allowed = playback.available_actions(state)
     if body.action not in allowed:
+        # Wave 5 · "Play" with nothing active used to dead-end in a 409 even
+        # when the account listed a ready device.  Aim play/play_uri at the
+        # device the caller named, else the first unrestricted one Spotify
+        # lists: ``play`` becomes a transfer that resumes, ``play_uri`` plays
+        # on that device directly.  Nothing listed is still the honest 409.
+        auto = _auto_target(body, state)
+        if auto is not None:
+            return await run_in_threadpool(_command_reply, client, body, auto, auto=True)
         return _error(
             409,
             f"{body.action} needs an active Connect device; {playback.NO_DEVICE_REASON}",
@@ -450,13 +466,51 @@ async def player_command(
         )
 
     target = body.device_id or (state.device.id if state.device else None)
+    return await run_in_threadpool(_command_reply, client, body, target)
+
+
+#: The actions that may wake an idle account on a listed device.
+_AUTO_TARGET_ACTIONS = frozenset({"play", "play_uri"})
+
+
+def _auto_target(body: CommandRequest, state: PlaybackState) -> str | None:
+    """The device a play/play_uri may be aimed at when none is active."""
+    if body.action not in _AUTO_TARGET_ACTIONS or not state.available:
+        return None
+    if body.device_id:
+        return body.device_id
+    for device in state.devices:
+        if device.id and not getattr(device, "is_restricted", False):
+            return device.id
+    return None
+
+
+def _command_reply(
+    client: ConnectPlaybackClient,
+    body: CommandRequest,
+    target: str | None,
+    *,
+    auto: bool = False,
+) -> Any:
+    """Send one action at ``target`` and answer with the read-back.
+
+    An auto-targeted ``play`` (no active device, none named by the caller)
+    is sent as ``transfer`` with ``start_playing`` so Spotify resumes the
+    account's last context on that device — a bare ``PUT /play`` at an idle
+    device answers 404 on some clients.
+    """
+    action = body.action
+    start_playing = body.start_playing
+    if action == "play" and target and body.device_id is None and auto:
+        action = "transfer"
+        start_playing = True
     try:
         result = client.command(
-            body.action,
+            action,
             device_id=target,
             position_ms=body.position_ms,
             volume_percent=body.volume_percent,
-            start_playing=body.start_playing,
+            start_playing=start_playing,
             uri=body.uri,
             context_uri=body.context_uri,
             shuffle=body.shuffle,
@@ -488,10 +542,551 @@ async def player_command(
 
 
 def _normalise_track_id(value: str) -> str:
-    """Accept a bare id or a whole ``spotify:track:`` URI; store nothing else."""
-    text = value.strip()
-    prefix = "spotify:track:"
-    return text[len(prefix) :] if text.startswith(prefix) else text
+    """Accept a bare id, Spotify URL, or ``spotify:track:`` URI."""
+    raw = str(value or "").strip()
+    if raw.startswith("spotify:track:"):
+        return raw.rsplit(":", 1)[-1]
+    if "open.spotify.com/track/" in raw:
+        return raw.rsplit("/", 1)[-1].split("?", 1)[0]
+    return raw
+
+
+def _normalise_track_uri(value: str) -> str | None:
+    tid = _normalise_track_id(value)
+    return f"spotify:track:{tid}" if tid else None
+
+
+def _normalise_playlist_id(value: str) -> str:
+    """Accept a bare id, Spotify URL, or ``spotify:playlist:`` URI."""
+    raw = str(value or "").strip()
+    if raw.startswith("spotify:playlist:"):
+        return raw.rsplit(":", 1)[-1]
+    if "open.spotify.com/playlist/" in raw:
+        return raw.rsplit("/", 1)[-1].split("?", 1)[0]
+    return raw
+
+
+async def _sync_liked_track_local(spotify_id: str, liked: bool) -> None:
+    """Best-effort upsert/delete in Postgres ``saved_tracks`` when the track exists locally."""
+    uri = f"spotify:track:{spotify_id}"
+    try:
+        async with async_session_factory() as session:
+            track_id = (
+                await session.execute(
+                    select(Track.id).where(Track.spotify_uri == uri).limit(1)
+                )
+            ).scalar_one_or_none()
+            if track_id is None:
+                return
+            if liked:
+                existing = (
+                    await session.execute(
+                        select(SavedTrack.id)
+                        .where(SavedTrack.track_id == track_id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if existing is None:
+                    session.add(
+                        SavedTrack(track_id=track_id, added_at=datetime.now(UTC))
+                    )
+            else:
+                await session.execute(
+                    delete(SavedTrack).where(SavedTrack.track_id == track_id)
+                )
+            await session.commit()
+    except Exception:  # noqa: BLE001 — unit tests may omit live DB
+        logger.debug(
+            "Local saved_tracks sync skipped for %s", spotify_id, exc_info=True
+        )
+
+
+async def _local_saved_map(track_ids: list[str]) -> dict[str, bool]:
+    result = {tid: False for tid in track_ids}
+    if not track_ids:
+        return result
+    uris = [f"spotify:track:{tid}" for tid in track_ids]
+    try:
+        async with async_session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Track.spotify_uri)
+                        .join(SavedTrack, SavedTrack.track_id == Track.id)
+                        .where(Track.spotify_uri.in_(uris))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        for uri in rows:
+            tid = _normalise_track_id(str(uri or ""))
+            if tid in result:
+                result[tid] = True
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
+async def _mirror_taste_signal(
+    memory_store: Any,
+    content: str,
+    *,
+    rule: str,
+    session_id: str = "default",
+    confidence: float = 0.92,
+) -> None:
+    if memory_store is None or not content.strip():
+        return
+    score, mood = score_memory_text(content)
+    try:
+        await memory_store.store_memory(
+            session_id,
+            "preference",
+            content,
+            provenance=MemoryProvenance(
+                source=MemorySource.CHAT,
+                observed_at=datetime.now(UTC),
+                confidence=confidence,
+                rule=rule,
+            ),
+            sentiment_score=score,
+            mood_tag=mood,
+        )
+    except Exception:  # noqa: BLE001 — taste telemetry never fails user action
+        logger.warning("Failed mirroring taste signal (%s)", rule, exc_info=True)
+
+
+async def toggle_liked_track(
+    *,
+    access: PlaybackAccess,
+    spotify_id: str,
+    liked: bool,
+    track_name: str = "",
+    artist_name: str = "",
+    memory_store: Any = None,
+    session_id: str = "default",
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Shared canonical Liked Songs saver/remover across REST API and chat agent."""
+    tid = _normalise_track_id(spotify_id)
+    if not tid:
+        return {
+            "ok": False,
+            "status_code": 422,
+            "reason": "bad_parameters",
+            "detail": "spotify_id or uri is required",
+        }
+    if not access.token:
+        return {
+            "ok": False,
+            "status_code": 503,
+            "reason": "no_token",
+            "detail": "No Spotify token is available",
+        }
+    cap = access.report.capability("library_write") if access.report else None
+    if cap is not None and not cap.enabled:
+        if not access.report.measured or not cap.missing:
+            return {
+                "ok": False,
+                "status_code": 403,
+                "reason": "scopes_unmeasured",
+                "missing": [],
+                "detail": cap.reason,
+            }
+        return {
+            "ok": False,
+            "status_code": 403,
+            "reason": "missing_scope",
+            "missing": list(cap.missing),
+            "detail": f"{cap.label} needs {', '.join(cap.missing)}",
+        }
+
+    method = "PUT" if liked else "DELETE"
+    headers = {
+        "Authorization": f"Bearer {access.token}",
+        "Content-Type": "application/json",
+    }
+    try:
+        if http_client is not None:
+            resp = await http_client.request(
+                method,
+                f"{SPOTIFY_API_BASE}/me/tracks",
+                headers=headers,
+                json={"ids": [tid]},
+            )
+        else:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.request(
+                    method,
+                    f"{SPOTIFY_API_BASE}/me/tracks",
+                    headers=headers,
+                    json={"ids": [tid]},
+                )
+    except httpx.HTTPError as exc:
+        return {
+            "ok": False,
+            "status_code": 502,
+            "reason": "spotify_unreachable",
+            "detail": f"Spotify Web API request failed: {exc}",
+        }
+
+    if resp.status_code not in (200, 204):
+        return {
+            "ok": False,
+            "status_code": resp.status_code if resp.status_code >= 400 else 502,
+            "reason": "spotify_status",
+            "detail": f"Spotify /me/tracks returned HTTP {resp.status_code}",
+        }
+
+    await _sync_liked_track_local(tid, liked)
+    if liked and memory_store is not None:
+        label = track_name.strip() or tid
+        artist = artist_name.strip()
+        note = (
+            f"Saved '{label}'"
+            + (f" by {artist}" if artist else "")
+            + " to Liked Songs."
+        )
+        await _mirror_taste_signal(
+            memory_store, note, rule="liked song save", session_id=session_id
+        )
+
+    return {"ok": True, "spotify_id": tid, "liked": liked}
+
+
+class LikeRequest(BaseModel):
+    spotify_id: str | None = Field(default=None, max_length=256)
+    uri: str | None = Field(default=None, max_length=256)
+    name: str = Field(default="", max_length=256)
+    artist: str = Field(default="", max_length=256)
+
+
+class CreatePlaylistRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=300)
+    public: bool = False
+    uris: list[str] = Field(default_factory=list, max_length=100)
+
+
+class AddPlaylistTracksRequest(BaseModel):
+    uris: list[str] = Field(default_factory=list, max_length=100)
+    uri: str | None = Field(default=None, max_length=256)
+    name: str = Field(default="", max_length=256)
+    artist: str = Field(default="", max_length=256)
+
+
+def _memory_store_from(request: Request) -> Any:
+    cs = getattr(request.app.state, "chat_services", None)
+    return getattr(cs, "memory_store", None) if cs is not None else None
+
+
+@router.get(f"{BASE}/saved")
+async def player_saved_tracks(
+    ids: str = Query(..., description="Comma-separated Spotify track ids or URIs"),
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Check whether tracks are saved in the owner's Liked Songs."""
+    gate = _token_gate(access)
+    if gate is not None:
+        return gate
+
+    if access.report.measured and not access.report.grants_raw("user-library-read"):
+        return _error(
+            403,
+            "Checking Liked Songs requires user-library-read",
+            reason="missing_scope",
+            missing_scopes=["user-library-read"],
+        )
+
+    clean_ids: list[str] = []
+    for raw in ids.split(","):
+        tid = _normalise_track_id(raw)
+        if tid and tid not in clean_ids:
+            clean_ids.append(tid)
+    clean_ids = clean_ids[:50]
+    if not clean_ids:
+        return {"saved": {}, "source": "spotify"}
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"{SPOTIFY_API_BASE}/me/tracks/contains",
+                headers={"Authorization": f"Bearer {access.token}"},
+                params={"ids": ",".join(clean_ids)},
+            )
+        if resp.status_code == 200:
+            flags = resp.json()
+            if isinstance(flags, list) and len(flags) == len(clean_ids):
+                return {
+                    "saved": {tid: bool(flag) for tid, flag in zip(clean_ids, flags)},
+                    "source": "spotify",
+                }
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Spotify /me/tracks/contains fallback to local DB: %s", exc)
+
+    return {"saved": await _local_saved_map(clean_ids), "source": "local"}
+
+
+@router.put(f"{BASE}/like")
+async def player_like_track(
+    request: Request,
+    body: LikeRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Save a track to Spotify Liked Songs and mirror positive signal to Hindsight."""
+    for gate in (_token_gate(access), _scope_gate(access, "library_write")):
+        if gate is not None:
+            return gate
+    raw = body.spotify_id or body.uri or ""
+    result = await toggle_liked_track(
+        access=access,
+        spotify_id=raw,
+        liked=True,
+        track_name=body.name,
+        artist_name=body.artist,
+        memory_store=_memory_store_from(request),
+    )
+    if not result.get("ok"):
+        return _error(
+            int(result.get("status_code") or 502),
+            str(result.get("detail") or "Like request failed"),
+            reason=str(result.get("reason") or "command_failed"),
+            missing_scopes=result.get("missing") or [],
+        )
+    return result
+
+
+@router.delete(f"{BASE}/like")
+async def player_unlike_track(
+    request: Request,
+    spotify_id: str | None = Query(default=None),
+    uri: str | None = Query(default=None),
+    body: LikeRequest | None = Body(default=None),
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Remove a track from Spotify Liked Songs."""
+    for gate in (_token_gate(access), _scope_gate(access, "library_write")):
+        if gate is not None:
+            return gate
+    raw = (
+        spotify_id
+        or uri
+        or (body.spotify_id if body else None)
+        or (body.uri if body else None)
+        or ""
+    )
+    result = await toggle_liked_track(
+        access=access,
+        spotify_id=raw,
+        liked=False,
+    )
+    if not result.get("ok"):
+        return _error(
+            int(result.get("status_code") or 502),
+            str(result.get("detail") or "Unlike request failed"),
+            reason=str(result.get("reason") or "command_failed"),
+            missing_scopes=result.get("missing") or [],
+        )
+    return result
+
+
+@router.get("/api/spotify/playlists/mine")
+async def list_owner_playlists(
+    limit: int = Query(default=50, ge=1, le=50),
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """List the owner's Spotify playlists for the mobile Add-to-Playlist picker."""
+    for gate in (_token_gate(access), _scope_gate(access, "playlist_read")):
+        if gate is not None:
+            return gate
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{SPOTIFY_API_BASE}/me/playlists",
+                headers={"Authorization": f"Bearer {access.token}"},
+                params={"limit": limit},
+            )
+        if resp.status_code == 200:
+            payload = resp.json()
+            items = payload.get("items") or []
+            playlists = []
+            for pl in items:
+                if not isinstance(pl, dict) or not pl.get("id"):
+                    continue
+                imgs = pl.get("images") or []
+                img = imgs[0].get("url") if imgs and isinstance(imgs[0], dict) else None
+                tracks_meta = pl.get("tracks") or {}
+                owner_meta = pl.get("owner") or {}
+                ext_urls = pl.get("external_urls") or {}
+                playlists.append(
+                    {
+                        "id": pl["id"],
+                        "name": pl.get("name") or "Untitled playlist",
+                        "track_count": int(tracks_meta.get("total") or 0),
+                        "image_url": img,
+                        "owner": owner_meta.get("display_name")
+                        or owner_meta.get("id")
+                        or "",
+                        "public": bool(pl.get("public")),
+                        "url": ext_urls.get("spotify") or "",
+                    }
+                )
+            return {"playlists": playlists, "source": "spotify"}
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning(
+            "Spotify /me/playlists failed, falling back to local DB: %s", exc
+        )
+
+    try:
+        async with async_session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        text(
+                            """
+                        SELECT spotify_id, name, track_count
+                        FROM user_playlists
+                        ORDER BY last_modified DESC NULLS LAST, id DESC
+                        LIMIT :lim
+                        """
+                        ),
+                        {"lim": limit},
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        playlists_out: list[dict[str, Any]] = []
+        for r in rows:
+            pid = _normalise_playlist_id(str(r.get("spotify_id") or ""))
+            if not pid:
+                continue
+            playlists_out.append(
+                {
+                    "id": pid,
+                    "name": r["name"],
+                    "track_count": int(r["track_count"] or 0),
+                    "image_url": None,
+                    "owner": "",
+                    "public": False,
+                    "url": f"https://open.spotify.com/playlist/{pid}",
+                }
+            )
+        return {
+            "playlists": playlists_out,
+            "source": "local",
+        }
+    except Exception:  # noqa: BLE001
+        return {"playlists": [], "source": "local"}
+
+
+@router.post("/api/spotify/playlists/create")
+async def create_owner_playlist(
+    request: Request,
+    body: CreatePlaylistRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Create a Spotify playlist and optionally populate initial tracks."""
+    for gate in (_token_gate(access), _scope_gate(access, "playlist_write")):
+        if gate is not None:
+            return gate
+
+    clean_uris = [u for u in (_normalise_track_uri(raw) for raw in body.uris) if u]
+    created = await playlist_creation.create_playlist(
+        access.token or "",
+        name=body.name.strip(),
+        description=body.description.strip(),
+        track_uris=clean_uris,
+        is_public=body.public,
+    )
+    if not created.get("ok"):
+        err = created.get("error") or {}
+        return _error(
+            int(err.get("status") or 502),
+            str(err.get("detail") or "Failed to create playlist"),
+            reason=str(err.get("reason") or "spotify_status"),
+            missing_scopes=err.get("missing") or [],
+        )
+
+    await _mirror_taste_signal(
+        _memory_store_from(request),
+        f"Created Spotify playlist '{created.get('name') or body.name}' ({len(clean_uris)} tracks).",
+        rule="playlist created via player",
+    )
+    return {"ok": True, "playlist": created}
+
+
+@router.post("/api/spotify/playlists/{playlist_id}/tracks")
+async def add_tracks_to_owner_playlist(
+    playlist_id: str,
+    request: Request,
+    body: AddPlaylistTracksRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Add one or more tracks to an existing Spotify playlist."""
+    for gate in (_token_gate(access), _scope_gate(access, "playlist_write")):
+        if gate is not None:
+            return gate
+
+    raw_list = list(body.uris)
+    if body.uri:
+        raw_list.append(body.uri)
+    clean_uris = [u for u in (_normalise_track_uri(raw) for raw in raw_list) if u]
+    if not clean_uris:
+        return _error(
+            422, "At least one track URI or id is required", reason="bad_parameters"
+        )
+
+    clean_pid = _normalise_playlist_id(playlist_id)
+    if not clean_pid:
+        return _error(422, "Invalid playlist id", reason="bad_parameters")
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{SPOTIFY_API_BASE}/playlists/{clean_pid}/tracks",
+                headers={
+                    "Authorization": f"Bearer {access.token}",
+                    "Content-Type": "application/json",
+                },
+                json={"uris": clean_uris[:100]},
+            )
+    except httpx.HTTPError as exc:
+        return _error(
+            502, f"Spotify request failed: {exc}", reason="spotify_unreachable"
+        )
+
+    if resp.status_code not in (200, 201):
+        return _error(
+            resp.status_code if resp.status_code >= 400 else 502,
+            f"Spotify returned HTTP {resp.status_code}",
+            reason="spotify_status",
+        )
+
+    label = body.name.strip() or f"{len(clean_uris)} track(s)"
+    artist = body.artist.strip()
+    note = (
+        f"Added '{label}'"
+        + (f" by {artist}" if artist else "")
+        + f" to playlist {playlist_id}."
+    )
+    await _mirror_taste_signal(
+        _memory_store_from(request),
+        note,
+        rule="playlist track save",
+    )
+    try:
+        snap = resp.json().get("snapshot_id")
+    except ValueError:
+        snap = None
+    return {
+        "ok": True,
+        "playlist_id": playlist_id,
+        "added": len(clean_uris[:100]),
+        "snapshot_id": snap,
+    }
 
 
 def features_payload(track_id: str, row: TrackFeatures) -> dict[str, Any]:

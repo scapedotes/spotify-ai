@@ -574,4 +574,21 @@ async def _resolve_one(
         duration = first.get("duration_ms")
         if isinstance(duration, int):
             row["duration_ms"] = duration
+        sid = first.get("id") or uri.rsplit(":", 1)[-1]
+        if isinstance(sid, str) and sid:
+            row["spotify_id"] = sid
+        album_obj = first.get("album")
+        if isinstance(album_obj, dict):
+            images = album_obj.get("images") or []
+            if (
+                isinstance(images, list)
+                and images
+                and isinstance(images[0], dict)
+                and isinstance(images[0].get("url"), str)
+                and images[0]["url"]
+            ):
+                row["image_url"] = images[0]["url"]
+        preview = first.get("preview_url")
+        if isinstance(preview, str) and preview:
+            row["preview_url"] = preview
     return row

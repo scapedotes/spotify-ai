@@ -171,7 +171,10 @@
         <h2 class="card-title">Hindsight Behavioral Insights</h2>
         <p class="card-subtitle">Synthesized higher-level behavioral patterns linked to atomic memory observations</p>
       </div>
-      <button class="ui-btn ui-btn-primary" id="btn-synthesize-insights" type="button" onclick="triggerSynthesis()">Synthesize Insights</button>
+      <div class="mem-insights-controls">
+        <span class="mem-synth-pill" id="hindsight-synth-pill" data-testid="hindsight-synth-pill" data-state="idle" hidden aria-live="polite"></span>
+        <button class="ui-btn ui-btn-primary" id="btn-synthesize-insights" type="button" onclick="triggerSynthesis()">Synthesize Insights</button>
+      </div>
     </div>
     <div class="card-body">
       <p class="insights-status" id="insights-status" hidden></p>
@@ -1014,26 +1017,72 @@
     });
   }
 
+  function setSynthPill(pill, state, text) {
+    if (!pill) return;
+    pill.hidden = !text;
+    pill.setAttribute('data-state', state || 'idle');
+    pill.classList.toggle('is-running', state === 'running');
+    pill.textContent = text || '';
+  }
+
+  async function pollSynthesisJob(jobId, btn, pill, statusBox) {
+    const started = Date.now();
+    while (Date.now() - started < 120000) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const resp = await fetch('/api/hindsight/synthesize/status?job_id=' + encodeURIComponent(jobId));
+      if (!resp.ok) throw new Error('Status returned ' + resp.status);
+      const job = await resp.json();
+      const stage = job.stage || job.status || 'synthesizing';
+      if (job.status === 'done') {
+        const res = job.result || {};
+        const count = Number(res.insights_created || job.insights_created || 0);
+        setSynthPill(pill, 'done', 'Synced ' + count + ' insight' + (count === 1 ? '' : 's'));
+        if (statusBox) {
+          statusBox.textContent = 'Synthesized ' + count + ' behavioral pattern' + (count === 1 ? '' : 's') + '! Refreshing view…';
+        }
+        toast('Synthesized ' + count + ' behavioral insights');
+        setTimeout(function () { window.location.href = '/memory?view=insights'; }, 900);
+        return;
+      }
+      if (job.status === 'error') {
+        throw new Error(job.error || 'Background synthesis failed');
+      }
+      setSynthPill(pill, 'running', 'Synthesizing (' + stage + ')…');
+      if (statusBox) {
+        statusBox.textContent = 'Running Hindsight synthesis: ' + stage + '…';
+      }
+    }
+    throw new Error('Synthesis timed out after 120s');
+  }
+
   async function triggerSynthesis() {
     const btn = document.getElementById('btn-synthesize-insights');
+    const pill = document.getElementById('hindsight-synth-pill');
     const statusBox = document.getElementById('insights-status');
     if (btn) { btn.disabled = true; btn.textContent = 'Synthesizing…'; }
-    if (statusBox) { statusBox.hidden = false; statusBox.textContent = 'Clustering memories and generating behavioral patterns…'; }
+    setSynthPill(pill, 'running', 'Synthesizing…');
+    if (statusBox) { statusBox.hidden = false; statusBox.textContent = 'Queuing Hindsight 3-source synthesis…'; }
     try {
-      const resp = await fetch('/api/hindsight/synthesize', {
+      const resp = await fetch('/api/hindsight/synthesize?background=true', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ min_cluster_size: 2, force: false }),
       });
       if (!resp.ok) throw new Error('API returned ' + resp.status);
       const data = await resp.json();
+      if (data.job_id && data.status !== 'done') {
+        await pollSynthesisJob(data.job_id, btn, pill, statusBox);
+        return;
+      }
       const count = data.insights_created || 0;
+      setSynthPill(pill, 'done', 'Synced ' + count + ' insight' + (count === 1 ? '' : 's'));
       if (statusBox) {
         statusBox.textContent = 'Synthesized ' + count + ' behavioral pattern' + (count === 1 ? '' : 's') + '! Refreshing view…';
       }
       toast('Synthesized ' + count + ' behavioral insights');
       setTimeout(function () { window.location.href = '/memory?view=insights'; }, 900);
     } catch (e) {
+      setSynthPill(pill, 'error', 'Synthesis error');
       if (statusBox) { statusBox.textContent = 'Synthesis error: ' + e.message; }
       toast('Synthesis error: ' + e.message);
     } finally {

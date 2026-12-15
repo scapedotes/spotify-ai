@@ -54,9 +54,7 @@
     if (!isFinite(count) || count < 0) {
       count = (memoryCount + hindsightCount) || memories.length;
     }
-    if ((!memories.length && count <= 0 && memoryCount <= 0 && hindsightCount <= 0) || count <= 0) {
-      return null;
-    }
+    if (!memories.length || count <= 0) return null;
     return {
       count: count,
       memories: memories,
@@ -74,9 +72,9 @@
       if (payload.memoryCount > 0) {
         parts.push(payload.memoryCount + " " + (payload.memoryCount === 1 ? "memory" : "memories"));
       }
-      return "\uD83E\uDDE0 Memory + Hindsight (" + parts.join(" \u00B7 ") + " used)";
+      return "\uD83E\uDDE0 Hindsight Active (" + parts.join(" \u00B7 ") + " used)";
     }
-    return "\uD83E\uDDE0 Memory + Hindsight (" + count + " " +
+    return "\uD83E\uDDE0 Hindsight Active (" + count + " " +
       (count === 1 ? "memory" : "memories") + " used)";
   }
 
@@ -131,6 +129,8 @@
     while (list.firstChild) list.removeChild(list.firstChild);
     payload.memories.forEach(function (memory) {
       var item = el("li", "hindsight-item");
+      item.setAttribute("role", "button");
+      item.setAttribute("tabindex", "0");
 
       var text = el("p", "hindsight-text");
       text.textContent = truncate(memory.text, MAX_TEXT);
@@ -149,7 +149,24 @@
         ? "confidence unknown"
         : "confidence " + value.toFixed(2);
       meta.appendChild(conf);
+      if (memory.id) {
+        var editHint = el("span", "hindsight-item-action");
+        editHint.textContent = "Tap to inspect";
+        meta.appendChild(editHint);
+      }
       item.appendChild(meta);
+
+      function activateItem() {
+        close(false);
+        openSheet(memory);
+      }
+      item.addEventListener("click", activateItem);
+      item.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          activateItem();
+        }
+      });
 
       list.appendChild(item);
     });
@@ -204,6 +221,275 @@
     if (link) link.focus({ preventScroll: true });
   }
 
+  /* ── Interactive Memory Bottom Sheet (Inspect / Edit / Pin / Forget) ───── */
+
+  var sheetState = { root: null, memory: null, onUpdate: null };
+
+  function ensureSheet() {
+    if (sheetState.root && document.body.contains(sheetState.root)) return sheetState.root;
+    var existing = document.getElementById("memory-inspect-sheet");
+    if (existing) {
+      sheetState.root = existing;
+      return existing;
+    }
+    var sheet = el("div", "mem-chat-sheet-backdrop");
+    sheet.id = "memory-inspect-sheet";
+    sheet.setAttribute("data-testid", "memory-inspect-sheet");
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    sheet.setAttribute("aria-label", "Inspect or update memory");
+    sheet.hidden = true;
+
+    var panel = el("div", "mem-chat-sheet-panel");
+    var grip = el("span", "mem-chat-sheet-grip");
+    grip.setAttribute("aria-hidden", "true");
+    panel.appendChild(grip);
+
+    var head = el("div", "mem-chat-sheet-head");
+    var title = el("h3", "mem-chat-sheet-title");
+    title.textContent = "Recalled Hindsight Memory";
+    var closeBtn = el("button", "ui-btn ui-btn-ghost mem-chat-sheet-close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("data-testid", "memory-sheet-close");
+    closeBtn.setAttribute("aria-label", "Close memory inspector");
+    closeBtn.textContent = "\u00D7";
+    closeBtn.addEventListener("click", closeSheet);
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+    panel.appendChild(head);
+
+    var metaRow = el("div", "mem-chat-sheet-meta");
+    metaRow.setAttribute("data-role", "sheet-meta");
+    panel.appendChild(metaRow);
+
+    var labelEl = el("label", "ui-label");
+    labelEl.textContent = "Memory text";
+    labelEl.setAttribute("for", "memory-chat-sheet-input");
+    panel.appendChild(labelEl);
+
+    var textarea = el("textarea", "ui-textarea mem-chat-sheet-textarea");
+    textarea.id = "memory-chat-sheet-input";
+    textarea.rows = 3;
+    textarea.setAttribute("data-testid", "memory-sheet-input");
+    panel.appendChild(textarea);
+
+    var statusEl = el("p", "mem-chat-sheet-status");
+    statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
+    statusEl.hidden = true;
+    panel.appendChild(statusEl);
+
+    var actions = el("div", "mem-chat-sheet-actions");
+    var saveBtn = el("button", "ui-btn ui-btn-primary");
+    saveBtn.type = "button";
+    saveBtn.textContent = "Save";
+    saveBtn.setAttribute("data-testid", "memory-sheet-save");
+
+    var pinBtn = el("button", "ui-btn ui-btn-secondary");
+    pinBtn.type = "button";
+    pinBtn.textContent = "Pin";
+    pinBtn.setAttribute("data-testid", "memory-sheet-pin");
+
+    var forgetBtn = el("button", "ui-btn ui-btn-danger");
+    forgetBtn.type = "button";
+    forgetBtn.textContent = "Forget";
+    forgetBtn.setAttribute("data-testid", "memory-sheet-forget");
+
+    actions.appendChild(saveBtn);
+    actions.appendChild(pinBtn);
+    actions.appendChild(forgetBtn);
+    panel.appendChild(actions);
+
+    var viewAll = el("a", "hindsight-all mem-chat-sheet-link");
+    viewAll.href = "/memory";
+    viewAll.textContent = "Manage all in /memory";
+    panel.appendChild(viewAll);
+
+    sheet.appendChild(panel);
+    sheet.addEventListener("click", function (ev) {
+      if (ev.target === sheet) closeSheet();
+    });
+
+    function setSheetStatus(msg, isErr) {
+      statusEl.textContent = msg || "";
+      statusEl.hidden = !msg;
+      statusEl.classList.toggle("is-error", !!isErr);
+    }
+
+    function refreshMeta(mem) {
+      metaRow.innerHTML = "";
+      if (mem.category) {
+        var catChip = el("span", "hindsight-chip");
+        catChip.textContent = String(mem.category);
+        metaRow.appendChild(catChip);
+      }
+      var c = Number(mem.confidence);
+      var cBadge = el("span", "hindsight-conf");
+      cBadge.textContent = mem.confidence == null || !isFinite(c) ? "confidence n/a" : "confidence " + c.toFixed(2);
+      metaRow.appendChild(cBadge);
+      if (mem.pinned) {
+        var pChip = el("span", "hindsight-chip hindsight-chip--pinned");
+        pChip.textContent = "Pinned";
+        metaRow.appendChild(pChip);
+      }
+      pinBtn.textContent = mem.pinned ? "Unpin" : "Pin";
+    }
+
+    saveBtn.addEventListener("click", function () {
+      var mem = sheetState.memory;
+      if (!mem || !mem.id) {
+        setSheetStatus("Only saved Postgres/Hindsight memories with an ID can be edited here.", true);
+        return;
+      }
+      var nextText = (textarea.value || "").trim();
+      if (!nextText) {
+        setSheetStatus("Memory text cannot be empty.", true);
+        return;
+      }
+      saveBtn.disabled = true;
+      setSheetStatus("Saving...", false);
+      fetch("/api/memory/" + encodeURIComponent(mem.id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: nextText }),
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (updated) {
+          mem.text = updated.content || nextText;
+          if (typeof sheetState.onUpdate === "function") sheetState.onUpdate("updated", mem);
+          setSheetStatus("Updated in Postgres & Hindsight.", false);
+        })
+        .catch(function (err) {
+          setSheetStatus("Save failed: " + err.message, true);
+        })
+        .finally(function () {
+          saveBtn.disabled = false;
+        });
+    });
+
+    pinBtn.addEventListener("click", function () {
+      var mem = sheetState.memory;
+      if (!mem || !mem.id) {
+        setSheetStatus("Only persisted memories with an ID can be pinned.", true);
+        return;
+      }
+      var wantPin = !mem.pinned;
+      pinBtn.disabled = true;
+      setSheetStatus(wantPin ? "Pinning..." : "Unpinning...", false);
+      fetch("/api/memory/" + encodeURIComponent(mem.id) + (wantPin ? "/pin" : "/unpin"), {
+        method: "POST",
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (updated) {
+          mem.pinned = !!updated.pinned;
+          refreshMeta(mem);
+          if (typeof sheetState.onUpdate === "function") sheetState.onUpdate("pinned", mem);
+          setSheetStatus(mem.pinned ? "Pinned for priority recall." : "Unpinned.", false);
+        })
+        .catch(function (err) {
+          setSheetStatus("Pin failed: " + err.message, true);
+        })
+        .finally(function () {
+          pinBtn.disabled = false;
+        });
+    });
+
+    forgetBtn.addEventListener("click", function () {
+      var mem = sheetState.memory;
+      if (!mem || !mem.id) {
+        setSheetStatus("Only persisted memories with an ID can be forgotten.", true);
+        return;
+      }
+      forgetBtn.disabled = true;
+      setSheetStatus("Forgetting...", false);
+      fetch("/api/memory/" + encodeURIComponent(mem.id) + "/retire", { method: "POST" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function () {
+          mem._retired = true;
+          if (typeof sheetState.onUpdate === "function") sheetState.onUpdate("retired", mem);
+          closeSheet();
+        })
+        .catch(function (err) {
+          setSheetStatus("Forget failed: " + err.message, true);
+        })
+        .finally(function () {
+          forgetBtn.disabled = false;
+        });
+    });
+
+    sheet._hydrate = function (mem, onUpdate) {
+      sheetState.memory = mem;
+      sheetState.onUpdate = onUpdate || null;
+      textarea.value = mem && (mem.text || mem.memory_text) ? String(mem.text || mem.memory_text) : "";
+      var hasId = !!(mem && mem.id);
+      saveBtn.disabled = !hasId;
+      pinBtn.disabled = !hasId;
+      forgetBtn.disabled = !hasId;
+      setSheetStatus(hasId ? "" : "Derived insight (manage full clusters on /memory).", false);
+      refreshMeta(mem || {});
+    };
+
+    document.body.appendChild(sheet);
+    sheetState.root = sheet;
+    return sheet;
+  }
+
+  function closeSheet() {
+    if (sheetState.root) {
+      sheetState.root.classList.remove("is-open");
+      sheetState.root.hidden = true;
+    }
+  }
+
+  function openSheet(memory, onUpdate) {
+    if (!memory || typeof memory !== "object") return null;
+    var sheet = ensureSheet();
+    sheet._hydrate(memory, onUpdate);
+    sheet.hidden = false;
+    sheet.classList.add("is-open");
+    var ta = document.getElementById("memory-chat-sheet-input");
+    if (ta) ta.focus({ preventScroll: true });
+    return sheet;
+  }
+
+  function renderMemoryChips(wrap, payload) {
+    var chipsRow = wrap.querySelector(".hindsight-chips");
+    if (!chipsRow) {
+      chipsRow = el("div", "hindsight-chips");
+      chipsRow.setAttribute("data-chat-role", "memory-chips");
+      wrap.appendChild(chipsRow);
+    }
+    chipsRow.innerHTML = "";
+    var visible = (payload.memories || []).filter(function (m) { return !m._retired; });
+    visible.slice(0, 4).forEach(function (memory) {
+      var chipBtn = el("button", "hindsight-mem-chip");
+      chipBtn.type = "button";
+      chipBtn.setAttribute("data-testid", "memory-chip");
+      if (memory.id != null) chipBtn.setAttribute("data-memory-id", String(memory.id));
+      chipBtn.title = String(memory.text || "");
+      var snippet = truncate(memory.text || "", 42);
+      chipBtn.textContent = (memory.pinned ? "\uD83D\uDCCC " : "") + snippet;
+      chipBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        openSheet(memory, function (kind) {
+          if (kind === "retired" || kind === "updated" || kind === "pinned") {
+            renderMemoryChips(wrap, payload);
+          }
+        });
+      });
+      chipsRow.appendChild(chipBtn);
+    });
+  }
+
   /* ── The public surface ──────────────────────────────────────────────── */
 
   function renderPill(bubbleEl, rawPayload) {
@@ -234,6 +520,7 @@
     button.setAttribute("data-count", String(payload.count));
     if (payload.memoryCount) button.setAttribute("data-memory-count", String(payload.memoryCount));
     if (payload.hindsightCount) button.setAttribute("data-hindsight-count", String(payload.hindsightCount));
+    renderMemoryChips(wrap, payload);
 
     if (!existing) bubbleEl.appendChild(wrap);
 
@@ -269,9 +556,16 @@
   }
 
   function onKeydown(event) {
-    if (event.key === "Escape" && state.open) {
-      event.preventDefault();
-      close(true);
+    if (event.key === "Escape") {
+      if (sheetState.root && !sheetState.root.hidden) {
+        event.preventDefault();
+        closeSheet();
+        return;
+      }
+      if (state.open) {
+        event.preventDefault();
+        close(true);
+      }
     }
   }
 
@@ -296,8 +590,10 @@
   window.HermesMemory = Object.assign(window.HermesMemory, {
     renderPill: renderPill,
     renderPopover: renderPopover,
+    openSheet: openSheet,
+    closeSheet: closeSheet,
     close: close,
-    version: "2.0",
+    version: "2.1",
     __hermesMemoryPill: true,
   });
 

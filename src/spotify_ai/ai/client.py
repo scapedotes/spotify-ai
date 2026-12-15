@@ -54,6 +54,8 @@ class LLMClient:
     Retries are handled by ``tenacity`` with exponential backoff (3 attempts).
     """
 
+    supports_tool_calling: bool = True
+
     def __init__(
         self,
         settings: Settings | None = None,
@@ -133,11 +135,69 @@ class LLMClient:
             self._aws_bedrock_client = AWSBedrockClient(bedrock_config)
         return self._aws_bedrock_client
 
+    def _build_compat_config(self) -> dict[str, Any]:
+        """Build OpenAI-compatible rail config with automatic multi-rail failover."""
+        config = dict(self._rail_config)
+        if self.rail != "chat":
+            return config
+
+        fallback_rails: list[dict[str, Any]] = list(config.get("fallback_rails") or [])
+        selection = self._runtime_selection
+        # When a runtime selection overrides the primary rail (or when a relay errors),
+        # keep .env's primary and fallback rails plus 9Router in the failover chain.
+        env_base = self.settings.llm_resolved_base_url
+        env_model = self.settings.llm_model
+        if selection is not None and env_base and env_model:
+            fallback_rails.append(
+                {
+                    "base_url": env_base,
+                    "api_key": self.settings.llm_api_key,
+                    "model": env_model,
+                    "label": "env-primary",
+                }
+            )
+        fb_base = self.settings.llm_resolved_fallback_base_url
+        fb_model = self.settings.llm_fallback_model
+        if fb_base and fb_model:
+            fallback_rails.append(
+                {
+                    "base_url": fb_base,
+                    "api_key": self.settings.llm_fallback_api_key,
+                    "model": fb_model,
+                    "label": "env-fallback",
+                }
+            )
+        nine_spec = runtime_llm.PROVIDERS.get("9router", {})
+        nine_key = runtime_llm.provider_key(self.settings, "9router")
+        nine_url = str(nine_spec.get("default_base_url") or "")
+        nine_model = str(nine_spec.get("default_model") or "")
+        if (
+            nine_url
+            and nine_model
+            and (nine_key or (env_base and "127.0.0.1" in env_base))
+        ):
+            fallback_rails.append(
+                {
+                    "base_url": nine_url,
+                    "api_key": nine_key,
+                    "model": nine_model,
+                    "label": "9router",
+                }
+            )
+        config["fallback_rails"] = [
+            rail
+            for rail in fallback_rails
+            if not str(rail.get("model") or "")
+            .lower()
+            .startswith(("gpt-4.1", "azure", "az6/"))
+        ]
+        return config
+
     def _ensure_compat_client(self) -> OpenAICompatibleClient:
-        """Lazy-init the OpenAI-compatible client (LiteLLM → OpenCode Go)."""
+        """Lazy-init the OpenAI-compatible client with multi-rail failover."""
         signature = runtime_llm.config_signature(self._runtime_selection)
         if self._compat_client is None or signature != self._compat_signature:
-            self._compat_client = OpenAICompatibleClient(self._rail_config)
+            self._compat_client = OpenAICompatibleClient(self._build_compat_config())
             self._compat_signature = signature
         return self._compat_client
 
@@ -490,12 +550,23 @@ class LLMClient:
         provider = self._rail_provider
 
         if self.rail == "chat" and provider == "openai_compatible":
+            t0 = time.monotonic()
             compat = self._ensure_compat_client()
             result = await compat.invoke_with_tools(
                 system_prompt, messages, tools, max_tokens, **kwargs
             )
             self._active_provider = compat._active_provider or "openai_compatible"
             self._active_model = compat._active_model or self.settings.llm_model
+            usage = result.usage or {}
+            global_telemetry.record_llm_call(
+                prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                completion_tokens=int(
+                    usage.get("completion_tokens")
+                    or max(1, len(result.text or "") // 4)
+                ),
+                latency_ms=(time.monotonic() - t0) * 1000,
+                model=self._active_model,
+            )
             return result
 
         if self.rail == "chat" and provider == "proxy":

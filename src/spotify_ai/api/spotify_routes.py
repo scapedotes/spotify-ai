@@ -40,6 +40,7 @@ from pydantic import BaseModel
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from spotify_ai.api.session import (
     issue_spotify_session,
@@ -345,8 +346,11 @@ async def _owner_token(db: AsyncSession, *, force_refresh: bool = False) -> Owne
     token pair — and its token document is the only place the granted scopes are
     recorded, which is why A-11's table is read from here.
     """
-    owner = spotify_scopes.load_owner_token(
-        _settings, force_refresh=force_refresh, timeout=SCOPE_READ_TIMEOUT
+    owner = await run_in_threadpool(
+        spotify_scopes.load_owner_token,
+        _settings,
+        force_refresh=force_refresh,
+        timeout=SCOPE_READ_TIMEOUT,
     )
     if owner.token:
         return owner

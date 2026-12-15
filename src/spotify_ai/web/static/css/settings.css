@@ -866,3 +866,23 @@
   border-block-end-width: 2px;
   border-radius: var(--radius-sm);
 }
+
+@media (max-width: 767px) {
+  .settings-section {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-scopes-table,
+  .settings-keys {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .settings-section input,
+  .settings-section select,
+  .settings-section textarea {
+    font-size: var(--font-size-md);
+  }
+}

@@ -22,8 +22,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+
+# Guard against long TMPDIR paths causing Chromium SingletonSocket SIGABRT.
+if len(os.environ.get("TMPDIR", "")) > 40:
+    os.environ["TMPDIR"] = "/tmp"
 
 from playwright.sync_api import sync_playwright
 
@@ -59,8 +64,11 @@ def main() -> int:
     page_errors: list[str] = []
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=executable, headless=True,
-                                     args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = pw.chromium.launch(
+            executable_path=executable,
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
         context = browser.new_context(
             viewport={"width": args.width, "height": args.height},
             device_scale_factor=2,
@@ -70,8 +78,14 @@ def main() -> int:
             ignore_https_errors=True,
         )
         page = context.new_page()
-        page.on("console", lambda msg: console.append(f"{msg.type}: {msg.text}")
-                if msg.type in ("error", "warning") else None)
+        page.on(
+            "console",
+            lambda msg: (
+                console.append(f"{msg.type}: {msg.text}")
+                if msg.type in ("error", "warning")
+                else None
+            ),
+        )
         page.on("pageerror", lambda exc: page_errors.append(str(exc)))
         page.goto(args.url, wait_until="load")
         page.wait_for_timeout(int(args.wait * 1000))

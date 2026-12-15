@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from typing import Any
 
-from spotify_ai.ai.memory.lifecycle import filter_unretired
+from spotify_ai.ai.memory.lifecycle import filter_unretired, prioritise_pinned
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +121,7 @@ class MemoryInjector:
         retirement: Callable[[], Awaitable[dict[int, str]]] | None = None,
         *,
         retrieval: str = "hybrid",
+        pinned: Callable[[], Awaitable[dict[int, str]]] | None = None,
     ) -> None:
         if retrieval not in RETRIEVAL_MODES:
             raise ValueError(
@@ -129,6 +130,7 @@ class MemoryInjector:
         self._store = memory_store
         self._retirement = retirement
         self._retrieval = retrieval
+        self._pinned = pinned
 
     def used_memories(self) -> list[dict[str, Any]]:
         """What this turn injected, for the chat's ``memory_used`` payload (A11).
@@ -139,6 +141,34 @@ class MemoryInjector:
         instance, so both access paths have to exist and both have to agree.
         """
         return _snapshot()
+
+    def recall_telemetry(self) -> dict[str, Any]:
+        """Return safe Hindsight/Postgres recall telemetry without MagicMock leaks."""
+        raw_source = getattr(self._store, "last_recall_source", None)
+        source = (
+            raw_source if isinstance(raw_source, str) and raw_source else "postgres"
+        )
+        raw_reason = getattr(self._store, "last_fallback_reason", None)
+        reason = raw_reason if isinstance(raw_reason, str) and raw_reason else None
+        raw_bank = getattr(self._store, "_bank", None)
+        bank = raw_bank if isinstance(raw_bank, str) and raw_bank else None
+        return {
+            "source": source,
+            "fallback_reason": reason,
+            "bank": bank,
+        }
+
+    async def _prioritise_pinned(
+        self, memories: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if not memories or self._pinned is None:
+            return memories
+        try:
+            pinned = await self._pinned()
+        except Exception:  # noqa: BLE001
+            logger.exception("pin flags unreadable — recalling in default order")
+            return memories
+        return prioritise_pinned(memories, pinned)
 
     async def _without_retired(
         self, memories: list[dict[str, Any]]
@@ -270,6 +300,7 @@ class MemoryInjector:
         memories = await self._without_retired(memories)
         if not memories:
             return context
+        memories = await self._prioritise_pinned(memories)
 
         # What is recorded is exactly what the prompt gets below — after the
         # retirement filter and before formatting.

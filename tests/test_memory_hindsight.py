@@ -265,3 +265,188 @@ class TestSynthesizeEndpoint:
             assert item["insight_id"] == 999
             assert item["source_memory_ids"] == [10, 11, 12]
             assert item["topic"] == "ambient"
+
+    def test_background_synthesize_and_status(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from spotify_ai.api.ui_routes import router
+        from spotify_ai.db.session import get_db
+
+        app = FastAPI()
+        app.include_router(router)
+
+        async def _mock_db():
+            yield MagicMock()
+
+        app.dependency_overrides[get_db] = _mock_db
+
+        async def _fake_bg(*args, **kwargs):
+            return None
+
+        with patch(
+            "spotify_ai.api.ui_routes._run_background_synthesis",
+            side_effect=_fake_bg,
+        ):
+            client = TestClient(app)
+            resp = client.post(
+                "/api/hindsight/synthesize",
+                json={"background": True, "include_rebuild": True},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["status"] == "running"
+            assert data["job_id"]
+            st = client.get(f"/api/hindsight/synthesize/status?job_id={data['job_id']}")
+            assert st.status_code == 200
+            assert st.json()["job_id"] == data["job_id"]
+
+
+class TestDefaultHindsightFactoryAndTelemetry:
+    def test_default_settings_enable_hindsight(self, monkeypatch):
+        from spotify_ai.ai.memory import build_memory_store
+        from spotify_ai.config.settings import Settings
+
+        monkeypatch.delenv("HINDSIGHT_URL", raising=False)
+        s = Settings()
+        assert s.hindsight_url == "http://127.0.0.1:8888"
+        assert s.hindsight_bank == "spotify-ai"
+
+        local = _local_store()
+        built = build_memory_store(local, s)
+        assert isinstance(built, HindsightMemoryStore)
+
+        disabled = build_memory_store(local, Settings(hindsight_url="off"))
+        assert disabled is local
+
+    def test_telemetry_and_health_and_mirror_batch(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/health":
+                return httpx.Response(200, json={"status": "healthy"})
+            if request.url.path.endswith("/stats"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "bank_id": "spotify-ai",
+                        "total_nodes": 12,
+                        "total_documents": 6,
+                        "total_observations": 4,
+                    },
+                )
+            if request.method == "PUT":
+                return httpx.Response(200, json={"bank_id": "spotify-ai"})
+            if request.url.path.endswith("/memories"):
+                return httpx.Response(200, json={"success": True, "items_count": 2})
+            return httpx.Response(500, json={"error": "recall down"})
+
+        local = _local_store()
+        store = HindsightMemoryStore(
+            local,
+            url="http://127.0.0.1:8888",
+            bank="spotify-ai",
+            client=_client(handler),
+        )
+
+        async def run():
+            health = await store.health_status()
+            mirrored = await store.mirror_batch(
+                [
+                    {
+                        "id": 1,
+                        "memory_text": "Loves 2023 UK post-punk",
+                        "memory_type": "preference",
+                    },
+                    {
+                        "id": 2,
+                        "memory_text": "Late-night ambient sessions",
+                        "memory_type": "observation",
+                    },
+                ]
+            )
+            rows = await store.recall_hybrid(session_id="s1", query_text="test")
+            return health, mirrored, rows
+
+        health, mirrored, rows = asyncio.run(run())
+        assert health["reachable"] is True
+        assert health["bank_memories"] == 12
+        assert mirrored == 2
+        assert rows == [{"id": 1, "memory_text": "from postgres"}]
+        assert store.last_recall_source == "postgres_fallback"
+        assert "HTTPStatusError" in (store.last_fallback_reason or "")
+
+
+class TestSemanticThreeSourceConsolidation:
+    def test_derive_semantic_candidates_handles_partial_or_mock_sessions(self):
+        from spotify_ai.ai.memory.rebuild import MemoryRebuilder
+
+        fake_session = MagicMock()
+        # Simulate savepoint context returning empty results safely
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=None)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        fake_session.begin_nested = MagicMock(return_value=cm)
+        empty_res = MagicMock()
+        empty_res.fetchall = MagicMock(return_value=[])
+        fake_session.execute = AsyncMock(return_value=empty_res)
+
+        rebuilder = MemoryRebuilder(store=_local_store(), write_back=MagicMock())
+        cands = asyncio.run(rebuilder.derive_semantic_candidates(fake_session))
+        assert cands == []
+
+
+class TestMemoryPinEndpoints:
+    def test_pin_and_unpin_roundtrip_with_mock_db(self):
+        from datetime import UTC, datetime
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from spotify_ai.api.ui_routes import router
+        from spotify_ai.db.session import get_db
+
+        app = FastAPI()
+        app.include_router(router)
+        row = ConversationMemory(
+            id=55,
+            session_id="global",
+            memory_type="preference",
+            memory_text="Loves Burial late at night",
+            created_at=datetime.now(UTC),
+        )
+        pinned_state: dict[int, str] = {}
+
+        async def _mock_db():
+            yield MagicMock()
+
+        app.dependency_overrides[get_db] = _mock_db
+
+        async def _fake_set_pinned(_db, mid, flag):
+            if flag:
+                pinned_state[mid] = "2026-12-14T00:00:00Z"
+            else:
+                pinned_state.pop(mid, None)
+            return flag
+
+        with (
+            patch("spotify_ai.api.ui_routes._load_memory", AsyncMock(return_value=row)),
+            patch(
+                "spotify_ai.ai.memory.lifecycle.read_retired",
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                "spotify_ai.ai.memory.lifecycle.read_pinned",
+                AsyncMock(side_effect=lambda _db: dict(pinned_state)),
+            ),
+            patch(
+                "spotify_ai.ai.memory.lifecycle.set_pinned",
+                side_effect=_fake_set_pinned,
+            ),
+            patch("spotify_ai.api.ui_routes._mirror_memory_to_hindsight", AsyncMock()),
+        ):
+            client = TestClient(app)
+            p_res = client.post("/api/memory/55/pin")
+            assert p_res.status_code == 200
+            assert p_res.json()["pinned"] is True
+
+            u_res = client.post("/api/memory/55/unpin")
+            assert u_res.status_code == 200
+            assert u_res.json()["pinned"] is False

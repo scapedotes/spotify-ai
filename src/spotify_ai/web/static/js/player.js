@@ -27,9 +27,14 @@
   var API = {
     state: "/api/spotify/player/state",
     devices: "/api/spotify/player/devices",
-    token: "/api/spotify/player/token",
+    tokenUrl: "/api/spotify/player/token",
     command: "/api/spotify/player/command",
-    features: "/api/spotify/player/features"
+    features: "/api/spotify/player/features",
+    saved: "/api/spotify/player/saved",
+    like: "/api/spotify/player/like",
+    playlistsMine: "/api/spotify/playlists/mine",
+    playlistCreate: "/api/spotify/playlists/create",
+    playlistTracks: "/api/spotify/playlists/"
   };
 
   var POLL_MS = 30 * 1000; // the roadmap's interval; the server enforces its own budget
@@ -82,6 +87,311 @@
   var drawerOpen = false;
   var sdkStarted = false;
   var sdkTried = false;
+  var savedCache = {};        // track_id -> bool
+  var previewAudio = null;
+  var previewState = null;
+  var pickerSheet = null;
+  var pickerTrack = null;
+
+  function extractTrackId(trackOrUri) {
+    if (!trackOrUri) return "";
+    if (typeof trackOrUri === "object") {
+      if (trackOrUri.spotify_id) return String(trackOrUri.spotify_id);
+      if (trackOrUri.id) return String(trackOrUri.id);
+      trackOrUri = trackOrUri.uri || "";
+    }
+    var raw = String(trackOrUri || "").trim();
+    if (raw.indexOf("spotify:track:") === 0) return raw.slice("spotify:track:".length);
+    var idx = raw.indexOf("open.spotify.com/track/");
+    if (idx !== -1) {
+      return raw.slice(idx + "open.spotify.com/track/".length).split("?")[0];
+    }
+    return raw;
+  }
+
+  function showToast(msg, isError) {
+    var existing = document.getElementById("hermes-player-toast");
+    if (existing) existing.remove();
+    var node = document.createElement("div");
+    node.id = "hermes-player-toast";
+    node.className = "chat-toast" + (isError ? " chat-toast--error" : " chat-toast--ok");
+    node.setAttribute("role", "status");
+    node.textContent = msg;
+    document.body.appendChild(node);
+    window.setTimeout(function () { if (node.parentNode) node.remove(); }, 3200);
+  }
+
+  function stopPreview() {
+    if (previewAudio) {
+      try { previewAudio.pause(); } catch (_) { /* ignore */ }
+      previewAudio.src = "";
+      previewAudio = null;
+    }
+    previewState = null;
+  }
+
+  function playPreview(track) {
+    if (!track || !track.preview_url) return false;
+    stopPreview();
+    var audio = new Audio(track.preview_url);
+    previewAudio = audio;
+    var tid = extractTrackId(track);
+    var stateObj = {
+      available: true,
+      is_playing: true,
+      source: "preview",
+      progress_ms: 0,
+      duration_ms: 30000,
+      progress_percent: 0,
+      device: {
+        id: "browser-preview",
+        name: "Browser Preview",
+        type: "Computer",
+        is_active: true,
+        is_restricted: false
+      },
+      devices: (lastState && lastState.devices) || [],
+      controls: ["play", "pause"],
+      track: {
+        id: tid,
+        spotify_id: tid,
+        uri: track.uri || (tid ? "spotify:track:" + tid : null),
+        name: track.name || "Track Preview",
+        artist: track.artist || "",
+        album: track.album || null,
+        cover_url: track.cover_url || track.image_url || null,
+        duration_ms: 30000,
+        preview_url: track.preview_url
+      }
+    };
+    previewState = stateObj;
+    audio.addEventListener("ended", function () {
+      if (previewState) {
+        previewState = Object.assign({}, previewState, { is_playing: false });
+        applyState(previewState, "preview");
+      }
+    });
+    audio.play().catch(function () {
+      showToast("Preview audio blocked by browser autoplay policy.", true);
+    });
+    applyState(stateObj, "preview");
+    return true;
+  }
+
+  function togglePreview(wantPlay) {
+    if (!previewAudio || !previewState) return false;
+    var playNow = wantPlay !== undefined ? !!wantPlay : previewAudio.paused;
+    if (playNow) previewAudio.play().catch(function () { /* ignore */ });
+    else previewAudio.pause();
+    previewState = Object.assign({}, previewState, { is_playing: playNow });
+    applyState(previewState, "preview");
+    return true;
+  }
+
+  function emitSaved() {
+    try {
+      window.dispatchEvent(new CustomEvent("hermes:saved-updated", { detail: savedCache }));
+    } catch (_) { /* ignore */ }
+  }
+
+  function isSaved(idOrTrack) {
+    var tid = extractTrackId(idOrTrack);
+    return !!(tid && savedCache[tid]);
+  }
+
+  function checkSaved(ids) {
+    var clean = [];
+    (ids || []).forEach(function (raw) {
+      var tid = extractTrackId(raw);
+      if (tid && clean.indexOf(tid) === -1) clean.push(tid);
+    });
+    clean = clean.slice(0, 50);
+    if (!clean.length) return Promise.resolve({});
+    return fetchJSON(API.saved + "?ids=" + encodeURIComponent(clean.join(","))).then(function (res) {
+      if (res.ok && res.data && res.data.saved) {
+        Object.keys(res.data.saved).forEach(function (k) {
+          savedCache[k] = !!res.data.saved[k];
+        });
+        emitSaved();
+        return res.data.saved;
+      }
+      return {};
+    });
+  }
+
+  function toggleLike(track) {
+    var tid = extractTrackId(track);
+    if (!tid) return Promise.resolve({ ok: false });
+    var wantLike = !savedCache[tid];
+    var prev = !!savedCache[tid];
+    savedCache[tid] = wantLike;
+    emitSaved();
+    var reqOpts = wantLike
+      ? {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            spotify_id: tid,
+            uri: track && track.uri ? track.uri : "spotify:track:" + tid,
+            name: (track && track.name) || "",
+            artist: (track && track.artist) || ""
+          })
+        }
+      : { method: "DELETE" };
+    var url = wantLike ? API.like : API.like + "?spotify_id=" + encodeURIComponent(tid);
+    return fetchJSON(url, reqOpts).then(function (res) {
+      if (res.ok && res.data && res.data.ok) {
+        savedCache[tid] = !!res.data.liked;
+        emitSaved();
+        showToast(wantLike ? "Saved to Liked Songs" : "Removed from Liked Songs", false);
+        return res;
+      }
+      savedCache[tid] = prev;
+      emitSaved();
+      var errText = reasonText(res.data);
+      showReason(errText);
+      showToast(errText, true);
+      return res;
+    });
+  }
+
+  function ensurePickerSheet() {
+    if (pickerSheet && document.body.contains(pickerSheet)) return pickerSheet;
+    var existing = document.getElementById("playlist-picker-sheet");
+    if (existing) {
+      pickerSheet = existing;
+      return existing;
+    }
+    var sheet = document.createElement("div");
+    sheet.id = "playlist-picker-sheet";
+    sheet.className = "pl-picker-backdrop";
+    sheet.setAttribute("data-testid", "playlist-picker-sheet");
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    sheet.setAttribute("aria-label", "Add track to playlist");
+    sheet.hidden = true;
+    sheet.innerHTML =
+      '<div class="pl-picker-panel">' +
+      '<span class="pl-picker-grip" aria-hidden="true"></span>' +
+      '<div class="pl-picker-head">' +
+      '<div><h3 class="pl-picker-title">Add to Playlist</h3>' +
+      '<p class="pl-picker-track" data-role="track-label"></p></div>' +
+      '<button type="button" class="ui-btn ui-btn-ghost pl-picker-close" data-role="close" aria-label="Close playlist picker">&times;</button>' +
+      '</div>' +
+      '<form class="pl-picker-create" data-role="create-form">' +
+      '<input class="ui-input pl-picker-input" type="text" data-role="create-input" placeholder="New playlist name..." aria-label="New playlist name" required>' +
+      '<button type="submit" class="ui-btn ui-btn-primary pl-picker-create-btn" data-role="create-submit">Create</button>' +
+      '</form>' +
+      '<p class="pl-picker-status" data-role="status" role="status" aria-live="polite" hidden></p>' +
+      '<ul class="pl-picker-list" data-role="list"></ul>' +
+      '</div>';
+
+    function closePicker() {
+      sheet.classList.remove("is-open");
+      sheet.hidden = true;
+    }
+
+    sheet.addEventListener("click", function (ev) {
+      if (ev.target === sheet) closePicker();
+    });
+    sheet.querySelector('[data-role="close"]').addEventListener("click", closePicker);
+    var statusEl = sheet.querySelector('[data-role="status"]');
+    var createInput = sheet.querySelector('[data-role="create-input"]');
+    var createForm = sheet.querySelector('[data-role="create-form"]');
+
+    function setPickerStatus(text, isErr) {
+      statusEl.textContent = text || "";
+      statusEl.hidden = !text;
+      statusEl.classList.toggle("is-error", !!isErr);
+    }
+
+    createForm.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var name = (createInput.value || "").trim();
+      if (!name || !pickerTrack) return;
+      var uri = pickerTrack.uri || (pickerTrack.spotify_id ? "spotify:track:" + pickerTrack.spotify_id : "");
+      setPickerStatus("Creating \"" + name + "\"...", false);
+      fetchJSON(API.playlistCreate, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name, uris: uri ? [uri] : [] })
+      }).then(function (res) {
+        if (res.ok && res.data && res.data.ok) {
+          createInput.value = "";
+          showToast("Added to \"" + name + "\"", false);
+          closePicker();
+        } else {
+          setPickerStatus(reasonText(res.data), true);
+        }
+      });
+    });
+
+    document.body.appendChild(sheet);
+    pickerSheet = sheet;
+    return sheet;
+  }
+
+  function openPlaylistPicker(track) {
+    if (!track) return null;
+    pickerTrack = track;
+    var sheet = ensurePickerSheet();
+    var trackLabel = sheet.querySelector('[data-role="track-label"]');
+    var statusEl = sheet.querySelector('[data-role="status"]');
+    var listEl = sheet.querySelector('[data-role="list"]');
+    setText(trackLabel, (track.name || "Selected track") + (track.artist ? " \u2014 " + track.artist : ""));
+    statusEl.textContent = "Loading playlists...";
+    statusEl.hidden = false;
+    statusEl.classList.remove("is-error");
+    listEl.innerHTML = "";
+    sheet.hidden = false;
+    sheet.classList.add("is-open");
+
+    fetchJSON(API.playlistsMine).then(function (res) {
+      if (!res.ok) {
+        statusEl.textContent = reasonText(res.data);
+        statusEl.classList.add("is-error");
+        return;
+      }
+      var items = (res.data && res.data.playlists) || [];
+      statusEl.hidden = true;
+      if (!items.length) {
+        statusEl.textContent = "No playlists yet \u2014 create one above.";
+        statusEl.hidden = false;
+        return;
+      }
+      var uri = track.uri || (track.spotify_id ? "spotify:track:" + track.spotify_id : "");
+      items.forEach(function (pl) {
+        var li = document.createElement("li");
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pl-picker-item";
+        btn.textContent = pl.name + " (" + (pl.track_count || 0) + " tracks)";
+        btn.addEventListener("click", function () {
+          if (!uri) return;
+          btn.disabled = true;
+          fetchJSON(API.playlistTracks + encodeURIComponent(pl.id) + "/tracks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ uri: uri, name: track.name || "", artist: track.artist || "" })
+          }).then(function (addRes) {
+            btn.disabled = false;
+            if (addRes.ok && addRes.data && addRes.data.ok) {
+              showToast("Added to " + pl.name, false);
+              sheet.classList.remove("is-open");
+              sheet.hidden = true;
+            } else {
+              statusEl.textContent = reasonText(addRes.data);
+              statusEl.classList.add("is-error");
+              statusEl.hidden = false;
+            }
+          });
+        });
+        li.appendChild(btn);
+        listEl.appendChild(li);
+      });
+    });
+    return sheet;
+  }
 
   function adaptivePollMs() {
     var conn =
@@ -130,6 +440,17 @@
   }
 
   // ── painting ─────────────────────────────────────────────────────────────
+  // Wave 5 · the device an idle Play will wake (the server picks the same one:
+  // the active device, else the first unrestricted device Spotify lists).
+  function firstDevice(state) {
+    if (state && state.device) return state.device;
+    var list = (state && state.devices) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id && !list[i].is_restricted) return list[i];
+    }
+    return null;
+  }
+
   function paintPlayButtons(state) {
     var playing = state && state.is_playing;
     var uri = state && state.track && state.track.uri;
@@ -154,9 +475,14 @@
     if (!bar) return;
     var track = state && state.track;
     var hasTrack = !!(track && track.name);
+    var idleDevice = !hasTrack && state && state.available ? firstDevice(state) : null;
 
     setText($("mp-title"), hasTrack ? track.name : (state && state.available ? "Nothing playing" : "Player unavailable"));
-    setText($("mp-artist"), hasTrack ? (track.artist || "") : (state && state.error ? String(state.error) : "No active Spotify device"));
+    setText($("mp-artist"), hasTrack
+      ? (track.artist || "")
+      : (state && state.error
+        ? String(state.error)
+        : (idleDevice ? "Tap \u25B6 to play on " + idleDevice.name : "No active Spotify device")));
 
     var art = $("mp-art");
     if (art) {
@@ -461,21 +787,42 @@
     if (document.visibilityState === "visible") poll();
   }
 
-  // ── commands ─────────────────────────────────────────────────────────────
+  // ── commands (instant optimistic UX + preview fallback) ──────────────────
   function command(action, params) {
     params = params || {};
+    var previewCandidate = params.track || null;
+    if ((action === "play" || action === "pause") && lastState && lastState.source === "preview" && previewAudio) {
+      togglePreview(action === "play");
+      return Promise.resolve({ ok: true, preview: true, data: { state: previewState } });
+    }
     var body = Object.assign({ action: action }, params);
+    delete body.track;
     lastStateEtag = null;
     lastDevicesEtag = null;
+    var prevSnapshot = lastState;
 
-    // Optimistic, for the two the UI can predict; everything else waits for
-    // the read-back (a skip's next track is the device's to say).
     if (action === "play" || action === "pause") {
+      stopPreview();
       optimistic = { is_playing: action === "play" };
-      paint(Object.assign({}, lastState || {}, optimistic));
-    }
-    if (action === "play_uri" || action === "queue") {
-      showReason("Sent: " + (action === "queue" ? "adding to the queue" : "asking the device to play") + "…");
+      applyState(Object.assign({}, lastState || {}, optimistic), "optimistic");
+    } else if (action === "play_uri" && previewCandidate) {
+      stopPreview();
+      applyState(
+        Object.assign({}, lastState || {}, {
+          available: true,
+          is_playing: true,
+          source: "optimistic",
+          track: Object.assign({}, (lastState && lastState.track) || {}, {
+            spotify_id: extractTrackId(previewCandidate),
+            uri: params.uri || previewCandidate.uri,
+            name: previewCandidate.name || "Playing...",
+            artist: previewCandidate.artist || "",
+            cover_url: previewCandidate.image_url || previewCandidate.cover_url || null,
+            preview_url: previewCandidate.preview_url || null
+          })
+        }),
+        "optimistic"
+      );
     }
 
     return fetchJSON(API.command, {
@@ -485,20 +832,34 @@
     }).then(function (result) {
       var data = result.data || {};
       if (result.ok) {
+        stopPreview();
         optimistic = null;
         applyState(data.state, "command");
         if (data.agrees === false) {
           showReason("The device did not follow the " + action + " command: " + (data.detail || "it reports a different state."));
-        } else if (data.agrees === null && action !== "next" && action !== "previous" && action !== "queue") {
-          showReason("Sent, but the device reports nothing comparable: " + (data.detail || ""));
         } else {
           hide($("pd-reason"));
         }
         log("command", { action: action, ok: data.ok, agrees: data.agrees });
       } else {
         optimistic = null;
+        if (
+          action === "play_uri" &&
+          (data.reason === "no_device" || data.reason === "no_token") &&
+          previewCandidate &&
+          previewCandidate.preview_url &&
+          playPreview(previewCandidate)
+        ) {
+          return { ok: true, preview: true, data: { state: previewState } };
+        }
+        lastState = prevSnapshot;
         paint(lastState || { available: false, controls: [] });
-        showReason(reasonText(data));
+        if (lastState) {
+          try { if (window.Store) window.Store.set("player", lastState); } catch (_) { /* ignore */ }
+        }
+        var msg = reasonText(data);
+        showReason(msg);
+        showToast(msg, true);
         log("command refused", { action: action, status: result.status, data: data });
       }
       return { ok: result.ok, data: data };
@@ -509,7 +870,7 @@
   function maybeStartSDK() {
     if (sdkTried) return;
     sdkTried = true;
-    fetchJSON(API.token).then(function (result) {
+    fetchJSON(API.tokenUrl).then(function (result) {
       var data = result.data || {};
       if (!result.ok) {
         // no_token (503) and friends: the SDK must never be loaded.
@@ -536,7 +897,7 @@
         var player = new window.Spotify.Player({
           name: "Hermes Web Player",
           getOAuthToken: function (done) {
-            fetchJSON(API.token).then(function (result) {
+            fetchJSON(API.tokenUrl).then(function (result) {
               if (result.ok && result.data && result.data.token) done(result.data.token);
               else log("token refused for SDK", result.data);
             });
@@ -699,15 +1060,26 @@
     document.addEventListener("click", function (event) {
       var play = event.target.closest("[data-play-uri], [data-track-action='play']");
       if (play && !play.disabled) {
+        var row = play.closest("[data-track-actions], .chat-playlist-track, [data-track-uri]");
         var uri = play.getAttribute("data-play-uri") || play.getAttribute("data-track-uri");
-        if (!uri) {
-          var row = play.closest("[data-track-actions]");
-          uri = row ? (row.getAttribute("data-track-uri") || row.getAttribute("data-track-seed-id")) : "";
+        if (!uri && row) {
+          uri = row.getAttribute("data-track-uri") || row.getAttribute("data-track-seed-id") || "";
         }
         var mine = lastState && lastState.track && lastState.track.uri === uri;
         var playing = lastState && lastState.is_playing;
-        if (mine && playing) command("pause");
-        else if (uri) command("play_uri", { uri: uri });
+        if (mine && playing) {
+          command("pause");
+        } else if (uri) {
+          var trackMeta = {
+            uri: uri,
+            spotify_id: extractTrackId(uri),
+            name: play.getAttribute("data-play-name") || (row && row.getAttribute("data-track-name")) || "",
+            artist: play.getAttribute("data-play-artist") || (row && row.getAttribute("data-track-artist")) || "",
+            preview_url: play.getAttribute("data-track-preview") || (row && row.getAttribute("data-track-preview")) || "",
+            image_url: (row && row.getAttribute("data-track-image")) || ""
+          };
+          command("play_uri", { uri: uri, track: trackMeta });
+        }
         return;
       }
       var queue = event.target.closest("[data-queue-uri], [data-track-action='queue']");
@@ -812,6 +1184,13 @@
     syncMediaSession: syncMediaSession,
     /** The drawer, for tools that want to show it. */
     open: openDrawer,
-    close: closeDrawer
+    close: closeDrawer,
+    /** Liked Songs & Playlist Picker + Preview Audio helpers */
+    isSaved: isSaved,
+    checkSaved: checkSaved,
+    toggleLike: toggleLike,
+    openPlaylistPicker: openPlaylistPicker,
+    playPreview: playPreview,
+    togglePreview: togglePreview
   };
 })();

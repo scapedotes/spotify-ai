@@ -9,7 +9,13 @@ history (every play, track URI, audio feature, date) and grows a model of taste 
 conversation memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what
 the owner actually listens to next.
 
-> **Status — 2026-09-27.** The local app is healthy: `GET /health` answers
+> **Status — 2026-12-15.** Mobile/Android pass complete on `feat/hindsight-runtime-llm`:
+> 24 pages verified in real headless Chromium at 390×844 and 375×667 with zero horizontal overflow,
+> zero inputs below 16 px, readable chat play bar, fixed Time machine controls, restored mobile Sign out,
+> and event-loop fixes that cut `/settings` from 5.2 s to 0.3 s. See
+> [`PROGRESS_REPORT.md`](PROGRESS_REPORT.md) for the finished/working roadmap and evidence.
+>
+> **Earlier status — 2026-09-27.** The local app is healthy: `GET /health` answers
 > `{"status":"ok","db_available":true,"ai_available":true}` (`ai_available` is what a configured AI
 > rail buys — it reports `false` when no rail is set, and the data pages still work), the pages
 > render, and the specific gates named under [Running the tests](#running-the-tests) were re-measured
@@ -445,6 +451,7 @@ shipped per image tag: [`CHANGELOG.md`](CHANGELOG.md).
 | File | Contents |
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | The roadmap: phases A–I with acceptance criteria, sequencing and open decisions |
+| [`PROGRESS_REPORT.md`](PROGRESS_REPORT.md) | Latest progress report: finished/working roadmap items, mobile verification evidence, next steps |
 | [`docs/architecture.md`](docs/architecture.md) | Components, request flow, where the data lives, the two environments, the invariants |
 | [`docs/running-locally.md`](docs/running-locally.md) | The exact local sequence: database, migrations, app, e2e journey, tests |
 | [`docs/known-issues.md`](docs/known-issues.md) | Numbered defect register (21 issues) with repro evidence and severities |

@@ -10,6 +10,8 @@ repro commands), `docs/deployment-status.md` (live Google Cloud state), `docs/me
 contain, image by image — this document cites it as `IMG-n`).
 
 > **Campaign Update (2026-11-10)**: The 6-track Full-Stack Overhaul & Mobile PWA Transformation campaign (Tracks R1–R7) is **100% complete** (20/20 tasks). Independent adversarial critic evaluation achieved **9.0/10** with zero blockers (see `CRITIC_REPORT.md`), and the release is live-deployed on AWS EC2 (`13.61.87.11`) serving `https://spotrecap.cloud/`. Full handover in `HANDOVER_REPORT.md`.
+>
+> **Mobile & Android Pass (2026-12-15)**: **finished** — mobile/Android optimization on `feat/hindsight-runtime-llm`: chat play-bar two-row mobile layout, Time-machine responsive controls/track actions/timestamps, ingest pill compaction so the brand fits at 390 px, 16 px mobile inputs, restored mobile Sign out, and threadpool offloading of Spotify player/token I/O (no more event-loop stalls; `/settings` 5.2 s → 0.3 s). Verified 24 pages at 390×844 and 375×667 with zero horizontal overflow and zero sub-16 px inputs. **Working on / next:** deploy this branch to AWS and re-verify on the live URL, provide local test-DB credentials, run a real-device Android pass, resolve Appwrite broker HTTP 402. Full report in `PROGRESS_REPORT.md`.
 
 
 ## 0. What changed from v2, and why

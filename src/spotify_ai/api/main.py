@@ -197,7 +197,13 @@ def create_app() -> FastAPI:
     )
 
     # ── API Security (auth + rate limiting) ─────────────────────────────
-    from spotify_ai.config.settings import Settings as _Settings
+    from spotify_ai.config.settings import (
+        Settings as _Settings,
+        apply_dotenv_precedence,
+    )
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        apply_dotenv_precedence()
 
     _settings = _Settings()
     # A-8: a production (or explicitly strict) environment must refuse to boot

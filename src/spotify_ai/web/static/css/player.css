@@ -178,6 +178,15 @@
 
 .mini-player-chevron:hover { color: var(--color-text); }
 
+/* Wave 5 · one player on screen, never two.  /chat and the open chat sheet
+   already carry the in-flow play bar (``_chat_player.html``) above their
+   composer, driven by the same ``Store`` key; the root mini bar stepping back
+   there is what stops the "duplicated twice" stack. */
+body[data-chat-page="true"] .mini-player,
+body[data-chat-sheet="open"] .mini-player {
+  display: none !important;
+}
+
 /* ── the full-screen drawer ────────────────────────────────────────────── */
 
 .player-drawer {

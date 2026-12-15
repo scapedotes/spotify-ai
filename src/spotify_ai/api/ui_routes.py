@@ -9,7 +9,11 @@ Provides:
 - GET  /api/ui/recommend/tracks — seed track suggestions
 """
 
+import asyncio
 import logging
+import os
+import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -62,6 +66,7 @@ class MemoryItem(BaseModel):
     #: recalled again until the owner restores them.
     retired: bool = False
     retired_at: datetime | None = None
+    pinned: bool = False
     #: How much the write-back trusted this memory when it stored it, from F-9's
     #: provenance row (``app_feedback.weight``).  ``None`` means no provenance row:
     #: a memory written before F-9, which is why the browser's confidence filter
@@ -77,6 +82,8 @@ class SynthesizeRequest(BaseModel):
     session_id: str | None = None
     min_cluster_size: int = 2
     force: bool = False
+    background: bool = False
+    include_rebuild: bool = False
 
 
 class SynthesizedMemoryItem(BaseModel):
@@ -93,8 +100,9 @@ class SynthesizeResponse(BaseModel):
     """Response model for POST /api/hindsight/synthesize."""
 
     status: str = "success"
-    insights_created: int
-    synthesized_memories: list[SynthesizedMemoryItem]
+    job_id: str | None = None
+    insights_created: int = 0
+    synthesized_memories: list[SynthesizedMemoryItem] = Field(default_factory=list)
 
 
 class MemoryUpdate(BaseModel):
@@ -300,8 +308,9 @@ def _memory_item(
     confidence: float | None = None,
     source_memory_ids: list[int] | None = None,
     topic: str | None = None,
+    pinned: dict[int, str] | None = None,
 ) -> MemoryItem:
-    """Project a row plus its retirement state and confidence into the API's shape."""
+    """Project a row plus its retirement state, pin state and confidence into the API's shape."""
     stamp = retired.get(row.id)
     return MemoryItem(
         id=row.id,
@@ -314,6 +323,7 @@ def _memory_item(
         last_recalled_at=row.last_recalled_at,
         retired=stamp is not None,
         retired_at=_parse_iso(stamp),
+        pinned=row.id in (pinned or {}),
         confidence=confidence,
         source_memory_ids=source_memory_ids or [],
         topic=topic,
@@ -438,6 +448,7 @@ async def list_memories(
                         pass
 
     retired = await memory_lifecycle.read_retired(db)
+    pinned = await memory_lifecycle.read_pinned(db)
     return MemoryListResponse(
         total=total,
         retired=await memory_lifecycle.count_retired(db),
@@ -448,6 +459,7 @@ async def list_memories(
                 row[1],
                 source_memory_ids=meta_map.get(row[0].id, ([], None))[0],
                 topic=meta_map.get(row[0].id, ([], None))[1],
+                pinned=pinned,
             )
             for row in rows
         ],
@@ -458,6 +470,109 @@ async def list_memories(
 # POST /api/hindsight/synthesize — bridge atomic memories to behavioral insights
 # ---------------------------------------------------------------------------
 
+_synthesis_jobs: dict[str, dict[str, Any]] = {}
+_latest_synthesis_job_id: str | None = None
+_synthesis_tasks: set[asyncio.Task[None]] = set()
+
+
+def _resolve_hindsight_store() -> Any | None:
+    """Return configured HindsightMemoryStore when enabled, else None."""
+    with suppress(Exception):
+        from spotify_ai.ai.embedding import EmbeddingService
+        from spotify_ai.ai.memory import (
+            HindsightMemoryStore,
+            MemoryStore,
+            build_memory_store,
+        )
+
+        store = build_memory_store(MemoryStore(embed_service=EmbeddingService()))
+        if isinstance(store, HindsightMemoryStore):
+            return store
+    return None
+
+
+async def _mirror_memory_to_hindsight(
+    row: ConversationMemory, *, pinned: bool = False
+) -> None:
+    """Best-effort mirror of an edited or pinned memory into Hindsight."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    store = _resolve_hindsight_store()
+    if store is None:
+        return
+    with suppress(Exception):
+        await asyncio.wait_for(
+            store._retain(
+                row.memory_text,
+                memory_id=int(row.id),
+                session_id=row.session_id or "global",
+                memory_type=row.memory_type,
+                sentiment_score=row.sentiment_score,
+                mood_tag=row.mood_tag,
+                pinned=pinned,
+            ),
+            timeout=3.0,
+        )
+
+
+async def _run_background_synthesis(
+    job_id: str,
+    *,
+    session_id: str,
+    min_cluster_size: int,
+    force: bool,
+    include_rebuild: bool,
+) -> None:
+    from spotify_ai.ai.memory.hindsight import (
+        prune_duplicate_boilerplate,
+        run_hindsight_synthesis,
+    )
+    from spotify_ai.ai.memory.rebuild import MemoryRebuilder
+    from spotify_ai.db.session import async_session_factory
+
+    job = _synthesis_jobs[job_id]
+    try:
+        store = _resolve_hindsight_store()
+        if include_rebuild:
+            job.update(progress_pct=15, stage="rebuilding")
+            rebuilder = MemoryRebuilder()
+            await rebuilder.run_semantic_consolidation(mirror_store=store)
+
+        def _on_progress(pct: int, stage: str) -> None:
+            job["progress_pct"] = pct
+            job["stage"] = stage
+
+        async with async_session_factory() as session:
+            job.update(progress_pct=35, stage="clustering")
+            await prune_duplicate_boilerplate(session)
+            results = await run_hindsight_synthesis(
+                session,
+                session_id=session_id,
+                min_cluster_size=min_cluster_size,
+                force=force,
+                store=store,
+                on_progress=_on_progress,
+            )
+            await session.commit()
+
+        mirrored = len(results) if store is not None else 0
+        job.update(
+            state="completed",
+            progress_pct=100,
+            stage="done",
+            insights_created=len(results),
+            mirrored_count=mirrored,
+            finished_at=datetime.now(UTC).isoformat(),
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Background Hindsight synthesis failed (job=%s)", job_id)
+        job.update(
+            state="failed",
+            stage="failed",
+            error=f"{type(exc).__name__}: {exc}",
+            finished_at=datetime.now(UTC).isoformat(),
+        )
+
 
 @router.post("/hindsight/synthesize", response_model=SynthesizeResponse)
 async def synthesize_hindsight(
@@ -466,21 +581,56 @@ async def synthesize_hindsight(
 ) -> SynthesizeResponse:
     """Synthesize atomic memories into higher-level behavioral patterns.
 
-    Deterministic fallback clustering guarantees HTTP 200 even when external
-    LLM providers are offline. Linkage metadata is stored in app_feedback.context
-    to maintain golden schema integrity.
+    With ``background=True``, starts a non-blocking job tracked via
+    ``GET /api/hindsight/synthesize/status``.
     """
+    global _latest_synthesis_job_id
     from spotify_ai.ai.memory.hindsight import run_hindsight_synthesis
 
     session_id = body.session_id if body and body.session_id else "global"
     min_cluster_size = body.min_cluster_size if body and body.min_cluster_size else 2
     force = body.force if body else False
+    background = bool(body.background) if body else False
+    include_rebuild = bool(body.include_rebuild) if body else False
+
+    if background:
+        job_id = uuid.uuid4().hex[:12]
+        _synthesis_jobs[job_id] = {
+            "job_id": job_id,
+            "state": "running",
+            "progress_pct": 5,
+            "stage": "starting",
+            "insights_created": 0,
+            "mirrored_count": 0,
+            "error": None,
+            "started_at": datetime.now(UTC).isoformat(),
+            "finished_at": None,
+        }
+        _latest_synthesis_job_id = job_id
+        task = asyncio.create_task(
+            _run_background_synthesis(
+                job_id,
+                session_id=session_id,
+                min_cluster_size=min_cluster_size,
+                force=force,
+                include_rebuild=include_rebuild,
+            )
+        )
+        _synthesis_tasks.add(task)
+        task.add_done_callback(_synthesis_tasks.discard)
+        return SynthesizeResponse(
+            status="running",
+            job_id=job_id,
+            insights_created=0,
+            synthesized_memories=[],
+        )
 
     results = await run_hindsight_synthesis(
         db,
         session_id=session_id,
         min_cluster_size=min_cluster_size,
         force=force,
+        store=_resolve_hindsight_store(),
     )
     items = [
         SynthesizedMemoryItem(
@@ -499,8 +649,64 @@ async def synthesize_hindsight(
     )
 
 
+@router.get("/hindsight/synthesize/status")
+async def synthesize_status(
+    job_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Poll the status of the current or specified background synthesis job."""
+    target_id = job_id or _latest_synthesis_job_id
+    if target_id and target_id in _synthesis_jobs:
+        return dict(_synthesis_jobs[target_id])
+    return {
+        "job_id": None,
+        "state": "idle",
+        "progress_pct": 0,
+        "stage": "idle",
+        "insights_created": 0,
+        "mirrored_count": 0,
+        "error": None,
+        "started_at": None,
+        "finished_at": None,
+    }
+
+
+@router.get("/hindsight/status")
+async def hindsight_status(
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Report Hindsight daemon reachability, bank counts, Postgres counts, and synthesis job."""
+    from spotify_ai.config.settings import Settings
+
+    settings = Settings()
+    store = _resolve_hindsight_store()
+    local_count = int(
+        (
+            await db.execute(select(func.count()).select_from(ConversationMemory))
+        ).scalar()
+        or 0
+    )
+    if store is not None:
+        health = await store.health_status()
+    else:
+        health = {
+            "enabled": False,
+            "reachable": False,
+            "url": settings.hindsight_url,
+            "bank": settings.hindsight_bank,
+            "bank_memories": None,
+            "error": "disabled",
+        }
+    return {
+        **health,
+        "local_memories": local_count,
+        "retired_memories": await memory_lifecycle.count_retired(db),
+        "pinned_memories": len(await memory_lifecycle.read_pinned(db)),
+        "synthesis": await synthesize_status(),
+    }
+
+
 # ---------------------------------------------------------------------------
-# PATCH /api/memory/{memory_id} — edit any owner-facing field
+# GET / PATCH / PIN / RETIRE / DELETE /api/memory/{memory_id}
 # ---------------------------------------------------------------------------
 
 
@@ -516,18 +722,25 @@ async def _load_memory(db: AsyncSession, memory_id: int) -> ConversationMemory:
     return row
 
 
+@router.get("/memory/{memory_id}", response_model=MemoryItem)
+async def get_memory(
+    memory_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> MemoryItem:
+    """Read one stored memory with retirement and pin state."""
+    row = await _load_memory(db, memory_id)
+    retired = await memory_lifecycle.read_retired(db)
+    pinned = await memory_lifecycle.read_pinned(db)
+    return _memory_item(row, retired, pinned=pinned)
+
+
 @router.patch("/memory/{memory_id}", response_model=MemoryItem)
 async def update_memory(
     memory_id: int,
     body: MemoryUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> MemoryItem:
-    """Edit a memory in place — the browser's "editable on a phone".
-
-    ``exclude_unset`` is load-bearing: without it a form that posts only the text
-    would blank the mood tag and reset the sentiment, which is data loss dressed
-    as a successful save.
-    """
+    """Edit a memory in place — and mirror edits to Hindsight when enabled."""
     row = await _load_memory(db, memory_id)
     fields = body.model_dump(exclude_unset=True)
     if "content" in fields and fields["content"] is not None:
@@ -540,7 +753,32 @@ async def update_memory(
         row.mood_tag = fields["mood_tag"]
     await db.flush()
     retired = await memory_lifecycle.read_retired(db)
-    return _memory_item(row, retired)
+    pinned = await memory_lifecycle.read_pinned(db)
+    await _mirror_memory_to_hindsight(row, pinned=row.id in pinned)
+    return _memory_item(row, retired, pinned=pinned)
+
+
+@router.post("/memory/{memory_id}/pin", response_model=MemoryItem)
+async def pin_memory(memory_id: int, db: AsyncSession = Depends(get_db)) -> MemoryItem:
+    """Pin a memory so it stays prioritized in chat recall."""
+    row = await _load_memory(db, memory_id)
+    await memory_lifecycle.set_pinned(db, memory_id, True)
+    retired = await memory_lifecycle.read_retired(db)
+    pinned = await memory_lifecycle.read_pinned(db)
+    await _mirror_memory_to_hindsight(row, pinned=True)
+    return _memory_item(row, retired, pinned=pinned)
+
+
+@router.post("/memory/{memory_id}/unpin", response_model=MemoryItem)
+async def unpin_memory(
+    memory_id: int, db: AsyncSession = Depends(get_db)
+) -> MemoryItem:
+    """Remove pin priority from a memory."""
+    row = await _load_memory(db, memory_id)
+    await memory_lifecycle.set_pinned(db, memory_id, False)
+    retired = await memory_lifecycle.read_retired(db)
+    pinned = await memory_lifecycle.read_pinned(db)
+    return _memory_item(row, retired, pinned=pinned)
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +793,11 @@ async def retire_memory(
     """Retire a memory: it stays stored and listed, and is never recalled again."""
     row = await _load_memory(db, memory_id)
     await memory_lifecycle.set_retired(db, memory_id, True)
-    return _memory_item(row, await memory_lifecycle.read_retired(db))
+    return _memory_item(
+        row,
+        await memory_lifecycle.read_retired(db),
+        pinned=await memory_lifecycle.read_pinned(db),
+    )
 
 
 @router.post("/memory/{memory_id}/restore", response_model=MemoryItem)
@@ -565,7 +807,11 @@ async def restore_memory(
     """Restore a retired memory to the recall set."""
     row = await _load_memory(db, memory_id)
     await memory_lifecycle.set_retired(db, memory_id, False)
-    return _memory_item(row, await memory_lifecycle.read_retired(db))
+    return _memory_item(
+        row,
+        await memory_lifecycle.read_retired(db),
+        pinned=await memory_lifecycle.read_pinned(db),
+    )
 
 
 # ---------------------------------------------------------------------------

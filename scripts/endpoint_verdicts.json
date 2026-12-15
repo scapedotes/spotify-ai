@@ -191,6 +191,13 @@
     "GET"
    ],
    "reason": "H-8 cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged. An operator or alerting read, not a page \u2014 the weekly digest renders its own cost line."
+  },
+  {
+   "path": "/api/ingest/sync-now",
+   "methods": [
+    "POST"
+   ],
+   "reason": "R1 manual ingest trigger for operators and scripts: key-only on purpose because the same-origin page exemption covers GET/HEAD only; the UI's Sync now button posts to /ingest-health/sync-now instead."
   }
  ]
 }

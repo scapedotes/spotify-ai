@@ -10,7 +10,7 @@
 <a class="app-status-pill" data-state="unknown" href="/settings#ingest"
    title="The ingest rail could not be read">
   <span class="app-status-dot" aria-hidden="true"></span>
-  Ingest unknown
+  <span class="app-status-text"><span class="app-status-lead">Ingest </span>unknown</span>
 </a>
 {% elif stale %}
 {# S5 · the pill's tooltip names the category *and* the real reason.  It is the
@@ -20,12 +20,12 @@
    data-root-cause="{{ stale[0].root_cause or 'unknown' }}"
    title="{{ pill_title if pill_title is defined and pill_title else (stale[0].reason or stale[0].label) }}">
   <span class="app-status-dot" aria-hidden="true"></span>
-  Ingest · {{ stale | length }} stale
+  <span class="app-status-text"><span class="app-status-lead">Ingest · </span>{{ stale | length }} stale</span>
 </a>
 {% else %}
 <a class="app-status-pill" data-state="ok" href="/settings#ingest"
    title="Every ingest category is inside its interval">
   <span class="app-status-dot" aria-hidden="true"></span>
-  Ingest live
+  <span class="app-status-text"><span class="app-status-lead">Ingest </span>live</span>
 </a>
 {% endif %}

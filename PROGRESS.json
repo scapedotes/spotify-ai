@@ -1,8 +1,8 @@
 {
   "campaign": "spotrecap.cloud Overhaul & Mobile PWA Transformation",
-  "phase": "Phase 1 Complete — 6-Track Full-Stack Overhaul Deployed & Verified",
-  "wave": "overhaul-r1-r7",
-  "updated_at": "2026-11-10T23:25:00Z",
+  "phase": "Phase 1 Complete \u2014 6-Track Full-Stack Overhaul Deployed & Verified",
+  "wave": "overhaul-r1-r7 + wave4-mobile-android + mobile-parity-pass",
+  "updated_at": "2026-12-15T01:40:00Z",
   "critic_score": "9.0/10",
   "critic_target": 8.5,
   "total_tasks": 20,
@@ -11,7 +11,7 @@
   "percent_complete": 100,
   "narrative": {
     "done": [
-      "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1–R7) at 5% progress and verified Telegram heartbeat daemon",
+      "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1\u2013R7) at 5% progress and verified Telegram heartbeat daemon",
       "[R2-1] Verified PWA manifest (standalone, shortcuts, maskable icons) and bumped Service Worker CACHE_VERSION='7' with offline app-shell caching",
       "[R2-2] Enforced mobile viewport ergonomics: 100dvh min-height, safe-area-inset-bottom, overflow-x hidden on html & body, >=44px tap targets, >=16px mobile inputs (no iOS zoom)",
       "[R2-3] Implemented 60fps spring transitions (translate3d, cubic-bezier(0.34, 1.56, 0.64, 1)), animated pill segmented control layoutId sliding indicator, and staggered list entrances",
@@ -30,11 +30,21 @@
       "[R4-2] Refactored You tab into 3 segmented views (Unified Timeline, Hindsight Insights, Raw Memory Vault) with mobile bottom-sheet modal (#memory-editor-sheet) satisfying UI Rubric Blocker 1",
       "[R4-3] Fixed sentiment score and timestamp badge spacing to eliminate text concatenation artifacts with .mem-sep and .mem-sentiment-badge styling",
       "[R6-1] Executed automated headless browser verification across mobile (390x844) and desktop (1440x900) viewports with zero horizontal overflow, 0 page errors, and 0 console errors",
-      "[R6-2] Ran adversarial critic loop and authored CRITIC_REPORT.md achieving 9.0/10 independent score with zero blockers across all 8 UI rubric criteria, deployed live to AWS EC2, and verified over HTTPS"
+      "[R6-2] Ran adversarial critic loop and authored CRITIC_REPORT.md achieving 9.0/10 independent score with zero blockers across all 8 UI rubric criteria, deployed live to AWS EC2, and verified over HTTPS",
+      "[M6-1] Completed Wave 4 mobile/Android pass: visualViewport keyboard, mediaSession controls, PWA share target, swipe gestures, ETag/304 adaptive polling",
+      "[M6-2] Offloaded synchronous Spotify player/token HTTP calls to the threadpool, eliminating event-loop stalls (settings 5.2s -> 0.3s, navigation <1s)",
+      "[M6-3] Fixed mobile chat play bar two-row layout, Time-machine form/actions/timestamp, ingest pill header compaction, 16px inputs, railbar overflow, restored mobile Sign out",
+      "[M6-4] Verified 24 pages in headless Chromium at 390x844 and 375x667 with zero horizontal overflow, zero out-of-scroll overflow elements, zero sub-16px inputs",
+      "[M6-5] Fixed deterministic test-sync gaps (migration 023 list, /api/ingest/sync-now disposition, image-hygiene false positive) and documented PROGRESS_REPORT.md"
     ],
-    "working": [],
+    "working": [
+      "Deploy feat/hindsight-runtime-llm to AWS EC2 and re-verify on https://spotrecap.cloud/",
+      "Provide local Postgres test-fixture credentials so DB-backed test modules run green"
+    ],
     "next": [
-      "Production maintenance and live monitoring on https://spotrecap.cloud/"
+      "Production maintenance and live monitoring on https://spotrecap.cloud/",
+      "Real-device Android chrome pass (install prompt, media session, share target)",
+      "Resolve Appwrite broker HTTP 402 so live token refresh uses the broker"
     ]
   },
   "roles": {

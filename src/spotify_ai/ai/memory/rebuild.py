@@ -616,6 +616,81 @@ class MemoryRebuilder:
         )
         return report
 
+    async def derive_semantic_candidates(self, session: Any) -> list[Candidate]:
+        """Distill Extended History, User Playlists, and Liked Songs into high-signal memories.
+
+        Each source query runs inside a savepoint and degrades cleanly to ``[]`` on
+        minimal schemas (such as F-7's 7-table scratch fixture) or empty tables.
+        """
+        candidates: list[Candidate] = []
+        candidates.extend(
+            await _consolidate_extended_history(session, self._table_session_id)
+        )
+        candidates.extend(await _consolidate_playlists(session, self._table_session_id))
+        candidates.extend(
+            await _consolidate_liked_songs(session, self._table_session_id)
+        )
+        return candidates
+
+    async def run_semantic_consolidation(
+        self,
+        *,
+        dry_run: bool = False,
+        mirror_store: Any = None,
+    ) -> RebuildReport:
+        """Consolidate all three core listening sources into Postgres and mirror to Hindsight."""
+        report = RebuildReport(dry_run=dry_run)
+        candidates: list[Candidate] = []
+        existing: set[str] = set()
+        async with self._session_factory() as session:
+            candidates = await self.derive_semantic_candidates(session)
+            report.candidates = len(candidates)
+            existing = await self.existing_keys(session)
+            res = await session.execute(
+                text("SELECT memory_text FROM conversation_memory")
+            )
+            existing_texts = {
+                " ".join(str(row[0]).lower().split())
+                for row in res.fetchall()
+                if row[0]
+            }
+
+        written_payloads: list[dict[str, Any]] = []
+        for candidate in candidates:
+            key = dedupe_key(candidate)
+            norm_text = " ".join(candidate.memory_text.lower().split())
+            if (key and key in existing) or norm_text in existing_texts:
+                report.already_present += 1
+                continue
+            if dry_run:
+                report.written += 1
+                continue
+            memory_id = await self._write_back.remember(candidate)
+            if memory_id is None:
+                report.failed += 1
+                report.errors.append(f"{candidate.rule}: write failed")
+            else:
+                report.written += 1
+                if key:
+                    existing.add(key)
+                existing_texts.add(norm_text)
+                written_payloads.append(
+                    {
+                        "id": memory_id,
+                        "session_id": candidate.session_id,
+                        "memory_type": candidate.memory_type,
+                        "memory_text": candidate.memory_text,
+                        "topic": candidate.rule,
+                    }
+                )
+
+        if not dry_run and mirror_store is not None and written_payloads:
+            mirror_fn = getattr(mirror_store, "mirror_batch", None)
+            if callable(mirror_fn):
+                await mirror_fn(written_payloads)
+
+        return report
+
     # ── reads ───────────────────────────────────────────────────────────────
 
     async def _read(
@@ -986,3 +1061,483 @@ def _default_embedder() -> Any:
     from spotify_ai.ai.embedding import EmbeddingService
 
     return EmbeddingService()
+
+
+# ── 3-source holistic semantic consolidators ──────────────────────────────────
+
+
+async def _safe_fetchall(session: Any, sql: str) -> list[Any]:
+    """Execute *sql* inside a savepoint so missing optional tables never abort."""
+    try:
+        async with session.begin_nested():
+            res = await session.execute(text(sql))
+            return list(res.fetchall())
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _semantic_candidate(
+    *,
+    session_id: str,
+    rule: str,
+    key_suffix: str,
+    memory_type: str,
+    memory_text: str,
+    confidence: float,
+    note: str,
+    now: datetime,
+    details: dict[str, Any] | None = None,
+) -> Candidate:
+    full_details = {**(details or {}), DEDUPE_KEY_DETAIL: f"{rule}:{key_suffix}"}
+    return Candidate(
+        source=MemorySource.INGEST,
+        memory_type=memory_type,
+        memory_text=memory_text,
+        confidence=confidence,
+        rule=rule,
+        note=note,
+        details=full_details,
+        session_id=session_id,
+        observed_at=now,
+    )
+
+
+async def _consolidate_extended_history(
+    session: Any, session_id: str
+) -> list[Candidate]:
+    """Distill Extended Listening History into core artists, eras, clock, loyalty & seasons."""
+    now = datetime.now(UTC)
+    out: list[Candidate] = []
+
+    span_rows = await _safe_fetchall(
+        session,
+        """
+        SELECT count(*) AS plays,
+               count(DISTINCT lh.track_id) AS tracks,
+               min(lh.ts) AS first_ts,
+               max(lh.ts) AS last_ts,
+               round(sum(COALESCE(lh.ms_played, 0)) / 3600000.0) AS hours
+        FROM listening_history lh
+        """,
+    )
+    if span_rows and int(span_rows[0][0] or 0) > 0:
+        plays, n_tracks, first_ts, last_ts, hours = span_rows[0]
+        first_y = first_ts.year if hasattr(first_ts, "year") else str(first_ts)[:4]
+        last_y = last_ts.year if hasattr(last_ts, "year") else str(last_ts)[:4]
+        top_artists = await _safe_fetchall(
+            session,
+            """
+            SELECT ar.name, count(*) AS plays,
+                   round(sum(COALESCE(lh.ms_played, 0)) / 3600000.0) AS hrs
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            JOIN artists ar ON ar.id = t.artist_id
+            WHERE ar.name IS NOT NULL AND ar.name <> 'Unknown Artist'
+            GROUP BY ar.name
+            ORDER BY plays DESC
+            LIMIT 8
+            """,
+        )
+        artist_str = ", ".join(
+            f"{name} ({int(p):,} plays / {int(h or 0)}h)"
+            for name, p, h in top_artists[:6]
+        )
+        text_summary = (
+            f"Extended listening history timeline spans {first_y}–{last_y} with "
+            f"{int(plays):,} total plays (~{int(hours or 0):,} hours across {int(n_tracks):,} distinct tracks). "
+            + (f"Core all-time anchor artists: {artist_str}." if artist_str else "")
+        )
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.history.core",
+                key_suffix="all_time_pillars",
+                memory_type="preference",
+                memory_text=text_summary,
+                confidence=0.92,
+                note="Aggregated lifetime span and top anchor artists from extended listening_history.",
+                now=now,
+            )
+        )
+
+    # Era arcs by 3-year blocks / distinct active years
+    era_rows = await _safe_fetchall(
+        session,
+        """
+        WITH yr_art AS (
+            SELECT extract(year FROM lh.ts)::int AS yr,
+                   ar.name AS artist,
+                   count(*) AS plays,
+                   row_number() OVER (
+                       PARTITION BY extract(year FROM lh.ts)::int
+                       ORDER BY count(*) DESC, ar.name
+                   ) AS rn
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            JOIN artists ar ON ar.id = t.artist_id
+            WHERE ar.name IS NOT NULL AND ar.name <> 'Unknown Artist'
+            GROUP BY 1, 2
+        ),
+        yr_tot AS (
+            SELECT extract(year FROM ts)::int AS yr, count(*) AS total_plays
+            FROM listening_history
+            GROUP BY 1
+        )
+        SELECT yt.yr, yt.total_plays,
+               string_agg(ya.artist || ' (' || ya.plays || ')', ', ' ORDER BY ya.rn) AS top_artists
+        FROM yr_tot yt
+        LEFT JOIN yr_art ya ON ya.yr = yt.yr AND ya.rn <= 3
+        WHERE yt.total_plays >= 20
+        GROUP BY yt.yr, yt.total_plays
+        ORDER BY yt.yr DESC
+        LIMIT 12
+        """,
+    )
+    if era_rows:
+        # Group recent/notable years into concise chunks of 3 years each so queries on any year/era hit cleanly
+        for i in range(0, len(era_rows), 3):
+            chunk = era_rows[i : i + 3]
+            yrs = [str(int(r[0])) for r in chunk]
+            era_desc = "; ".join(
+                f"{int(yr)} ({int(tp):,} plays — {tops})"
+                for yr, tp, tops in chunk
+                if tops
+            )
+            if era_desc:
+                out.append(
+                    _semantic_candidate(
+                        session_id=session_id,
+                        rule="semantic.history.era",
+                        key_suffix=f"era_{'_'.join(yrs)}",
+                        memory_type="observation",
+                        memory_text=f"Listening era arc ({', '.join(yrs)}): {era_desc}.",
+                        confidence=0.88,
+                        note=f"Yearly top-artist era digest for {', '.join(yrs)}.",
+                        now=now,
+                    )
+                )
+
+    # Listening clock & weekend vs weekday habits
+    clock_rows = await _safe_fetchall(
+        session,
+        """
+        SELECT CASE
+                 WHEN extract(hour FROM ts) BETWEEN 0 AND 5 THEN 'Late-night (00-05)'
+                 WHEN extract(hour FROM ts) BETWEEN 6 AND 11 THEN 'Morning (06-11)'
+                 WHEN extract(hour FROM ts) BETWEEN 12 AND 17 THEN 'Afternoon (12-17)'
+                 ELSE 'Evening (18-23)'
+               END AS slot,
+               count(*) AS plays
+        FROM listening_history
+        GROUP BY 1
+        ORDER BY plays DESC
+        """,
+    )
+    if clock_rows:
+        total_clock = sum(int(r[1]) for r in clock_rows) or 1
+        clock_desc = ", ".join(
+            f"{slot}: {100.0 * int(cnt) / total_clock:.0f}%" for slot, cnt in clock_rows
+        )
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.history.clock",
+                key_suffix="daily_rhythm",
+                memory_type="observation",
+                memory_text=f"Listening clock habits across the day: {clock_desc}.",
+                confidence=0.85,
+                note="Time-of-day distribution computed across listening_history.",
+                now=now,
+            )
+        )
+
+    # Repeat-vs-skip loyalty signals
+    repeat_rows = await _safe_fetchall(
+        session,
+        """
+        SELECT t.name, ar.name AS artist,
+               count(*) AS plays,
+               avg(CASE WHEN lh.skipped IS TRUE THEN 1.0 ELSE 0.0 END) AS skip_rate
+        FROM listening_history lh
+        JOIN tracks t ON t.id = lh.track_id
+        JOIN artists ar ON ar.id = t.artist_id
+        GROUP BY t.id, t.name, ar.name
+        HAVING count(*) >= 10 AND avg(CASE WHEN lh.skipped IS TRUE THEN 1.0 ELSE 0.0 END) <= 0.15
+        ORDER BY plays DESC
+        LIMIT 8
+        """,
+    )
+    if repeat_rows:
+        rep_str = ", ".join(
+            f"{trk} by {art} ({int(pl)} plays, {100 * (1 - float(sr)):.0f}% completion)"
+            for trk, art, pl, sr in repeat_rows[:6]
+        )
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.history.loyalty",
+                key_suffix="repeat_favorites",
+                memory_type="preference",
+                memory_text=f"High-completion repeat favorites with low skip rates: {rep_str}.",
+                confidence=0.90,
+                note="Tracks with high play count and <=15% skip rate from extended history.",
+                now=now,
+            )
+        )
+
+    # Seasonal listening shifts
+    season_rows = await _safe_fetchall(
+        session,
+        """
+        WITH s_art AS (
+            SELECT CASE
+                     WHEN extract(month FROM lh.ts) IN (12, 1, 2) THEN 'Winter'
+                     WHEN extract(month FROM lh.ts) IN (3, 4, 5) THEN 'Spring'
+                     WHEN extract(month FROM lh.ts) IN (6, 7, 8) THEN 'Summer'
+                     ELSE 'Autumn'
+                   END AS season,
+                   ar.name AS artist,
+                   count(*) AS plays,
+                   row_number() OVER (
+                       PARTITION BY CASE
+                         WHEN extract(month FROM lh.ts) IN (12, 1, 2) THEN 'Winter'
+                         WHEN extract(month FROM lh.ts) IN (3, 4, 5) THEN 'Spring'
+                         WHEN extract(month FROM lh.ts) IN (6, 7, 8) THEN 'Summer'
+                         ELSE 'Autumn'
+                       END
+                       ORDER BY count(*) DESC
+                   ) AS rn
+            FROM listening_history lh
+            JOIN tracks t ON t.id = lh.track_id
+            JOIN artists ar ON ar.id = t.artist_id
+            WHERE ar.name IS NOT NULL AND ar.name <> 'Unknown Artist'
+            GROUP BY 1, 2
+        )
+        SELECT season, string_agg(artist, ', ' ORDER BY rn)
+        FROM s_art
+        WHERE rn <= 3
+        GROUP BY season
+        """,
+    )
+    if season_rows:
+        s_str = "; ".join(f"{season}: {arts}" for season, arts in season_rows if arts)
+        if s_str:
+            out.append(
+                _semantic_candidate(
+                    session_id=session_id,
+                    rule="semantic.history.seasons",
+                    key_suffix="seasonal_shifts",
+                    memory_type="observation",
+                    memory_text=f"Seasonal listening shifts across extended history: {s_str}.",
+                    confidence=0.84,
+                    note="Top artists per meteorological season in listening_history.",
+                    now=now,
+                )
+            )
+    return out
+
+
+async def _consolidate_playlists(session: Any, session_id: str) -> list[Candidate]:
+    """Distill User Playlists and curatorship patterns into semantic memories."""
+    now = datetime.now(UTC)
+    out: list[Candidate] = []
+
+    overview = await _safe_fetchall(
+        session,
+        "SELECT count(*), COALESCE(sum(track_count), 0) FROM user_playlists",
+    )
+    if not overview or int(overview[0][0] or 0) == 0:
+        return out
+
+    pl_count, total_tracks = int(overview[0][0]), int(overview[0][1] or 0)
+    top_pls = await _safe_fetchall(
+        session,
+        """
+        SELECT up.id, up.name, up.track_count
+        FROM user_playlists up
+        ORDER BY up.track_count DESC, up.name ASC
+        LIMIT 8
+        """,
+    )
+    pl_names = ", ".join(f"{name} ({int(cnt)} tracks)" for _, name, cnt in top_pls[:6])
+    out.append(
+        _semantic_candidate(
+            session_id=session_id,
+            rule="semantic.playlists.overview",
+            key_suffix="curatorship",
+            memory_type="observation",
+            memory_text=(
+                f"Playlist curatorship spans {pl_count} curated playlists totaling "
+                f"{total_tracks:,} playlist track entries; largest collections include {pl_names}."
+            ),
+            confidence=0.90,
+            note="Curated playlist portfolio overview from user_playlists.",
+            now=now,
+        )
+    )
+
+    cross_artists = await _safe_fetchall(
+        session,
+        """
+        SELECT ar.name, count(DISTINCT pt.playlist_id) AS pl_cnt, count(*) AS appearances
+        FROM playlist_tracks pt
+        JOIN tracks t ON t.id = pt.track_id
+        JOIN artists ar ON ar.id = t.artist_id
+        WHERE ar.name IS NOT NULL AND ar.name <> 'Unknown Artist'
+        GROUP BY ar.name
+        HAVING count(DISTINCT pt.playlist_id) >= 3
+        ORDER BY pl_cnt DESC, appearances DESC
+        LIMIT 8
+        """,
+    )
+    if cross_artists:
+        ca_str = ", ".join(
+            f"{name} ({int(pc)} playlists)" for name, pc, _ in cross_artists
+        )
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.playlists.anchors",
+                key_suffix="cross_playlist_artists",
+                memory_type="preference",
+                memory_text=f"Recurring playlist curatorship anchors appearing across multiple playlists: {ca_str}.",
+                confidence=0.89,
+                note="Artists appearing across the greatest number of distinct curated playlists.",
+                now=now,
+            )
+        )
+
+    for pl_id, pl_name, pl_tracks in top_pls[:5]:
+        pl_arts = await _safe_fetchall(
+            session,
+            f"""
+            SELECT ar.name, count(*) AS c
+            FROM playlist_tracks pt
+            JOIN tracks t ON t.id = pt.track_id
+            JOIN artists ar ON ar.id = t.artist_id
+            WHERE pt.playlist_id = {int(pl_id)} AND ar.name IS NOT NULL
+            GROUP BY ar.name
+            ORDER BY c DESC
+            LIMIT 5
+            """,
+        )
+        if pl_arts:
+            arts = ", ".join(f"{a} ({int(c)})" for a, c in pl_arts)
+            out.append(
+                _semantic_candidate(
+                    session_id=session_id,
+                    rule="semantic.playlists.theme",
+                    key_suffix=f"pl_{int(pl_id)}",
+                    memory_type="preference",
+                    memory_text=(
+                        f"Curated playlist '{pl_name}' ({int(pl_tracks)} tracks) features core artists: {arts}."
+                    ),
+                    confidence=0.86,
+                    note=f"Per-playlist artist theme extracted for playlist id={pl_id}.",
+                    now=now,
+                )
+            )
+    return out
+
+
+async def _consolidate_liked_songs(session: Any, session_id: str) -> list[Candidate]:
+    """Distill Liked Songs into permanent artist, genre, and sonic anchor memories."""
+    now = datetime.now(UTC)
+    out: list[Candidate] = []
+
+    liked_cnt_rows = await _safe_fetchall(session, "SELECT count(*) FROM saved_tracks")
+    if not liked_cnt_rows or int(liked_cnt_rows[0][0] or 0) == 0:
+        return out
+    liked_total = int(liked_cnt_rows[0][0])
+
+    top_liked_artists = await _safe_fetchall(
+        session,
+        """
+        SELECT ar.name, count(*) AS cnt
+        FROM saved_tracks st
+        JOIN tracks t ON t.id = st.track_id
+        JOIN artists ar ON ar.id = t.artist_id
+        WHERE ar.name IS NOT NULL AND ar.name <> 'Unknown Artist'
+        GROUP BY ar.name
+        ORDER BY cnt DESC
+        LIMIT 10
+        """,
+    )
+    if top_liked_artists:
+        la_str = ", ".join(
+            f"{name} ({int(cnt)})" for name, cnt in top_liked_artists[:8]
+        )
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.likes.artists",
+                key_suffix="permanent_anchors",
+                memory_type="preference",
+                memory_text=(
+                    f"Liked Songs library holds {liked_total:,} permanent saved tracks anchored by artists: {la_str}."
+                ),
+                confidence=0.94,
+                note="High-confidence permanent favorite artists derived from saved_tracks.",
+                now=now,
+            )
+        )
+
+    genre_rows = await _safe_fetchall(
+        session,
+        """
+        SELECT g.genre, count(*) AS cnt
+        FROM saved_tracks st
+        JOIN tracks t ON t.id = st.track_id
+        JOIN artists ar ON ar.id = t.artist_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(ar.genres, '[]'::jsonb)) AS g(genre)
+        GROUP BY g.genre
+        ORDER BY cnt DESC
+        LIMIT 10
+        """,
+    )
+    if genre_rows:
+        g_str = ", ".join(f"{g} ({int(c)})" for g, c in genre_rows[:8])
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.likes.genres",
+                key_suffix="liked_genres",
+                memory_type="preference",
+                memory_text=f"Dominant genres across Liked Songs catalog: {g_str}.",
+                confidence=0.90,
+                note="Artist genre distribution across saved_tracks.",
+                now=now,
+            )
+        )
+
+    feature_rows = await _safe_fetchall(
+        session,
+        """
+        SELECT count(*) AS n,
+               round(avg(tf.energy)::numeric, 2),
+               round(avg(tf.valence)::numeric, 2),
+               round(avg(tf.danceability)::numeric, 2),
+               round(avg(tf.acousticness)::numeric, 2),
+               round(avg(tf.tempo)::numeric, 0)
+        FROM saved_tracks st
+        JOIN track_features tf ON tf.track_id = st.track_id
+        """,
+    )
+    if feature_rows and int(feature_rows[0][0] or 0) > 0:
+        cnt, en, val, dan, aco, tmp = feature_rows[0]
+        out.append(
+            _semantic_candidate(
+                session_id=session_id,
+                rule="semantic.likes.sound",
+                key_suffix="audio_profile",
+                memory_type="observation",
+                memory_text=(
+                    f"Sonic profile across {int(cnt):,} Liked Songs: energy {en}, valence {val}, "
+                    f"danceability {dan}, acousticness {aco}, average tempo ~{tmp} BPM."
+                ),
+                confidence=0.87,
+                note="Mean audio features across Liked Songs.",
+                now=now,
+            )
+        )
+    return out

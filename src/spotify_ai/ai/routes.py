@@ -40,7 +40,12 @@ from sse_starlette.sse import EventSourceResponse
 from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.ai.context import ConversationManager
 from spotify_ai.ai.embedding import EmbeddingService
-from spotify_ai.ai.memory import MemoryExtractor, MemoryInjector, MemoryStore
+from spotify_ai.ai.memory import (
+    MemoryExtractor,
+    MemoryInjector,
+    MemoryStore,
+    build_memory_store,
+)
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.memory.hindsight import HindsightMemoryStore
 from spotify_ai.ai.recommender import HybridRecommender
@@ -122,6 +127,14 @@ async def _read_retired_memories() -> dict[int, str]:
         return await memory_lifecycle.read_retired(session)
 
 
+async def _read_pinned_memories() -> dict[int, str]:
+    """Read the owner's pinned memory timestamps on a short-lived session."""
+    from spotify_ai.db.session import async_session_factory
+
+    async with async_session_factory() as session:
+        return await memory_lifecycle.read_pinned(session)
+
+
 def create_chat_services() -> ChatServices:
     """Construct all AI services, respecting the dependency chain.
 
@@ -142,21 +155,9 @@ def create_chat_services() -> ChatServices:
 
     embed_service = EmbeddingService()
     local_store = MemoryStore(embed_service=embed_service)
-    # Hindsight answers recall and mirrors writes when it is configured; with
-    # ``HINDSIGHT_URL`` unset this is the plain Postgres store.
+    # Hindsight is the default memory backend; falls back gracefully to Postgres.
     settings = Settings()
-    memory_store: MemoryStore | HindsightMemoryStore = local_store
-    if settings.hindsight_url.strip():
-        memory_store = HindsightMemoryStore(
-            local_store,
-            url=settings.hindsight_url,
-            bank=settings.hindsight_bank,
-        )
-        logger.info(
-            "hindsight memory enabled (url=%s bank=%s)",
-            settings.hindsight_url,
-            settings.hindsight_bank,
-        )
+    memory_store = build_memory_store(local_store, settings=settings)
     # Memory extraction is bulk, post-turn work — it belongs on the background
     # rail so it never competes with the interactive chat model.
     memory_extractor = MemoryExtractor(
@@ -165,6 +166,7 @@ def create_chat_services() -> ChatServices:
     memory_injector = MemoryInjector(
         memory_store=memory_store,
         retirement=_read_retired_memories,
+        pinned=_read_pinned_memories,
     )
 
     engine = NaturalLanguageQueryEngine(llm=llm)
@@ -471,12 +473,20 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # that does not know it yet — and a client that does know one the
                 # server has not shipped yet simply never sees it.
                 artifact = getattr(handler_result, "artifact", None)
+                artifacts_to_emit: list[dict[str, Any]] = []
                 if isinstance(artifact, dict):
-                    artifact_type = artifact.get("type")
+                    artifacts_to_emit.append(artifact)
+                extra_artifacts = getattr(handler_result, "extra_artifacts", None)
+                if isinstance(extra_artifacts, (list, tuple)):
+                    artifacts_to_emit.extend(
+                        item for item in extra_artifacts if isinstance(item, dict)
+                    )
+                for item in artifacts_to_emit:
+                    artifact_type = item.get("type")
                     if artifact_type in ARTIFACT_EVENT_TYPES:
                         lifecycle.record_message()
                         global_telemetry.track_sse_message()
-                        yield _sse_event(artifact_type, json.dumps(artifact))
+                        yield _sse_event(artifact_type, json.dumps(item))
 
                 # Step 2: Generate natural language response.
                 # Some handlers (e.g. SQLQueryHandler) already produce a final
@@ -500,6 +510,19 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     lifecycle.record_message()
                     global_telemetry.track_sse_message()
                     yield _sse_event("memory_used", json.dumps(used))
+
+                telemetry_fn = getattr(injector, "recall_telemetry", None)
+                if callable(telemetry_fn):
+                    try:
+                        telemetry = telemetry_fn()
+                        if isinstance(telemetry, dict) and isinstance(
+                            telemetry.get("source"), str
+                        ):
+                            lifecycle.record_message()
+                            global_telemetry.track_sse_message()
+                            yield _sse_event("memory_status", json.dumps(telemetry))
+                    except Exception:  # noqa: BLE001 — telemetry never breaks reply
+                        pass
 
                 # Record the turn in memory (prompt context) and durably (history UI)
                 active_provider = getattr(svc.llm, "_active_provider", None)
@@ -800,7 +823,7 @@ async def delete_chat_session(session_id: str) -> dict[str, Any]:
 #: event.  A closed list on purpose: an artifact type nobody renders is a silent
 #: no-op in the client, and an open list would let a handler's typo become a
 #: stream event no code path has ever tested.
-ARTIFACT_EVENT_TYPES = frozenset({"playlist", "player"})
+ARTIFACT_EVENT_TYPES = frozenset({"playlist", "player", "tracks"})
 
 
 async def _used_memories(injector: Any) -> dict[str, Any] | None:

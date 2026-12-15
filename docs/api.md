@@ -135,6 +135,7 @@ complete: a key-only path that is neither in the disposition record nor here fai
 | `GET` `/api/system/traces` | `I-13` observability: the in-process request-trace ring, an operator read |
 | `GET` `/api/system/trace/{correlation_id}` | `I-13` observability: one trace by correlation id |
 | `GET` `/api/system/cost` | `H-8` cost guardrail: the month's spend against the budget, which thresholds have fired and whether the brake is engaged — an operator/alerting read; the weekly digest renders its own cost line |
+| `POST` `/api/ingest/sync-now` | `R1` manual ingest trigger for operators and scripts; key-only because the same-origin exemption covers GET/HEAD only, and the UI's Sync now button posts to `/ingest-health/sync-now` instead |
 
 ## 5. The live player and the chat's action surface — 5 player paths
 

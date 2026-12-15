@@ -51,6 +51,7 @@ ROLLBACK_NAMES = {
     "017_lyrics_cache_rollback.sql",
     "021_data_lifecycle_rollback.sql",
     "022_memory_lifecycle_rollback.sql",
+    "023_spotify_account_rollback.sql",
 }
 
 
@@ -148,6 +149,7 @@ class TestOrderingRule:
             "017_lyrics_cache.sql",
             "021_data_lifecycle.sql",
             "022_memory_lifecycle.sql",
+            "023_spotify_account.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:

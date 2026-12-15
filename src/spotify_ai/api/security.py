@@ -48,6 +48,7 @@ UI_API_PREFIXES = (
     "/api/feedback/",  # recommend.html — thumbs up/down
     "/api/insights/",  # insights.html — mood journey, sessions, vibe search
     "/api/memory",  # memory.html — RAG memory browser
+    "/api/hindsight/",  # memory.html & chat — Hindsight background synthesis & status
     "/api/quiz/",  # quiz.html — questions, submit, export
     "/api/compatibility/",  # compatibility.html — compare, blend
     "/api/cultural/",  # cultural.html — references, scrape-now
@@ -55,7 +56,7 @@ UI_API_PREFIXES = (
     "/api/enrich",  # dashboard.html — enrichment status/history/trigger
     "/api/export",  # explore.html — CSV export of the current view
     "/api/search",  # insights.html — the library header's one search field (E-9)
-    "/api/spotify/playlists/",  # recommend.html — playlist export and sync
+    "/api/spotify/playlists",  # recommend & player — playlist list, export, create, add tracks
     # S2 · the live player: player.js polls state, sends commands, fetches
     # the drawer's local audio features and the SDK token.  Page-owned, so a
     # proven same-origin browser call carries no key (a key would be in the HTML).

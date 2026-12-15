@@ -33,6 +33,133 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
 
 
+def _is_forbidden_model(model: str) -> bool:
+    """Block retired/disallowed Azure or gpt-4.1 model routes."""
+    low = (model or "").strip().lower()
+    return (
+        low.startswith("gpt-4.1")
+        or "/gpt-4.1" in low
+        or low.startswith("azure")
+        or low.startswith("az6/")
+    )
+
+
+def _normalize_tools(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Normalise Anthropic-style or OpenAI-style tool schemas to OpenAI wire format."""
+    normalised: List[Dict[str, Any]] = []
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("type") == "function" and isinstance(tool.get("function"), dict):
+            fn = tool["function"]
+            normalised.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": fn.get("name", ""),
+                        "description": fn.get("description", ""),
+                        "parameters": fn.get("parameters")
+                        or {"type": "object", "properties": {}},
+                    },
+                }
+            )
+            continue
+        name = tool.get("name", "")
+        if not name:
+            continue
+        params = (
+            tool.get("input_schema")
+            or tool.get("parameters")
+            or {"type": "object", "properties": {}}
+        )
+        normalised.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": tool.get("description", ""),
+                    "parameters": params,
+                },
+            }
+        )
+    return normalised
+
+
+def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Translate Anthropic ``tool_use`` / ``tool_result`` blocks into OpenAI wire messages."""
+    wire: List[Dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role", "user")
+        content = msg.get("content")
+        if not isinstance(content, list):
+            wire.append(dict(msg))
+            continue
+
+        # Tool result list from a user turn becomes one OpenAI ``tool`` message per block.
+        tool_results = [
+            b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"
+        ]
+        if role == "user" and tool_results:
+            for block in tool_results:
+                raw_content = block.get("content", "")
+                if not isinstance(raw_content, str):
+                    raw_content = json.dumps(raw_content, default=str)
+                wire.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": block.get("tool_use_id") or block.get("id", ""),
+                        "content": raw_content,
+                    }
+                )
+            text_tail = "\n".join(
+                b.get("text", "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
+            )
+            if text_tail:
+                wire.append({"role": "user", "content": text_tail})
+            continue
+
+        # Assistant block list with ``tool_use`` becomes assistant ``content`` + ``tool_calls``.
+        tool_uses = [
+            b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"
+        ]
+        if role == "assistant" and tool_uses:
+            texts = [
+                b.get("text", "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
+            ]
+            oai_calls = [
+                {
+                    "id": b.get("id", ""),
+                    "type": "function",
+                    "function": {
+                        "name": b.get("name", ""),
+                        "arguments": json.dumps(b.get("input") or {}),
+                    },
+                }
+                for b in tool_uses
+            ]
+            wire.append(
+                {
+                    "role": "assistant",
+                    "content": "\n".join(texts) if texts else "",
+                    "tool_calls": oai_calls,
+                }
+            )
+            continue
+
+        # Generic list of text/mixed blocks -> concatenate text segments.
+        joined = "\n".join(
+            b.get("text", "") if isinstance(b, dict) else str(b) for b in content
+        ).strip()
+        wire.append({"role": role, "content": joined})
+    return wire
+
+
 class OpenAICompatibleConfig:
     """Configuration for a single OpenAI-compatible rail."""
 
@@ -93,6 +220,19 @@ class OpenAICompatibleClient(LLMClient):
             extra_headers=cfg.get("fallback_extra_headers"),
             label=cfg.get("fallback_label") or "fallback",
         )
+        self._extra_rails: List[OpenAICompatibleConfig] = []
+        for idx, extra in enumerate(cfg.get("fallback_rails") or ()):
+            if not isinstance(extra, dict):
+                continue
+            self._extra_rails.append(
+                OpenAICompatibleConfig(
+                    base_url=extra.get("base_url", ""),
+                    api_key=extra.get("api_key", ""),
+                    model=extra.get("model", ""),
+                    extra_headers=extra.get("extra_headers"),
+                    label=extra.get("label") or f"fallback-{idx + 2}",
+                )
+            )
         self._client: Optional[httpx.AsyncClient] = cfg.get("http_client")
         self._owns_client = self._client is None
         self._active_provider = ""
@@ -106,7 +246,17 @@ class OpenAICompatibleClient(LLMClient):
         return self._client
 
     def _rails(self) -> List[OpenAICompatibleConfig]:
-        rails = [r for r in (self._primary, self._fallback) if r.enabled]
+        candidates = [self._primary, self._fallback, *self._extra_rails]
+        rails: List[OpenAICompatibleConfig] = []
+        seen: set[tuple[str, str]] = set()
+        for r in candidates:
+            if not r.enabled or _is_forbidden_model(r.model):
+                continue
+            key = (r.base_url.rstrip("/"), r.model)
+            if key in seen:
+                continue
+            seen.add(key)
+            rails.append(r)
         if not rails:
             raise RuntimeError(
                 "openai_compatible provider has no usable rail: set LLM_BASE_URL "
@@ -126,7 +276,7 @@ class OpenAICompatibleClient(LLMClient):
         wire: List[Dict[str, Any]] = []
         if system_prompt:
             wire.append({"role": "system", "content": system_prompt})
-        wire.extend(messages)
+        wire.extend(_normalize_messages(messages))
         body: Dict[str, Any] = {
             "model": rail.model,
             "messages": wire,
@@ -163,11 +313,14 @@ class OpenAICompatibleClient(LLMClient):
         return (text or "").strip()
 
     async def _post_with_fallback(
-        self, payload_fn, **kwargs: Any
+        self, payload_fn, *, detect_unsupported_tools: bool = False, **kwargs: Any
     ) -> tuple[Dict[str, Any], OpenAICompatibleConfig]:
         """POST to each rail in order; return the first JSON body that parses."""
         errors: List[str] = []
+        tool_rejections = 0
+        attempts = 0
         for rail in self._rails():
+            attempts += 1
             try:
                 response = await self._http().post(
                     rail.chat_url(),
@@ -176,14 +329,26 @@ class OpenAICompatibleClient(LLMClient):
                     **kwargs,
                 )
                 if response.status_code >= 400:
+                    body_snippet = response.text[:200]
                     errors.append(
-                        f"{rail.label}: HTTP {response.status_code} {response.text[:200]}"
+                        f"{rail.label}: HTTP {response.status_code} {body_snippet}"
                     )
+                    low = body_snippet.lower()
+                    if (
+                        detect_unsupported_tools
+                        and response.status_code == 400
+                        and ("tool" in low or "function" in low)
+                    ):
+                        tool_rejections += 1
                     continue
                 return response.json(), rail
             except (httpx.HTTPError, ValueError) as exc:
                 errors.append(f"{rail.label}: {type(exc).__name__} {exc}")
                 continue
+        if detect_unsupported_tools and attempts > 0 and tool_rejections == attempts:
+            raise NotImplementedError(
+                "Model/rail rejected tool schemas: " + " | ".join(errors)
+            )
         raise RuntimeError("all LLM rails failed → " + " | ".join(errors))
 
     # ── public API ──────────────────────────────────────────────────────────
@@ -219,17 +384,20 @@ class OpenAICompatibleClient(LLMClient):
         max_tokens: int = 4096,
         **kwargs: Any,
     ) -> LLMResponse:
-        """Send a chat completion with OpenAI-style function tools."""
+        """Send a chat completion with OpenAI-style or Anthropic-style function tools."""
+        norm_tools = _normalize_tools(tools)
 
         def payload(rail: OpenAICompatibleConfig) -> Dict[str, Any]:
             body = self._body(
                 rail, system_prompt, messages, max_tokens, False, **kwargs
             )
-            if tools:
-                body["tools"] = tools
+            if norm_tools:
+                body["tools"] = norm_tools
             return body
 
-        data, rail = await self._post_with_fallback(payload)
+        data, rail = await self._post_with_fallback(
+            payload, detect_unsupported_tools=bool(norm_tools)
+        )
         self._active_provider = rail.label
         self._active_model = rail.model
         choice = (data.get("choices") or [{}])[0]
@@ -237,10 +405,14 @@ class OpenAICompatibleClient(LLMClient):
         calls: List[ToolCall] = []
         for call in message.get("tool_calls") or []:
             fn = call.get("function") or {}
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except json.JSONDecodeError:
-                args = {"_raw": fn.get("arguments")}
+            raw_args = fn.get("arguments")
+            if isinstance(raw_args, dict):
+                args = raw_args
+            else:
+                try:
+                    args = json.loads(raw_args or "{}")
+                except json.JSONDecodeError:
+                    args = {"_raw": raw_args}
             calls.append(
                 ToolCall(id=call.get("id", ""), name=fn.get("name", ""), input=args)
             )

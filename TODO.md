@@ -45,3 +45,13 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 - [x] [R6-1] Execute automated headless browser verification across mobile (`390x844`) and desktop (`1440x900`) viewports with zero errors.
 - [x] [R6-2] Run adversarial critic loop and update `CRITIC_REPORT.md` until independent score reaches >= 8.5/10.
 
+
+## Track 7: M6 — Mobile & Android Optimization Pass (2026-12-15)
+
+- [x] [M6-1] Wave 4 mobile/Android capabilities: keyboard `visualViewport`, `mediaSession`, PWA share target, swipe gestures, ETag/304 adaptive polling.
+- [x] [M6-2] Offload player state/devices/command and owner-token broker reads to the threadpool so mobile polling cannot stall page navigation.
+- [x] [M6-3] Fix mobile chat play bar (title + controls layout), Time machine controls/actions/timestamps, header ingest pill/brand fit, 16 px inputs, chat rail overflow, mobile Sign out.
+- [x] [M6-4] Verify 24 pages at 390×844 and 375×667 in headless Chromium: zero horizontal overflow, zero sub-16 px inputs.
+- [x] [M6-5] Fix test-sync gaps (migration 023 ledger, `/api/ingest/sync-now` disposition, image-hygiene scanner false positive) and add `PROGRESS_REPORT.md`.
+
+**Working on / next:** deploy branch to AWS and re-verify live; add local test-DB credentials; real-device Android pass; resolve Appwrite 402.

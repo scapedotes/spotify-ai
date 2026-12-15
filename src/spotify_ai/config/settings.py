@@ -7,8 +7,10 @@ fields follow ``CLOUD_PROVIDER`` / ``OCI_*`` / ``ALIBABA_*`` patterns.
 
 import json
 import logging
+import os
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Optional
 
 from pydantic import computed_field, model_validator
@@ -295,10 +297,10 @@ class Settings(BaseSettings):
     llm_provider: str = "proxy"
 
     # ── Hindsight memory (F-6b) ─────────────────────────────────────────────
-    # When ``HINDSIGHT_URL`` is set the chat recall path answers from the local
-    # Hindsight service and mirrors every Postgres write into it; unset keeps
-    # the pre-Hindsight behaviour untouched.
-    hindsight_url: str = ""
+    # Hindsight answers semantic recall by default against the local daemon
+    # while Postgres stays the system of record.  Set ``HINDSIGHT_URL=off`` or
+    # empty string to disable external Hindsight and run Postgres-only recall.
+    hindsight_url: str = "http://127.0.0.1:8888"
     hindsight_bank: str = "spotify-ai"
 
     # ── Runtime settings (per-request model selection) ──────────────────────
@@ -955,3 +957,72 @@ class Settings(BaseSettings):
                 "prefix": self.gcp_storage_prefix,
             }
         raise ValueError(f"Unsupported cloud storage provider: {provider!r}")
+
+
+#: Env vars owned by the local ``.env`` that must beat stale shell-exported
+#: values (for example agent-shell ``LLM_MODEL`` or ``GCP_PASSWORD`` overrides).
+DOTENV_OVERRIDE_KEYS: tuple[str, ...] = (
+    "GCP_PASSWORD",
+    "LLM_PROVIDER",
+    "LLM_ENDPOINT",
+    "LLM_BASE_URL",
+    "LLM_MODEL",
+    "LLM_API_KEY",
+    "LLM_FALLBACK_PROVIDER",
+    "LLM_FALLBACK_ENDPOINT",
+    "LLM_FALLBACK_BASE_URL",
+    "LLM_FALLBACK_MODEL",
+    "LLM_FALLBACK_API_KEY",
+    "LLM_BACKGROUND_PROVIDER",
+    "LLM_BACKGROUND_ENDPOINT",
+    "LLM_BACKGROUND_MODEL",
+    "LLM_BACKGROUND_API_KEY",
+    "HINDSIGHT_URL",
+    "HINDSIGHT_BANK",
+)
+
+
+def apply_dotenv_precedence(
+    env_path: str | Path = ".env",
+    keys: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Pin app-owned keys from ``.env`` over inherited shell environment vars.
+
+    Skipped under pytest (``PYTEST_CURRENT_TEST``) so test ``monkeypatch.setenv``
+    and offline defaults remain authoritative, and opt-outable via
+    ``SPOTIFY_DOTENV_WINS=0``.  Returns the names of keys updated (never values).
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return []
+    if os.environ.get("SPOTIFY_DOTENV_WINS", "1") == "0":
+        return []
+
+    path = Path(env_path)
+    if not path.is_file():
+        return []
+
+    target_keys = set(keys or DOTENV_OVERRIDE_KEYS)
+    applied: list[str] = []
+    try:
+        raw_lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].strip()
+        if "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        if key not in target_keys:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        os.environ[key] = value
+        applied.append(key)
+    return applied

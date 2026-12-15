@@ -36,7 +36,7 @@
       <h2 class="ui-card-title">Pick a day</h2>
       <span class="ui-text-muted" data-time-machine-window>{{ machine.window_label }}</span>
     </div>
-    <form class="ui-row" method="get" action="/time-machine">
+    <form class="ui-row ui-row-wrap tm-form" method="get" action="/time-machine">
       <label class="ui-text-muted" for="time-machine-on">On or around</label>
       <input id="time-machine-on" type="date" name="on" value="{{ machine.anchor.isoformat() }}">
       <label class="ui-text-muted" for="time-machine-window-days">± days</label>
@@ -85,8 +85,8 @@
             <div class="ranked-info">
               <span class="ranked-name">{{ play.name }}</span>
               <span class="ranked-sub">{{ play.artist_name }}</span>
-              <span class="ui-text-muted">
-                <span title="{{ play.observed_at.isoformat() }}">{{ play.observed_at.isoformat(timespec='minutes') }}</span>
+              <span class="ui-text-muted tm-stamp">
+                <span title="{{ play.observed_at.isoformat() }}">{{ play.observed_at.strftime('%d %b %Y, %H:%M') }}</span>
                 {% if play.genre %}<span class="ui-badge">{{ play.genre }}</span>{% endif %}
               </span>
             </div>

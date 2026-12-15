@@ -84,6 +84,16 @@
   }
 
   // ── the reason vocabulary (shared with player.js's own wording) ──────────
+  // Wave 5 · a listed, unrestricted device is one an idle Play can wake: the
+  // command endpoint aims play/play_uri at it, so it is not a dead end.
+  function readyDevice(state) {
+    var list = (state && state.devices) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id && !list[i].is_restricted) return list[i];
+    }
+    return null;
+  }
+
   var GATES = {
     no_token: { text: "Connect Spotify to play here", linkText: "Connect Spotify" },
     no_device: { text: "No active device \u2014 transfer playback", actionText: "Show devices" }
@@ -104,7 +114,7 @@
       reason = lastState.reason;
       payload = lastState;
     }
-    if (!payload && lastState && lastState.available && !lastState.device) {
+    if (!payload && lastState && lastState.available && !lastState.device && !readyDevice(lastState)) {
       reason = "no_device";
     }
     if (!reason) return;
@@ -153,6 +163,38 @@
   }
 
   // ── painting one mount ───────────────────────────────────────────────────
+  function extractTrackId(track) {
+    if (!track) return "";
+    if (track.spotify_id) return String(track.spotify_id);
+    if (track.id) return String(track.id);
+    var uri = String(track.uri || "");
+    if (uri.indexOf("spotify:track:") === 0) return uri.slice("spotify:track:".length);
+    return "";
+  }
+
+  function syncLikeControl(root, track) {
+    var btn = q(root, "like");
+    if (!btn) return;
+    var tid = extractTrackId(track);
+    var saved = !!(
+      tid &&
+      window.HermesPlayer &&
+      typeof window.HermesPlayer.isSaved === "function" &&
+      window.HermesPlayer.isSaved(tid)
+    );
+    btn.disabled = !tid;
+    btn.setAttribute("aria-pressed", saved ? "true" : "false");
+    btn.setAttribute("aria-label", saved ? "Remove from Liked Songs" : "Save to Liked Songs");
+    btn.classList.toggle("is-liked", saved);
+  }
+
+  function syncPlaylistControl(root, track) {
+    var btn = q(root, "add-playlist");
+    if (!btn) return;
+    var hasTrack = !!(track && (track.uri || track.spotify_id || track.id));
+    btn.disabled = !hasTrack;
+  }
+
   function paintOne(root, state) {
     if (!root) return;
     state = state || {};
@@ -171,6 +213,19 @@
             ? "Player unavailable"
             : "Nothing playing"
     );
+    setHidden(q(root, "preview-badge"), state.source !== "preview");
+    syncLikeControl(root, track);
+    syncPlaylistControl(root, track);
+    var tid = extractTrackId(track);
+    if (
+      tid &&
+      root.__chatPlayerCheckedSaved !== tid &&
+      window.HermesPlayer &&
+      typeof window.HermesPlayer.checkSaved === "function"
+    ) {
+      root.__chatPlayerCheckedSaved = tid;
+      window.HermesPlayer.checkSaved([tid]);
+    }
     setText(
       q(root, "artist"),
       track && (track.artist || track.album)
@@ -179,7 +234,9 @@
           ? "Connect it in Settings to control playback here"
           : device
             ? "Playing on " + device.name
-            : "No active Spotify device"
+            : readyDevice(state)
+              ? "Tap \u25B6 to play on " + readyDevice(state).name
+              : "No active Spotify device"
     );
 
     var art = q(root, "art");
@@ -287,19 +344,23 @@
     });
   }
 
-  // ── commands: every press goes through the one player contract ───────────
+  // ── commands: every press is optimistic locally, then reconciles via read-back ─
   function run(root, action, params) {
     if (!window.HermesPlayer || typeof window.HermesPlayer.command !== "function") {
       log("no player", action);
       return Promise.resolve(null);
     }
-    pending = action;
-    paintAll();
+    var prevState = lastState;
+    if (action === "play" || action === "pause") {
+      lastState = Object.assign({}, lastState || {}, { is_playing: action === "play" });
+      paintAll();
+    }
     log("command", action);
     return window.HermesPlayer.command(action, params || {}).then(function (result) {
       pending = null;
       var data = (result && result.data) || {};
       if (!result || !result.ok) {
+        lastState = prevState;
         lastRefusal = {
           reason: data.reason || "command_failed",
           detail: data.detail,
@@ -460,6 +521,20 @@
     });
     on(q(root, "prev"), "click", function () { run(root, "previous"); });
     on(q(root, "next"), "click", function () { run(root, "next"); });
+    on(q(root, "like"), "click", function () {
+      var track = lastState && lastState.track;
+      if (!track || !window.HermesPlayer || typeof window.HermesPlayer.toggleLike !== "function") return;
+      window.HermesPlayer.toggleLike(track);
+      syncLikeControl(root, track);
+    });
+    on(q(root, "add-playlist"), "click", function () {
+      var track = lastState && lastState.track;
+      if (!track || !window.HermesPlayer || typeof window.HermesPlayer.openPlaylistPicker !== "function") return;
+      window.HermesPlayer.openPlaylistPicker(track);
+    });
+    on(window, "hermes:saved-updated", function () {
+      syncLikeControl(root, lastState && lastState.track);
+    });
     on(q(root, "expand"), "click", function () {
       var open = !root.classList.contains("chat-player--expanded");
       setExpanded(root, open);

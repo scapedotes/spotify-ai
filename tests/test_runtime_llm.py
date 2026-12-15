@@ -512,3 +512,43 @@ class TestModelsEndpointAndProviders:
             assert "id" in m
             assert "provider" in m
             assert "name" in m
+
+    def test_model_catalog_has_no_dead_or_blocked_models(self) -> None:
+        from spotify_ai.api.llm_routes import MODEL_CATALOG
+
+        flat = [mid for ids in MODEL_CATALOG.values() for mid in ids]
+        assert "deepseek-v4.1-pro" not in flat
+        assert "router9-fast" not in flat
+        assert not any(
+            mid.lower().startswith(("gpt-4.1", "azure/", "az6/")) for mid in flat
+        )
+
+    def test_probe_rail_extracts_filtered_live_models(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+        import httpx
+        from spotify_ai.api import llm_routes
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert str(request.url) == "http://127.0.0.1:8000/v1/models"
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "gemini-3.8-flash"},
+                        {"id": "azure/gpt-4.1"},
+                        {"id": "vertex-gemini-3.8-flash"},
+                    ]
+                },
+            )
+
+        orig_client = httpx.AsyncClient
+
+        def _fake_client(*args, **kwargs):
+            return orig_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(llm_routes.httpx, "AsyncClient", _fake_client)
+        result = asyncio.run(llm_routes._probe_rail("http://127.0.0.1:8000/v1", "k"))
+        assert result["ok"] is True
+        assert result["models"] == ["gemini-3.8-flash", "vertex-gemini-3.8-flash"]

@@ -48,24 +48,46 @@ RAIL_PROVIDERS: tuple[str, ...] = (
 #: a rail gained is one entry here — not a schema change and not a UI change.
 #: The registry's ``default_model`` is always included, first.
 MODEL_CATALOG: dict[str, tuple[str, ...]] = {
-    "opencode_go": ("deepseek-v4.1-flash", "glm-5.3-flash", "deepseek-v4.1-pro"),
-    "litellm": ("gemini-3.8-flash", "gemini-3.6-strict", "gemini-3.7-flash"),
-    "9router": ("gemini-3.6-strict", "gemini-3.8-flash", "router9-fast"),
-    "google": ("gemini-2.5-pro", "gemini-3.7-flash", "gemini-3.8-flash"),
+    "opencode_go": ("deepseek-v4.1-flash", "glm-5.3-flash"),
+    "litellm": (
+        "gemini-3.8-flash",
+        "vertex-gemini-3.8-flash",
+        "gemini-cascade",
+        "gemini-3.6-strict",
+        "gemini-3.5-lite-strict",
+        "gemini-4-hydrogen-strict",
+        "gemini-lite-cascade",
+        "ocg-deepseek-v4.1-flash",
+    ),
+    "9router": (
+        "vx/gemini-3.8-flash",
+        "litellm/gemini-3.6-strict",
+        "litellm/gemini-cascade",
+        "ocg/deepseek-v4-flash",
+    ),
+    "google": ("gemini-2.5-flash", "gemini-2.5-pro"),
     "deepseek": ("deepseek-chat", "deepseek-reasoner"),
-    "vertex_ai": ("gemini-3.7-flash",),
+    "vertex_ai": ("gemini-2.5-flash",),
     "openai": ("gpt-5-mini", "gpt-5", "gpt-5-nano"),
 }
 
 MODEL_DISPLAY_NAMES: dict[str, str] = {
     "deepseek-v4.1-flash": "DeepSeek V4.1 Flash (1M)",
     "glm-5.3-flash": "GLM 5.3 Flash",
-    "deepseek-v4.1-pro": "DeepSeek V4.1 Pro",
     "gemini-3.8-flash": "Google Gemini 3.8 Flash",
+    "vertex-gemini-3.8-flash": "Vertex Gemini 3.8 Flash",
+    "gemini-cascade": "Gemini Cascade",
     "gemini-3.6-strict": "Google Gemini 3.6 Strict",
-    "gemini-3.7-flash": "Google Gemini 3.7 Flash",
+    "gemini-3.5-lite-strict": "Gemini 3.5 Lite Strict",
+    "gemini-4-hydrogen-strict": "Gemini 4 Hydrogen Strict",
+    "gemini-lite-cascade": "Gemini Lite Cascade",
+    "ocg-deepseek-v4.1-flash": "OCG DeepSeek V4.1 Flash",
+    "vx/gemini-3.8-flash": "Vertex Gemini 3.8 Flash (9Router)",
+    "litellm/gemini-3.6-strict": "LiteLLM Gemini 3.6 Strict (9Router)",
+    "litellm/gemini-cascade": "LiteLLM Gemini Cascade (9Router)",
+    "ocg/deepseek-v4-flash": "DeepSeek V4 Flash (9Router)",
+    "gemini-2.5-flash": "Google Gemini 2.5 Flash",
     "gemini-2.5-pro": "Google Gemini 2.5 Pro",
-    "router9-fast": "9Router Fast",
     "deepseek-chat": "DeepSeek Chat",
     "deepseek-reasoner": "DeepSeek Reasoner",
     "gpt-5-mini": "OpenAI GPT-5 Mini",
@@ -74,12 +96,33 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def _models_for(row: dict[str, Any]) -> list[str]:
+def _is_blocked_model(model_id: str) -> bool:
+    """Block retired/disallowed Azure or gpt-4.1 model routes."""
+    low = (model_id or "").strip().lower()
+    return (
+        not low
+        or low.startswith("gpt-4.1")
+        or "/gpt-4.1" in low
+        or low.startswith("azure/")
+        or low.startswith("az6/")
+    )
+
+
+def _models_for(row: dict[str, Any], discovered: list[str] | None = None) -> list[str]:
     """The model ids the picker offers for one registry row, default first."""
     provider = str(row.get("provider") or "")
     ordered: list[str] = []
-    for model in (row.get("default_model"), *MODEL_CATALOG.get(provider, ())):
-        if isinstance(model, str) and model and model not in ordered:
+    for model in (
+        row.get("default_model"),
+        *MODEL_CATALOG.get(provider, ()),
+        *(discovered or ()),
+    ):
+        if (
+            isinstance(model, str)
+            and model
+            and not _is_blocked_model(model)
+            and model not in ordered
+        ):
             ordered.append(model)
     return ordered
 
@@ -340,20 +383,29 @@ async def _probe_rail(base_url: str, api_key: str) -> dict[str, Any]:
     latency_ms = round((time.monotonic() - started) * 1000, 1)
     status_code = response.status_code
     if 200 <= status_code < 300:
-        count = 0
+        discovered_models: list[str] = []
         try:
             body = response.json()
         except ValueError:
             body = None
         data = body.get("data") if isinstance(body, dict) else None
         if isinstance(data, list):
-            count = len(data)
+            for entry in data:
+                if isinstance(entry, dict) and entry.get("id"):
+                    mid = str(entry["id"]).strip()
+                    if (
+                        mid
+                        and not _is_blocked_model(mid)
+                        and mid not in discovered_models
+                    ):
+                        discovered_models.append(mid)
         return {
             "status": "ok",
             "ok": True,
             "http_status": status_code,
             "latency_ms": latency_ms,
-            "detail": f"{count} models",
+            "detail": f"{len(discovered_models)} models",
+            "models": discovered_models,
         }
     if status_code in (401, 403):
         return {
@@ -396,38 +448,81 @@ def _settings(request: Request) -> Settings:
     return Settings()
 
 
+async def _probe_rails_cached(
+    settings: Settings,
+    selection: runtime_llm.RuntimeSelection | None,
+) -> dict[str, dict[str, Any]]:
+    """Build or return cached per-provider health & discovered-model records."""
+    health = await _compute_health_payload(settings, selection)
+    by_provider: dict[str, dict[str, Any]] = {}
+    for rail in health.get("rails") or []:
+        prov = str(rail.get("provider") or "")
+        if prov:
+            by_provider[prov] = rail
+    return by_provider
+
+
 @models_router.get("/api/models", summary="List available models across providers")
 @router.get("/models", include_in_schema=False)
-async def list_available_models(request: Request) -> dict[str, Any]:
+async def list_available_models(
+    request: Request,
+    probe: bool = False,
+) -> dict[str, Any]:
     """Return available models across LiteLLM, OpenCode Go, 9Router, Google Gemini, and DeepSeek."""
     settings = _settings(request)
     selection = runtime_llm.get_selection(settings)
-    providers = ["litellm", "opencode_go", "9router", "google", "deepseek"]
+    providers = list(RAIL_PROVIDERS)
+    live_probe = probe or not os.environ.get("PYTEST_CURRENT_TEST")
+    probed_by_provider = (
+        await _probe_rails_cached(settings, selection) if live_probe else {}
+    )
 
-    models: list[dict[str, str]] = []
+    models: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
     for provider in providers:
         spec = runtime_llm.PROVIDERS.get(provider, {})
+        rail_probe = probed_by_provider.get(provider) or {}
+        discovered = (
+            rail_probe.get("models")
+            if isinstance(rail_probe.get("models"), list)
+            else []
+        )
         model_ids: list[str] = []
         default_model = spec.get("default_model")
-        if default_model:
-            model_ids.append(default_model)
-        for mid in MODEL_CATALOG.get(provider, ()):
-            if mid not in model_ids:
+        if default_model and not _is_blocked_model(str(default_model)):
+            model_ids.append(str(default_model))
+        for mid in (*MODEL_CATALOG.get(provider, ()), *discovered):
+            if (
+                isinstance(mid, str)
+                and mid
+                and not _is_blocked_model(mid)
+                and mid not in model_ids
+            ):
                 model_ids.append(mid)
+        rail_health_meta = (
+            {
+                "status": rail_probe.get("status"),
+                "ok": bool(rail_probe.get("ok")),
+                "latency_ms": rail_probe.get("latency_ms"),
+                "detail": rail_probe.get("detail"),
+            }
+            if rail_probe
+            else None
+        )
         for mid in model_ids:
             key = (provider, mid)
             if key not in seen:
                 seen.add(key)
                 name = MODEL_DISPLAY_NAMES.get(mid, mid.replace("-", " ").title())
-                models.append(
-                    {
-                        "id": mid,
-                        "provider": provider,
-                        "name": name,
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "id": mid,
+                    "provider": provider,
+                    "name": name,
+                }
+                if rail_health_meta is not None:
+                    entry["health"] = rail_health_meta
+                models.append(entry)
 
     if selection is not None:
         current_selection = {
@@ -444,19 +539,51 @@ async def list_available_models(request: Request) -> dict[str, Any]:
         "models": models,
         "providers": providers,
         "current_selection": current_selection,
+        "rail_health": {
+            prov: {
+                "status": r.get("status"),
+                "ok": bool(r.get("ok")),
+                "latency_ms": r.get("latency_ms"),
+                "detail": r.get("detail"),
+            }
+            for prov, r in probed_by_provider.items()
+        }
+        if probed_by_provider
+        else None,
     }
 
 
 @router.get("", summary="Get the LLM provider registry and current selection")
-async def get_runtime_llm(request: Request) -> dict[str, Any]:
+async def get_runtime_llm(
+    request: Request,
+    probe: bool = False,
+) -> dict[str, Any]:
     """Return every selectable provider and which one is active."""
     settings = _settings(request)
     selection = runtime_llm.get_selection(settings)
     providers = runtime_llm.list_providers(settings)
+    live_probe = probe or not os.environ.get("PYTEST_CURRENT_TEST")
+    probed_by_provider = (
+        await _probe_rails_cached(settings, selection) if live_probe else {}
+    )
     # S3 · the picker's searchable half: every row carries the model ids it
     # serves, so the browser can offer a model without a second endpoint.
     for row in providers:
-        row["models"] = _models_for(row)
+        prov = str(row.get("provider") or "")
+        rail_probe = probed_by_provider.get(prov) or {}
+        discovered = (
+            rail_probe.get("models")
+            if isinstance(rail_probe.get("models"), list)
+            else None
+        )
+        row["models"] = _models_for(row, discovered)
+        if rail_probe:
+            row["health"] = {
+                "status": rail_probe.get("status"),
+                "ok": bool(rail_probe.get("ok")),
+                "latency_ms": rail_probe.get("latency_ms"),
+                "detail": rail_probe.get("detail"),
+            }
     return {
         "providers": providers,
         "selection": selection.as_public() if selection else None,
@@ -467,16 +594,11 @@ async def get_runtime_llm(request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/health", summary="Probe the three chat rails and report reachability")
-async def rail_health(request: Request) -> dict[str, Any]:
-    """Live health for the header's provider chips.
-
-    Each rail is probed once per ``HEALTH_TTL_SECONDS`` and the result is cached
-    for that window, so hovering the tooltip is free.  The response carries no
-    secret: a key is reported only as ``has_key``.
-    """
-    settings = _settings(request)
-    selection = runtime_llm.get_selection(settings)
+async def _compute_health_payload(
+    settings: Settings,
+    selection: runtime_llm.RuntimeSelection | None,
+) -> dict[str, Any]:
+    """Probe the configured chat rails with TTL caching."""
 
     rails: list[dict[str, Any]] = []
     for provider in RAIL_PROVIDERS:
@@ -543,6 +665,19 @@ async def rail_health(request: Request) -> dict[str, Any]:
     }
     _health_cache.update({"key": cache_key, "at": now, "payload": payload})
     return payload
+
+
+@router.get("/health", summary="Probe the three chat rails and report reachability")
+async def rail_health(request: Request) -> dict[str, Any]:
+    """Live health for the header's provider chips.
+
+    Each rail is probed once per ``HEALTH_TTL_SECONDS`` and the result is cached
+    for that window, so hovering the tooltip is free.  The response carries no
+    secret: a key is reported only as ``has_key``.
+    """
+    settings = _settings(request)
+    selection = runtime_llm.get_selection(settings)
+    return await _compute_health_payload(settings, selection)
 
 
 @router.post("", summary="Set the runtime LLM provider/model")

@@ -1406,3 +1406,76 @@
   font-size: var(--font-size-2xs);
   color: var(--color-text-secondary);
 }
+
+/* ── Non-Blocking Hindsight Synthesis Controls & Mobile Polish ───────────── */
+
+.mem-insights-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.mem-synth-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: var(--space-lg);
+  padding: var(--space-3xs) var(--space-sm);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  background: var(--surface-tint-strong);
+  color: var(--color-text-secondary);
+  border: var(--hairline) solid var(--border-subtle);
+}
+
+.mem-synth-pill[hidden] {
+  display: none;
+}
+
+.mem-synth-pill[data-state="running"] {
+  background: var(--color-accent-dim);
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.mem-synth-pill[data-state="done"] {
+  background: var(--color-accent-dim);
+  color: var(--color-accent);
+}
+
+.mem-synth-pill[data-state="error"] {
+  background: var(--color-danger-dim);
+  color: var(--color-danger);
+}
+
+.mem-synth-pill.is-running {
+  animation: memSynthPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes memSynthPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (max-width: 767px) {
+  .mem-insights-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-sm);
+  }
+
+  .mem-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+
+  .mem-card,
+  .mem-insight-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

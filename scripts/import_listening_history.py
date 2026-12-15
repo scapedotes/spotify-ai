@@ -11,6 +11,8 @@ Usage:
     uv run python3 scripts/import_listening_history.py
 """
 
+import argparse
+from datetime import UTC, datetime
 import hashlib
 import json
 import sys
@@ -23,10 +25,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from spotify_ai.db.matviews import refresh_matviews
 from spotify_ai.db.models import ListeningHistory
 from spotify_ai.db.session import sync_engine
 
-BATCH_SIZE = 500
+BATCH_SIZE = 2000
 DATA_SOURCE = "spotify_extended_streaming"
 
 
@@ -84,11 +87,33 @@ def extract_rows(zip_path: Path) -> list[dict]:
 # ── Main ────────────────────────────────────────────────────────────────
 
 
-def main() -> None:
+def _parse_ts(raw: object) -> datetime:
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
+    s = str(raw or "").strip()
+    dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Import Spotify Extended Streaming History ZIP.")
+    parser.add_argument(
+        "--zip",
+        dest="zip_path",
+        default=None,
+        help="Path to full_spotify_extended.zip (defaults to repo root / full_spotify_extended.zip)",
+    )
+    parser.add_argument(
+        "--skip-matviews",
+        action="store_true",
+        help="Skip refreshing materialized views after import",
+    )
+    args = parser.parse_args(argv)
+
     t0 = time.time()
     engine = sync_engine
     project_root = Path(__file__).resolve().parent.parent
-    zip_path = project_root / "full_spotify_extended.zip"
+    zip_path = Path(args.zip_path) if args.zip_path else (project_root / "full_spotify_extended.zip")
 
     # ====================================================================
     # Phase 1 — Extract all rows from the zip
@@ -281,13 +306,13 @@ def main() -> None:
 
         lh_rows.append(
             {
-                "ts": row["ts"],
-                "platform": _norm(row.get("platform")),
+                "ts": _parse_ts(row["ts"]),
+                "platform": _norm(row.get("platform"))[:255],
                 "ms_played": int(row.get("ms_played") or 0),
-                "conn_country": _norm(row.get("conn_country")),
+                "conn_country": _norm(row.get("conn_country"))[:2],
                 "track_id": tid,
-                "reason_start": _norm(row.get("reason_start")),
-                "reason_end": _norm(row.get("reason_end")),
+                "reason_start": _norm(row.get("reason_start"))[:64],
+                "reason_end": _norm(row.get("reason_end"))[:64],
                 "shuffle": bool(row.get("shuffle")),
                 "skipped": bool(row.get("skipped")),
                 "offline": bool(row.get("offline")),
@@ -305,6 +330,7 @@ def main() -> None:
         batch = lh_rows[offset : offset + BATCH_SIZE]
 
         with engine.begin() as conn:
+            conn.execute(text("SET LOCAL synchronous_commit = off"))
             stmt = pg_insert(lh_table).values(batch)
             stmt = stmt.on_conflict_do_nothing(
                 index_elements=["ts", "track_id", "ms_played"],
@@ -318,7 +344,7 @@ def main() -> None:
 
         batch_num = offset // BATCH_SIZE + 1
         num_batches = (len(lh_rows) + BATCH_SIZE - 1) // BATCH_SIZE
-        if batch_num <= 3 or batch_num % 5 == 0 or offset + BATCH_SIZE >= len(lh_rows):
+        if batch_num <= 3 or batch_num % 20 == 0 or offset + BATCH_SIZE >= len(lh_rows):
             pct = 100.0 * min(offset + len(batch), len(lh_rows)) / len(lh_rows)
             print(
                 f"  Batch {batch_num}/{num_batches}:  "
@@ -326,6 +352,11 @@ def main() -> None:
                 f"skipped {len(batch) - inserted}  "
                 f"[{pct:.0f}%]"
             )
+
+    if not args.skip_matviews:
+        with engine.begin() as conn:
+            mv_counts = refresh_matviews(conn)
+        print(f"  [matviews] refreshed: {mv_counts}")
 
     elapsed = time.time() - t0
     print(
