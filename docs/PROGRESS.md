@@ -6,6 +6,57 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-12-15 · Spotify quota follow-up: why zero playlists still hit the limit
+
+**Dashboard evidence (CloakBrowser, logged in as the owner).** The dashboard
+shows **9 personal apps** and **70,801 Web API requests in the last 7 days**
+(Dec 8–14 UTC) sharing the developer quota. The live app is `spotifyaitrack`;
+its Redirect URIs already include `https://spotrecap.cloud/api/spotify/callback`,
+`https://spotrecap.com/api/spotify/callback`,
+`http://127.0.0.1:8765/api/spotify/callback` and
+`https://auth.lunaclone.me/callback`. Business & Scope Applications says the
+quota-extension form was **replaced by the Business application**; history shows
+a 2024 draft and a 2023 rejected quota extension. No Business application was
+submitted (requires business details) and no new developer accounts or rotating
+keys were created — multi-account/stealth rotation to evade quota is not
+permitted.
+
+**Why creating zero new playlists still hit the limit.** The app now holds
+**1,113 playlists / 384,867 track slots** in Postgres; **1,010 playlists are
+incomplete (227,338 missing memberships)**. Ingest logged **18 quota/401 errors
+between 03:05–05:32 UTC** and the 05:27 UTC playlist sync ingested **22,051
+memberships** in one run (plus a 425-release / 45-artist run; the library has
+5,074 Liked Songs). The 09:14 UTC chat create attempt (`Velvet Midnight QA`,
+before `aefe0ae` shipped the local fallback) created an empty Spotify playlist
+and then got `429 QUOTA_EXCEEDED` on the track-add call — zero complete
+playlists in SpotRecap but quota consumed. The 11:06 UTC self-test left another
+empty playlist `3hZprZ7uA0hvaO7bsRjoo6`; its unfollow also got 429 and still
+needs cleanup after the reset. `sync_state.spotify_quota` blocks until
+**2026-12-16 04:32:44 UTC**.
+
+**Fixes in this pass.**
+- Startup restores the persisted quota pause from `sync_state.spotify_quota`
+  into the in-memory breaker (`api/main.py`); a restart no longer forgets it and
+  creates another empty orphan playlist.
+- `spotify_request_async` / `spotify_request_sync` fast-fail with a synthetic
+  429 `QUOTA_EXCEEDED` + `Retry-After` while the pause is active — zero network
+  calls (`services/spotify_rate_limit.py`).
+- `sync_playlists` caps track pages at `PLAYLIST_TRACK_PAGE_BUDGET = 100` per
+  run and saves snapshots for completed playlists before returning `partial`;
+  the next run continues instead of burning ~2,300 calls in one tick.
+- Startup restoration was verified by constructing the app
+  (`quota_blocked_s 59358`), with regression tests for fast-fail sync/async,
+  no orphan create, and the playlist page budget. `test_spotify_rate_limit` +
+  `test_ingest_service`: **39 passed**; combined relevant set **237 passed**
+  (3 pre-existing live `test_releases` data failures).
+
+**Still open.** Empty orphan `3hZprZ7uA0hvaO7bsRjoo6` (and possibly `Velvet
+Midnight QA`) can only be unfollowed after the 04:32 UTC reset; live playlist
+track-add cannot be re-tested before then. A Business application needs real
+business details supplied by the owner.
+
+---
+
 ## 2026-12-15 · Spotify `429 QUOTA_EXCEEDED` root-cause fix (`43c9c5f`)
 
 **What changed.** Spotify treats `429` with `"reason": "QUOTA_EXCEEDED"` as a

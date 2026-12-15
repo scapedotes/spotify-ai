@@ -271,6 +271,27 @@ def is_quota_exceeded(response: httpx.Response) -> bool:
     return False
 
 
+def _quota_fast_fail_response(method: str, url: str, remaining_s: float) -> Any:
+    """Synthetic 429 returned while the QUOTA_EXCEEDED pause is active.
+
+    No request reaches Spotify, so a restart or a parallel caller cannot burn
+    more quota or extend the ban.  The body matches Spotify's own error shape
+    so every caller's existing ``is_quota_exceeded`` path stays the one that
+    decides what to show (and playlist creation saves locally instead).
+    """
+    return httpx.Response(
+        429,
+        headers={"Retry-After": str(max(1, int(remaining_s)))},
+        json={
+            "error": {
+                "status": 429,
+                "message": f"Too many requests — quota pause active for {method} {url}",
+                "reason": "QUOTA_EXCEEDED",
+            }
+        },
+    )
+
+
 def _is_mock_client(client: httpx.AsyncClient | httpx.Client) -> bool:
     transport = getattr(client, "_transport", None)
     return isinstance(transport, httpx.MockTransport)
@@ -306,6 +327,17 @@ async def _execute_async_with_retry(
 
     attempt = 0
     while True:
+        if not is_mock:
+            quota_remaining = is_quota_blocked()
+            if quota_remaining > 0:
+                logger.warning(
+                    "Spotify QUOTA_EXCEEDED pause active for %.0fs — skipping %s %s",
+                    quota_remaining,
+                    method,
+                    url,
+                )
+                return _quota_fast_fail_response(method, url, quota_remaining)
+
         now = time.monotonic()
         if _blocked_until > now:
             pending = _blocked_until - now
@@ -453,6 +485,17 @@ def spotify_request_sync(
     is_mock = _is_mock_client(client)
     attempt = 0
     while True:
+        if not is_mock:
+            quota_remaining = is_quota_blocked()
+            if quota_remaining > 0:
+                logger.warning(
+                    "Spotify QUOTA_EXCEEDED pause active for %.0fs — skipping %s %s",
+                    quota_remaining,
+                    method,
+                    url,
+                )
+                return _quota_fast_fail_response(method, url, quota_remaining)
+
         now = time.monotonic()
         if _blocked_until > now:
             pending = _blocked_until - now

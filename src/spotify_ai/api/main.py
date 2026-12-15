@@ -13,6 +13,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -91,6 +92,38 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning(
             "Database unreachable at startup (%s) — running in degraded mode.", exc
         )
+
+    # Restore a persisted Spotify QUOTA_EXCEEDED pause.  The in-memory breaker
+    # dies with the process, so without this a restart during a multi-hour
+    # Retry-After window lets playlist creation start a live POST, create an
+    # empty orphan playlist, and hit the exhausted bucket again.
+    if app.state.db_available:
+        try:
+            from spotify_ai.db.models import SyncState
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.services.spotify_rate_limit import mark_quota_blocked
+
+            async with async_session_factory() as db:
+                quota_row = await db.get(SyncState, "spotify_quota")
+            raw_until = (
+                (quota_row.details or {}).get("quota_blocked_until")
+                if quota_row is not None and isinstance(quota_row.details, dict)
+                else None
+            )
+            if isinstance(raw_until, str) and raw_until:
+                until = datetime.fromisoformat(raw_until.replace("Z", "+00:00"))
+                if until.tzinfo is None:
+                    until = until.replace(tzinfo=UTC)
+                remaining = (until - datetime.now(UTC)).total_seconds()
+                if remaining > 0:
+                    block_s = mark_quota_blocked(remaining)
+                    logger.info(
+                        "Spotify quota pause restored from sync_state — %.0fs remaining (until %s).",
+                        block_s,
+                        until.isoformat(),
+                    )
+        except Exception as exc:  # noqa: BLE001 — degraded startup keeps working
+            logger.warning("Could not restore persisted Spotify quota pause (%s).", exc)
 
     # Create shared AI chat services (LLM client, router, memory, etc.).
     try:

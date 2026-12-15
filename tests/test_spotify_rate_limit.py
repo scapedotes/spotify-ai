@@ -9,10 +9,13 @@ from spotify_ai.services import playlist_creation
 from spotify_ai.services.spotify_rate_limit import (
     get_cached_me,
     get_cached_search,
+    is_quota_blocked,
+    mark_quota_blocked,
     reset_rate_limit_state,
     set_cached_me,
     set_cached_search,
     spotify_request_async,
+    spotify_request_sync,
 )
 
 
@@ -93,6 +96,61 @@ async def test_rate_limit_fast_fails_on_quota_exceeded_or_huge_retry_after() -> 
         )
         assert r_long.status_code == 429
         assert calls == 2
+
+
+class _CountingAsyncTransport(httpx.AsyncBaseTransport):
+    calls = 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        type(self).calls += 1
+        return httpx.Response(200, json={"ok": True})
+
+
+class _CountingSyncTransport(httpx.BaseTransport):
+    calls = 0
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        type(self).calls += 1
+        return httpx.Response(200, json={"ok": True})
+
+
+@pytest.mark.asyncio
+async def test_quota_pause_fast_fails_without_reaching_the_network() -> None:
+    """A restarted process must not send real traffic during a persisted pause."""
+    mark_quota_blocked(3600)
+    assert is_quota_blocked() > 0
+    _CountingAsyncTransport.calls = 0
+    async with httpx.AsyncClient(transport=_CountingAsyncTransport()) as client:
+        response = await spotify_request_async(
+            client, "POST", "https://api.spotify.com/v1/users/me/playlists"
+        )
+    assert response.status_code == 429
+    assert response.json()["error"]["reason"] == "QUOTA_EXCEEDED"
+    assert float(response.headers["Retry-After"]) > 0
+    assert _CountingAsyncTransport.calls == 0
+
+
+def test_quota_pause_fast_fails_sync_calls_too() -> None:
+    mark_quota_blocked(3600)
+    _CountingSyncTransport.calls = 0
+    with httpx.Client(transport=_CountingSyncTransport()) as client:
+        response = spotify_request_sync(
+            client, "GET", "https://api.spotify.com/v1/me/player"
+        )
+    assert response.status_code == 429
+    assert _CountingSyncTransport.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_create_playlist_does_not_start_an_orphan_during_quota_pause() -> None:
+    mark_quota_blocked(3600)
+    result = await playlist_creation.create_playlist(
+        "fake-token-not-sent",
+        name="Must not create",
+        track_uris=["spotify:track:aaa"],
+    )
+    assert result["ok"] is False
+    assert result["error"]["status"] == 429
 
 
 def test_me_and_search_ttl_caches_roundtrip() -> None:

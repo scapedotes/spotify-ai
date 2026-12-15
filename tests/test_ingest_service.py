@@ -413,3 +413,93 @@ class TestDueSelection:
         outcome = SpotifyIngestService.run_due(db, now=now, force=True)
         assert outcome["ran"] == []
         assert "quota_blocked_until" in outcome
+
+
+class TestPlaylistSyncBudget:
+    def test_track_page_budget_stops_the_run_partial_and_keeps_snapshots(
+        self, monkeypatch
+    ):
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock
+
+        import spotify_ai.services.ingest_service as ingest_mod
+
+        monkeypatch.setattr(ingest_mod, "PLAYLIST_TRACK_PAGE_BUDGET", 2)
+        monkeypatch.setattr(
+            ingest_mod.httpx,
+            "Client",
+            lambda *args, **kwargs: nullcontext(MagicMock()),
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService, "token", classmethod(lambda cls, db: "tok")
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_paged",
+            lambda *args, **kwargs: [
+                {
+                    "id": "pl-big",
+                    "uri": "spotify:playlist:pl-big",
+                    "name": "Big",
+                    "snapshot_id": "snap-big",
+                    "tracks": {"total": 3},
+                },
+                {
+                    "id": "pl-next",
+                    "uri": "spotify:playlist:pl-next",
+                    "name": "Next",
+                    "snapshot_id": "snap-next",
+                    "tracks": {"total": 1},
+                },
+            ],
+        )
+        pages = []
+
+        def fake_get(client, url, token, params=None):
+            pages.append(params["offset"])
+            if params["offset"] == 0:
+                return {
+                    "items": [{"track": {"uri": "spotify:track:a"}}],
+                    "next": "page-2",
+                }
+            if params["offset"] == 1:
+                return {
+                    "items": [{"track": {"uri": "spotify:track:b"}}],
+                    "next": "page-3",
+                }
+            return {
+                "items": [{"track": {"uri": "spotify:track:c"}}],
+                "next": None,
+            }
+
+        monkeypatch.setattr(SpotifyIngestService, "_get", staticmethod(fake_get))
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_resolve_track",
+            classmethod(lambda cls, db, track: None),
+        )
+        captured: dict = {}
+        original_finish = SpotifyIngestService._finish_state
+
+        def spy_finish(row, status, **kwargs):
+            captured.update(kwargs.get("details") or {})
+            return original_finish(row, status, **kwargs)
+
+        monkeypatch.setattr(
+            SpotifyIngestService, "_finish_state", staticmethod(spy_finish)
+        )
+        db = MagicMock()
+        db.get.return_value = None
+        db.execute.return_value.scalars.return_value = []
+        db.execute.return_value.scalar_one_or_none.return_value = None
+
+        result = SpotifyIngestService.sync_playlists(db)
+
+        assert result["status"] == "partial"
+        assert result["budget_exhausted"] is True
+        assert result["track_pages_fetched"] == 3
+        assert result["playlists"] == 1
+        assert len(pages) == 3
+        # The finished playlist kept its snapshot; the next run must not refetch it.
+        assert captured["playlist_snapshots"]["pl-big"] == "snap-big"
+        assert "pl-next" not in captured["playlist_snapshots"]

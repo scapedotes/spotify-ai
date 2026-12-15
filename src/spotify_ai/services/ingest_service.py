@@ -218,6 +218,13 @@ def broker_diagnosis(error: BrokerError | None) -> TokenDiagnosis:
     return TokenDiagnosis(error.code, reason)
 
 
+#: Track pages fetched per ``sync_playlists`` run.  The library holds 1,000+
+#: playlists / 380k+ items, so an unbounded backfill is ~2,300 Spotify calls and
+#: burns the developer quota in one tick.  Once this budget is spent the run
+#: ends ``partial`` (after the playlist it is on), snapshots the playlists it
+#: finished, and the next tick continues from the rest.
+PLAYLIST_TRACK_PAGE_BUDGET = 100
+
 # Seconds between runs per source.  ``run_due`` compares these against the last
 # recorded run in ``sync_state``; the scheduler ticks more often than the
 # shortest interval so a due source is picked up promptly.
@@ -935,6 +942,8 @@ class SpotifyIngestService:
         membership_count = 0
         skipped_unchanged = 0
         quota_aborted = False
+        budget_exhausted = False
+        track_pages_fetched = 0
         try:
             with httpx.Client(timeout=20.0) as client:
                 playlists = cls._paged(
@@ -947,6 +956,9 @@ class SpotifyIngestService:
                 for playlist in playlists:
                     if is_quota_blocked() > 0:
                         quota_aborted = True
+                        break
+                    if track_pages_fetched >= PLAYLIST_TRACK_PAGE_BUDGET:
+                        budget_exhausted = True
                         break
                     spotify_id = playlist.get("uri") or playlist.get("id")
                     if not spotify_id:
@@ -1003,6 +1015,7 @@ class SpotifyIngestService:
                     try:
                         offset = 0
                         while True:
+                            track_pages_fetched += 1
                             page = cls._get(
                                 client,
                                 f"{SPOTIFY_API}/playlists/{playlist_id}/tracks",
@@ -1064,6 +1077,8 @@ class SpotifyIngestService:
                     "memberships_added": membership_count,
                     "skipped_unchanged": skipped_unchanged,
                     "quota_aborted": quota_aborted,
+                    "budget_exhausted": budget_exhausted,
+                    "track_pages_fetched": track_pages_fetched,
                     "playlist_snapshots": updated_snapshots,
                 },
             )
@@ -1077,6 +1092,7 @@ class SpotifyIngestService:
                     "error": str(exc)[:500],
                     "skipped_unchanged": skipped_unchanged,
                     "memberships_added": membership_count,
+                    "track_pages_fetched": track_pages_fetched,
                 },
             )
             db.commit()
@@ -1087,26 +1103,31 @@ class SpotifyIngestService:
             }
 
         state = cls._state(db, "playlists")
+        partial = quota_aborted or budget_exhausted
         cls._finish_state(
             state,
-            "partial" if quota_aborted else "success",
+            "partial" if partial else "success",
             items_total=playlist_count,
             details={
                 "memberships_added": membership_count,
                 "skipped_unchanged": skipped_unchanged,
                 "quota_aborted": quota_aborted,
+                "budget_exhausted": budget_exhausted,
+                "track_pages_fetched": track_pages_fetched,
                 "playlist_snapshots": updated_snapshots,
             },
         )
         cls._learning_run(
             db,
             "ingest.playlists",
-            "partial" if quota_aborted else "success",
+            "partial" if partial else "success",
             playlist_count,
             membership_count,
             {
                 "skipped_unchanged": skipped_unchanged,
                 "quota_aborted": quota_aborted,
+                "budget_exhausted": budget_exhausted,
+                "track_pages_fetched": track_pages_fetched,
             },
         )
         db.commit()
@@ -1115,11 +1136,13 @@ class SpotifyIngestService:
             # is stale.  Guarded — an unchanged sync clears nothing.
             invalidate_on_write("ingest.playlists")
         return {
-            "status": "partial" if quota_aborted else "success",
+            "status": "partial" if partial else "success",
             "playlists": playlist_count,
             "memberships_added": membership_count,
             "skipped_unchanged": skipped_unchanged,
             "quota_aborted": quota_aborted,
+            "budget_exhausted": budget_exhausted,
+            "track_pages_fetched": track_pages_fetched,
         }
 
     @classmethod
