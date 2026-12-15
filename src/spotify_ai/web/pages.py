@@ -79,7 +79,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1629,11 +1629,25 @@ async def page_library(
             items.append(("page", str(target)))
         return "/library" + (f"?{urlencode(items)}" if items else "")
 
+    # Count Liked Songs from saved_tracks so /library pins a first-class
+    # "Liked Songs" card right above the playlist grid.
+    async def _count_liked() -> int:
+        from spotify_ai.db.session import async_session_factory
+
+        async with async_session_factory() as db_sess:
+            val = (
+                await db_sess.execute(text("SELECT COUNT(*) FROM saved_tracks"))
+            ).scalar()
+            return int(val or 0)
+
+    liked_count = await _safe(request, _count_liked, 0, what="liked_count")
+
     return _render(
         request,
         "library.html",
         {
             "grid": grid,
+            "liked_count": liked_count,
             "visible_cards": visible_cards,
             "page": page,
             "pages": pages,
@@ -1647,6 +1661,124 @@ async def page_library(
                 base_params=base_params,
                 genre_tags=tags or [],
             ),
+        },
+    )
+
+
+@router.get("/library/liked", response_class=HTMLResponse, include_in_schema=False)
+async def page_library_liked(
+    request: Request,
+    q: str | None = Query(None),
+    page: int = Query(1, ge=1),
+) -> HTMLResponse:
+    """Full-page Liked Songs view under Playlists (backed by ``saved_tracks``)."""
+    term = (q or "").strip()
+    page_size = 50
+    offset = (page - 1) * page_size
+
+    async def _load_liked() -> tuple[int, list[dict[str, Any]]]:
+        from spotify_ai.db.session import async_session_factory
+
+        async with async_session_factory() as db_sess:
+            where = ""
+            params: dict[str, Any] = {"limit": page_size, "offset": offset}
+            if term:
+                where = "WHERE LOWER(t.name) LIKE :pat OR LOWER(a.name) LIKE :pat"
+                params["pat"] = f"%{term.lower()}%"
+
+            total = int(
+                (
+                    await db_sess.execute(
+                        text(
+                            f"""
+                            SELECT COUNT(*)
+                            FROM saved_tracks st
+                            JOIN tracks t ON t.id = st.track_id
+                            LEFT JOIN artists a ON a.id = t.artist_id
+                            {where}
+                            """
+                        ),
+                        params,
+                    )
+                ).scalar()
+                or 0
+            )
+            rows = (
+                (
+                    await db_sess.execute(
+                        text(
+                            f"""
+                        SELECT
+                            t.id AS track_id,
+                            t.name AS track_name,
+                            t.spotify_uri AS spotify_uri,
+                            t.duration_ms AS duration_ms,
+                            COALESCE(a.name, 'Unknown artist') AS artist_name,
+                            COALESCE(al.name, '') AS album_name,
+                            st.added_at AS added_at
+                        FROM saved_tracks st
+                        JOIN tracks t ON t.id = st.track_id
+                        LEFT JOIN artists a ON a.id = t.artist_id
+                        LEFT JOIN albums al ON al.id = t.album_id
+                        {where}
+                        ORDER BY st.added_at DESC NULLS LAST, st.position ASC
+                        LIMIT :limit OFFSET :offset
+                        """
+                        ),
+                        params,
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                uri = str(row["spotify_uri"] or "")
+                sid = uri.rsplit(":", 1)[-1] if uri.startswith("spotify:track:") else ""
+                added = row["added_at"]
+                items.append(
+                    {
+                        "track_id": row["track_id"],
+                        "name": row["track_name"],
+                        "artist": row["artist_name"],
+                        "album": row["album_name"],
+                        "uri": uri,
+                        "spotify_id": sid,
+                        "spotify_url": f"https://open.spotify.com/track/{sid}"
+                        if sid
+                        else None,
+                        "duration_ms": row["duration_ms"],
+                        "added_at": added.date().isoformat() if added else "",
+                    }
+                )
+            return total, items
+
+    total, tracks = await _safe(
+        request, _load_liked, (0, []), what="library_liked_tracks"
+    )
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+
+    def _liked_url(target: int) -> str:
+        qs: list[tuple[str, str]] = []
+        if term:
+            qs.append(("q", term))
+        if target > 1:
+            qs.append(("page", str(target)))
+        return "/library/liked" + (f"?{urlencode(qs)}" if qs else "")
+
+    return _render(
+        request,
+        "liked.html",
+        {
+            "tracks": tracks,
+            "total": total,
+            "query": term,
+            "page": page,
+            "pages": pages,
+            "page_size": page_size,
+            "prev_page_url": _liked_url(page - 1) if page > 1 else None,
+            "next_page_url": _liked_url(page + 1) if page < pages else None,
         },
     )
 

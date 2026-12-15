@@ -32,8 +32,10 @@ playlist bigger than that is the normal case, not an edge case.
 """
 
 import logging
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -718,3 +720,95 @@ async def _resolve_one(
                 },
             )
     return row
+
+
+async def save_local_playlist(
+    session: AsyncSession,
+    *,
+    name: str,
+    description: str,
+    tracks: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Persist a curated playlist + tracks into Postgres ``user_playlists``/``playlist_tracks``.
+
+    Used as a reliable fallback when Spotify's Development Mode daily write quota
+    (HTTP 429 ``QUOTA_EXCEEDED``) blocks live ``POST /playlists/{id}/tracks`` so
+    the user still gets a real, playable, exportable playlist inside ``/library``.
+    """
+    local_id = f"local:curated:{uuid.uuid4().hex[:12]}"
+    uris = [
+        str(t.get("uri")).strip()
+        for t in tracks
+        if isinstance(t, dict) and str(t.get("uri") or "").strip()
+    ]
+    total_ms = sum(
+        int(t.get("duration_ms") or 0)
+        for t in tracks
+        if isinstance(t, dict) and isinstance(t.get("duration_ms"), int)
+    )
+    now_date = datetime.now(UTC).date()
+    pl_row = (
+        await session.execute(
+            text(
+                """
+                INSERT INTO user_playlists (
+                    spotify_id, name, description, last_modified,
+                    track_count, total_duration_ms
+                )
+                VALUES (:sid, :name, :desc, :mod, :cnt, :dur)
+                RETURNING id
+                """
+            ),
+            {
+                "sid": local_id,
+                "name": name[:100],
+                "desc": description[:300],
+                "mod": now_date,
+                "cnt": len(uris),
+                "dur": total_ms,
+            },
+        )
+    ).first()
+    if pl_row is None:
+        return {"ok": False, "error": {"reason": "db_insert_failed"}}
+    playlist_pk = int(pl_row[0])
+
+    # Resolve any matching tracks in our catalog by spotify_uri and link them.
+    linked = 0
+    if uris:
+        found = (
+            await session.execute(
+                text(
+                    "SELECT id, spotify_uri FROM tracks WHERE spotify_uri = ANY(:uris)"
+                ),
+                {"uris": uris},
+            )
+        ).fetchall()
+        id_by_uri = {str(r[1]): int(r[0]) for r in found}
+        for pos, uri in enumerate(uris):
+            tid = id_by_uri.get(uri)
+            if tid is None:
+                continue
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO playlist_tracks (playlist_id, track_id, position)
+                    VALUES (:pid, :tid, :pos)
+                    ON CONFLICT DO NOTHING
+                    """
+                ),
+                {"pid": playlist_pk, "tid": tid, "pos": pos},
+            )
+            linked += 1
+    await session.commit()
+    return {
+        "ok": True,
+        "id": local_id,
+        "uri": local_id,
+        "url": f"/playlist/{local_id}",
+        "name": name[:100],
+        "description": description[:300],
+        "track_count": len(uris),
+        "linked_tracks": linked,
+        "saved_locally": True,
+    }

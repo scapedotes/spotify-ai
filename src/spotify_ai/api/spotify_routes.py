@@ -24,6 +24,7 @@ Requires ``SPOTIFY_CLIENT_ID``, ``SPOTIFY_CLIENT_SECRET``, and
 or ``SPOTIFY_BROKER_URL`` + ``APPWRITE_*`` for the Appwrite-brokered flow.
 """
 
+import asyncio
 import base64
 import hashlib
 import logging
@@ -186,9 +187,19 @@ def _callback_uri_for(request: Request) -> str:
         .strip()
         .lower()
     )
-    if host in {"spotrecap.com", "spotrecap.cloud", "www.spotrecap.cloud"}:
+    if host in {
+        "spotrecap.com",
+        "www.spotrecap.com",
+        "spotrecap.cloud",
+        "www.spotrecap.cloud",
+    }:
         return f"https://{host}/api/spotify/callback"
-    if host in {"127.0.0.1:8765", "localhost:8765"}:
+    if host in {
+        "127.0.0.1:8765",
+        "localhost:8765",
+        "127.0.0.1:8770",
+        "localhost:8770",
+    }:
         return f"http://{host}/api/spotify/callback"
     return settings.spotify_redirect_uri
 
@@ -467,21 +478,50 @@ async def _run_scope_probe(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/connect", summary="Connect Spotify via the Appwrite broker")
-async def spotify_connect() -> RedirectResponse:
-    """Redirect to the Appwrite broker, falling back to built-in PKCE.
+@router.get("/connect", summary="Connect Spotify via the Appwrite broker or PKCE")
+async def spotify_connect(
+    next: str | None = Query(
+        None, description="Same-site path to land on after a successful login"
+    ),
+) -> RedirectResponse:
+    """Redirect to the Appwrite broker when healthy, else built-in PKCE.
 
     The broker (``SPOTIFY_BROKER_URL``) owns Spotify credentials when it is
     healthy, but an over-quota broker (Appwrite HTTP 402) must not brick the
-    connect button: this app already has its own client id/secret and a
-    registered callback in the same Spotify app, so probe the broker briefly
-    and fall back to ``/api/spotify/login`` when it is unavailable.
+    connect button: verify the broker's database is actually accepting reads
+    (not just that ``/login`` returns a redirect) and fall back cleanly to
+    ``/api/spotify/login`` (built-in PKCE backed by Postgres) when it is not.
     """
-    broker = AppwriteSpotifyBroker(_settings)
-    if not broker.configured:
-        return RedirectResponse(url="/api/spotify/login", status_code=302)
+    login_target = "/api/spotify/login"
+    if next:
+        login_target = f"{login_target}?{urlencode({'next': next})}"
+
+    broker = AppwriteSpotifyBroker(_settings, timeout=4.0)
     try:
-        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+        if not broker.configured:
+            return RedirectResponse(url=login_target, status_code=302)
+        # Check Appwrite DB health first: auth.lunaclone.me/login can return 302
+        # even when Appwrite's DB is over quota (HTTP 402), which would break
+        # the callback.  If Appwrite is returning 402 or errors, use local PKCE.
+        doc = await asyncio.to_thread(broker.fetch_token_document)
+        err = broker.last_error
+        if err is not None and err.status_code in (401, 402, 403, 429, 500, 502, 503):
+            logger.warning(
+                "Spotify Appwrite broker unhealthy (%s); using built-in PKCE",
+                err.code,
+            )
+            return RedirectResponse(url=login_target, status_code=302)
+        if doc is None and err is not None:
+            logger.warning(
+                "Spotify Appwrite broker unavailable (%s); using built-in PKCE",
+                err.code,
+            )
+            return RedirectResponse(url=login_target, status_code=302)
+    finally:
+        broker.close()
+
+    try:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
             probe = await client.get(broker.login_url)
         if probe.status_code < 400:
             return RedirectResponse(url=broker.login_url, status_code=302)
@@ -493,7 +533,7 @@ async def spotify_connect() -> RedirectResponse:
         logger.warning(
             "Spotify broker login unreachable (%s); using built-in PKCE", exc
         )
-    return RedirectResponse(url="/api/spotify/login", status_code=302)
+    return RedirectResponse(url=login_target, status_code=302)
 
 
 @router.get(

@@ -95,6 +95,7 @@ UI_ACTION_API_PATHS = (
 #: protected by the PKCE ``state`` parameter instead, and the callback is what
 #: *stores* the token — a 401 here means the login flow can never complete.
 PUBLIC_API_PATHS = (
+    "/api/spotify/connect",
     "/api/spotify/login",
     "/api/spotify/callback",
 )
@@ -345,6 +346,15 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         if _is_excluded(path):
+            return await call_next(request)
+
+        # An unknown /api/* path is a 404, not a 401: the router's Not Found is
+        # the truthful answer to "does this endpoint exist?", and demanding a
+        # key for a path that has no handler only makes the API look locked
+        # down while probes log 401s for things that never existed.
+        from spotify_ai.api.http_compat import path_matches_any_route
+
+        if not path_matches_any_route(request.scope):
             return await call_next(request)
 
         if path in PUBLIC_API_PATHS:

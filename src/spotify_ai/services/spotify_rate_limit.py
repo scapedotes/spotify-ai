@@ -287,7 +287,7 @@ async def _execute_async_with_retry(
             if not is_mock:
                 _quota_blocked_until = max(
                     _quota_blocked_until,
-                    time.monotonic() + min(max(retry_after, 60.0), 300.0),
+                    time.monotonic() + min(max(retry_after, 60.0), 86400.0),
                 )
             logger.error(
                 "Spotify Developer Mode QUOTA_EXCEEDED on %s %s (Retry-After=%.1fs)",

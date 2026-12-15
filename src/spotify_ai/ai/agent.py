@@ -42,6 +42,7 @@ from spotify_ai.db.session import async_session_factory
 from spotify_ai.services import playlist_creation
 from spotify_ai.services.spotify_rate_limit import (
     get_cached_search,
+    is_quota_blocked,
     parse_retry_after,
     set_cached_search,
     spotify_request_async,
@@ -1866,45 +1867,84 @@ class ToolCallingAgent:
         desc = str(args.get("description") or f"Curated for: {state['question']}")[
             :DESCRIPTION_LIMIT
         ]
-        created = await playlist_creation.create_playlist(
-            access.token,
-            name=name,
-            description=desc,
-            track_uris=uris,
-            is_public=False,
-        )
+        quota_wait = is_quota_blocked()
+        saved_locally = False
         partial_error: dict[str, Any] | None = None
         partial_added = 0
+
+        if quota_wait > 0:
+            async with async_session_factory() as session:
+                created = await playlist_creation.save_local_playlist(
+                    session, name=name, description=desc, tracks=resolved
+                )
+            saved_locally = bool(created.get("ok"))
+        else:
+            created = await playlist_creation.create_playlist(
+                access.token,
+                name=name,
+                description=desc,
+                track_uris=uris,
+                is_public=False,
+            )
+
         if not created.get("ok"):
             err = created.get("error")
             err_dict = err if isinstance(err, dict) else {}
             playlist_id = str(err_dict.get("playlist_id") or "").strip()
             already_added = int(err_dict.get("added") or 0)
-            if not playlist_id:
-                return {"ok": False, "error": err}
-            # The playlist itself exists on Spotify; only the track-add step
-            # was rate-limited.  Spend a bounded retry window on the missing
-            # tracks before telling the model the write was partial.
-            remaining = uris[already_added:]
-            recovered = (
-                await self._async_add_playlist_tracks(
-                    access.token, playlist_id, remaining
-                )
-                if remaining
-                else True
+            is_429_quota = err_dict.get("status") == 429 and (
+                "QUOTA_EXCEEDED" in str(err_dict.get("detail") or "").upper()
+                or float(err_dict.get("retry_after_s") or 0) > 60.0
             )
-            if not recovered:
-                partial_error = err_dict
-                partial_added = already_added
-            created = {
-                "ok": True,
-                "id": playlist_id,
-                "uri": f"spotify:playlist:{playlist_id}",
-                "url": f"https://open.spotify.com/playlist/{playlist_id}",
-                "name": name,
-                "description": desc,
-                "track_count": len(uris) if recovered else already_added,
-            }
+            if is_429_quota and already_added == 0:
+                # Clean up the empty orphan playlist on Spotify so we never
+                # litter the user's account, then save the full playlist locally
+                # in SpotRecap Library so it is immediately playable & exportable.
+                if playlist_id:
+                    try:
+                        async with httpx.AsyncClient(timeout=10.0) as _cleanup:
+                            await _cleanup.delete(
+                                f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/followers",
+                                headers={"Authorization": f"Bearer {access.token}"},
+                            )
+                    except httpx.HTTPError:
+                        pass
+                async with async_session_factory() as session:
+                    local_res = await playlist_creation.save_local_playlist(
+                        session, name=name, description=desc, tracks=resolved
+                    )
+                if local_res.get("ok"):
+                    created = local_res
+                    saved_locally = True
+                    quota_wait = float(
+                        err_dict.get("retry_after_s") or is_quota_blocked() or 0
+                    )
+            elif not playlist_id:
+                return {"ok": False, "error": err}
+            else:
+                # The playlist itself exists on Spotify; only the track-add step
+                # was rate-limited.  Spend a bounded retry window on the missing
+                # tracks before telling the model the write was partial.
+                remaining = uris[already_added:]
+                recovered = (
+                    await self._async_add_playlist_tracks(
+                        access.token, playlist_id, remaining
+                    )
+                    if remaining
+                    else True
+                )
+                if not recovered:
+                    partial_error = err_dict
+                    partial_added = already_added
+                created = {
+                    "ok": True,
+                    "id": playlist_id,
+                    "uri": f"spotify:playlist:{playlist_id}",
+                    "url": f"https://open.spotify.com/playlist/{playlist_id}",
+                    "name": name,
+                    "description": desc,
+                    "track_count": len(uris) if recovered else already_added,
+                }
 
         written = [row for row in resolved if row.get("uri")]
         liked_ids = await _local_liked_ids()
@@ -1985,6 +2025,26 @@ class ToolCallingAgent:
                     ],
                 },
             }
+        if saved_locally:
+            hours_wait = round(quota_wait / 3600.0, 1) if quota_wait > 0 else 0
+            quota_note = (
+                f"Saved '{card['name']}' with all {len(card_tracks)} tracks to your SpotRecap Library "
+                f"({card.get('url')}). Spotify's Development Mode daily playlist-write quota is currently "
+                f"exhausted"
+                + (f" (resets in ~{hours_wait}h)" if hours_wait else "")
+                + ", so live Spotify track-add was skipped without creating an empty orphan playlist."
+            )
+            card = _card(
+                ok=True,
+                name=card["name"],
+                description=card["description"],
+                url=card.get("url"),
+                uri=card.get("uri"),
+                playlist_id=card.get("id"),
+                tracks=card_tracks,
+                detail=quota_note,
+            )
+            card["saved_locally"] = True
         self._record_artifact(state, card)
 
         if self.memory_store is not None:
@@ -2005,6 +2065,8 @@ class ToolCallingAgent:
 
         return {
             "ok": True,
+            "saved_locally": saved_locally,
+            "detail": card.get("detail") if saved_locally else None,
             "playlist": {
                 "id": card["id"],
                 "name": card["name"],

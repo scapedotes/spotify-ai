@@ -167,6 +167,25 @@
 {% include "partials/_library_sheet.html" %}
 {% include "partials/_track_filters.html" %}
 
+{% if not db_offline and liked_count is defined and liked_count > 0 and (page is not defined or page == 1) and not grid.query %}
+<section class="card" data-testid="library-liked-banner" style="margin-bottom: var(--space-md); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: var(--space-md);">
+  <div style="display: flex; align-items: center; gap: var(--space-sm);">
+    <span aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-md); background: var(--color-accent-dim); color: var(--color-accent); font-size: var(--font-size-lg);">&hearts;</span>
+    <div>
+      <h2 style="margin: 0; font-size: var(--font-size-md);">
+        <a href="/library/liked" style="color: var(--color-text); text-decoration: none;">Liked Songs</a>
+      </h2>
+      <p style="margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary);">
+        {{ '{:,}'.format(liked_count) }} saved track{{ '' if liked_count == 1 else 's' }} in your Spotify library
+      </p>
+    </div>
+  </div>
+  <div style="display: flex; align-items: center; gap: var(--space-xs);">
+    <a class="ui-btn ui-btn-primary" href="/library/liked" data-testid="library-liked-open">Open Liked Songs</a>
+  </div>
+</section>
+{% endif %}
+
 {% if grid.cards %}
 <ul class="library-grid" data-testid="library-grid">
   {% for card in (visible_cards if visible_cards is defined else grid.cards) %}
