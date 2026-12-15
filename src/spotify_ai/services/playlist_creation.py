@@ -41,6 +41,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.services.setlist_creator import normalize_name, normalize_title
+from spotify_ai.services.spotify_rate_limit import (
+    get_cached_me,
+    get_cached_search,
+    parse_retry_after,
+    set_cached_me,
+    set_cached_search,
+    spotify_request_async,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,14 +122,17 @@ def _excerpt(response: httpx.Response) -> str:
 
 def status_error(response: httpx.Response, endpoint: str) -> dict[str, Any]:
     """The typed error for a non-2xx Spotify answer."""
+    err: dict[str, Any] = {
+        "reason": REASON_SPOTIFY_STATUS,
+        "status": response.status_code,
+        "endpoint": endpoint,
+        "detail": _excerpt(response),
+    }
+    if response.status_code == 429:
+        err["retry_after_s"] = round(parse_retry_after(response, 1), 1)
     return {
         "ok": False,
-        "error": {
-            "reason": REASON_SPOTIFY_STATUS,
-            "status": response.status_code,
-            "endpoint": endpoint,
-            "detail": _excerpt(response),
-        },
+        "error": err,
     }
 
 
@@ -171,9 +182,13 @@ async def read_me(caller: SpotifyCaller) -> dict[str, Any]:
     token is what keeps the call aimed at the owner even if Spotify ever stops
     accepting the literal ``me`` there.
     """
+    if caller.token:
+        cached = get_cached_me(caller.token)
+        if cached is not None:
+            return cached
     try:
-        response = await caller.client.get(
-            f"{SPOTIFY_API_BASE}/me", headers=caller.headers
+        response = await spotify_request_async(
+            caller.client, "GET", f"{SPOTIFY_API_BASE}/me", headers=caller.headers
         )
     except httpx.HTTPError as exc:
         return {
@@ -202,7 +217,10 @@ async def read_me(caller: SpotifyCaller) -> dict[str, Any]:
                 "detail": "the profile carried no user id",
             },
         }
-    return {"ok": True, "user_id": user_id, "display_name": body.get("display_name")}
+    out = {"ok": True, "user_id": user_id, "display_name": body.get("display_name")}
+    if caller.token:
+        set_cached_me(caller.token, out)
+    return out
 
 
 async def create_playlist(
@@ -254,7 +272,9 @@ async def create_playlist(
 
         endpoint = f"/users/{user_id}/playlists"
         try:
-            response = await spotify.client.post(
+            response = await spotify_request_async(
+                spotify.client,
+                "POST",
                 f"{SPOTIFY_API_BASE}{endpoint}",
                 headers=spotify.headers,
                 json=body,
@@ -291,7 +311,9 @@ async def create_playlist(
         for start in range(0, len(uris), TRACK_CHUNK):
             chunk = uris[start : start + TRACK_CHUNK]
             try:
-                chunk_response = await spotify.client.post(
+                chunk_response = await spotify_request_async(
+                    spotify.client,
+                    "POST",
                     f"{SPOTIFY_API_BASE}{tracks_endpoint}",
                     headers=spotify.headers,
                     json={"uris": chunk},
@@ -598,9 +620,17 @@ async def _resolve_one(
     query = f"track:{normalize_quotes(row['name'])}"
     if row["artist"]:
         query += f" artist:{normalize_quotes(row['artist'])}"
+    cache_key = f"resolve:{query.lower()}"
+    if spotify.token:
+        cached_item = get_cached_search(cache_key)
+        if isinstance(cached_item, dict):
+            row.update(cached_item)
+            return row
     endpoint = "/search"
     try:
-        response = await spotify.client.get(
+        response = await spotify_request_async(
+            spotify.client,
+            "GET",
             f"{SPOTIFY_API_BASE}{endpoint}",
             headers=spotify.headers,
             params={"q": query, "type": "track", "limit": 1},
@@ -625,7 +655,9 @@ async def _resolve_one(
         if row["artist"]:
             stripped_q += f" artist:{strip_quotes(row['artist'])}"
         try:
-            retry_res = await spotify.client.get(
+            retry_res = await spotify_request_async(
+                spotify.client,
+                "GET",
                 f"{SPOTIFY_API_BASE}{endpoint}",
                 headers=spotify.headers,
                 params={"q": stripped_q, "type": "track", "limit": 1},
@@ -669,4 +701,9 @@ async def _resolve_one(
         preview = first.get("preview_url")
         if isinstance(preview, str) and preview:
             row["preview_url"] = preview
+        if spotify.token:
+            set_cached_search(
+                cache_key,
+                {k: row[k] for k in ("uri", "source", "duration_ms", "spotify_id", "image_url", "preview_url") if k in row},
+            )
     return row

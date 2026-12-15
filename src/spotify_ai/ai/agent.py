@@ -34,6 +34,11 @@ from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.scorer import score_memory_text
 from spotify_ai.db.session import async_session_factory
 from spotify_ai.services import playlist_creation
+from spotify_ai.services.spotify_rate_limit import (
+    get_cached_search,
+    set_cached_search,
+    spotify_request_async,
+)
 from spotify_ai.services.spotify_service import SPOTIFY_API_BASE
 
 logger = logging.getLogger(__name__)
@@ -405,8 +410,10 @@ async def _spotify_saved_set(
     if not token or not clean:
         return fallback
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await spotify_request_async(
+                client,
+                "GET",
                 f"{SPOTIFY_API_BASE}/me/tracks/contains",
                 headers={"Authorization": f"Bearer {token}"},
                 params={"ids": ",".join(clean)},
@@ -423,9 +430,15 @@ async def _spotify_saved_set(
 async def _spotify_search(
     token: str, query: str, limit: int, liked_ids: set[str]
 ) -> list[dict[str, Any]]:
+    cache_key = f"agent_search:{query.strip().lower()}:{min(max(limit, 1), 20)}"
+    cached = get_cached_search(cache_key)
+    if isinstance(cached, list):
+        return [dict(item, liked=(item.get("spotify_id") in liked_ids)) for item in cached]
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await spotify_request_async(
+                client,
+                "GET",
                 f"{SPOTIFY_API_BASE}/search",
                 headers={"Authorization": f"Bearer {token}"},
                 params={"q": query, "type": "track", "limit": min(max(limit, 1), 20)},
@@ -446,6 +459,8 @@ async def _spotify_search(
         row = _normalise_spotify_track(item, live_liked)
         if row is not None:
             out.append(row)
+    if out:
+        set_cached_search(cache_key, [dict(r) for r in out])
     return out
 
 
@@ -624,10 +639,10 @@ class ToolCallingAgent:
             "Content-Type": "application/json",
         }
         url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             for i in range(0, len(uris), 100):
-                resp = await client.post(
-                    url, headers=headers, json={"uris": uris[i : i + 100]}
+                resp = await spotify_request_async(
+                    client, "POST", url, headers=headers, json={"uris": uris[i : i + 100]}
                 )
                 if resp.status_code not in (200, 201):
                     logger.warning(
@@ -649,10 +664,12 @@ class ToolCallingAgent:
             "Content-Type": "application/json",
         }
         url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             for i in range(0, len(uris), 100):
                 payload = {"tracks": [{"uri": u} for u in uris[i : i + 100]]}
-                resp = await client.request("DELETE", url, headers=headers, json=payload)
+                resp = await spotify_request_async(
+                    client, "DELETE", url, headers=headers, json=payload
+                )
                 if resp.status_code not in (200, 201, 204):
                     logger.warning(
                         "Failed removing tracks from playlist %s: HTTP %s",
@@ -675,8 +692,10 @@ class ToolCallingAgent:
             "Content-Type": "application/json",
         }
         url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.put(
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await spotify_request_async(
+                client,
+                "PUT",
                 url,
                 headers=headers,
                 json={
