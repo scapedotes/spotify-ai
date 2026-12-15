@@ -78,13 +78,14 @@ Why these are not the dead weight KI-017 suspected:
 ## 2. The Spotify bridge's operator surface — 5 paths, 6 method-paths
 
 The Appwrite broker owns the Spotify credentials; these paths are how the app and its operator talk
-to it. They are key-only because they act on the owner's token, and a top-level navigation
-(`/api/spotify/connect`) cannot carry a key — which is exactly why the owner runs them by hand or
-through the deploy runbook.
+to it. `connect` is now the UI's own affordance (the "Connect Spotify" anchor in `base.html`) and is
+a page surface in `api/security.py`: a top-level navigation carries no key, and a proven same-origin
+one is exempted, so the button works in the browser. The remaining four act on the owner's token and
+stay key-only, which is why the owner runs them by hand or through the deploy runbook.
 
 | method-paths | does | verdict |
 |---|---|---|
-| `GET` `/api/spotify/connect` | 302 to the broker's login page (the Appwrite Function at `https://auth.lunaclone.me`) | documented admin API |
+| `GET` `/api/spotify/connect` | 302 to the broker's login page (the Appwrite Function at `https://auth.lunaclone.me`) | wired into the UI |
 | `GET` `/api/spotify/broker-status` | broker configured/token state plus the granted/missing table for the scopes `A-11` needs | documented admin API |
 | `GET` `/api/spotify/me` | calls Spotify `/v1/me` with the stored token — the token sanity check | documented admin API |
 | `GET` + `POST` `/api/spotify/refresh` | refreshes the stored access token | documented admin API |

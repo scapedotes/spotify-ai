@@ -1585,7 +1585,7 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "get_api_spotify_refresh",
         "spotify",
         "Refresh the Spotify access token",
-        "",
+        "spotify_refresh_get",
     ),
     ApiOperation(
         "POST",
@@ -1593,7 +1593,7 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "post_api_spotify_refresh",
         "spotify",
         "Refresh the Spotify access token",
-        "",
+        "spotify_refresh_post",
     ),
     ApiOperation(
         "GET",

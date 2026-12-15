@@ -229,6 +229,24 @@ class TestLogin:
         assert "auth.lunaclone.me%2Fcallback" in result["auth_url"]
         assert stub.find("POST"), "PKCE state must be stored before redirecting"
 
+    def test_login_requests_roadmap_write_and_player_scopes(self) -> None:
+        from urllib.parse import parse_qs, urlsplit
+
+        module = _load()
+        _AppwriteStub(module)
+        result = module.handle_login(AW, "pkce_states")
+        scopes = set(parse_qs(urlsplit(result["auth_url"]).query)["scope"][0].split())
+        assert {
+            "user-follow-modify",
+            "user-library-modify",
+            "user-modify-playback-state",
+            "user-read-playback-state",
+            "user-read-currently-playing",
+            "playlist-modify-private",
+            "playlist-modify-public",
+            "playlist-read-collaborative",
+        } <= scopes
+
     def test_pkce_state_is_stored_before_redirect(self) -> None:
         module = _load()
         stub = _AppwriteStub(module)
@@ -336,6 +354,13 @@ class TestPkceExpiry:
             {"state": "s", "code_verifier": "v", "expires_at": "2020-01-01T00:00:00"},
         )
         assert module._get_pkce_state(AW, "pkce_states", "s") is None
+
+    def test_state_without_expiry_is_rejected(self) -> None:
+        module = _load()
+        stub = _AppwriteStub(module)
+        module._aw_get = lambda config, path: (200, {"code_verifier": "v"})
+        assert module._get_pkce_state(AW, "pkce_states", "s") is None
+        assert stub.find("DELETE")
 
     def test_fresh_state_is_returned(self) -> None:
         module = _load()

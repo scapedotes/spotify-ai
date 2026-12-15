@@ -110,7 +110,7 @@ UNCLASSIFIED = "Unknown"
 SPLIT_MODES: tuple[str, ...] = ("n", "mood", "decade")
 
 #: The operations the editing block exposes.
-EDIT_OPS: tuple[str, ...] = ("merge", "split", "order", "shuffle", "dedupe")
+EDIT_OPS: tuple[str, ...] = ("merge", "split", "order", "shuffle", "dedupe", "normalize")
 
 #: What each operation answers, as the sentence the surface renders.
 OP_TEXT: Mapping[str, str] = {
@@ -119,6 +119,7 @@ OP_TEXT: Mapping[str, str] = {
     "order": "sort one playlist by one stated rule",
     "shuffle": "permute one playlist with a recorded seed",
     "dedupe": "remove duplicates from one playlist and report each removal",
+    "normalize": "level one playlist's sequence by measured loudness (D-11)",
 }
 
 
@@ -189,6 +190,7 @@ class EditTrack:
     tempo: float | None = None
     energy: float | None = None
     valence: float | None = None
+    loudness: float | None = None
     release_date: date | None = None
     source_index: int = 0
     source: str = ""
@@ -1165,6 +1167,144 @@ def resolve_edit_request(raw: Mapping[str, Any]) -> EditRequest:
         read_limit=read_limit,
         sample_limit=sample_limit,
         skipped=tuple(skipped),
+    )
+
+
+# ---------------------------------------------------------------------------
+# D-11 · normalize — level a playlist's sequence by measured loudness
+# ---------------------------------------------------------------------------
+
+#: The level a normalize preview aims at when the playlist offers no median.
+NORMALIZE_TARGET_LUFS: float = -14.0
+
+#: At or below this, a ``loudness`` value is silence or a failed estimate rather
+#: than a level: it counts as unmeasured instead of dragging the target down.
+NORMALIZE_MIN_LUFS: float = -70.0
+
+#: What normalize does, in the sentence the surface renders.
+NORMALIZE_TEXT = (
+    "step through the measured loudness values from the target outwards, so "
+    "consecutive tracks differ as little as the data allows"
+)
+
+
+@dataclass(frozen=True)
+class NormalizeGain:
+    """One row's measured level and the gain that would bring it to the target."""
+
+    row: EditTrack
+    loudness: float
+    gain_db: float
+
+
+@dataclass(frozen=True)
+class NormalizePlan:
+    """A normalized sequence: the order, the target, and the two step sizes."""
+
+    rows: tuple[EditTrack, ...]
+    target: float
+    measured: int
+    unmeasured: int
+    max_step_before: float | None
+    max_step_after: float | None
+    gains: tuple[NormalizeGain, ...]
+    notes: tuple[str, ...] = ()
+
+
+def _usable_loudness(row: EditTrack) -> float | None:
+    """This row's loudness when it is a real measurement, else ``None``."""
+    value = row.loudness
+    if value is None:
+        return None
+    level = float(value)
+    return None if level <= NORMALIZE_MIN_LUFS else level
+
+
+def _max_step(levels: Sequence[float]) -> float | None:
+    """The largest jump between consecutive levels, or ``None`` under two levels."""
+    if len(levels) < 2:
+        return None
+    return max(abs(b - a) for a, b in zip(levels, levels[1:]))
+
+
+def normalize_rows(
+    rows: Sequence[EditTrack], target: float | None = None
+) -> NormalizePlan:
+    """Order *rows* into a loudness-smooth path and state both step sizes.
+
+    The target is the median of the playlist's own usable measurements unless the
+    caller names one, so the plan is a property of *this* playlist rather than of
+    a constant someone picked.  The path starts at the row nearest the target and
+    always steps to the nearest unvisited level, which is what makes the largest
+    jump smaller than or equal to the original list's — reported as
+    ``max_step_before``/``max_step_after`` rather than asserted.
+
+    Rows without a usable measurement are **not** dropped and are not shuffled in
+    among the measured ones: they keep their own relative order at the end, and
+    the plan says how many there were.  A playlist that measures nothing says so
+    instead of returning its input as though it had been levelled.
+    """
+    measured: list[tuple[EditTrack, float]] = []
+    unmeasured: list[EditTrack] = []
+    for row in rows:
+        level = _usable_loudness(row)
+        if level is None:
+            unmeasured.append(row)
+        else:
+            measured.append((row, level))
+    notes: list[str] = []
+
+    if not measured:
+        notes.append(
+            "no row in this playlist carries a usable loudness measurement "
+            f"(above {NORMALIZE_MIN_LUFS:g} LUFS), so the sequence is unchanged"
+        )
+        return NormalizePlan(
+            rows=tuple(rows),
+            target=float(target) if target is not None else NORMALIZE_TARGET_LUFS,
+            measured=0,
+            unmeasured=len(unmeasured),
+            max_step_before=None,
+            max_step_after=None,
+            gains=(),
+            notes=tuple(notes),
+        )
+
+    levels = sorted(level for _, level in measured)
+    mid = len(levels) // 2
+    median = levels[mid] if len(levels) % 2 else (levels[mid - 1] + levels[mid]) / 2.0
+    chosen = float(target) if target is not None else median
+
+    def key(index: int, reference: float) -> tuple[float, int, int]:
+        row, level = remaining[index]
+        return (abs(level - reference), row.position, row.playlist_track_id)
+
+    remaining = list(measured)
+    start = min(range(len(remaining)), key=lambda i: key(i, chosen))
+    path = [remaining.pop(start)]
+    while remaining:
+        nearest = min(range(len(remaining)), key=lambda i: key(i, path[-1][1]))
+        path.append(remaining.pop(nearest))
+
+    ordered = tuple(row for row, _ in path) + tuple(unmeasured)
+    gains = tuple(
+        NormalizeGain(row=row, loudness=level, gain_db=round(chosen - level, 2))
+        for row, level in measured
+    )
+    if unmeasured:
+        notes.append(
+            f"{len(unmeasured)} row(s) carry no usable loudness measurement and keep "
+            "their own order at the end — this plan does not level them"
+        )
+    return NormalizePlan(
+        rows=ordered,
+        target=chosen,
+        measured=len(measured),
+        unmeasured=len(unmeasured),
+        max_step_before=_max_step([level for _, level in measured]),
+        max_step_after=_max_step([level for _, level in path]),
+        gains=gains,
+        notes=tuple(notes),
     )
 
 

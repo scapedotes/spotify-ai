@@ -411,6 +411,7 @@
             <span>Sign out</span>
           </button>
         </form>
+        <a class="ui-btn ui-btn-secondary" href="/api/spotify/connect" data-testid="spotify-connect" data-tooltip="Connect or reconnect your Spotify account">Connect Spotify</a>
         {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
         <span class="sidebar-version">v0.2.0</span>
       </div>
@@ -547,6 +548,7 @@
         {% endif %}
       </div>
       {% endif %}
+      <a class="ui-btn ui-btn-secondary spotify-connect-mobile" href="/api/spotify/connect" data-testid="spotify-connect-mobile">Connect Spotify</a>
       {# B-4 · the connection state, named on every page.  It sits above the
          ingest mark and the page's own content because it is a statement about
          *all* of them: while it says offline, everything below is as old as the

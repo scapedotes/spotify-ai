@@ -44,7 +44,9 @@ def _seconds_between(started: datetime, finished: datetime) -> float:
 #: How long the loop waits before its first tick (J-4).  Every job is "due" at
 #: boot because ``last_run`` is per-process, so without a grace the ingest starts
 #: fetching the whole library the moment the process comes up — competing with
-#: startup for the database and the network, and triggering Spotify rate limits.
+#: startup for the database and the network, and with a second instance for the
+#: Spotify account.  The app binds and serves during this window; the jobs then
+#: run as usual.
 STARTUP_GRACE_SECONDS: float = 20.0
 
 
@@ -204,6 +206,7 @@ class LearningScheduler:
             "vibe-backfill": self._job_vibe_backfill,
             "digest": self._job_digest,
             "discover": self._job_discover,
+            "drift-notify": self._job_drift_notify,
             "cost": self._job_cost,
             "memory-rebuild": self._job_memory_rebuild,
             "memory-synthesis": self._job_memory_synthesis,
@@ -233,7 +236,17 @@ class LearningScheduler:
     # ── Loop ────────────────────────────────────────────────────────────────
 
     async def _loop(self) -> None:
-        """Tick forever: run every job whose interval has elapsed."""
+        """Tick forever: run every job whose interval has elapsed.
+
+        The first tick waits out :data:`STARTUP_GRACE_SECONDS` before running
+        anything (J-4).  ``last_run`` is per-process state, so at boot *every* job
+        is "due" at once: ingest would start fetching the whole Spotify library and
+        every playlist the moment the process came up, competing with the rest of
+        startup for the database and the network.  Measured on this host, that is
+        how a second instance came to sit in startup for nine minutes while its
+        sibling ingested, and how requests during a sync returned 500s.  The grace
+        lets the app bind and serve first; the jobs still run, a few seconds later.
+        """
         self._tick_count = 0
         if self._grace:
             await asyncio.sleep(self._grace)
@@ -601,6 +614,30 @@ class LearningScheduler:
 
             async with async_session_factory() as session:
                 return await DiscoverDailyJob(settings=self._settings).run(session)
+
+        return await _run()
+
+    async def _job_drift_notify(self) -> dict[str, Any]:
+        """Tell the owner when their listening drift crossed the threshold (G-5).
+
+        Same shape as ``_job_digest`` and for the same three reasons: the job
+        records its own ``learning_runs`` row (kind ``drift.notify``) so routing
+        it through ``_run_recorded`` would write a second, emptier row beside it;
+        it is not in :attr:`_jobs`, so it is scheduled by Cloud Scheduler
+        (``deploy/gcp/jobs.sh``, Mondays 08:00) rather than by this loop's
+        timers; and its delivery is G-4's channel, resolved inside the job.
+
+        A muted owner makes the run a ``success`` with ``notified=false`` and
+        ``reason='muted'``: silence is the desired outcome, not a failure, and
+        the job records that it deliberately did not touch a channel.
+        """
+
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.db.session import async_session_factory
+            from spotify_ai.jobs.drift_notify import DriftNotifyJob
+
+            async with async_session_factory() as session:
+                return await DriftNotifyJob(settings=self._settings).run(session)
 
         return await _run()
 

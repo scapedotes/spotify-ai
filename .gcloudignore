@@ -2,6 +2,7 @@
 # being explicit keeps secrets and bulk out of the uploaded source).
 .env
 .env.*
+!.env.example
 .git
 .github
 .venv

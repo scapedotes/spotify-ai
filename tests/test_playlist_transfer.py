@@ -543,7 +543,20 @@ class TestTheCopyRules:
         assert "D-9" in unmeasured_note
 
     def test_the_copy_ops_vocabulary_is_this_item_s_plus_d5_s(self) -> None:
-        assert set(COPY_OPS) == {"copy", *EDIT_OPS}
+        """Every editing operation is classified: it produces a copy, or it cannot.
+
+        ``normalize`` (D-11) reorders a playlist in place and never produces a new
+        row set, so no copy can carry it as provenance — and ``COPY_OPS`` is also a
+        CHECK constraint in migration 016, so admitting it there would mean a
+        migration.  The exclusion is asserted to be *live*, not stale: a name that
+        is no longer an editing op would be a silent loosening of this ratchet.
+        """
+        cannot_produce_a_copy = {"normalize"}
+        assert cannot_produce_a_copy <= set(EDIT_OPS)
+        assert set(COPY_OPS) == {
+            "copy",
+            *(op for op in EDIT_OPS if op not in cannot_produce_a_copy),
+        }
         assert transfer.COPY_OP == "copy"
 
 
@@ -588,7 +601,16 @@ def copy_tables(live_engine: Any) -> Any:
             PlaylistTrack.__table__,
         ):
             await conn.run_sync(table.create)
-        await conn.execute(text(f'CREATE SCHEMA "{STUDIO_SCHEMA}"'))
+        # ``studio.playlist_copies`` is built **here** and not adopted from migration
+        # 016 (the fixture's contract: this test never depends on the migration
+        # having run).  The migrated table is dropped inside this transaction and
+        # rebuilt from the model, so the copy table's own foreign keys resolve
+        # inside the scratch schema — a table that already existed would carry
+        # ``REFERENCES public.user_playlists`` and the store's inserts would fail
+        # for a reason that is not the store's.  The drop is rolled back with
+        # everything else.
+        await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{STUDIO_SCHEMA}"'))
+        await conn.execute(text(f'DROP TABLE IF EXISTS "{STUDIO_SCHEMA}".playlist_copies'))
         await conn.run_sync(PlaylistCopy.__table__.create)
 
         await conn.execute(

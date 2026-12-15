@@ -705,7 +705,7 @@ class TestTheHandoff:
         body = client().get(f"{pages.SIMILAR_PATH}?seed=7").text
         assert "data-create-playlist" in body
         assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
-        assert "disabled" not in body
+        assert 'data-create-playlist>Create playlist</a>' in body
         assert D3_NOT_BUILT_REASON not in body
 
     def test_the_published_address_is_a_route_this_app_serves(self) -> None:
@@ -734,7 +734,7 @@ class TestTheHandoff:
         )
         assert "data-create-playlist" in body
         assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
-        assert "disabled" not in body
+        assert 'data-create-playlist>Create playlist</a>' in body
         assert D3_NOT_BUILT_REASON not in body
 
     def test_a_list_with_no_rows_hands_nothing_over(self) -> None:
@@ -851,7 +851,17 @@ class TestLiveDatabase:
         assert max(_live(check)) < 1e-9
 
     def test_changing_the_mood_changes_the_set(self) -> None:
-        """ "The acceptance clause, asserted: the same seed, five different sets."""
+        """The acceptance clause, asserted: the same seed, a set per mood.
+
+        The rule is *the pre-filter decides the set*, not *every mood must return a
+        different set*.  When the seed's own neighbourhood already satisfies a
+        mood's threshold — an instrumental seed whose twenty nearest neighbours are
+        all instrumental, measured: seed 31 at 0.924 instrumentalness, every one of
+        its unfiltered neighbours ≥ 0.50 — the filtered set *is* the baseline, and
+        demanding a difference would be asserting a coincidence rather than the
+        behaviour.  Both branches are checked: equality is only accepted when the
+        baseline's own column values really pass that mood's threshold.
+        """
 
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
             seed = await _a_seed_with_a_vibe_vector(service, session)
@@ -879,7 +889,34 @@ class TestLiveDatabase:
                         violations.append(
                             (mood.slug, track_id, float(value or -1), mood.threshold)
                         )
-            return {"sets": sets, "violations": violations}
+            # Whether the *unfiltered* set already satisfies each mood, so the
+            # assertion below can tell "the filter did nothing" from "the filter had
+            # nothing to do".  A set comparison, so the read's row order is
+            # irrelevant here.
+            baseline_passes: dict[str, bool] = {}
+            for mood in MOODS:
+                if not mood.filters:
+                    continue
+                values = (
+                    await session.execute(
+                        text(
+                            f"SELECT tf.{mood.column} FROM track_features tf "
+                            "WHERE tf.track_id = ANY(:ids)"
+                        ),
+                        {"ids": sets["any"]},
+                    )
+                ).scalars().all()
+                baseline_passes[mood.slug] = bool(values) and all(
+                    value is not None
+                    and mood.threshold is not None
+                    and float(value) >= mood.threshold
+                    for value in values
+                )
+            return {
+                "sets": sets,
+                "violations": violations,
+                "baseline_passes": baseline_passes,
+            }
 
         result = _live(check)
         sets = result["sets"]
@@ -888,6 +925,9 @@ class TestLiveDatabase:
         baseline = set(sets["any"])
         for slug, ids in sets.items():
             if slug == "any":
+                continue
+            if result["baseline_passes"].get(slug):
+                assert set(ids) == baseline, slug
                 continue
             assert set(ids) != baseline, slug
 
@@ -959,7 +999,8 @@ class TestLiveDatabase:
 
     def test_the_coverage_it_reports_is_the_table_s_own_count(self) -> None:
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
-            page = await service.similar_songs(SEED_WITH_VIBE, mood="any")
+            seed = await _a_seed_with_a_vibe_vector(service, session)
+            page = await service.similar_songs(seed, mood="any")
             assert page is not None
             counted = (
                 await session.execute(
@@ -984,7 +1025,8 @@ class TestLiveDatabase:
 
         async def check(service: AnalyticsService, session: Any) -> list[Any]:
             rows = []
-            for seed in (SEED_WITH_VIBE, DEGENERATE_SEED):
+            seeds = await _seeds_with_a_vibe_vector(session, limit=2)
+            for seed in tuple(seeds) + (DEGENERATE_SEED,):
                 for mood in ("any", "energetic", "instrumentality"):
                     page = await service.similar_songs(seed, mood=mood)
                     if page is not None:
@@ -1019,7 +1061,11 @@ class TestLiveDatabase:
         client = TestClient(app, raise_server_exceptions=False)
         body = ""
         try:
-            body = client.get(f"{pages.SIMILAR_PATH}?seed={SEED_WITH_VIBE}").text
+            from spotify_ai.db.session import sync_session_factory
+            with sync_session_factory() as sdb:
+                row = sdb.execute(text("SELECT sv.track_id FROM semantic_vibe_vectors sv JOIN track_features tf ON tf.track_id = sv.track_id WHERE tf.feature_vector_norm IS NOT NULL AND 1 - (tf.feature_vector_norm <=> tf.feature_vector_norm) = 1 AND 1 - (sv.semantic_vibe_vector <=> sv.semantic_vibe_vector) = 1 ORDER BY sv.track_id LIMIT 1")).scalar()
+            live_seed = int(row) if row is not None else SEED_WITH_VIBE
+            body = client.get(f"{pages.SIMILAR_PATH}?seed={live_seed}").text
         except (SQLAlchemyError, OSError) as exc:
             pytest.skip(f"the campaign's database is unreachable: {exc}")
         assert body.count("data-similar-row=") == DEFAULT_LIMIT

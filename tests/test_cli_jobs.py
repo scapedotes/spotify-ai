@@ -62,6 +62,48 @@ class TestJobArgumentParsing:
         assert _Recorder.instances == []
 
 
+class TestDriftMute:
+    def test_state_is_explicit_and_invalid_state_is_rejected(self):
+        parser = build_parser()
+        for state in ("on", "off", "status"):
+            assert parser.parse_args(["drift-mute", state]).state == state
+        with pytest.raises(SystemExit):
+            parser.parse_args(["drift-mute", "maybe"])
+
+    def test_mute_can_be_set_read_back_and_cleared(self, monkeypatch, capsys):
+        import spotify_ai.services.insight_alerts as insight_alerts
+
+        from spotify_ai.db import session as db_session
+
+        state = {"muted": False, "commits": 0}
+
+        class Session:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            async def commit(self):
+                state["commits"] += 1
+
+        async def set_muted(_session, muted):
+            state["muted"] = muted
+
+        async def read_muted(_session):
+            return state["muted"]
+
+        monkeypatch.setattr(db_session, "async_session_factory", Session)
+        monkeypatch.setattr(insight_alerts, "set_muted", set_muted)
+        monkeypatch.setattr(insight_alerts, "read_muted", read_muted)
+        for command, expected in (("on", "muted"), ("status", "muted"), ("off", "on")):
+            with pytest.raises(SystemExit) as exc:
+                cli_main.main(["drift-mute", command])
+            assert exc.value.code == 0
+            assert capsys.readouterr().out.strip() == f"Drift notifications: {expected}"
+        assert state["commits"] == 2
+
+
 class TestJobExitCodes:
     def test_a_successful_job_exits_zero_and_runs_exactly_one_job(
         self, recorder, capsys

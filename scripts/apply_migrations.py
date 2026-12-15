@@ -922,6 +922,130 @@ def _print_summary(summary: dict[str, Any]) -> None:
         )
 
 
+# --- the object guard (J-2) -------------------------------------------------
+# The drift guard above compares the *public* portrait, which is what makes it
+# equal to ``env_check``'s hash.  That scope is why it could not see three whole
+# schemas missing: ``covers``, ``studio`` and ``lyrics`` sit outside ``public``,
+# so a migration whose objects were never created left the hash unchanged while
+# the feature it backs answered 500 (F-4's lyrics pane).  This guard asks the
+# other question — "does every object these files create exist?" — in every
+# schema, and names the ones that do not.
+
+CREATE_OBJECT = re.compile(
+    r"^\s*create\s+(?:or\s+replace\s+)?"
+    r"(schema|table|view|materialized\s+view|unique\s+index|index|extension|type)"
+    r"\s+(?:if\s+not\s+exists\s+)?([\"\w\.]+)"
+    r"((?:\s+on\s+[\"\w\.]+)?)",
+    re.I | re.M,
+)
+ADD_COLUMN_OBJECT = re.compile(
+    r"alter\s+table\s+(?:if\s+exists\s+)?([\"\w\.]+)\s+add\s+column\s+"
+    r"(?:if\s+not\s+exists\s+)?([\"\w]+)",
+    re.I,
+)
+
+#: A migration whose header says it belongs to another database is not this
+#: database's to check.  Named rather than silently skipped.
+OTHER_DATABASE_MARKER = re.compile(r"apply\s+only\s+to\s+(\w+)", re.I)
+
+
+def _schema_object(name: str) -> tuple[str, str]:
+    """``schema.object`` → both parts; a bare name → ``public``."""
+    parts = [part.strip('"') for part in name.split(".")]
+    if len(parts) >= 3:
+        return parts[0], parts[1]
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return "public", parts[0]
+
+
+def created_objects(path: Path) -> list[tuple[str, str, str]]:
+    """``(kind, schema, object)`` for every object *path* creates."""
+    sql = re.sub(r"--.*", "", path.read_text())
+    found: list[tuple[str, str, str]] = []
+    for kind, name, on_clause in CREATE_OBJECT.findall(sql):
+        kind = kind.lower()
+        if "index" in kind:
+            # An index lives in the schema of the table it is on; its own name is
+            # what must exist, so the ON target is read only for the schema.
+            target = on_clause.split()[-1] if on_clause.strip() else ""
+            schema, _ = _schema_object(target) if target else ("public", "")
+        else:
+            schema, name = _schema_object(name)
+        found.append((kind, schema, name.strip('"')))
+    for table, column in ADD_COLUMN_OBJECT.findall(sql):
+        schema, table_name = _schema_object(table)
+        found.append(("column", schema, f"{table_name}.{column.strip('\"')}"))
+    return found
+
+
+def _object_exists(conn: Any, kind: str, schema: str, name: str) -> bool:
+    if kind == "extension":
+        return bool(
+            conn.execute(
+                text("SELECT 1 FROM pg_extension WHERE extname = :n"), {"n": name}
+            ).first()
+        )
+    if kind == "schema":
+        return bool(
+            conn.execute(
+                text("SELECT 1 FROM pg_namespace WHERE nspname = :n"), {"n": name}
+            ).first()
+        )
+    if kind == "column":
+        table, _, column = name.partition(".")
+        return bool(
+            conn.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema = :s "
+                    "AND table_name = :t AND column_name = :c"
+                ),
+                {"s": schema, "t": table, "c": column},
+            ).first()
+        )
+    relkinds = {
+        "table": ["r", "p"],
+        "view": ["v"],
+        "materialized view": ["m"],
+        "index": ["i"],
+        "unique index": ["i"],
+        "type": ["c", "e"],
+    }.get(kind, ["r", "p", "v", "m", "i"])
+    clause = (
+        f"c.relkind = '{relkinds[0]}'"
+        if len(relkinds) == 1
+        else "c.relkind in (" + ", ".join(f"'{k}'" for k in relkinds) + ")"
+    )
+    return bool(
+        conn.execute(
+            text(
+                "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                f"WHERE n.nspname = :s AND c.relname = :t AND {clause}"
+            ),
+            {"s": schema, "t": name},
+        ).first()
+    )
+
+
+def missing_objects(conn: Any, plan: list[Path]) -> tuple[list[str], list[str]]:
+    """``(missing, foreign)`` — objects these files create that live does not hold.
+
+    ``foreign`` names the migrations skipped because they belong to another
+    database, so a caller can say *why* they were not checked instead of implying
+    they passed.
+    """
+    missing: list[str] = []
+    foreign: list[str] = []
+    for path in plan:
+        if OTHER_DATABASE_MARKER.search(path.read_text()):
+            foreign.append(path.name)
+            continue
+        for kind, schema, name in created_objects(path):
+            if not _object_exists(conn, kind, schema, name):
+                missing.append(f"{path.name}: {kind} {schema}.{name}")
+    return missing, foreign
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Ordered, idempotent migration runner (I-11)."
@@ -956,6 +1080,11 @@ def main(argv: list[str] | None = None) -> int:
         "--record-hash",
         action="store_true",
         help="write the live schema and a from-scratch rebuild as the golden files",
+    )
+    parser.add_argument(
+        "--check-objects",
+        action="store_true",
+        help="J-2: every object the plan creates must exist, in every schema",
     )
     args = parser.parse_args(argv)
 
@@ -1001,6 +1130,25 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "a from-scratch rebuild matches live (within the recorded accepted "
             "differences)"
+        )
+        return 0
+
+    if args.check_objects:
+        plan = migration_plan()
+        with sync_engine.connect() as conn:
+            missing, foreign = missing_objects(conn, plan)
+        if foreign:
+            print(
+                "not checked (belong to another database): " + ", ".join(foreign)
+            )
+        if missing:
+            print("MISSING OBJECTS — the live database does not hold:")
+            for line in missing:
+                print(f"  {line}")
+            return 1
+        print(
+            f"every object the {len(plan) - len(foreign)} checked migration(s) "
+            "create exists in the live database"
         )
         return 0
 

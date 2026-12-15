@@ -130,6 +130,12 @@ UI_READONLY_API_PATHS = (
     "/api/spotify/connection",
     # chat.html — available models across providers for model picker
     "/api/models",
+    # base.html's "Connect Spotify" anchor, on every page.  A top-level
+    # navigation is same-origin but cannot carry a key, so keying it made the
+    # button answer 401 in the browser (live-verified 2026-09-30) while the
+    # endpoint itself only 302s to the broker's login page — it stores nothing
+    # and needs no key.  Cross-origin callers still get the key check.
+    "/api/spotify/connect",
 )
 
 
