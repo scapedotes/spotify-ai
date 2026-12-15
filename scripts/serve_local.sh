@@ -67,6 +67,7 @@ export_if_set HERMES_API_SERVER_KEY
 export_if_set API_SERVER_KEY
 export_if_set GOOGLE_APPLICATION_CREDENTIALS
 export_if_set VERTEX_CREDENTIALS_PATH
+export_if_set CORS_ORIGINS
 
 cd "$ROOT"
 
