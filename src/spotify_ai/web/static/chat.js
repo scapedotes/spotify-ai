@@ -331,6 +331,7 @@
     var configProvider = role(root, "config-provider");
     var configModel = role(root, "config-model");
     var configSecondary = role(root, "config-secondary");
+    var pickerSecondary = role(root, "picker-secondary");
     var reasoningQuick = role(root, "reasoning-quick");
     var pickerReasoning = role(root, "picker-reasoning");
     var configSyncing = false;
@@ -1695,29 +1696,32 @@
                 : models[0];
           }
         }
-        if (configSecondary) {
+        var secSelects = [configSecondary, pickerSecondary].filter(Boolean);
+        if (secSelects.length) {
           var savedSec = "";
           try {
             savedSec = window.localStorage.getItem(SECONDARY_STORAGE_KEY) || "";
           } catch (_) {}
           var secSig = rows.map(function (r) { return r.provider + ":" + (r.models || []).length; }).join("|");
-          if (configSecondary.getAttribute("data-sig") !== secSig) {
-            configSecondary.innerHTML = "";
-            var autoOpt = document.createElement("option");
-            autoOpt.value = "";
-            autoOpt.textContent = "Auto fallback chain";
-            configSecondary.appendChild(autoOpt);
-            rows.forEach(function (r) {
-              (r.models || []).forEach(function (mid) {
-                var opt = document.createElement("option");
-                opt.value = r.provider + "::" + mid;
-                opt.textContent = (r.label || r.provider) + " · " + mid;
-                configSecondary.appendChild(opt);
+          secSelects.forEach(function (sel) {
+            if (sel.getAttribute("data-sig") !== secSig) {
+              sel.innerHTML = "";
+              var autoOpt = document.createElement("option");
+              autoOpt.value = "";
+              autoOpt.textContent = "Auto fallback chain";
+              sel.appendChild(autoOpt);
+              rows.forEach(function (r) {
+                (r.models || []).forEach(function (mid) {
+                  var opt = document.createElement("option");
+                  opt.value = r.provider + "::" + mid;
+                  opt.textContent = (r.label || r.provider) + " · " + mid;
+                  sel.appendChild(opt);
+                });
               });
-            });
-            configSecondary.setAttribute("data-sig", secSig);
-          }
-          if (savedSec) configSecondary.value = savedSec;
+              sel.setAttribute("data-sig", secSig);
+            }
+            if (savedSec) sel.value = savedSec;
+          });
         }
         if (reasoningQuick) {
           var effort = controlInput("effort");
@@ -2342,15 +2346,22 @@
         if (reasoningQuick) reasoningQuick.value = pickerReasoning.value;
       });
     }
+    function syncSecondaryValue(val) {
+      try {
+        if (val) window.localStorage.setItem(SECONDARY_STORAGE_KEY, val);
+        else window.localStorage.removeItem(SECONDARY_STORAGE_KEY);
+      } catch (_) {}
+      if (configSecondary && configSecondary.value !== val) configSecondary.value = val;
+      if (pickerSecondary && pickerSecondary.value !== val) pickerSecondary.value = val;
+    }
     if (configSecondary) {
       configSecondary.addEventListener("change", function () {
-        try {
-          if (configSecondary.value) {
-            window.localStorage.setItem(SECONDARY_STORAGE_KEY, configSecondary.value);
-          } else {
-            window.localStorage.removeItem(SECONDARY_STORAGE_KEY);
-          }
-        } catch (_) {}
+        syncSecondaryValue(configSecondary.value);
+      });
+    }
+    if (pickerSecondary) {
+      pickerSecondary.addEventListener("change", function () {
+        syncSecondaryValue(pickerSecondary.value);
       });
     }
 

@@ -51,14 +51,22 @@
         autocomplete="off"
         spellcheck="false"
       >
-      <label class="ui-chat-model-reasoning-row">
-        <span>Reasoning</span>
-        <select class="ui-select" data-chat-role="picker-reasoning" aria-label="Reasoning depth">
-          <option value="fast">Fast</option>
-          <option value="balanced" selected>Balanced</option>
-          <option value="deep">Deep</option>
-        </select>
-      </label>
+      <div class="ui-chat-model-controls-grid">
+        <label class="ui-chat-model-reasoning-row">
+          <span>Reasoning</span>
+          <select class="ui-select" data-chat-role="picker-reasoning" aria-label="Reasoning depth">
+            <option value="fast">Fast</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="deep">Deep</option>
+          </select>
+        </label>
+        <label class="ui-chat-model-reasoning-row">
+          <span>2nd / Fallback</span>
+          <select class="ui-select" data-chat-role="picker-secondary" aria-label="Secondary fallback model">
+            <option value="">Auto fallback chain</option>
+          </select>
+        </label>
+      </div>
     </div>
     <div
       class="ui-chat-model-options"

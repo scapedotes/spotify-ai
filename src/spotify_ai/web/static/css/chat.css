@@ -2574,19 +2574,35 @@ body[data-chat-page="true"] .chat-memory {
 }
 
 @media (max-width: 767px) {
+  body[data-chat-page="true"] .chat-railbar {
+    padding-block: var(--space-2xs);
+  }
+  body[data-chat-page="true"] .chat-rails,
+  body[data-chat-page="true"] .chat-telemetry-strip,
+  body[data-chat-page="true"] .chat-composer-hint {
+    display: none;
+  }
   body[data-chat-page="true"] .chat-config-bar {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: block;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  body[data-chat-page="true"] .chat-config-field {
+    display: none;
+  }
+  body[data-chat-page="true"] .chat-composer {
+    padding-block: var(--space-2xs);
+    gap: var(--space-2xs);
+  }
+  body[data-chat-page="true"] .chat-composer-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
     gap: var(--space-2xs);
     padding-top: var(--space-2xs);
   }
-  body[data-chat-page="true"] .chat-config-field span {
-    font-size: var(--font-size-2xs);
-  }
-  body[data-chat-page="true"] .chat-config-select {
-    min-height: 36px;
-    padding: var(--space-2xs) var(--space-xs);
-    font-size: var(--font-size-xs);
+  body[data-chat-page="true"] .chat-composer-model {
+    max-width: 148px;
   }
   body[data-chat-page="true"] .chat-welcome {
     padding-block: var(--space-xs);
@@ -2892,15 +2908,31 @@ body[data-chat-page="true"] .chat-memory {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-xs);
   align-items: end;
-  padding-top: var(--space-xs);
+  padding-top: var(--space-2xs);
+}
+
+.chat-config-field span {
+  font-size: var(--font-size-2xs);
+  line-height: 1.1;
+}
+
+.chat-config-select {
+  min-height: 32px;
+  padding: 2px var(--space-xs);
+  font-size: var(--font-size-xs);
+}
+
+.ui-chat-model-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
 }
 
 .ui-chat-model-reasoning-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  margin-top: var(--space-xs);
+  flex-direction: column;
+  gap: 2px;
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
