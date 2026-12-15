@@ -1640,3 +1640,10 @@
 .mem-card[data-category="behavioral_pattern"] { border-left: 3px solid #a855f7; }
 .mem-card[data-category="sentimental"] { border-left: 3px solid #f472b6; }
 .memory-fluid-graph { min-height: 560px; width: 100%; }
+
+/* 2026-12-15 critic fixes: wide-screen graph and main canvas cap */
+@media (min-width: 1200px) {
+  .hindsight-graph-stage { min-height: 560px; }
+  .memory-fluid-graph { min-height: 620px; }
+  #hindsight-graph-svg { max-height: 560px; }
+}
