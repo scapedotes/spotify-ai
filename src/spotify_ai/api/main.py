@@ -239,6 +239,18 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
     add_correlation_middleware(app)
 
+    @app.middleware("http")
+    async def _security_headers_middleware(request: Request, call_next) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+        if proto == "https":
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
+
     # I-13: structured logs, a scrapeable /metrics and a per-request trace.
     # Logging is configured before the app serves anything (LOG_FORMAT=json
     # selects JSON lines; the text default is left exactly as it was), and the
