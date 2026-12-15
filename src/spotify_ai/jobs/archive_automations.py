@@ -566,10 +566,10 @@ class LiveArchivePort:
     def _live_uris(self, spotify_id: str) -> tuple[str, ...]:
         """A playlist's uris as Spotify has them now, in order."""
         uris: list[str] = []
-        url: str | None = f"{SPOTIFY_API}/playlists/{spotify_id}/tracks"
+        url: str | None = f"{SPOTIFY_API}/playlists/{spotify_id}/items"
         params: dict[str, Any] | None = {
             "limit": 100,
-            "fields": "next,items(track(uri))",
+            "fields": "next,items(item(uri))",
         }
         headers = {"Authorization": f"Bearer {self._token()}"}
         with httpx.Client(timeout=self._timeout) as client:
@@ -578,7 +578,8 @@ class LiveArchivePort:
                 response.raise_for_status()
                 body = response.json()
                 for item in body.get("items") or []:
-                    uri = ((item or {}).get("track") or {}).get("uri")
+                    track = (item or {}).get("item") or (item or {}).get("track") or {}
+                    uri = track.get("uri")
                     if uri:
                         uris.append(str(uri))
                 url = body.get("next") or None
@@ -741,13 +742,14 @@ class LiveArchivePort:
 
         try:
             owner = spotify_scopes.load_owner_token()
-            source = owner.source if owner.scope is not None else spotify_scopes.NO_SOURCE
+            source = (
+                owner.source if owner.scope is not None else spotify_scopes.NO_SOURCE
+            )
             self._report = spotify_scopes.build_report(owner.scope, source=source)
         except Exception:  # noqa: BLE001 - an unreadable report is not a grant
             log.warning("archive: could not read the scope report", exc_info=True)
             self._report = None
         return self._report
-
 
     def _require_capability(self) -> None:
         """Refuse a write the account's scopes do not cover (A-11's rule)."""

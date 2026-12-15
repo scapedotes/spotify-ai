@@ -616,37 +616,38 @@ class TestChunking:
         built = make_plan("remove_liked", rows)
         assert [len(chunk) for chunk in built.chunks()] == [100, 100, 5]
 
-    def test_library_calls_are_a_put_and_a_delete_with_the_uris_in_the_body(
+    def test_library_calls_are_a_put_and_a_delete_with_the_uris_in_the_query(
         self,
     ) -> None:
         like = engine.write_call_for(
             make_plan("like_all"), make_plan("like_all").items, 0
         )
         assert like.method == "PUT"
-        assert like.path == "/me/tracks"
-        assert like.json == {"ids": ["spotify:track:222"]}
-        assert like.params == ()
+        assert like.path == "/me/library"
+        assert dict(like.params) == {"uris": "spotify:track:222"}
+        assert like.json is None
 
         unlike = engine.write_call_for(
             make_plan("unlike_all"), make_plan("unlike_all").items, 0
         )
         assert unlike.method == "DELETE"
-        assert unlike.path == "/me/tracks"
+        assert unlike.path == "/me/library"
+        assert dict(unlike.params) == {"uris": "spotify:track:111"}
 
-    def test_follow_calls_carry_the_ids_in_the_query_with_the_type(self) -> None:
+    def test_follow_calls_carry_artist_uris_in_the_query(self) -> None:
         built = make_plan("unfollow_all")
         call = engine.write_call_for(built, built.items, 0)
         assert call.method == "DELETE"
-        assert call.path == "/me/following"
-        assert dict(call.params) == {"type": "artist", "ids": "1"}
+        assert call.path == "/me/library"
+        assert dict(call.params) == {"uris": "spotify:artist:1"}
         assert call.json is None
 
-    def test_a_playlist_removal_carries_uri_and_positions(self) -> None:
+    def test_a_playlist_removal_carries_the_uris_as_items(self) -> None:
         built = make_plan("remove_liked")
         call = engine.write_call_for(built, built.items, 0)
         assert call.method == "DELETE"
-        assert call.path == "/playlists/PLAYLIST/tracks"
-        assert call.json == {"tracks": [{"uri": "spotify:track:111", "positions": [0]}]}
+        assert call.path == "/playlists/PLAYLIST/items"
+        assert call.json == {"items": [{"uri": "spotify:track:111"}]}
 
     def test_calls_for_is_the_whole_plan_in_order(self) -> None:
         built = make_plan("like_all", many_rows(120))
@@ -1063,9 +1064,12 @@ class TestTheRealClient:
         call = engine.write_call_for(built, built.items, 0)
         asyncio.run(self._client(handler).send(call))
         assert seen["method"] == "PUT"
-        assert seen["url"] == "https://api.spotify.com/v1/me/tracks"
+        assert (
+            seen["url"]
+            == "https://api.spotify.com/v1/me/library?uris=spotify%3Atrack%3A222"
+        )
         assert seen["auth"] == "Bearer token-not-used"
-        assert "spotify:track:222" in seen["body"]
+        assert seen["body"] == ""
 
     def test_a_429_becomes_a_rate_limit_with_its_retry_after(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -1446,7 +1450,7 @@ class TestTheRunRoute:
         assert sent == []
         assert 'data-status="dry_run"' in response.text
         assert "Dry run" in response.text
-        assert "PUT /me/tracks" in response.text
+        assert "PUT /me/library" in response.text
 
     def test_a_write_without_the_stated_count_is_refused(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1499,7 +1503,7 @@ class TestTheRunRoute:
         assert response.status_code == 303
         assert "result=ok" in response.headers["location"]
         assert len(client.calls) == 1
-        assert client.calls[0].path == "/me/tracks"
+        assert client.calls[0].path == "/me/library"
         assert session.commits == 1
         assert [obj.kind for obj in session.added] == ["bulk_sync.like_all"]
 

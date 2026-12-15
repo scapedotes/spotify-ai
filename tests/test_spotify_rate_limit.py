@@ -28,14 +28,14 @@ def _clean_rl_state():
 
 @pytest.mark.asyncio
 async def test_create_playlist_recovers_from_429_when_adding_tracks() -> None:
-    """Playlist creation must retry POST /playlists/{id}/tracks after 429 Retry-After."""
+    """Playlist creation must retry POST /playlists/{id}/items after 429 Retry-After."""
     track_add_attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal track_add_attempts
         if request.url.path.endswith("/me"):
             return httpx.Response(200, json={"id": "user1", "display_name": "Test"})
-        if request.url.path.endswith("/users/user1/playlists"):
+        if request.url.path.endswith("/me/playlists"):
             return httpx.Response(
                 201,
                 json={
@@ -47,7 +47,7 @@ async def test_create_playlist_recovers_from_429_when_adding_tracks() -> None:
                     },
                 },
             )
-        if request.url.path.endswith("/playlists/2iwiFY46rvPnNiEbkLnb80/tracks"):
+        if request.url.path.endswith("/playlists/2iwiFY46rvPnNiEbkLnb80/items"):
             track_add_attempts += 1
             if track_add_attempts == 1:
                 return httpx.Response(

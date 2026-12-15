@@ -618,9 +618,9 @@ async def _spotify_saved_set(
             resp = await spotify_request_async(
                 client,
                 "GET",
-                f"{SPOTIFY_API_BASE}/me/tracks/contains",
+                f"{SPOTIFY_API_BASE}/me/library/contains",
                 headers={"Authorization": f"Bearer {token}"},
-                params={"ids": ",".join(clean)},
+                params={"uris": ",".join(f"spotify:track:{tid}" for tid in clean)},
             )
         if resp.status_code == 200:
             flags = resp.json()
@@ -773,7 +773,8 @@ class ToolCallingAgent:
         if _is_simple_chat_question(question):
             try:
                 simple_hist = [
-                    m for m in list(context or [])
+                    m
+                    for m in list(context or [])
                     if m.get("role") in ("user", "assistant")
                 ][-8:]
                 if not simple_hist or simple_hist[-1].get("content") != question:
@@ -796,7 +797,11 @@ class ToolCallingAgent:
                             if sel is not None:
                                 token = runtime_llm.set_override(sel)
                     try:
-                        gate = _DsmlTextGate() if (stream_text and on_text is not None) else None
+                        gate = (
+                            _DsmlTextGate()
+                            if (stream_text and on_text is not None)
+                            else None
+                        )
 
                         async def _emit_simple(piece: str) -> None:
                             if not piece or not stream_text or on_text is None:
@@ -844,7 +849,9 @@ class ToolCallingAgent:
                                 try:
                                     candidate = task.result()
                                 except Exception as exc:  # noqa: BLE001
-                                    logger.warning("Fast-path race call failed (%s)", exc)
+                                    logger.warning(
+                                        "Fast-path race call failed (%s)", exc
+                                    )
                                     continue
                                 if candidate:
                                     fast_text = candidate
@@ -867,7 +874,6 @@ class ToolCallingAgent:
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Fast-path chat failed (%s); using full agent loop", exc)
-
 
         history: list[dict[str, Any]] = list(context or [])
         system_messages = [
@@ -1139,7 +1145,7 @@ class ToolCallingAgent:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
-        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items"
         deadline = time.monotonic() + retry_budget_s
         async with httpx.AsyncClient(timeout=20.0) as client:
             is_mock = isinstance(
@@ -1185,10 +1191,10 @@ class ToolCallingAgent:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
-        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items"
         async with httpx.AsyncClient(timeout=20.0) as client:
             for i in range(0, len(uris), 100):
-                payload = {"tracks": [{"uri": u} for u in uris[i : i + 100]]}
+                payload = {"items": [{"uri": u} for u in uris[i : i + 100]]}
                 resp = await spotify_request_async(
                     client, "DELETE", url, headers=headers, json=payload
                 )
@@ -1213,7 +1219,7 @@ class ToolCallingAgent:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
-        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items"
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await spotify_request_async(
                 client,
@@ -2029,8 +2035,9 @@ class ToolCallingAgent:
                     try:
                         async with httpx.AsyncClient(timeout=10.0) as _cleanup:
                             await _cleanup.delete(
-                                f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/followers",
+                                f"{SPOTIFY_API_BASE}/me/library",
                                 headers={"Authorization": f"Bearer {access.token}"},
+                                params={"uris": f"spotify:playlist:{playlist_id}"},
                             )
                     except httpx.HTTPError:
                         pass

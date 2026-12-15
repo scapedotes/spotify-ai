@@ -514,8 +514,8 @@ class TestLikedSongsAndPlaylistsApi:
         assert "user-library-read" in r403.json()["missing_scopes"]
 
         def handler(request: httpx.Request) -> httpx.Response:
-            assert request.url.path == "/v1/me/tracks/contains"
-            assert request.url.params["ids"] == "t1,t2"
+            assert request.url.path == "/v1/me/library/contains"
+            assert request.url.params["uris"] == "spotify:track:t1,spotify:track:t2"
             return httpx.Response(200, json=[True, False])
 
         orig_client = httpx.AsyncClient
@@ -549,7 +549,8 @@ class TestLikedSongsAndPlaylistsApi:
 
         def handler(request: httpx.Request) -> httpx.Response:
             seen_methods.append(request.method)
-            assert request.url.path == "/v1/me/tracks"
+            assert request.url.path == "/v1/me/library"
+            assert request.url.params["uris"] == "spotify:track:t1"
             return httpx.Response(200)
 
         orig_client = httpx.AsyncClient
@@ -607,7 +608,7 @@ class TestLikedSongsAndPlaylistsApi:
                         ]
                     },
                 )
-            if request.url.path == "/v1/playlists/pl_1/tracks":
+            if request.url.path == "/v1/playlists/pl_1/items":
                 return httpx.Response(201, json={"snapshot_id": "snap_1"})
             return httpx.Response(404)
 

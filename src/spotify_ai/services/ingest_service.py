@@ -50,7 +50,6 @@ from spotify_ai.services.appwrite_broker import (
     ROOT_CAUSE_SPOTIFY_ERROR,
     ROOT_CAUSE_TOKEN_EXPIRED,
     ROOT_CAUSE_TOKEN_REJECTED,
-    AppwriteSpotifyBroker,
     BrokerError,
 )
 from spotify_ai.db.models import (
@@ -68,7 +67,6 @@ from spotify_ai.db.models import (
 )
 from spotify_ai.services import releases as releases_service
 from spotify_ai.services.spotify_rate_limit import (
-    is_quota_blocked,
     is_quota_exceeded,
     mark_quota_blocked,
     mark_rate_limited,
@@ -76,7 +74,6 @@ from spotify_ai.services.spotify_rate_limit import (
     parse_retry_after,
 )
 from spotify_ai.services.spotify_sync import SpotifySyncService
-from spotify_ai.services.spotify_token_bridge import SpotifyTokenBridge
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +258,9 @@ class SpotifyIngestService:
         if db is not None:
             token_row = SpotifySyncService.get_stored_token(db)
             if token_row is not None and token_row.access_token:
-                if not SpotifySyncService._is_token_expiring(token_row.expires_at, buffer_seconds=60):
+                if not SpotifySyncService._is_token_expiring(
+                    token_row.expires_at, buffer_seconds=60
+                ):
                     return token_row.access_token, None
                 refreshed = SpotifySyncService._refresh_access_token(db, token_row)
                 if refreshed:
@@ -272,7 +271,6 @@ class SpotifyIngestService:
         return None, TokenDiagnosis(
             ROOT_CAUSE_NO_TOKEN_ROW, BROKER_REASONS[ROOT_CAUSE_NO_TOKEN_ROW]
         )
-
 
     @classmethod
     def token(cls, db: Session) -> str | None:
@@ -944,7 +942,7 @@ class SpotifyIngestService:
                     )
                     # Delta skip: if Spotify's snapshot_id hasn't changed OR we
                     # already hold all tracks for this playlist, skip fetching
-                    # /playlists/{id}/tracks completely (saves thousands of calls).
+                    # /playlists/{id}/items completely (saves thousands of calls).
                     if (
                         remote_snapshot
                         and stored_snapshots.get(playlist_id) == remote_snapshot
@@ -968,7 +966,7 @@ class SpotifyIngestService:
                             track_pages_fetched += 1
                             page = cls._get(
                                 client,
-                                f"{SPOTIFY_API}/playlists/{playlist_id}/tracks",
+                                f"{SPOTIFY_API}/playlists/{playlist_id}/items",
                                 token,
                                 {"limit": 100, "offset": offset},
                             )
@@ -977,7 +975,7 @@ class SpotifyIngestService:
                                 position = offset + offset_item
                                 if position in existing_positions:
                                     continue
-                                track_data = item.get("track") or {}
+                                track_data = item.get("item") or item.get("track") or {}
                                 if not track_data.get("uri"):
                                     continue
                                 track_id = cls._resolve_track(db, track_data)
@@ -1504,7 +1502,9 @@ class SpotifyIngestService:
         due: list[str] = []
         for source, interval in SOURCE_INTERVALS.items():
             row = db.get(SyncState, source)
-            details = row.details if row is not None and isinstance(row.details, dict) else {}
+            details = (
+                row.details if row is not None and isinstance(row.details, dict) else {}
+            )
             qbu = details.get("quota_blocked_until")
             if isinstance(qbu, str) and qbu:
                 try:
@@ -1581,7 +1581,9 @@ class SpotifyIngestService:
         due = list(SOURCE_INTERVALS) if force else cls.due_sources(db, now=now)
         for source in list(due):
             row = db.get(SyncState, source)
-            details = row.details if row is not None and isinstance(row.details, dict) else {}
+            details = (
+                row.details if row is not None and isinstance(row.details, dict) else {}
+            )
             qbu = details.get("quota_blocked_until")
             if isinstance(qbu, str) and qbu:
                 try:

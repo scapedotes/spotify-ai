@@ -127,12 +127,12 @@ def calls_for(plan: ops.WriteBackPlan) -> tuple[WriteCall, ...]:
         calls = [
             WriteCall(
                 "POST",
-                "/users/{owner}/playlists",
+                "/me/playlists",
                 {"name": plan.new_name, "public": plan.public},
             )
         ]
         calls.extend(
-            WriteCall("POST", "/playlists/{created}/tracks", {"uris": chunk})
+            WriteCall("POST", "/playlists/{created}/items", {"uris": chunk})
             for chunk in _chunks(list(plan.uris), ops.TRACK_BATCH)
         )
         return tuple(calls)
@@ -143,7 +143,7 @@ def calls_for(plan: ops.WriteBackPlan) -> tuple[WriteCall, ...]:
         return (
             WriteCall(
                 "PUT",
-                f"/playlists/{playlist}/tracks",
+                f"/playlists/{playlist}/items",
                 {
                     "range_start": plan.range_start,
                     "insert_before": plan.insert_before,
@@ -153,24 +153,25 @@ def calls_for(plan: ops.WriteBackPlan) -> tuple[WriteCall, ...]:
         )
     if plan.op == ops.OP_ADD:
         return tuple(
-            WriteCall("POST", f"/playlists/{playlist}/tracks", {"uris": chunk})
+            WriteCall("POST", f"/playlists/{playlist}/items", {"uris": chunk})
             for chunk in _chunks(list(plan.uris), ops.TRACK_BATCH)
         )
     if plan.op == ops.OP_REMOVE:
         return tuple(
             WriteCall(
                 "DELETE",
-                f"/playlists/{playlist}/tracks",
-                {
-                    "tracks": [
-                        {"uri": uri, "positions": list(positions)}
-                        for uri, positions in batch
-                    ]
-                },
+                f"/playlists/{playlist}/items",
+                {"items": [{"uri": uri} for uri, positions in batch]},
             )
             for batch in remove_batches(plan)
         )
-    return (WriteCall("DELETE", f"/playlists/{playlist}/followers"),)
+    return (
+        WriteCall(
+            "DELETE",
+            "/me/library",
+            {"uris": f"spotify:playlist:{playlist}"},
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
