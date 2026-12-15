@@ -378,7 +378,26 @@
   }
 
   // ── the drawer ───────────────────────────────────────────────────────────
+  function setMinimized(root, minimized) {
+    var on = !!minimized;
+    root.classList.toggle("chat-player--minimized", on);
+    if (on) setExpanded(root, false);
+    var btn = q(root, "minimize");
+    if (btn) {
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.setAttribute("aria-label", on ? "Expand player" : "Minimize player");
+      btn.title = on ? "Expand player" : "Minimize player";
+      btn.textContent = on ? "+" : "\u2212";
+    }
+    try {
+      window.localStorage.setItem("spotify_chat_player_minimized", on ? "1" : "0");
+    } catch (err) {
+      /* storage may be disabled */
+    }
+  }
+
   function setExpanded(root, open) {
+    if (open) root.classList.remove("chat-player--minimized");
     root.classList.toggle("chat-player--expanded", !!open);
     setHidden(q(root, "drawer"), !open);
     var expand = q(root, "expand");
@@ -535,6 +554,25 @@
     on(window, "hermes:saved-updated", function () {
       syncLikeControl(root, lastState && lastState.track);
     });
+    ["minimize", "expand"].forEach(function (roleName) {
+      var control = q(root, roleName);
+      if (!control) return;
+      // Keep the composer focused so pressing the player control does not blur
+      // it and reflow the bar between pointerdown and click.
+      on(control, "pointerdown", function (event) {
+        event.preventDefault();
+      });
+    });
+    on(q(root, "minimize"), "click", function () {
+      setMinimized(root, !root.classList.contains("chat-player--minimized"));
+    });
+    try {
+      if (window.localStorage.getItem("spotify_chat_player_minimized") === "1") {
+        setMinimized(root, true);
+      }
+    } catch (err) {
+      /* storage may be disabled */
+    }
     on(q(root, "expand"), "click", function () {
       var open = !root.classList.contains("chat-player--expanded");
       setExpanded(root, open);

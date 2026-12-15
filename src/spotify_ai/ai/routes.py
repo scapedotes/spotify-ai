@@ -1163,6 +1163,8 @@ class SuggestionFacts:
     top_tracks: list[dict[str, Any]] = dataclass_field(default_factory=list)
     #: The intent of the owner's most recent chat turn, when one was stored.
     last_intent: str | None = None
+    #: The newest chat message content — keeps LLM suggestions in context.
+    last_message: str | None = None
     #: Whether ``spotify_tokens`` holds a row — i.e. whether acting is possible.
     has_token: bool = False
     #: Tracks with no play in the rediscovery window, and the library size.
@@ -1472,6 +1474,7 @@ async def _generate_llm_suggestions(
     user = (
         f"Surface: {surface}. {context}\n"
         f"Last intent: {facts.last_intent or 'none'}\n"
+        f"Last message: {_clean_name(facts.last_message)[:300] or 'none'}\n"
         f"Top artists: {artists or 'none'}\n"
         f"Top tracks: {tracks or 'none'}\n"
         f"Saved memories: {memories or 'none'}\n"
@@ -1628,6 +1631,14 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
             intent_stmt = intent_stmt.where(ChatMessage.session_id == session_id)
         last_intent = (await db.execute(intent_stmt)).scalar_one_or_none()
         facts.last_intent = last_intent
+
+        message_stmt = (
+            select(ChatMessage.content).order_by(ChatMessage.id.desc()).limit(1)
+        )
+        if session_id:
+            message_stmt = message_stmt.where(ChatMessage.session_id == session_id)
+        last_message = (await db.execute(message_stmt)).scalar_one_or_none()
+        facts.last_message = str(last_message) if last_message else None
 
         facts.has_token = (
             await db.execute(select(SpotifyToken.id).limit(1))

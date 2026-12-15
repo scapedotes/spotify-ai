@@ -98,7 +98,6 @@
       page at rest.
     #}
     <div class="chat-railbar-meta">
-      {% include "partials/_chat_model.html" %}
       {# S3 · the in-chat playlist card's markup.  One inert <template>; the
          card script clones it per playlist the chat creates. #}
       {% include "partials/_playlist_card.html" %}
@@ -325,6 +324,31 @@
             <input type="checkbox" checked data-chat-role="streaming" aria-label="Stream responses">
           </label>
         </div>
+      </div>
+      {# v5.1 · bottom configuration bar: provider, specific model, reasoning;
+         the existing searchable model picker panel stays mounted behind it. #}
+      <div class="chat-config-bar" data-chat-role="config-bar" aria-label="Model and reasoning configuration">
+        <label class="chat-config-field chat-config-field--provider">
+          <span>Provider</span>
+          <select class="chat-config-select" data-chat-role="config-provider" aria-label="LLM provider">
+            <option value="">Loading…</option>
+          </select>
+        </label>
+        <label class="chat-config-field chat-config-field--model">
+          <span>Model</span>
+          <select class="chat-config-select" data-chat-role="config-model" aria-label="Specific model">
+            <option value="">Loading…</option>
+          </select>
+        </label>
+        <label class="chat-config-field chat-config-field--reasoning">
+          <span>Reasoning</span>
+          <select class="chat-config-select" data-chat-role="reasoning-quick" aria-label="Reasoning effort">
+            <option value="fast">Fast</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="deep">Deep</option>
+          </select>
+        </label>
+        {% include "partials/_chat_model.html" %}
       </div>
       <p class="chat-composer-hint" data-chat-role="kbd-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends too</p>
     </form>

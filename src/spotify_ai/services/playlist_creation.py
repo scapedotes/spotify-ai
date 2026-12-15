@@ -406,6 +406,45 @@ def strip_quotes(text: str) -> str:
     return " ".join(normalized.split()).lower()
 
 
+async def update_playlist_details(
+    client_or_token: httpx.AsyncClient | str | None,
+    playlist_id: str,
+    name: str,
+    description: str | None = None,
+) -> dict[str, Any]:
+    """Rename (and optionally re-describe) a Spotify playlist."""
+    spotify = _caller(client_or_token)
+    if spotify is None:
+        return no_token_error()
+    payload: dict[str, Any] = {"name": name}
+    if description is not None:
+        payload["description"] = description
+    try:
+        response = await spotify.client.put(
+            f"{SPOTIFY_API_BASE}/playlists/{playlist_id}",
+            headers=spotify.headers,
+            json=payload,
+        )
+    except httpx.HTTPError as exc:
+        return {
+            "ok": False,
+            "error": {
+                "reason": REASON_SPOTIFY_STATUS,
+                "status": 502,
+                "endpoint": f"/playlists/{playlist_id}",
+                "detail": str(exc)[:BODY_EXCERPT_LIMIT],
+            },
+        }
+    if response.status_code not in (200, 204):
+        return status_error(response, f"/playlists/{playlist_id}")
+    return {
+        "ok": True,
+        "playlist_id": playlist_id,
+        "name": name,
+        "description": description,
+    }
+
+
 async def replace_playlist_tracks(
     client_or_token: httpx.AsyncClient | str | None,
     playlist_id: str,

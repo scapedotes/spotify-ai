@@ -799,6 +799,11 @@ class RefinePlaylistRequest(BaseModel):
     previous_tracks: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class RenamePlaylistRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+
+
 class AddPlaylistTracksRequest(BaseModel):
     uris: list[str] = Field(default_factory=list, max_length=100)
     uri: str | None = Field(default=None, max_length=256)
@@ -1273,6 +1278,44 @@ async def refine_prompted_playlist(
         "playlist_id": clean_pid,
         "url": f"https://open.spotify.com/playlist/{clean_pid}",
         "update_error": update_error,
+    }
+
+
+@router.post("/api/spotify/playlists/{playlist_id}/rename")
+async def rename_owner_playlist(
+    playlist_id: str,
+    request: Request,
+    body: RenamePlaylistRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Rename (and optionally re-describe) an owner playlist."""
+    for gate in (_token_gate(access), _scope_gate(access, "playlist_write")):
+        if gate is not None:
+            return gate
+    clean_pid = _normalise_playlist_id(playlist_id)
+    if not clean_pid:
+        return _error(422, "Invalid playlist id", reason="bad_parameters")
+    result = await playlist_creation.update_playlist_details(
+        access.token or "", clean_pid, body.name.strip(), body.description
+    )
+    if not result.get("ok"):
+        err = result.get("error") or {}
+        return _error(
+            int(err.get("status") or 502),
+            str(err.get("detail") or "Could not rename playlist"),
+            reason=str(err.get("reason") or "spotify_status"),
+            missing_scopes=err.get("missing") or [],
+        )
+    await _mirror_taste_signal(
+        _memory_store_from(request),
+        f"Renamed Spotify playlist {clean_pid} to '{body.name.strip()}'.",
+        rule="playlist rename",
+    )
+    return {
+        "ok": True,
+        "playlist_id": clean_pid,
+        "name": body.name.strip(),
+        "url": f"https://open.spotify.com/playlist/{clean_pid}",
     }
 
 

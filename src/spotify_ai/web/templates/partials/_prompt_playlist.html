@@ -42,6 +42,25 @@
       <strong data-prompt-playlist-name></strong>
       <a class="prompt-playlist-link" data-prompt-playlist-link target="_blank" rel="noopener" hidden>Open in Spotify &#8599;</a>
     </div>
+    <div class="prompt-playlist-result-actions">
+      <button type="button" class="ui-btn ui-btn-primary" data-prompt-playlist-save hidden>
+        Save to Spotify
+      </button>
+      <button type="button" class="ui-btn ui-btn-secondary" data-prompt-playlist-play hidden>
+        &#9654; Play in app
+      </button>
+      <form class="prompt-playlist-rename" data-prompt-playlist-rename-form hidden>
+        <input type="text"
+               class="prompt-playlist-rename-input"
+               data-prompt-playlist-rename-input
+               maxlength="120"
+               aria-label="Playlist name"
+               placeholder="Playlist name">
+        <button type="submit" class="ui-btn ui-btn-ghost" data-prompt-playlist-rename-btn>
+          Rename
+        </button>
+      </form>
+    </div>
     <p class="prompt-playlist-strategy" data-prompt-playlist-strategy></p>
     <details class="prompt-playlist-reasoning" open>
       <summary>Reasoning &amp; track notes</summary>

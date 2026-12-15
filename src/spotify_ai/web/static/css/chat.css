@@ -2006,6 +2006,14 @@ body .chat-composer textarea {
     padding: var(--space-sm) 0 var(--space-xs);
     gap: var(--space-md);
   }
+  /* The + menu and slash commands already cover these quick actions; freeing
+     this row keeps the bottom provider/model/reasoning bar above the tabbar. */
+  body[data-chat-page="true"] .chat-command-chips {
+    display: none;
+  }
+  body[data-chat-page="true"] .chat-composer-tools {
+    justify-content: flex-start;
+  }
   .chat-input,
   body #chat-input,
   body .chat-composer textarea {
@@ -2302,5 +2310,162 @@ body .chat-composer textarea {
     transform: none;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     padding: var(--space-md);
+  }
+}
+
+/* v5.1 · prompt playlist result actions — save, play, rename */
+.prompt-playlist-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.prompt-playlist-result-actions [hidden] {
+  display: none;
+}
+
+.prompt-playlist-rename {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.prompt-playlist-rename[hidden] {
+  display: none;
+}
+
+.prompt-playlist-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: var(--space-3xs) var(--space-xs);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.prompt-playlist-track-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+}
+
+.prompt-playlist-track-play {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.prompt-playlist-track-play:hover {
+  background: var(--color-accent-dim);
+}
+
+/* v5.1 · bottom chat config bar: provider · model · reasoning */
+.chat-config-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chat-config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.chat-config-field--provider {
+  flex: 0 1 150px;
+}
+
+.chat-config-field--model {
+  flex: 1 1 220px;
+  min-width: 140px;
+}
+
+.chat-config-field--reasoning {
+  flex: 0 1 130px;
+}
+
+.chat-config-select {
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-3xs) var(--space-xs);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.chat-config-select:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-dim);
+}
+
+.chat-config-bar .ui-chat-model {
+  display: block;
+  width: 0;
+  height: 0;
+  overflow: visible;
+}
+
+.chat-config-bar .ui-chat-model-summary {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .chat-config-bar {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: var(--space-3xs);
+  }
+  .chat-config-field {
+    min-width: 0;
+  }
+  .chat-config-field > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat-config-field--provider {
+    flex: 0 1 30%;
+  }
+  .chat-config-field--model {
+    flex: 1 1 38%;
+    order: initial;
+  }
+  .chat-config-field--reasoning {
+    flex: 0 1 29%;
+  }
+  .chat-config-select {
+    min-height: 44px;
+    padding: var(--space-3xs) var(--space-2xs);
+    font-size: 16px;
   }
 }

@@ -134,6 +134,9 @@
     if (p === "9router") return "9Router";
     if (p === "google" || p === "gemini") return "Google";
     if (p === "deepseek") return "DeepSeek";
+    if (p === "agy") return "AGY";
+    if (p === "hermes") return "Hermes";
+    if (p === "openai_compatible" || p === "proxy") return "Deployment rail";
     var list = providerRegistry || [];
     for (var i = 0; i < list.length; i++) {
       if (list[i].provider === provider) return list[i].label;
@@ -324,6 +327,11 @@
     var modelTabsEl = role(root, "model-tabs");
     var modelSearchEl = role(root, "model-search");
     var modelOptionsEl = role(root, "model-options");
+    // v5.1 · bottom config bar: provider + specific model + quick reasoning.
+    var configProvider = role(root, "config-provider");
+    var configModel = role(root, "config-model");
+    var reasoningQuick = role(root, "reasoning-quick");
+    var configSyncing = false;
 
     // L2 · the composer's own furniture: derived starters, the progress strip,
     // the + menu, the command chips that light up, and the model pill.
@@ -658,6 +666,8 @@
       var maxTokens = controlInput("max-tokens");
       var maxOut = controlInput("max-tokens-value");
       if (maxTokens && maxOut) maxOut.textContent = String(maxTokens.value);
+      var effort = controlInput("effort");
+      if (effort && reasoningQuick) reasoningQuick.value = effort.value;
     }
 
     function readGenerationControls() {
@@ -1424,6 +1434,107 @@
       );
       // L2 · the same choice, in the composer's own row: one glance, no panel.
       paintModelPill();
+      paintConfigBar();
+    }
+
+    /** Paint the bottom provider / model / reasoning selects from the registry. */
+    function paintConfigBar() {
+      if (!configProvider) return;
+      var rows = (providerRegistry || []).slice();
+      if (
+        runtimeModel &&
+        runtimeModel.provider &&
+        !rows.some(function (row) { return row.provider === runtimeModel.provider; })
+      ) {
+        rows.unshift({
+          provider: runtimeModel.provider,
+          label: providerLabel(runtimeModel.provider) || runtimeModel.provider,
+          default_model: runtimeModel.model || "",
+          models: runtimeModel.model ? [runtimeModel.model] : [],
+          health: null,
+        });
+      }
+      if (!rows.length) return;
+      configSyncing = true;
+      try {
+        var signature = rows
+          .map(function (r) {
+            return (
+              r.provider +
+              ":" +
+              (r.models || []).length +
+              ":" +
+              ((r.health && r.health.ok === false) ? "off" : "on")
+            );
+          })
+          .join("|");
+        if (configProvider.getAttribute("data-sig") !== signature) {
+          configProvider.innerHTML = "";
+          rows.forEach(function (row) {
+            var option = document.createElement("option");
+            option.value = row.provider;
+            option.textContent =
+              row.label +
+              (row.health && row.health.ok === false ? " (offline)" : "");
+            configProvider.appendChild(option);
+          });
+          configProvider.setAttribute("data-sig", signature);
+        }
+        var wantedProvider =
+          (runtimeModel && runtimeModel.provider) || configProvider.value || rows[0].provider;
+        configProvider.value = wantedProvider;
+        if (!configProvider.value) {
+          configProvider.value = rows[0].provider;
+          wantedProvider = rows[0].provider;
+        }
+        var selectedRow =
+          rows.filter(function (r) { return r.provider === wantedProvider; })[0] ||
+          rows[0];
+        if (configModel && selectedRow) {
+          var models = (selectedRow.models || []).slice();
+          if (
+            runtimeModel &&
+            runtimeModel.provider === selectedRow.provider &&
+            runtimeModel.model &&
+            models.indexOf(runtimeModel.model) === -1
+          ) {
+            models.unshift(runtimeModel.model);
+          }
+          if (
+            selectedRow.default_model &&
+            models.indexOf(selectedRow.default_model) === -1
+          ) {
+            models.unshift(selectedRow.default_model);
+          }
+          configModel.innerHTML = "";
+          models.forEach(function (modelId) {
+            var option = document.createElement("option");
+            option.value = modelId;
+            option.textContent = modelId;
+            configModel.appendChild(option);
+          });
+          configModel.disabled = models.length === 0;
+          if (
+            runtimeModel &&
+            runtimeModel.provider === selectedRow.provider &&
+            runtimeModel.model &&
+            models.indexOf(runtimeModel.model) !== -1
+          ) {
+            configModel.value = runtimeModel.model;
+          } else if (models.length) {
+            configModel.value =
+              selectedRow.default_model && models.indexOf(selectedRow.default_model) !== -1
+                ? selectedRow.default_model
+                : models[0];
+          }
+        }
+        if (reasoningQuick) {
+          var effort = controlInput("effort");
+          if (effort && effort.value) reasoningQuick.value = effort.value;
+        }
+      } finally {
+        configSyncing = false;
+      }
     }
 
     /** Load the registry and the persisted choice, then paint the panel. */
@@ -1488,6 +1599,7 @@
             syncModelControls();
             paintModelTabs();
             paintModelOptions();
+            paintConfigBar();
             return data;
           }
           throw new Error("Invalid models structure");
@@ -1515,6 +1627,7 @@
               syncModelControls();
               paintModelTabs();
               paintModelOptions();
+              paintConfigBar();
               return data;
             });
         })
@@ -1691,33 +1804,33 @@
     /** The tab a registry row belongs to. */
     function modelTabFor(row) {
       var p = String(row.provider || "").toLowerCase();
-      if (p === "litellm") return "litellm";
-      if (p === "opencode_go" || p === "opencode") return "opencode_go";
-      if (p === "9router") return "9router";
-      if (p === "google" || p === "gemini") return "google";
-      if (p === "deepseek") return "deepseek";
-      var haystack = [row.provider, row.label, row.default_model]
-        .join(" ")
-        .toLowerCase();
-      for (var i = 0; i < MODEL_TABS.length; i++) {
-        if (MODEL_TABS[i].key !== "all" && MODEL_TABS[i].match.test(haystack)) {
-          return MODEL_TABS[i].key;
-        }
-      }
-      return "other";
+      if (p === "opencode") return "opencode_go";
+      if (p === "gemini") return "google";
+      return p || "other";
     }
 
     /** Paint the tab bar with standard tabs: All, LiteLLM, OpenCode Go, 9Router, Google, DeepSeek. */
     function paintModelTabs() {
       if (!modelTabsEl) return;
-      var tabs = [
-        { key: "all", label: "All" },
-        { key: "litellm", label: "LiteLLM" },
-        { key: "opencode_go", label: "OpenCode Go" },
-        { key: "9router", label: "9Router" },
-        { key: "google", label: "Google" },
-        { key: "deepseek", label: "DeepSeek" },
-      ];
+      var tabs = [{ key: "all", label: "All" }];
+      (providerRegistry || []).forEach(function (row) {
+        var key = modelTabFor(row);
+        if (!tabs.some(function (t) { return t.key === key; })) {
+          tabs.push({ key: key, label: row.label || providerLabel(key) || key });
+        }
+      });
+      if (tabs.length === 1) {
+        tabs = [
+          { key: "all", label: "All" },
+          { key: "litellm", label: "LiteLLM" },
+          { key: "opencode_go", label: "OpenCode Go" },
+          { key: "9router", label: "9Router" },
+          { key: "agy", label: "AGY" },
+          { key: "hermes", label: "Hermes" },
+          { key: "google", label: "Google" },
+          { key: "deepseek", label: "DeepSeek" },
+        ];
+      }
 
       modelTabsEl.innerHTML = "";
       tabs.forEach(function (tab) {
@@ -1975,6 +2088,52 @@
       modelBackdrop.addEventListener("click", function (e) {
         e.preventDefault();
         if (modelPanel) modelPanel.open = false;
+      });
+    }
+
+    // v5.1 · bottom config bar behaviour.
+    if (configProvider) {
+      configProvider.addEventListener("change", function () {
+        if (configSyncing) return;
+        var provider = configProvider.value;
+        var row = providerSpec(provider);
+        if (!row || !row.models || !row.models.length) {
+          if (configModel) configModel.innerHTML = "";
+          return;
+        }
+        var model =
+          row.default_model && row.models.indexOf(row.default_model) !== -1
+            ? row.default_model
+            : row.models[0];
+        if (configModel) {
+          configModel.innerHTML = "";
+          row.models.forEach(function (id) {
+            var opt = document.createElement("option");
+            opt.value = id;
+            opt.textContent = id;
+            configModel.appendChild(opt);
+          });
+          configModel.value = model;
+        }
+        switchModel(provider, model);
+      });
+    }
+    if (configModel) {
+      configModel.addEventListener("change", function () {
+        if (configSyncing) return;
+        var provider = configProvider ? configProvider.value : "";
+        var model = configModel.value;
+        if (provider && model) switchModel(provider, model);
+      });
+    }
+    if (reasoningQuick) {
+      reasoningQuick.addEventListener("change", function () {
+        var effort = controlInput("effort");
+        if (effort) {
+          effort.value = reasoningQuick.value;
+          effort.dispatchEvent(new Event("input", { bubbles: true }));
+          effort.dispatchEvent(new Event("change", { bubbles: true }));
+        }
       });
     }
 
@@ -3241,6 +3400,7 @@
     if (modelResetBtn) modelResetBtn.addEventListener("click", resetModel);
     if (modelPanel) watchModel(function () {
       syncModelControls();
+      paintConfigBar();
     });
 
     function updateInputHeight() {

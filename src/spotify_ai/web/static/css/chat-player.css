@@ -539,3 +539,65 @@
   flex: 0 0 auto;
   gap: var(--space-3xs);
 }
+
+/* v5 · minimize control — collapse the chat play bar to a slim one-row strip. */
+.chat-player-minimize {
+  font-size: var(--font-size-lg);
+  line-height: 1;
+}
+
+.chat-player--minimized {
+  padding: var(--space-3xs) var(--space-xs);
+  margin-bottom: 0;
+  border-radius: var(--radius-md);
+  gap: 0;
+}
+
+.chat-player--minimized .chat-player-actions,
+.chat-player--minimized .chat-player-vol,
+.chat-player--minimized .chat-player-progress-line,
+.chat-player--minimized .chat-player-state,
+.chat-player--minimized .chat-player-drawer,
+.chat-player--minimized .chat-player-queue,
+.chat-player--minimized .chat-player-transport .chat-player-btn:not(.chat-player-btn--primary) {
+  display: none !important;
+}
+
+.chat-player--minimized .chat-player-main {
+  min-height: var(--tap-min);
+  flex-wrap: nowrap;
+  gap: var(--space-xs);
+}
+
+.chat-player--minimized .chat-player-art-frame {
+  width: calc(var(--space-lg) + var(--space-2xs));
+  height: calc(var(--space-lg) + var(--space-2xs));
+  flex: 0 0 calc(var(--space-lg) + var(--space-2xs));
+}
+
+.chat-player--minimized .chat-player-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.chat-player--minimized .chat-player-title {
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-player--minimized .chat-player-artist {
+  display: none;
+}
+
+.chat-player--minimized .chat-player-transport {
+  order: initial;
+  flex: 0 0 auto;
+}
+
+.chat-player--minimized .chat-player-btn,
+.chat-player--minimized .chat-player-chevron {
+  min-width: calc(var(--space-xl) + var(--space-2xs));
+  min-height: calc(var(--space-xl) + var(--space-2xs));
+}

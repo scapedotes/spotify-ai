@@ -159,10 +159,18 @@ class TestPromptPlaylistRoutesAndMarkup:
         assert "/api/spotify/playlists/prompt" in paths
         assert "/api/spotify/playlists/prompt/examples" in paths
         assert "/api/spotify/playlists/{playlist_id}/refine" in paths
+        assert "/api/spotify/playlists/{playlist_id}/rename" in paths
 
     def test_replace_tracks_without_token_is_typed(self) -> None:
         result = asyncio.run(
             playlist_creation.replace_playlist_tracks(None, "pid", ["spotify:track:1"])
+        )
+        assert result.get("ok") is False
+        assert result["error"]["reason"] == "no_token"
+
+    def test_rename_without_token_is_typed(self) -> None:
+        result = asyncio.run(
+            playlist_creation.update_playlist_details(None, "pid", "New name")
         )
         assert result.get("ok") is False
         assert result["error"]["reason"] == "no_token"
@@ -185,3 +193,38 @@ class TestPromptPlaylistRoutesAndMarkup:
         chat_js = (WEB / "static" / "chat.js").read_text(encoding="utf-8")
         assert "llm=1" in chat_js
         assert "lineHeight * 12" in chat_js
+
+    def test_config_bar_and_player_minimize_hooks(self) -> None:
+        page = (WEB / "templates" / "chat.html").read_text(encoding="utf-8")
+        sheet = (
+            WEB / "templates" / "partials" / "_chat_sheet.html"
+        ).read_text(encoding="utf-8")
+        player = (
+            WEB / "templates" / "partials" / "_chat_player.html"
+        ).read_text(encoding="utf-8")
+        chat_js = (WEB / "static" / "chat.js").read_text(encoding="utf-8")
+        player_js = (WEB / "static" / "js" / "chat-player.js").read_text(
+            encoding="utf-8"
+        )
+        for template in (page, sheet):
+            assert 'data-chat-role="config-provider"' in template
+            assert 'data-chat-role="config-model"' in template
+            assert 'data-chat-role="reasoning-quick"' in template
+        assert "paintConfigBar" in chat_js
+        assert "data-chat-player-role=\"minimize\"" in player
+        assert "setMinimized" in player_js
+        assert "chat-player--minimized" in player_js
+
+    def test_prompt_result_actions_markup_and_js(self) -> None:
+        panel = (
+            WEB / "templates" / "partials" / "_prompt_playlist.html"
+        ).read_text(encoding="utf-8")
+        js = (WEB / "static" / "js" / "prompt-playlist.js").read_text(
+            encoding="utf-8"
+        )
+        assert "data-prompt-playlist-save" in panel
+        assert "data-prompt-playlist-play" in panel
+        assert "data-prompt-playlist-rename-form" in panel
+        assert "/rename" in js
+        assert "play_uri" in js
+        assert "saveToSpotify" in js

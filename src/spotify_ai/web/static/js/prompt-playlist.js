@@ -121,6 +121,17 @@
       (plan.tracks || []).forEach((track) => {
         const li = el("li", "prompt-playlist-track");
         if (!track.resolved) li.classList.add("is-unresolved");
+        const row = el("div", "prompt-playlist-track-row");
+        if (track.uri) {
+          const play = el("button", "prompt-playlist-track-play", "\u25b6");
+          play.type = "button";
+          play.setAttribute("data-prompt-track-uri", track.uri);
+          play.setAttribute(
+            "aria-label",
+            "Play " + (track.name || "track") + " in app",
+          );
+          row.appendChild(play);
+        }
         const title = el("span", "prompt-playlist-track-title");
         title.textContent =
           (track.name || "") + (track.artist ? " — " + track.artist : "");
@@ -128,13 +139,29 @@
           const badge = el("span", "prompt-playlist-track-badge", "unmatched");
           title.appendChild(badge);
         }
-        li.appendChild(title);
+        row.appendChild(title);
+        li.appendChild(row);
         if (track.reason) {
           li.appendChild(el("span", "prompt-playlist-track-reason", track.reason));
         }
         list.appendChild(li);
       });
     }
+    const saveBtn = panel.querySelector("[data-prompt-playlist-save]");
+    if (saveBtn) {
+      saveBtn.hidden = Boolean(state.playlistId || state.playlistUrl);
+      saveBtn.disabled = false;
+    }
+    const playBtn = panel.querySelector("[data-prompt-playlist-play]");
+    if (playBtn) {
+      const hasResolved = (plan.tracks || []).some((t) => t && t.uri);
+      playBtn.hidden = !hasResolved;
+      playBtn.disabled = !hasResolved;
+    }
+    const renameForm = panel.querySelector("[data-prompt-playlist-rename-form]");
+    const renameInput = panel.querySelector("[data-prompt-playlist-rename-input]");
+    if (renameForm) renameForm.hidden = !state.playlistId;
+    if (renameInput && state.playlistId) renameInput.value = plan.name || "";
     const note = panel.querySelector("[data-prompt-playlist-note]");
     if (note) {
       const error =
@@ -160,6 +187,133 @@
       const canRefine = Boolean(state.playlistId || state.playlistUrl);
       refineForm.hidden = !canRefine;
     }
+  }
+
+  function playInApp(panel, uri, label) {
+    if (!uri) return;
+    const player = window.HermesPlayer;
+    if (!player || typeof player.command !== "function") {
+      setStatus(panel, "The Spotify player is not available on this page.", "error");
+      return;
+    }
+    setStatus(panel, "Starting playback in app…", "loading");
+    Promise.resolve(player.command("play_uri", { uri: uri }))
+      .then((result) => {
+        if (result && result.ok === false) {
+          setStatus(
+            panel,
+            (result.data && result.data.detail) || "Spotify refused playback.",
+            "error",
+          );
+          return;
+        }
+        setStatus(panel, "Playing in app: " + (label || "track"), "ok");
+      })
+      .catch(() => setStatus(panel, "Could not start playback.", "error"));
+  }
+
+  function saveToSpotify(panel) {
+    const state = panelState(panel);
+    const plan = state.plan;
+    if (!plan) return;
+    const uris = (plan.tracks || [])
+      .map((t) => t && t.uri)
+      .filter(Boolean);
+    if (!uris.length) {
+      setStatus(panel, "No resolved Spotify tracks to save.", "error");
+      return;
+    }
+    const btn = panel.querySelector("[data-prompt-playlist-save]");
+    if (btn) btn.disabled = true;
+    setStatus(panel, "Saving playlist to Spotify…", "loading");
+    fetch("/api/spotify/playlists/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: plan.name || "Prompted playlist",
+        description: plan.description || "",
+        uris: uris,
+      }),
+    })
+      .then((res) =>
+        res
+          .json()
+          .catch(() => ({}))
+          .then((body) => ({ ok: res.ok, body })),
+      )
+      .then(({ ok, body }) => {
+        if (btn) btn.disabled = false;
+        if (!ok || !body.ok) {
+          const err = (body && body.error) || body || {};
+          setStatus(
+            panel,
+            err.detail || body.detail || "Could not save the playlist to Spotify.",
+            "error",
+          );
+          return;
+        }
+        const playlist = body.playlist || {};
+        state.playlistId = playlist.id || playlist.playlist_id || "";
+        state.playlistUrl = playlist.url || "";
+        plan.name = playlist.name || plan.name;
+        renderPlan(panel, plan, { ok: true, playlist: playlist });
+        setStatus(panel, "Saved to Spotify: " + (playlist.name || plan.name), "ok");
+      })
+      .catch(() => {
+        if (btn) btn.disabled = false;
+        setStatus(panel, "Could not reach Spotify.", "error");
+      });
+  }
+
+  function renamePlaylist(panel, event) {
+    if (event) event.preventDefault();
+    const state = panelState(panel);
+    const input = panel.querySelector("[data-prompt-playlist-rename-input]");
+    const name = input ? input.value.trim() : "";
+    if (!state.playlistId) return;
+    if (!name) {
+      setStatus(panel, "Enter a playlist name first.", "error");
+      return;
+    }
+    const btn = panel.querySelector("[data-prompt-playlist-rename-btn]");
+    if (btn) btn.disabled = true;
+    setStatus(panel, "Renaming playlist…", "loading");
+    fetch(
+      "/api/spotify/playlists/" + encodeURIComponent(state.playlistId) + "/rename",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name,
+          description: (state.plan && state.plan.description) || "",
+        }),
+      },
+    )
+      .then((res) =>
+        res
+          .json()
+          .catch(() => ({}))
+          .then((body) => ({ ok: res.ok, body })),
+      )
+      .then(({ ok, body }) => {
+        if (btn) btn.disabled = false;
+        if (!ok || !body.ok) {
+          setStatus(
+            panel,
+            (body && (body.detail || (body.error && body.error.detail))) ||
+              "Could not rename the playlist.",
+            "error",
+          );
+          return;
+        }
+        if (state.plan) state.plan.name = body.name || name;
+        renderPlan(panel, state.plan, { ok: true });
+        setStatus(panel, "Playlist renamed to " + (body.name || name), "ok");
+      })
+      .catch(() => {
+        if (btn) btn.disabled = false;
+        setStatus(panel, "Could not reach Spotify.", "error");
+      });
   }
 
   function createPlaylist(panel) {
@@ -308,10 +462,39 @@
       }
       if (target.closest("[data-prompt-playlist-create]")) {
         createPlaylist(panel);
+        return;
+      }
+      if (target.closest("[data-prompt-playlist-save]")) {
+        saveToSpotify(panel);
+        return;
+      }
+      if (target.closest("[data-prompt-playlist-play]")) {
+        const plan = panelState(panel).plan;
+        const first = plan && (plan.tracks || []).find((t) => t && t.uri);
+        if (first) {
+          playInApp(
+            panel,
+            first.uri,
+            (first.name || "") + (first.artist ? " — " + first.artist : ""),
+          );
+        }
+        return;
+      }
+      const trackPlay = target.closest("[data-prompt-track-uri]");
+      if (trackPlay) {
+        playInApp(
+          panel,
+          trackPlay.getAttribute("data-prompt-track-uri"),
+          trackPlay.closest(".prompt-playlist-track")?.querySelector(".prompt-playlist-track-title")?.textContent || "track",
+        );
       }
     });
     const form = panel.querySelector("[data-prompt-playlist-refine-form]");
     if (form) form.addEventListener("submit", (event) => refinePlaylist(panel, event));
+    const renameForm = panel.querySelector("[data-prompt-playlist-rename-form]");
+    if (renameForm) {
+      renameForm.addEventListener("submit", (event) => renamePlaylist(panel, event));
+    }
     const textarea = panel.querySelector("[data-prompt-playlist-input]");
     if (textarea) {
       textarea.addEventListener("keydown", (event) => {
