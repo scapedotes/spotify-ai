@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -35,6 +36,13 @@ GRANTED_SCOPE = " ".join(sorted(REQUIRED_SCOPES))
 #: A token value planted in a "connected" fixture: the test fails if the page
 #: echoes it back, which is how "the token is never rendered" stays true.
 SECRET = "s3cr3t-access-token"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_runtime_dir(tmp_path, monkeypatch):
+    """Keep the runtime LLM selection file out of the owner's real config dir."""
+    if hasattr(pages, "_settings"):
+        monkeypatch.setattr(pages._settings, "runtime_dir", str(tmp_path))
 
 
 def _make_app(
