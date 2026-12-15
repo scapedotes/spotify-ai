@@ -20,7 +20,12 @@ ORIGINS = ["https://spotrecap.com", "https://spotrecap.cloud"]
 
 def get(base: str, path: str, timeout: int = 30):
     req = urllib.request.Request(
-        base + path, headers={"X-API-Key": KEY, "Accept": "application/json"}
+        base + path,
+        headers={
+            "X-API-Key": KEY,
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; SpotRecapQA/1.0)",
+        },
     )
     t0 = time.time()
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -29,7 +34,9 @@ def get(base: str, path: str, timeout: int = 30):
 
 
 def get_html(base: str, path: str):
-    req = urllib.request.Request(base + path)
+    req = urllib.request.Request(
+        base + path, headers={"User-Agent": "Mozilla/5.0 (compatible; SpotRecapQA/1.0)"}
+    )
     t0 = time.time()
     with urllib.request.urlopen(req, timeout=30) as resp:
         raw = resp.read().decode("utf-8", "replace")
