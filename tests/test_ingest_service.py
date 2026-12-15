@@ -209,8 +209,125 @@ class TestGet:
                 FakeResponse({"ok": True}),
             ]
         )
-        SpotifyIngestService._get(client, "https://x/y", "tok")
-        assert slept == [300.0]
+        with pytest.raises(RuntimeError) as excinfo:
+            SpotifyIngestService._get(client, "https://x/y", "tok")
+        assert "30s cap" in str(excinfo.value)
+        assert slept == []
+        assert len(client.calls) == 1
+
+    def test_quota_exceeded_aborts_immediately_and_trips_breaker(self, monkeypatch):
+        from spotify_ai.services.spotify_rate_limit import (
+            SpotifyQuotaExceeded,
+            is_quota_blocked,
+            reset_rate_limit_state,
+            spotify_call_stats,
+        )
+
+        reset_rate_limit_state()
+        slept: list[float] = []
+        monkeypatch.setattr(
+            "spotify_ai.services.ingest_service.time.sleep", slept.append
+        )
+        client: Any = FakeClient(
+            [
+                FakeResponse(
+                    {"error": {"status": 429, "reason": "QUOTA_EXCEEDED"}},
+                    status_code=429,
+                    headers={"Retry-After": "86400"},
+                ),
+                FakeResponse({"ok": True}),
+            ]
+        )
+        try:
+            with pytest.raises(SpotifyQuotaExceeded):
+                SpotifyIngestService._get(
+                    client, "https://api.spotify.com/v1/me/playlists", "tok"
+                )
+            assert len(client.calls) == 1
+            assert slept == []
+            assert is_quota_blocked() > 0
+            stats = spotify_call_stats()
+            assert stats["total"] == 1
+            assert "/me/playlists" in stats["by_endpoint"]
+            # While blocked, no further HTTP request is made at all.
+            with pytest.raises(SpotifyQuotaExceeded):
+                SpotifyIngestService._get(
+                    client, "https://api.spotify.com/v1/me/tracks", "tok"
+                )
+            assert len(client.calls) == 1
+        finally:
+            reset_rate_limit_state()
+
+    def test_due_sources_skips_everything_while_quota_blocked(self, monkeypatch):
+        from unittest.mock import MagicMock
+
+        from spotify_ai.services.spotify_rate_limit import (
+            mark_quota_blocked,
+            reset_rate_limit_state,
+        )
+
+        reset_rate_limit_state()
+        mark_quota_blocked(3600)
+        try:
+            db = MagicMock()
+            assert SpotifyIngestService.due_sources(db) == []
+        finally:
+            reset_rate_limit_state()
+
+    def test_snapshot_match_skips_db_membership_query(self, monkeypatch):
+        from unittest.mock import MagicMock
+
+        from spotify_ai.services.ingest_service import SOURCE_INTERVALS
+
+        assert SOURCE_INTERVALS["playlists"] >= 3600
+        db = MagicMock()
+        state = MagicMock()
+        state.details = {"playlist_snapshots": {"pl-1": "snap-1"}}
+        row = MagicMock(id=7, name="Mix", track_count=2)
+        db.get.return_value = state
+        db.execute.return_value.scalar_one_or_none.return_value = row
+        db.execute.return_value.scalars.return_value = []
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_state",
+            classmethod(lambda cls, db, source: state),
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "token",
+            classmethod(lambda cls, db: "tok"),
+        )
+        playlist = {
+            "id": "pl-1",
+            "uri": "spotify:playlist:pl-1",
+            "name": "Mix",
+            "snapshot_id": "snap-1",
+            "tracks": {"total": 2},
+        }
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_paged",
+            classmethod(lambda cls, *args, **kwargs: [playlist]),
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_finish_state",
+            classmethod(lambda cls, *args, **kwargs: None),
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_learning_run",
+            classmethod(lambda cls, *args, **kwargs: None),
+        )
+        db.commit = MagicMock()
+        result = SpotifyIngestService.sync_playlists(db)
+        assert result["skipped_unchanged"] == 1
+        # No PlaylistTrack.position query was executed for the unchanged
+        # playlist: snapshot_id matched before any membership read.
+        executed = [
+            str(call.args[0]) for call in db.execute.call_args_list if call.args
+        ]
+        assert not any("playlist_tracks" in sql for sql in executed)
 
     def test_retries_on_502_and_transport_error(self, monkeypatch):
         import httpx

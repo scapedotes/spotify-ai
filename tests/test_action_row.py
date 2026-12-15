@@ -456,7 +456,7 @@ def client(
 
 #: Every server-rendered surface that lists tracks, with the row's count.
 TRACK_LIST_SURFACES = (
-    "/",
+    "/dashboard",
     "/dashboard/top-tracks?period=30",
     "/insights",
     "/explore?chart_type=bar&period=365",

@@ -116,10 +116,10 @@ const CACHEABLE_ASSET_EXTENSIONS = [
    the same order, so the shell's navigation is the app's navigation.
    ``tests/test_offline_states.py`` parses both and fails when they diverge. */
 const SHELL_DESTINATIONS = [
-  { href: '/', label: 'Home' },
+  { href: '/dashboard', label: 'Home' },
   { href: '/library', label: 'Library' },
   { href: '/discover', label: 'Discover' },
-  { href: '/chat', label: 'Chat' },
+  { href: '/', label: 'Chat' },
   { href: '/memory', label: 'You' },
 ];
 

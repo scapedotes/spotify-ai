@@ -346,6 +346,8 @@
     // v4 · always-on follow-up rail above the composer.
     var followupsEl = role(root, "followups");
     var followupChips = role(root, "followup-chips");
+    var followupInsights = role(root, "followup-insights");
+    var suggestionInsights = role(root, "suggestion-insights");
     var followupsRefresh = role(root, "followups-refresh");
     var progressEl = role(root, "progress");
     var progressLabel = role(root, "progress-label");
@@ -410,9 +412,19 @@
       modelQuery: "",
       // L2 · the welcome's derived starters, and whether one request is out.
       suggestionsLoading: false,
+      suggestionsSeq: 0,
       // v4 · the always-on rail above the composer.
       followupLoading: false,
+      followupPending: null,
+      followupSeq: 0,
+      followupLoadingSeq: 0,
       lastFollowups: [],
+      // Recent chip queries are excluded from the next refresh so a turn or a
+      // manual refresh never hands back the same set.
+      shownSuggestions: [],
+      // Attempt bookkeeping for automatic stream retries before any data.
+      retryQuestion: null,
+      retryCount: 0,
     };
     // The surface states its own context, so a test (or the console) can read
     // it off the element instead of guessing at the chip's attributes.
@@ -591,6 +603,9 @@
     function clearWelcome() {
       var welcome = messagesEl.querySelector(".chat-welcome");
       if (welcome) welcome.remove();
+      // Any in-flight welcome-suggestion response is now stale.
+      state.suggestionsSeq += 1;
+      state.suggestionsLoading = false;
     }
 
     function restoreWelcome() {
@@ -1934,18 +1949,22 @@
             showEmptyAnswer(bubble);
           }
           recordVerbose("turn", "complete");
-          // v4 · refresh the always-on rail once the turn is complete. The
-          // llm=1 pass derives chips from this session's last intent plus
-          // fresh listening facts, so they adapt after every answer instead
-          // of repeating the opening starters.
+          // Refresh the dynamic rail after every completed answer.  Grounded
+          // deterministic chips land first; the llm=1 pass then rewrites them
+          // from the just-completed turn (the queue ensures it is never dropped).
+          if (state.retryQuestion === (current && current.question)) {
+            state.retryQuestion = null;
+            state.retryCount = 0;
+          }
           window.setTimeout(function () {
-            // Deterministic grounded chips land first (instant, never stalled);
-            // the LLM pass then rewrites them from this turn's context if it
-            // answers within its 6 s cap.
+            // Never let a superseded turn paint stale chips over a newer ask.
+            if (state.streaming || state.lastQuery !== trimmed) return;
             loadFollowups(true, false).then(function () {
               return loadFollowups(true, true);
             });
-            if (messagesEl.querySelector(".chat-welcome")) loadSuggestions(false);
+            if (messagesEl.querySelector(".chat-welcome")) {
+              loadSuggestions(false, false);
+            }
           }, 180);
           break;
       }
@@ -3152,6 +3171,65 @@
      * is not a chat turn — it is a real command — so it is a separate class and
      * the page's fill-only interceptor never sees it.
      */
+    var MAX_SHOWN_SUGGESTIONS = 24;
+
+    function rememberShownQueries(chips) {
+      if (!Array.isArray(chips)) return;
+      chips.forEach(function (chip) {
+        if (!chip || typeof chip.query !== "string") return;
+        var query = chip.query.trim();
+        if (!query) return;
+        if (state.shownSuggestions.indexOf(query) === -1) {
+          state.shownSuggestions.push(query);
+        }
+      });
+      if (state.shownSuggestions.length > MAX_SHOWN_SUGGESTIONS) {
+        state.shownSuggestions = state.shownSuggestions.slice(
+          state.shownSuggestions.length - MAX_SHOWN_SUGGESTIONS
+        );
+      }
+    }
+
+    function resetShownSuggestions() {
+      state.shownSuggestions = [];
+    }
+
+    function appendExcludeParam(params) {
+      if (!state.shownSuggestions.length) return;
+      params.push(
+        "exclude=" + encodeURIComponent(JSON.stringify(state.shownSuggestions))
+      );
+    }
+
+    function renderInsights(container, payload) {
+      if (!container) return;
+      var insights =
+        payload && Array.isArray(payload.insights) ? payload.insights : [];
+      container.innerHTML = "";
+      var visible = insights.filter(function (item) {
+        return item && typeof item.text === "string" && item.text.trim();
+      });
+      if (!visible.length) {
+        container.hidden = true;
+        return;
+      }
+      visible.slice(0, 4).forEach(function (insight) {
+        var el = document.createElement(insight.query ? "button" : "span");
+        if (insight.query) {
+          el.type = "button";
+          el.setAttribute("data-query", insight.query);
+          el.className = "chat-insight-item chat-insight-action";
+        } else {
+          el.className = "chat-insight-item";
+        }
+        el.setAttribute("data-kind", insight.kind || "insight");
+        el.textContent = insight.text;
+        if (insight.query) el.title = insight.text;
+        container.appendChild(el);
+      });
+      container.hidden = false;
+    }
+
     function renderSuggestions(payload) {
       if (!suggestionsEl || !payload || !Array.isArray(payload.suggestions)) {
         return;
@@ -3197,6 +3275,8 @@
           suggestionsNote.textContent = "";
         }
       }
+      renderInsights(suggestionInsights, payload);
+      rememberShownQueries(payload.suggestions);
       return payload;
     }
 
@@ -3228,7 +3308,7 @@
       }
     }
 
-    function loadSuggestions(useLlm) {
+    function loadSuggestions(useLlm, allowUpgrade) {
       if (!suggestionsEl) return Promise.resolve(null);
       // The chips belong to the welcome; a transcript with turns has no place
       // to put them.  Each activation re-asks so two opens differ (the server
@@ -3236,6 +3316,7 @@
       if (!messagesEl.querySelector(".chat-welcome")) return Promise.resolve(null);
       if (state.suggestionsLoading) return Promise.resolve(null);
       state.suggestionsLoading = true;
+      var seq = ++state.suggestionsSeq;
       var surface = root.getAttribute("data-chat-surface") || "page";
       var params = [
         "surface=" + encodeURIComponent(surface),
@@ -3243,6 +3324,7 @@
         "session_id=" + encodeURIComponent(state.threadId || ""),
       ];
       appendLivePlayerParams(params);
+      appendExcludeParam(params);
       if (useLlm) params.push("llm=1");
       var url =
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
@@ -3254,10 +3336,26 @@
           return response.json();
         })
         .then(function (payload) {
+          if (seq !== state.suggestionsSeq) return null;
           state.suggestionsLoading = false;
-          return renderSuggestions(payload);
+          var rendered = renderSuggestions(payload);
+          // Deterministic chips land immediately; upgrade them with the LLM
+          // pass on open/clear so the welcome is fresh and context-aware.
+          if (
+            !useLlm &&
+            allowUpgrade &&
+            messagesEl.querySelector(".chat-welcome")
+          ) {
+            window.setTimeout(function () {
+              if (state.suggestionsLoading) return;
+              if (!messagesEl.querySelector(".chat-welcome")) return;
+              loadSuggestions(true, false);
+            }, 0);
+          }
+          return rendered;
         })
         .catch(function () {
+          if (seq !== state.suggestionsSeq) return null;
           state.suggestionsLoading = false;
           // Keep the server-rendered set; say why it is generic.
           suggestionsEl.setAttribute("data-suggestions-state", "fallback");
@@ -3289,7 +3387,10 @@
         chosen.push(chip);
       });
       followupChips.innerHTML = "";
-      if (!chosen.length) {
+      var insights =
+        payload && Array.isArray(payload.insights) ? payload.insights : [];
+      renderInsights(followupInsights, payload);
+      if (!chosen.length && !insights.length) {
         followupsEl.hidden = true;
         state.lastFollowups = [];
         return payload;
@@ -3316,6 +3417,7 @@
       state.lastFollowups = chosen.map(function (chip) {
         return chip.query;
       });
+      rememberShownQueries(chosen);
       return payload;
     }
 
@@ -3325,8 +3427,18 @@
         followupsEl.hidden = true;
         return Promise.resolve(null);
       }
-      if (state.followupLoading) return Promise.resolve(null);
+      // A refresh requested while one is in flight (e.g. the deterministic
+      // pass followed by the llm=1 upgrade) is queued, never dropped.  The
+      // LLM pass wins if both are queued.
+      if (state.followupLoading) {
+        if (!state.followupPending || useLlm) {
+          state.followupPending = { force: force, useLlm: !!useLlm };
+        }
+        return Promise.resolve(null);
+      }
       state.followupLoading = true;
+      var seq = ++state.followupSeq;
+      state.followupLoadingSeq = seq;
       var surface = root.getAttribute("data-chat-surface") || "page";
       // Depth-aware rail: the first answer offers four directions, and every
       // few turns adds one more until the cap.  The chips themselves get more
@@ -3363,32 +3475,65 @@
           /* ignore storage read error */
         }
       }
+      appendExcludeParam(params);
       if (useLlm) params.push("llm=1");
       var url =
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
         "?" +
         params.join("&");
       if (followupsRefresh) followupsRefresh.disabled = true;
+      followupsEl.setAttribute("data-followups-loading", "true");
+      var release = function () {
+        if (state.followupLoadingSeq !== seq) return false;
+        state.followupLoading = false;
+        if (followupsRefresh) followupsRefresh.disabled = false;
+        followupsEl.removeAttribute("data-followups-loading");
+        return true;
+      };
       return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
           return response.json();
         })
         .then(function (payload) {
-          state.followupLoading = false;
-          if (followupsRefresh) followupsRefresh.disabled = false;
+          var owner = release();
+          if (!owner) return null;
+          if (seq !== state.followupSeq) return null;
           return renderFollowups(payload);
         })
         .catch(function () {
-          state.followupLoading = false;
-          if (followupsRefresh) followupsRefresh.disabled = false;
+          release();
           return null;
+        })
+        .then(function (result) {
+          if (state.followupLoadingSeq === seq) {
+            var pending = state.followupPending;
+            state.followupPending = null;
+            if (pending) {
+              return loadFollowups(pending.force, pending.useLlm).then(function () {
+                return result;
+              });
+            }
+          }
+          return result;
         });
     }
 
     function hideFollowups() {
-      if (followupsEl) followupsEl.hidden = true;
+      state.followupSeq += 1;
+      state.followupPending = null;
+      if (state.followupLoadingSeq < state.followupSeq) {
+        state.followupLoading = false;
+      }
+      if (followupsEl) {
+        followupsEl.hidden = true;
+        followupsEl.removeAttribute("data-followups-loading");
+      }
       if (followupChips) followupChips.innerHTML = "";
+      if (followupInsights) {
+        followupInsights.innerHTML = "";
+        followupInsights.hidden = true;
+      }
       state.lastFollowups = [];
     }
 
@@ -3859,8 +4004,11 @@
       if (input) {
         input.value = "";
         input.style.height = "auto";
+        saveDraft();
       }
 
+      var priorRetries =
+        state.retryQuestion === trimmed ? state.retryCount : 0;
       var bubble = createBubble("assistant", "", trimmed);
       var content = bubble.querySelector(".chat-msg-content");
       content.classList.add("typing-cursor");
@@ -3883,6 +4031,7 @@
         doneSeen: false,
         failed: false,
         stopped: false,
+        retryCount: priorRetries,
       };
       loadingIndicator();
       // A question the reader just asked is always worth showing.
@@ -3929,6 +4078,9 @@
       };
       if (state.controller) request.signal = state.controller.signal;
 
+      var receivedSse = false;
+      var retrying = false;
+
       return fetch(urls.query, request)
         .then(function (response) {
           if (!response.ok) {
@@ -3951,6 +4103,9 @@
           var buffer = "";
           function pump() {
             return reader.read().then(function (result) {
+              if (!result.done && result.value && result.value.length) {
+                receivedSse = true;
+              }
               if (result.done) {
                 if (buffer.indexOf(": meta ") === 0) {
                   try {
@@ -4018,19 +4173,65 @@
             setProgress(null);
             return;
           }
+          // Network failure before any SSE byte arrived: retry automatically
+          // twice with a short backoff.  The question may safely be re-asked
+          // because no partial answer or stream cursor was rendered yet.
+          if (
+            !receivedSse &&
+            current &&
+            current.bubble === bubble &&
+            current.retryCount < 2 &&
+            !(state.controller && state.controller.signal && state.controller.signal.aborted)
+          ) {
+            current.retryCount += 1;
+            state.retryQuestion = trimmed;
+            state.retryCount = current.retryCount;
+            hideLoading();
+            clearStallWatchdog();
+            setProgress(null);
+            setStreaming(false);
+            state.controller = null;
+            removeBubble(bubble);
+            if (userBubble && userBubble.parentNode) userBubble.remove();
+            retrying = true;
+            recordVerbose("status", "network error before stream — retrying (" + current.retryCount + "/2)");
+            window.setTimeout(function () {
+              ask(trimmed, currentTrack);
+            }, 350 * current.retryCount);
+            return;
+          }
+          // A failure after content arrived must never destroy the partial
+          // answer: keep the bubble, mark it interrupted and offer Retry.
+          if (current && current.bubble === bubble) {
+            current.failed = true;
+            flushContentRender();
+            current.content.classList.remove("typing-cursor");
+            if (!bubbleHasAnswer(bubble)) {
+              showEmptyAnswer(bubble);
+            } else {
+              appendIncompleteNote(bubble);
+            }
+            showError(
+              (err && err.message) ||
+                (typeof err === "string" && err) ||
+                "The connection dropped — Retry to ask again.",
+              true
+            );
+          } else {
+            removeBubble(bubble);
+            showError(
+              (err && err.message) ||
+                (typeof err === "string" && err) ||
+                "Something went wrong",
+              true
+            );
+          }
           hideLoading();
-          if (current && current.bubble === bubble) current.failed = true;
-          removeBubble(bubble);
-          showError(
-            (err && err.message) ||
-              (typeof err === "string" && err) ||
-              "Something went wrong",
-            true
-          );
           scrollToBottom();
         })
         .then(function () {
           clearStallWatchdog();
+          if (retrying) return;
           setStreaming(false);
           state.controller = null;
           if (current && current.bubble === bubble) {
@@ -4066,7 +4267,7 @@
       // starters — otherwise the page would resume into a blank column.
       if (!list.length) {
         restoreWelcome();
-        loadSuggestions(false);
+        loadSuggestions(false, true);
         return;
       }
       clearWelcome();
@@ -4084,8 +4285,11 @@
         messagesEl.appendChild(bubble);
       });
       scrollToBottom();
-      // v4 · a resumed thread gets follow-ups too, not just new entries.
-      loadFollowups(true);
+      // v4 · a resumed thread gets follow-ups too, not just new entries;
+      // grounded chips first, then the llm=1 upgrade from the latest turn.
+      loadFollowups(true, false).then(function () {
+        return loadFollowups(true, true);
+      });
     }
 
     /** Fetch a thread's turns into the transcript. */
@@ -4124,6 +4328,7 @@
           root.setAttribute("data-chat-thread-id", state.threadId);
           renderStored(thread.messages || []);
           if (thread.messages && thread.messages.length) clearWelcome();
+          restoreDraft();
           return thread;
         })
         .catch(function () {
@@ -4192,9 +4397,10 @@
             });
           hideError();
           hideFollowups();
+          resetShownSuggestions();
           setView("chat");
           restoreWelcome();
-          loadSuggestions(false);
+          loadSuggestions(false, true);
           if (threadList) threadList.hidden = true;
           if (input) {
             input.value = "";
@@ -4254,9 +4460,9 @@
         if (!suggestionsEl) return;
         if (messagesEl.querySelector(".chat-welcome")) {
           suggestionsRefresh.disabled = true;
-          loadSuggestions(false)
+          loadSuggestions(false, false)
             .then(function () {
-              return loadSuggestions(true);
+              return loadSuggestions(true, false);
             })
             .then(function () {
               suggestionsRefresh.disabled = false;
@@ -4277,7 +4483,14 @@
     // visible, so successive sets tour different features and data signals.
     // Server-side rotation guarantees each call differs from the last.
     function suggestionRotationIdle() {
-      if (document.hidden || state.streaming) return false;
+      if (
+        document.hidden ||
+        state.streaming ||
+        state.suggestionsLoading ||
+        state.followupLoading
+      ) {
+        return false;
+      }
       var active = document.activeElement;
       if (
         active &&
@@ -4310,7 +4523,7 @@
       }
     }
 
-    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 16000);
+    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 20000);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) rotateSuggestionsOnce();
     });
@@ -4395,6 +4608,36 @@
       input.style.height = Math.min(input.scrollHeight, max) + "px";
     }
 
+    function draftStorageKey() {
+      return "spotrecap.chat.draft." + (state.threadId || "default");
+    }
+
+    function saveDraft() {
+      if (!input) return;
+      try {
+        if (input.value && input.value.trim()) {
+          window.localStorage.setItem(draftStorageKey(), input.value);
+        } else {
+          window.localStorage.removeItem(draftStorageKey());
+        }
+      } catch (_) {
+        /* private mode / storage disabled: drafts are best-effort */
+      }
+    }
+
+    function restoreDraft() {
+      if (!input) return;
+      try {
+        var saved = window.localStorage.getItem(draftStorageKey());
+        if (saved && !input.value) {
+          input.value = saved;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      } catch (_) {
+        /* ignore storage read error */
+      }
+    }
+
     if (input) {
       input.addEventListener("input", function () {
         if (sendBtn) sendBtn.disabled = state.streaming || !input.value.trim();
@@ -4402,6 +4645,7 @@
         // L2 · the command chips light up when the typed text names a tool.
         paintCommandChips(input.value);
         filterSlashMenu();
+        saveDraft();
       });
       input.addEventListener("keydown", function (event) {
         // Enter sends; Shift+Enter is a newline; Ctrl/Cmd+Enter also sends, for
@@ -4501,7 +4745,11 @@
         state.threadId = threadId;
         root.setAttribute("data-chat-thread-id", threadId);
         hideError();
-        loadThread(threadId);
+        resetShownSuggestions();
+        hideFollowups();
+        loadThread(threadId).then(function () {
+          restoreDraft();
+        });
       });
     }
 
@@ -4517,8 +4765,36 @@
       });
     }
 
+    function bindInsightStrip(strip) {
+      if (!strip) return;
+      strip.addEventListener("click", function (event) {
+        var item = event.target.closest(".chat-insight-item[data-query]");
+        if (!item) return;
+        var query = item.getAttribute("data-query");
+        if (!query) return;
+        if (input) {
+          input.value = query;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        ask(query);
+      });
+    }
+    bindInsightStrip(followupInsights);
+
     // Suggestion chips, and the SQL toggle/copy inside any message.
     messagesEl.addEventListener("click", function (event) {
+      var insightItem = event.target.closest(".chat-insight-item[data-query]");
+      if (insightItem) {
+        var insightQuery = insightItem.getAttribute("data-query");
+        if (insightQuery) {
+          if (input) {
+            input.value = insightQuery;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          ask(insightQuery);
+        }
+        return;
+      }
       // L2 · an action chip is a real command, not a question: it goes to the
       // player directly when one is on the page, and falls back to asking the
       // chat when there is none (so the button is never a dead end).
@@ -4653,8 +4929,10 @@
           loadRailHealth();
         }
         // L2 · every activation refreshes the starters while the welcome is
-        // still showing — the endpoint rotates, so two opens differ.
-        loadSuggestions();
+        // still showing — the endpoint rotates, so two opens differ.  The
+        // deterministic pass renders immediately, then an LLM pass upgrades it.
+        loadSuggestions(false, true);
+        restoreDraft();
         paintModelPill();
         syncPageKeyboard();
         seedFromShareParams();

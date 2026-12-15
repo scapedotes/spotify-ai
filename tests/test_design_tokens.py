@@ -432,7 +432,7 @@ class TestRenderedPage:
     def test_gallery_is_not_in_the_legacy_page_list(self, client: TestClient) -> None:
         """The gallery must not disturb the 12 user-facing page routes."""
         for path, title in (
-            ("/", "Dashboard"),
+            ("/dashboard", "Dashboard"),
             ("/system-status", "System Observability"),
         ):
             response = client.get(path)

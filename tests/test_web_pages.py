@@ -179,7 +179,7 @@ def build_client(
 
 
 PAGES = [
-    ("/", "Dashboard — Spotify AI Analytics"),
+    ("/", "Chat — Spotify AI Analytics"),
     ("/dashboard", "Dashboard — Spotify AI Analytics"),
     ("/chat", "Chat — Spotify AI Analytics"),
     ("/insights", "Insights — Spotify AI Analytics"),
@@ -211,7 +211,7 @@ class TestPagesRender:
 
     def test_dashboard_renders_live_totals(self, client: TestClient) -> None:
         """Totals are formatted from TotalStats, not left blank."""
-        body = client.get("/").text
+        body = client.get("/dashboard").text
         assert "1,234" in body  # total_plays
         assert "56.8" in body  # total_hours
         assert "2.5" in body  # timespan_years

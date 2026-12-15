@@ -207,7 +207,7 @@ class TestAudioFeatureService:
                     }
                 ]
             }
-            mock_client.get.return_value = mock_resp
+            mock_client.request.return_value = mock_resp
 
             svc = AudioFeatureService(http_client=mock_client)
             res = await svc.fetch_audio_features_spotify(

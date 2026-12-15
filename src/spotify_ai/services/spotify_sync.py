@@ -18,6 +18,16 @@ from sqlalchemy.orm import Session
 
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import Album, Artist, ListeningHistory, SpotifyToken, Track
+from spotify_ai.services.spotify_rate_limit import (
+    SpotifyQuotaExceeded,
+    endpoint_key,
+    is_quota_blocked,
+    is_quota_exceeded,
+    mark_quota_blocked,
+    parse_retry_after,
+    record_spotify_call,
+    wait_for_sync_slot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,11 +175,32 @@ class SpotifySyncService:
             "User-Agent": "spotify-ai/1.0",
         }
         params = {"limit": min(limit, 50)}
+        if is_quota_blocked() > 0:
+            raise SpotifyQuotaExceeded(
+                "Spotify Development Mode QUOTA_EXCEEDED breaker is active; "
+                "skipping recently-played fetch."
+            )
 
         with httpx.Client(timeout=10.0) as client:
+            is_mock = isinstance(
+                getattr(client, "_transport", None), httpx.MockTransport
+            ) or not callable(getattr(client, "request", None))
+            record_spotify_call(endpoint_key(SPOTIFY_RECENTLY_PLAYED_URL))
+            if not is_mock:
+                wait_for_sync_slot(is_mock=False)
             resp = client.get(
                 SPOTIFY_RECENTLY_PLAYED_URL, headers=headers, params=params
             )
+            if resp.status_code == 429 and is_quota_exceeded(resp):
+                waited = mark_quota_blocked(parse_retry_after(resp, 1))
+                logger.error(
+                    "Spotify Developer Mode QUOTA_EXCEEDED on recently-played; "
+                    "breaker set for %.0fs",
+                    waited,
+                )
+                raise SpotifyQuotaExceeded(
+                    "Spotify QUOTA_EXCEEDED on /me/player/recently-played"
+                )
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After", "5")
                 raise httpx.HTTPStatusError(

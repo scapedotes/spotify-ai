@@ -194,7 +194,10 @@ class TestNoBlankBubble:
         )
         assert "current.failed = true;" in catch
         assert "removeBubble(bubble);" in catch
-        assert '"Something went wrong",\n            true' in catch
+        assert "Something went wrong" in catch
+        # A network failure before any SSE byte is retried automatically.
+        assert "current.retryCount < 2" in catch
+        assert "ask(trimmed, currentTrack);" in catch
         # showError with retry wires the strip Retry button to ask(lastQuery).
         handler = _segment("function showError(message, retry)", "function hideError()")
         assert "errorRetry.onclick = function ()" in handler
@@ -213,7 +216,7 @@ class TestStopStillWorks:
     def test_abort_flushes_pending_text_before_marking_stopped(self) -> None:
         abort = _segment(
             'if (err && err.name === "AbortError")',
-            "hideLoading();\n          if (current",
+            "// Network failure before any SSE byte",
         )
         assert abort.index("flushContentRender();") < abort.index(
             'stopped.setAttribute("data-chat-role", "stopped")'

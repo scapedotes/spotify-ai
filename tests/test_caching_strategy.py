@@ -500,7 +500,7 @@ class TestTheDashboardRefreshIsHonest:
         assert re.search(r'id="dashboard-data-generation">\d+<', body), body
 
     def test_the_dashboard_page_carries_the_same_stamp(self) -> None:
-        body = _dashboard_client(_CachedDashboardService(1234)).get("/").text
+        body = _dashboard_client(_CachedDashboardService(1234)).get("/dashboard").text
         assert "Last refreshed" in body
         assert 'id="dashboard-last-refresh"' in body
 
@@ -508,7 +508,7 @@ class TestTheDashboardRefreshIsHonest:
         self,
     ) -> None:
         client = _dashboard_client(_CachedDashboardService(1234))
-        body = client.get("/").text
+        body = client.get("/dashboard").text
         assert 'hx-post="/dashboard/refresh"' in body
         assert 'onclick="window.location.reload()"' not in body
 
@@ -525,7 +525,7 @@ class TestTheDashboardRefreshIsHonest:
         response = client.post("/dashboard/refresh")
 
         assert response.status_code == 204
-        assert response.headers["HX-Redirect"] == "/"
+        assert response.headers["HX-Redirect"] == "/dashboard"
         assert global_query_cache.get("total_stats") is None
         assert caching.data_generation() == before + 1
 

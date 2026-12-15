@@ -36,6 +36,92 @@ _quota_blocked_until: float = 0.0
 _last_call_ts: float = 0.0
 _min_spacing_s: float = 0.12  # ~8 req/s hard floor between calls
 
+# Process-wide Spotify Web API call accounting, used by diagnostics/ingest
+# health to explain where the Developer-Mode request quota went.
+_call_stats_lock = threading.Lock()
+_call_counts: dict[str, int] = {}
+_call_total: int = 0
+
+
+class SpotifyQuotaExceeded(RuntimeError):
+    """Raised when Spotify's Development-Mode quota circuit breaker is open.
+
+    ``spotify_rate_limit`` exposes this so ingest and audio-feature callers fail
+    fast instead of retrying a daily quota ban (which only lengthens it).
+    """
+
+
+def record_spotify_call(endpoint: str) -> None:
+    """Count one Spotify Web API request under a normalized endpoint key."""
+    global _call_total
+    key = endpoint or "unknown"
+    with _call_stats_lock:
+        _call_total += 1
+        _call_counts[key] = _call_counts.get(key, 0) + 1
+
+
+def spotify_call_stats() -> dict[str, Any]:
+    """Return a snapshot of in-process Spotify call counts."""
+    with _call_stats_lock:
+        return {
+            "total": _call_total,
+            "by_endpoint": dict(sorted(_call_counts.items())),
+        }
+
+
+def endpoint_key(url: str) -> str:
+    """Normalize a Spotify API URL to a stable, low-cardinality endpoint key."""
+    path = url.split("?", 1)[0].replace("https://api.spotify.com/v1", "")
+    parts: list[str] = []
+    for part in path.strip("/").split("/"):
+        if not part:
+            continue
+        if len(part) >= 16 or (
+            len(part) >= 8 and any(ch.isdigit() for ch in part) and len(part) % 2 == 0
+        ):
+            parts.append("{id}")
+        else:
+            parts.append(part)
+    return "/" + "/".join(parts)
+
+
+def mark_quota_blocked(seconds: float) -> float:
+    """Trip the global Development-Mode QUOTA_EXCEEDED circuit breaker."""
+    global _quota_blocked_until
+    wait_s = max(60.0, min(float(seconds or 0.0), 86400.0))
+    _quota_blocked_until = max(_quota_blocked_until, time.monotonic() + wait_s)
+    return wait_s
+
+
+def mark_rate_limited(seconds: float) -> None:
+    """Record a rolling-window sticky gate so peers stop bursting."""
+    global _blocked_until
+    _blocked_until = max(_blocked_until, time.monotonic() + max(0.0, float(seconds)))
+
+
+def wait_for_sync_slot(is_mock: bool = False) -> float:
+    """Reserve one token and honor min spacing for a synchronous request.
+
+    Returns seconds waited (useful for tests); real clients are paced, while
+    mock clients reserve no wall-clock delay.
+    """
+    global _last_call_ts
+    waited = 0.0
+    bucket_delay = _BUCKET.reserve_delay(1.0)
+    if bucket_delay > 0:
+        if not is_mock:
+            time.sleep(bucket_delay)
+        waited += bucket_delay
+    if _min_spacing_s > 0:
+        gap = time.monotonic() - _last_call_ts
+        if gap < _min_spacing_s:
+            delay = _min_spacing_s - gap
+            if not is_mock:
+                time.sleep(delay)
+            waited += delay
+    _last_call_ts = time.monotonic()
+    return waited
+
 
 class _TokenBucket:
     """Thread- and asyncio-friendly token bucket for smoothing Spotify API bursts."""
@@ -88,11 +174,14 @@ _MAX_CACHE_ENTRIES = 1024
 
 
 def reset_rate_limit_state() -> None:
-    """Clear pacing state, circuit breakers, and caches (used by unit tests)."""
-    global _blocked_until, _quota_blocked_until, _last_call_ts
+    """Clear pacing state, circuit breakers, caches and call stats (tests)."""
+    global _blocked_until, _quota_blocked_until, _last_call_ts, _call_total
     _blocked_until = 0.0
     _quota_blocked_until = 0.0
     _last_call_ts = 0.0
+    with _call_stats_lock:
+        _call_total = 0
+        _call_counts.clear()
     _BUCKET.reset()
     _INFLIGHT_GETS.clear()
     _ME_CACHE.clear()
@@ -270,6 +359,7 @@ async def _execute_async_with_retry(
                 if gap < _min_spacing_s:
                     await asyncio.sleep(_min_spacing_s - gap)
         _last_call_ts = time.monotonic()
+        record_spotify_call(endpoint_key(url))
 
         response = await client.request(
             method,
@@ -411,6 +501,7 @@ def spotify_request_sync(
                 if gap < _min_spacing_s:
                     time.sleep(_min_spacing_s - gap)
         _last_call_ts = time.monotonic()
+        record_spotify_call(endpoint_key(url))
 
         response = client.request(
             method,

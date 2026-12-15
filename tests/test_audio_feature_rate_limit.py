@@ -66,7 +66,7 @@ class TestAudioFeatureRateLimiting:
                 return {"audio_features": [None, None, None]}
 
             mock_resp.json = json_side_effect
-            mock_client.get.return_value = mock_resp
+            mock_client.request.return_value = mock_resp
 
             svc = AudioFeatureService(http_client=mock_client)
 
