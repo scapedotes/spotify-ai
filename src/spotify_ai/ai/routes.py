@@ -1509,51 +1509,73 @@ INTENT_PROMPTS: dict[str, tuple[str, str]] = {
 #: Which kinds lead on which surface.  The page is a reading surface, so the
 #: analytics chips lead; the sheet is a layer over whatever the owner was
 #: doing, so the one-tap actions do.
+#: Per-surface slot order.  Repeated kinds widen that kind's share of the
+#: rail, and the builder walks the sequence picking one chip per slot from
+#: each kind group (rotated by ``offset``), so the first slots stay on the
+#: surface's own topics while the rest mix memory, conversation and context
+#: instead of filling the whole rail with one kind.
 SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
     "page": (
         "top_artist",
+        "top_artist",
+        "memory",
         "top_track",
         "recent_play",
-        "rediscover",
-        "memory",
-        "conversation",
-        "context",
-        "intent",
+        "action",
         "action",
         "read_only",
+        "conversation",
+        "context",
+        "rediscover",
+        "taste",
+        "intent",
         "feature",
         "general",
     ),
     "sheet": (
         "action",
+        "action",
+        "now_playing",
         "now_playing",
         "recent_play",
         "top_track",
         "top_artist",
-        "intent",
+        "top_artist",
+        "memory",
         "memory",
         "conversation",
+        "conversation",
+        "conversation",
         "context",
+        "intent",
         "rediscover",
         "feature",
         "read_only",
+        "taste",
         "general",
     ),
     # The always-on rail above the composer: continuity first, then the next
     # action in the current surface, then the usual history signals.
     "context": (
         "memory",
+        "memory",
+        "conversation",
+        "conversation",
+        "conversation",
         "conversation",
         "context",
         "intent",
         "now_playing",
+        "now_playing",
         "recent_play",
         "top_track",
         "top_artist",
-        "rediscover",
+        "top_artist",
         "action",
-        "feature",
         "read_only",
+        "taste",
+        "rediscover",
+        "feature",
         "general",
     ),
 }
@@ -1799,19 +1821,35 @@ def build_suggestions(
                 "why": preview or "from your latest computed taste profile",
             }
         )
-    for memory in facts.memories[:1]:
+    memory_templates: tuple[tuple[str, str], ...] = (
+        (
+            "More like what you remember",
+            'Based on what you remember — "{snippet}" — recommend 5 tracks I would love next and say why each fits.',
+        ),
+        (
+            "Turn that into a playlist",
+            "Build a 12-track playlist from this memory of my taste: {snippet}",
+        ),
+        (
+            "Test that memory against my history",
+            "You remember that {snippet} — check that against my recent listening and tell me what still fits.",
+        ),
+    )
+    for idx, memory in enumerate(facts.memories[:3]):
         text = _clean_name(memory.get("text"))
         if len(text) < 8:
             continue
         snippet = text if len(text) <= 64 else text[:61].rstrip() + "…"
+        label, template = memory_templates[idx % len(memory_templates)]
         pool.append(
             {
-                "label": f"You told me: {snippet}",
-                "query": (
-                    f'Given that I told you "{snippet}", what should I listen to next?'
-                ),
+                "label": label,
+                "query": template.format(snippet=snippet),
                 "kind": "memory",
-                "why": f"from your saved {memory.get('type') or 'chat'} memory",
+                "why": (
+                    f"from your saved {memory.get('type') or 'chat'} memory: "
+                    f"{snippet[:48]}"
+                ),
             }
         )
 
@@ -1828,6 +1866,15 @@ def build_suggestions(
             (
                 _clean_name(row.get("name"))
                 for row in facts.top_artists
+                if _clean_name(row.get("name"))
+                and _clean_name(row.get("name")).lower() in answer_text.lower()
+            ),
+            "",
+        )
+        named_track = next(
+            (
+                _clean_name(row.get("name"))
+                for row in facts.top_tracks
                 if _clean_name(row.get("name"))
                 and _clean_name(row.get("name")).lower() in answer_text.lower()
             ),
@@ -1917,6 +1964,46 @@ def build_suggestions(
                     ),
                     "kind": "conversation",
                     "why": f"{turns} turns deep — consolidate before moving on",
+                }
+            )
+        if named_track:
+            pool.append(
+                {
+                    "label": f"Build a set around {named_track}"[:60],
+                    "query": (
+                        f'Build a 10-track set around "{named_track}" from your last '
+                        "answer — keep the vibe, add discoveries I have not played."
+                    ),
+                    "kind": "conversation",
+                    "why": f"turn {turns} — {named_track} came up in your last answer",
+                }
+            )
+        if last_question:
+            question = (
+                last_question if len(last_question) <= 48 else last_question[:45] + "…"
+            )
+            pool.append(
+                {
+                    "label": "Next step on this thread"[:60],
+                    "query": (
+                        f'Take "{question}" one step further with specific tracks, '
+                        "numbers and a concrete next action."
+                    ),
+                    "kind": "conversation",
+                    "why": f"turn {turns} — continues the conversation topic",
+                }
+            )
+        if turns >= 2:
+            pool.append(
+                {
+                    "label": "Build a playlist from this thread",
+                    "query": (
+                        "Turn this conversation into a cohesive playlist: use the "
+                        "artists, moods and constraints we discussed, and explain "
+                        "each pick."
+                    ),
+                    "kind": "conversation",
+                    "why": f"{turns} turns in — turn the thread into music",
                 }
             )
 
@@ -2027,16 +2114,41 @@ def build_suggestions(
     groups: dict[str, list[dict[str, Any]]] = {}
     for chip in other_chips:
         groups.setdefault(str(chip.get("kind") or ""), []).append(chip)
-    ordered_kinds = [k for k in priority if k in groups] + [
-        k for k in groups if k not in priority
-    ]
-    rotated: list[dict[str, Any]] = []
-    for kind in ordered_kinds:
-        rotated.extend(_rotate(groups[kind], offset))
+    queues = {kind: _rotate(chips, offset) for kind, chips in groups.items()}
 
     pinned = now_playing_chips[: min(2, limit)]
-    remaining = max(0, limit - len(pinned))
-    selected = pinned + rotated[:remaining]
+    selected: list[dict[str, Any]] = [dict(chip) for chip in pinned]
+    used_queries = {str(chip.get("query") or "") for chip in selected}
+
+    # Walk the surface slot order, taking the next chip from that kind's
+    # rotated queue.  The same kind can appear more than once in the order so
+    # e.g. the page leads with two artists and a memory before tracks/actions.
+    for kind in priority:
+        if len(selected) >= limit:
+            break
+        bucket = queues.get(kind)
+        if not bucket:
+            continue
+        chip = bucket.pop(0)
+        query = str(chip.get("query") or "")
+        if not query or query in used_queries:
+            continue
+        used_queries.add(query)
+        selected.append(dict(chip))
+
+    # Any slots left over (a surface whose groups were sparse, or a kind not
+    # named in the order) are filled from the remaining rotated chips.
+    for kind in list(priority) + [k for k in queues if k not in priority]:
+        if len(selected) >= limit:
+            break
+        bucket = queues.get(kind)
+        while bucket and len(selected) < limit:
+            chip = bucket.pop(0)
+            query = str(chip.get("query") or "")
+            if not query or query in used_queries:
+                continue
+            used_queries.add(query)
+            selected.append(dict(chip))
 
     # Top the list up — with honest general prompts, never with invented data.
     if len(selected) < limit:
@@ -2046,7 +2158,7 @@ def build_suggestions(
             if any(chip["query"] == general["query"] for chip in selected):
                 continue
             selected.append(dict(general))
-    return [dict(chip) for chip in selected]
+    return selected[:limit]
 
 
 def _top_up_suggestions(
@@ -2153,10 +2265,14 @@ async def _generate_llm_suggestions(
         "You generate short, specific next-question suggestions for a personal "
         "Spotify analytics chat. Return ONLY a JSON array of objects "
         '{"label": short chip text (<= 42 chars), "query": user question (<= 110 chars), '
-        '"why": why it fits (<= 80 chars)}. Ground every chip in the owner context; '
-        "vary angles: memory continuity, listening pattern, rediscovery, action. "
-        "As the thread grows, make suggestions deeper and more precise — quote an "
-        "entity from an earlier turn when it makes the next question sharper."
+        '"why": why it fits (<= 80 chars)}. Make every set feel personal and '
+        "fresh: ground each chip in THIS conversation (quote or reference the "
+        "owner's last question or your last answer), their saved memories, and "
+        "their real listening context. Mix at least: one memory-grounded chip, "
+        "one follow-up that goes deeper into the conversation, one listening/"
+        "recommendation action, and one discovery/playlist idea. As the thread "
+        "grows, make suggestions deeper and more precise; never repeat the same "
+        "generic feature tour across turns."
     )
     user = (
         f"Surface: {surface}. {context}\n"
@@ -2167,7 +2283,8 @@ async def _generate_llm_suggestions(
         f"Top artists: {artists or 'none'}\n"
         f"Top tracks: {tracks or 'none'}\n"
         f"Saved memories: {memories or 'none'}\n"
-        f"Return exactly {max(1, min(limit, 6))} suggestions."
+        f"Return exactly {max(1, min(limit, 8))} suggestions, each different from "
+        "the last set and clearly tied to the conversation or memory."
     )
     options = runtime_llm.generation_from_request(
         temperature=0.6,

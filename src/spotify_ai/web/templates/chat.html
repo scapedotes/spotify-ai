@@ -55,6 +55,7 @@
   #}
   <header class="chat-railbar" data-chat-role="railbar">
     <div class="chat-railbar-row">
+      <a class="chat-home-link" href="/" aria-label="Back to dashboard" title="Back to dashboard">←</a>
       <div class="chat-tabs" role="group" aria-label="Chat views">
         <button type="button" class="chat-tab is-active" data-chat-role="tab-chat" aria-pressed="true">Chat</button>
         <button type="button" class="chat-tab" data-chat-role="tab-memory" aria-pressed="false">Memory</button>
@@ -127,7 +128,7 @@
           aria-pressed="false"
           title="Focus mode: chat fills the screen (Esc to exit)"
           aria-label="Focus mode"
-        >&#10530;</button>
+        >&#x26F6;</button>
       </div>
     </div>
     {#
@@ -190,6 +191,7 @@
                 aria-label="Show all suggested prompt variants"
                 title="Open the full screen of suggested prompts, heavy prompts and insights">Show all &#8599;</button>
       </div>
+      <p class="chat-suggestions-insight" data-chat-role="suggestions-insight" hidden></p>
       <p class="chat-suggestions-note" data-chat-role="suggestions-note" hidden></p>
     </div>
   </div>
@@ -625,12 +627,13 @@
         <label class="chat-setting-check"><input type="checkbox" data-setting="show_thinking" checked> <span><b>Compact thinking steps</b><small>Show short reasoning and tool progress in answers</small></span></label>
         <label class="chat-setting-check"><input type="checkbox" data-setting="show_insights" checked> <span><b>Insights above input</b><small>Show personal insights with suggested prompts</small></span></label>
         <label class="chat-setting-check"><input type="checkbox" data-setting="show_suggestions" checked> <span><b>Suggested prompts</b><small>Dynamic suggested and heavy prompts above the input</small></span></label>
-        <label class="chat-setting-row"><span>Welcome prompt count</span>
+        <label class="chat-setting-row"><span>Suggested prompt count</span>
           <select class="ui-select" data-setting="suggestion_count" aria-label="Suggested prompt count">
             <option value="3">3 prompts</option>
-            <option value="4" selected>4 prompts</option>
+            <option value="4">4 prompts</option>
             <option value="5">5 prompts</option>
-            <option value="6">6 prompts</option>
+            <option value="6" selected>6 prompts</option>
+            <option value="8">8 prompts</option>
           </select>
         </label>
       </section>

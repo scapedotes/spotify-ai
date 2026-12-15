@@ -46,8 +46,8 @@
   // data; this is the one endpoint the composer's starter block talks to.
   var SUGGESTIONS_URL = "/api/chat/suggestions";
   var SETTINGS_URL = "/api/chat/settings";
-  //: How many chips a welcome shows, both surfaces.
-  var SUGGESTION_LIMIT = 4;
+  //: How many chips a welcome shows by default, both surfaces.
+  var SUGGESTION_LIMIT = 6;
 
   // LLM-1 · the chat's model is a runtime choice, not a deploy.  The server is
   // authoritative (``llm.json`` under the runtime dir, mode 0600); this module
@@ -168,38 +168,190 @@
     return div.innerHTML;
   }
 
-  /** Minimal markdown-to-HTML for chat output.  Escapes first, always. */
+  /** Inline markdown (already HTML-escaped upstream). */
+  function inlineMarkdown(text) {
+    return String(text || "")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(
+        /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+      );
+  }
+
+  /** Readable, safe markdown-to-HTML for chat output (no raw HTML passes). */
   function markdownToHtml(text) {
     if (!text) return "";
-    var html = esc(text);
-
     var codeBlocks = [];
-    html = html.replace(/```(\w*)\s*([\s\S]*?)```/g, function (_, lang, code) {
+    var source = String(text).replace(/\r\n?/g, "\n");
+    source = source.replace(/```(\w*)\s*\n?([\s\S]*?)```/g, function (_, lang, code) {
       var idx = codeBlocks.length;
-      codeBlocks.push({
-        lang: lang || "",
-        code: code.replace(/&amp;quot;/g, "&quot;"),
-      });
-      return "%%CODEBLOCK_" + idx + "%%";
+      codeBlocks.push({ lang: lang || "", code: code || "" });
+      return "\n\n%%CODEBLOCK_" + idx + "%%\n\n";
     });
 
-    html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-    html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    html = html.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    html = html.replace(/\n\n/g, "</p><p>");
-    html = html.replace(/\n/g, "<br>");
-    if (html.charAt(0) !== "<") html = "<p>" + html + "</p>";
+    var lines = esc(source).split("\n");
+    var out = [];
+    var para = [];
+    var listItems = [];
+    var listType = "";
 
+    function flushPara() {
+      if (!para.length) return;
+      out.push("<p>" + para.map(inlineMarkdown).join("<br>") + "</p>");
+      para = [];
+    }
+    function flushList() {
+      if (!listItems.length) return;
+      var tag = listType === "ol" ? "ol" : "ul";
+      out.push(
+        "<" + tag + ">" +
+          listItems.map(function (item) {
+            return "<li>" + inlineMarkdown(item) + "</li>";
+          }).join("") +
+          "</" + tag + ">"
+      );
+      listItems = [];
+      listType = "";
+    }
+    function flushAll() {
+      flushPara();
+      flushList();
+    }
+    function tableCells(line) {
+      var trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+      return trimmed.split("|").map(function (cell) {
+        return cell.trim();
+      });
+    }
+    function isTableSeparator(line) {
+      var trimmed = line.trim();
+      if (!trimmed || trimmed.indexOf("-") === -1) return false;
+      if (trimmed.indexOf("|") === -1) return false;
+      return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(trimmed);
+    }
+    function isBlockStart(line, next) {
+      var trimmed = line.trim();
+      if (!trimmed) return true;
+      if (/^%%CODEBLOCK_\d+%%$/.test(trimmed)) return true;
+      if (/^#{1,4}\s+/.test(trimmed)) return true;
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) return true;
+      if (/^&gt;\s?/.test(trimmed)) return true;
+      if (/^[-*•]\s+/.test(trimmed)) return true;
+      if (/^\d+[.)]\s+/.test(trimmed)) return true;
+      if (trimmed.indexOf("|") !== -1 && next !== undefined && isTableSeparator(next))
+        return true;
+      return false;
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (!trimmed) {
+        flushAll();
+        continue;
+      }
+      var codeMatch = trimmed.match(/^%%CODEBLOCK_(\d+)%%$/);
+      if (codeMatch) {
+        flushAll();
+        out.push(trimmed);
+        continue;
+      }
+      var heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (heading) {
+        flushAll();
+        var level = Math.min(4, heading[1].length);
+        out.push("<h" + level + ">" + inlineMarkdown(heading[2]) + "</h" + level + ">");
+        continue;
+      }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        flushAll();
+        out.push("<hr>");
+        continue;
+      }
+      var quoteMatch = trimmed.match(/^&gt;\s?(.*)$/);
+      if (quoteMatch) {
+        flushAll();
+        var quoteLines = [quoteMatch[1]];
+        while (i + 1 < lines.length && /^&gt;\s?/.test(lines[i + 1].trim())) {
+          i++;
+          quoteLines.push(lines[i].trim().replace(/^&gt;\s?/, ""));
+        }
+        out.push(
+          "<blockquote><p>" +
+            quoteLines.map(inlineMarkdown).join("<br>") +
+            "</p></blockquote>"
+        );
+        continue;
+      }
+      var unordered = trimmed.match(/^[-*•]\s+(.+)$/);
+      var ordered = trimmed.match(/^\d+[.)]\s+(.+)$/);
+      if (unordered || ordered) {
+        flushPara();
+        var wantType = ordered ? "ol" : "ul";
+        if (listItems.length && listType !== wantType) flushList();
+        listType = wantType;
+        listItems.push((ordered || unordered)[1]);
+        continue;
+      }
+      if (
+        trimmed.indexOf("|") !== -1 &&
+        i + 1 < lines.length &&
+        isTableSeparator(lines[i + 1])
+      ) {
+        flushAll();
+        var headers = tableCells(trimmed);
+        i += 2;
+        var rows = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          lines[i].trim().indexOf("|") !== -1 &&
+          !isTableSeparator(lines[i])
+        ) {
+          rows.push(tableCells(lines[i]));
+          i++;
+        }
+        i--;
+        var tableHtml =
+          '<div class="chat-table-wrap"><table><thead><tr>' +
+          headers.map(function (h) { return "<th>" + inlineMarkdown(h) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" +
+          rows.map(function (cells) {
+            return (
+              "<tr>" +
+              headers.map(function (_, ci) {
+                return "<td>" + inlineMarkdown(cells[ci] || "") + "</td>";
+              }).join("") +
+              "</tr>"
+            );
+          }).join("") +
+          "</tbody></table></div>";
+        out.push(tableHtml);
+        continue;
+      }
+      para.push(trimmed);
+    }
+    flushAll();
+
+    var html = out.join("\n");
     html = html.replace(/%%CODEBLOCK_(\d+)%%/g, function (_, idx) {
       var block = codeBlocks[parseInt(idx, 10)];
+      if (!block) return "";
       var lang = block.lang.toLowerCase();
-      var code = esc(block.code);
+      var code = esc(block.code.replace(/\n$/, ""));
       if (lang === "sql" || lang === "") {
         return sqlBlockMarkup(code);
       }
-      return '<pre><code class="language-' + esc(lang) + '">' + code + "</code></pre>";
+      return (
+        '<pre><code class="language-' +
+        esc(lang) +
+        '">' +
+        code +
+        "</code></pre>"
+      );
     });
-
     return html;
   }
 
@@ -344,6 +496,7 @@
     // the + menu, the command chips that light up, and the model pill.
     var suggestionsEl = role(root, "suggestions");
     var suggestionsNote = role(root, "suggestions-note");
+    var suggestionsInsight = role(root, "suggestions-insight");
     // v5 · in-chat settings panel, fullscreen suggestion variants and insights.
     var settingsToggle = role(root, "settings-toggle");
     var settingsPanel = role(root, "settings-panel");
@@ -906,7 +1059,7 @@
       show_thinking: true,
       show_insights: true,
       show_suggestions: true,
-      suggestion_count: 4,
+      suggestion_count: 6,
       verbose: false,
       parallel_tools: true,
       max_parallel_calls: 4,
@@ -942,7 +1095,10 @@
         if (el.type === "checkbox") el.checked = Boolean(merged[key]);
         else el.value = String(merged[key]);
       });
-      if (!merged.show_insights && followupInsight) followupInsight.hidden = true;
+      if (!merged.show_insights) {
+        if (followupInsight) followupInsight.hidden = true;
+        if (suggestionsInsight) suggestionsInsight.hidden = true;
+      }
       if (typeof setVerbose === "function") setVerbose(Boolean(merged.verbose));
       return merged;
     }
@@ -1181,14 +1337,13 @@
       }
       var sid = state.threadId || "";
       var base = root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL;
-      var surfaces = ["context", "page", "sheet"];
-      var requests = surfaces.map(function (surface, index) {
+      var surfaces = ["context", "page", "sheet", "context"];
+      var requests = surfaces.map(function (surface) {
         var params = [
           "surface=" + encodeURIComponent(surface),
           "limit=8",
           "session_id=" + encodeURIComponent(sid),
         ];
-        if (index === 2) params.push("llm=1");
         return fetch(base + "?" + params.join("&"), {
           headers: { Accept: "application/json" },
           cache: "no-store",
@@ -3545,6 +3700,24 @@
       state.lastSuggestionPayload = payload;
       suggestionsEl.setAttribute("data-suggestions-state", "live");
       suggestionsEl.setAttribute("data-suggestions-degraded", payload.degraded ? "true" : "false");
+      if (suggestionsInsight) {
+        var welcomeInsight =
+          payload && Array.isArray(payload.insights) && payload.insights[0];
+        if (
+          welcomeInsight &&
+          welcomeInsight.text &&
+          (!state.preferences || state.preferences.show_insights !== false)
+        ) {
+          suggestionsInsight.textContent =
+            (welcomeInsight.label ? welcomeInsight.label + ": " : "") +
+            welcomeInsight.text;
+          suggestionsInsight.hidden = false;
+        } else {
+          suggestionsInsight.hidden = true;
+          suggestionsInsight.textContent = "";
+        }
+      }
+      paintDynamicPlaceholder(payload.suggestions);
       if (suggestionsNote) {
         if (payload.explanation) {
           suggestionsNote.textContent = payload.explanation;
@@ -3555,6 +3728,23 @@
         }
       }
       return payload;
+    }
+
+    /** Echo the current top suggestion into the composer placeholder. */
+    function paintDynamicPlaceholder(chips) {
+      if (!input) return;
+      var top = Array.isArray(chips) && chips.length ? chips[0] : null;
+      var query = top && top.query ? String(top.query).trim() : "";
+      if (query) {
+        var text = "Ask: " + query;
+        var maxLen = window.innerWidth < 768 ? 27 : 96;
+        input.placeholder =
+          text.length > maxLen
+            ? text.slice(0, maxLen - 1).trimEnd() + "…"
+            : text;
+      } else {
+        input.placeholder = "Ask about your music…";
+      }
     }
 
     /**
@@ -3662,7 +3852,7 @@
       }
       // A longer thread is shown more chips (server limit scales with depth);
       // each one is still a single tap wide on a phone via horizontal scroll.
-      var followupLimit = Math.max(3, Math.min(6, Number(payload && payload.limit) || 5));
+      var followupLimit = Math.max(3, Math.min(8, Number(payload && payload.limit) || 6));
       chosen.slice(0, followupLimit).forEach(function (chip) {
         var button = document.createElement("button");
         button.type = "button";
@@ -3699,6 +3889,7 @@
       state.lastFollowups = chosen.map(function (chip) {
         return chip.query;
       });
+      paintDynamicPlaceholder(chosen);
       return payload;
     }
 
@@ -3715,7 +3906,7 @@
       // few turns adds one more until the cap.  The chips themselves get more
       // specific server-side (see ``build_suggestions``).
       var turns = Math.floor(messagesEl.querySelectorAll(".chat-msg").length / 2);
-      var depthLimit = Math.min(6, 4 + Math.floor(turns / 3));
+      var depthLimit = Math.min(8, 6 + Math.floor(turns / 4));
       var params = [
         "surface=context",
         "limit=" + depthLimit,
@@ -3773,6 +3964,7 @@
       if (followupsEl) followupsEl.hidden = true;
       if (followupChips) followupChips.innerHTML = "";
       state.lastFollowups = [];
+      paintDynamicPlaceholder([]);
     }
 
     /**
@@ -4700,7 +4892,7 @@
       }
     }
 
-    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 16000);
+    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 12000);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) rotateSuggestionsOnce();
     });

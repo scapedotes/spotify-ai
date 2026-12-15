@@ -23,7 +23,7 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "show_thinking": True,
     "show_insights": True,
     "show_suggestions": True,
-    "suggestion_count": 4,
+    "suggestion_count": 6,
     "verbose": False,
     # Performance / orchestration.
     "parallel_tools": True,
@@ -57,7 +57,7 @@ _BOOL_KEYS = (
 )
 
 _RANGES: dict[str, tuple[int, int]] = {
-    "suggestion_count": (3, 6),
+    "suggestion_count": (3, 8),
     "max_parallel_calls": (1, 8),
     "memory_top_k": (1, 15),
 }

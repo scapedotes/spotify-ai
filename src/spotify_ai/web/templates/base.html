@@ -67,6 +67,9 @@
        names one scheme, an unchosen theme supports both and lets the OS pick. #}
   <meta name="color-scheme" content="{% if theme_resolved == 'light' %}light{% elif theme_resolved == 'dark' %}dark{% else %}dark light{% endif %}">
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <style>@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");</style>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
        today) and the theme colour is read from the B-1 token sheet at the
