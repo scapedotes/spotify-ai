@@ -9,7 +9,7 @@ Endpoints:
 import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.db.models import CulturalReference
@@ -45,7 +45,35 @@ async def get_cultural_references(
         res = await db.execute(stmt)
         refs = res.scalars().all()
 
+        # Match against the user's top 200 artists so the UI can highlight
+        # cultural articles relevant to their own library.
+        top_artists_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT LOWER(a.name) AS lname, a.name
+                    FROM listening_history lh
+                    JOIN tracks t ON t.id = lh.track_id
+                    JOIN artists a ON a.id = t.artist_id
+                    GROUP BY a.id, a.name
+                    ORDER BY COUNT(*) DESC
+                    LIMIT 200
+                    """
+                )
+            )
+        ).fetchall()
+        user_artists = {str(r[0]): str(r[1]) for r in top_artists_rows if r[0]}
+
         for r in refs:
+            haystack = f"{r.artist_name or ''} {r.reference_text or ''}".lower()
+            matched_artist = next(
+                (
+                    orig
+                    for low, orig in user_artists.items()
+                    if len(low) >= 3 and low in haystack
+                ),
+                None,
+            )
             items.append(
                 {
                     "id": r.id,
@@ -53,6 +81,8 @@ async def get_cultural_references(
                     "source_type": r.source_type,
                     "source_url": r.source_url,
                     "reference_text": r.reference_text,
+                    "matched_artist": matched_artist,
+                    "matches_user_taste": matched_artist is not None,
                     "extracted_at": r.extracted_at.isoformat()
                     if r.extracted_at
                     else None,

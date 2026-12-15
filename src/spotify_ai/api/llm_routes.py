@@ -653,9 +653,21 @@ async def list_available_models(
     selection = runtime_llm.get_selection(settings)
     providers = list(RAIL_PROVIDERS)
     live_probe = probe or not os.environ.get("PYTEST_CURRENT_TEST")
-    probed_by_provider = (
-        await _probe_rails_cached(settings, selection) if live_probe else {}
-    )
+    probed_by_provider: dict[str, dict[str, Any]] = {}
+    if live_probe:
+        if probe:
+            probed_by_provider = await _probe_rails_cached(settings, selection)
+        else:
+            # Fast stale-while-revalidate: never block /chat dropdown load for 2s
+            # on cold upstream probes; wait up to 150ms for cache/fast probe,
+            # else warm the cache in the background and return the catalog now.
+            probe_task = asyncio.create_task(_probe_rails_cached(settings, selection))
+            try:
+                probed_by_provider = await asyncio.wait_for(
+                    asyncio.shield(probe_task), timeout=0.15
+                )
+            except TimeoutError:
+                probed_by_provider = {}
 
     models: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -743,9 +755,21 @@ async def get_runtime_llm(
     selection = runtime_llm.get_selection(settings)
     providers = runtime_llm.list_providers(settings)
     live_probe = probe or not os.environ.get("PYTEST_CURRENT_TEST")
-    probed_by_provider = (
-        await _probe_rails_cached(settings, selection) if live_probe else {}
-    )
+    probed_by_provider: dict[str, dict[str, Any]] = {}
+    if live_probe:
+        if probe:
+            probed_by_provider = await _probe_rails_cached(settings, selection)
+        else:
+            # Fast stale-while-revalidate: never block /chat dropdown load for 2s
+            # on cold upstream probes; wait up to 150ms for cache/fast probe,
+            # else warm the cache in the background and return the catalog now.
+            probe_task = asyncio.create_task(_probe_rails_cached(settings, selection))
+            try:
+                probed_by_provider = await asyncio.wait_for(
+                    asyncio.shield(probe_task), timeout=0.15
+                )
+            except TimeoutError:
+                probed_by_provider = {}
     # S3 · the picker's searchable half: every row carries the model ids it
     # serves, so the browser can offer a model without a second endpoint.
     for row in providers:

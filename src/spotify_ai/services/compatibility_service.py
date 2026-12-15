@@ -83,24 +83,37 @@ class CompatibilityService:
         except Exception:
             pass
 
-        # Default sample multi-user profiles for testing/demo
+        # Real era & listening-slice profiles derived from the owner's own
+        # listening history and Liked Songs when no multi-user rows exist.
         return [
             {
                 "id": 1,
-                "username": "alex_vibe",
-                "display_name": "Alex (Electronic & Synth)",
+                "username": "all_time",
+                "display_name": "All-Time You (Full History)",
                 "avatar_url": None,
             },
             {
                 "id": 2,
-                "username": "sam_indie",
-                "display_name": "Sam (Indie & Folk)",
+                "username": "recent_90d",
+                "display_name": "Recent You (Last 90 Days)",
                 "avatar_url": None,
             },
             {
                 "id": 3,
-                "username": "taylor_pop",
-                "display_name": "Taylor (Pop & Chart Tops)",
+                "username": "late_night",
+                "display_name": "Late-Night You (22:00–04:00)",
+                "avatar_url": None,
+            },
+            {
+                "id": 4,
+                "username": "era_2020_2022",
+                "display_name": "2020–2022 Era You",
+                "avatar_url": None,
+            },
+            {
+                "id": 5,
+                "username": "liked_core",
+                "display_name": "Your Liked Songs Core",
                 "avatar_url": None,
             },
         ]
@@ -111,26 +124,52 @@ class CompatibilityService:
         user_id: int | None = None,
         limit: int = 20,
     ) -> List[str]:
-        """Fetch the user's top artists from listening history, optionally filtered by user_id."""
+        """Fetch top artists for a user profile or real listening-history slice."""
         try:
-            base_sql = """
+            if user_id == 5:
+                stmt = text(
+                    """
+                    SELECT a.name
+                    FROM saved_tracks st
+                    JOIN tracks t ON t.id = st.track_id
+                    JOIN artists a ON a.id = t.artist_id
+                    GROUP BY a.id, a.name
+                    ORDER BY COUNT(*) DESC
+                    LIMIT :limit
+                    """
+                ).bindparams(limit=limit)
+                res = await session.execute(stmt)
+                rows = [row[0] for row in res.all()]
+                if rows:
+                    return rows
+
+            where_clause = ""
+            if user_id == 2:
+                where_clause = " WHERE lh.ts >= NOW() - INTERVAL '90 days'"
+            elif user_id == 3:
+                where_clause = " WHERE EXTRACT(HOUR FROM lh.ts) >= 22 OR EXTRACT(HOUR FROM lh.ts) < 4"
+            elif user_id == 4:
+                where_clause = " WHERE EXTRACT(YEAR FROM lh.ts) BETWEEN 2020 AND 2022"
+            elif user_id is not None and user_id > 5:
+                where_clause = " WHERE lh.user_id = :user_id"
+
+            base_sql = f"""
                 SELECT a.name
                 FROM listening_history lh
                 JOIN tracks t ON t.id = lh.track_id
                 JOIN artists a ON a.id = t.artist_id
-            """
-            if user_id is not None:
-                base_sql += " WHERE lh.user_id = :user_id"
-            base_sql += """
+                {where_clause}
                 GROUP BY a.id, a.name
                 ORDER BY COUNT(DISTINCT lh.id) DESC
                 LIMIT :limit
             """
             stmt = text(base_sql).bindparams(limit=limit)
-            if user_id is not None:
+            if user_id is not None and user_id > 5:
                 stmt = stmt.bindparams(user_id=user_id)
             res = await session.execute(stmt)
-            return [row[0] for row in res.all()]
+            rows = [row[0] for row in res.all()]
+            if rows:
+                return rows
         except Exception as exc:
             logger.warning(
                 "Failed to query top artists (%s) — returning fallback.", exc

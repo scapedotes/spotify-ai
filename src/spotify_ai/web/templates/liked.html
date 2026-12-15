@@ -15,14 +15,20 @@
       {%- if query %} matching &ldquo;{{ query }}&rdquo;{% endif %}
     </p>
   </div>
-  <form method="get" action="/library/liked" role="search" style="display: flex; align-items: center; gap: var(--space-xs);">
+  <form method="get" action="/library/liked" role="search" style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs);">
     <input class="search-input" type="search" name="q" value="{{ query }}"
            placeholder="Search liked songs or artists"
            aria-label="Search liked songs" autocomplete="off" spellcheck="false">
+    <select name="sort" aria-label="Sort liked songs" class="search-input" onchange="this.form.submit()">
+      <option value="recent" {% if sort == 'recent' %}selected{% endif %}>Recently added</option>
+      <option value="title" {% if sort == 'title' %}selected{% endif %}>Title A–Z</option>
+      <option value="artist" {% if sort == 'artist' %}selected{% endif %}>Artist A–Z</option>
+    </select>
     <button class="ui-btn ui-btn-secondary" type="submit">Search</button>
     {% if query %}
     <a class="ui-btn ui-btn-ghost" href="/library/liked">Clear</a>
     {% endif %}
+    <a class="ui-btn ui-btn-primary" href="/chat?q=Analyze+my+Liked+Songs+and+build+a+curated+playlist+from+my+recent+saves">Ask Chat</a>
   </form>
 </header>
 

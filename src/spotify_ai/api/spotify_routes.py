@@ -557,27 +557,125 @@ async def spotify_broker_status(
     broker = AppwriteSpotifyBroker(_settings, timeout=SCOPE_READ_TIMEOUT)
     try:
         document = broker.fetch_token_document() if broker.configured else None
-        report = spotify_scopes.build_report(
-            document.get("scope") if document else None,
-            source=(
-                spotify_scopes.BROKER_SOURCE
-                if broker.configured
-                else spotify_scopes.NO_SOURCE
-            ),
-        )
+        if document and document.get("access_token"):
+            report = spotify_scopes.build_report(
+                document.get("scope"),
+                source=spotify_scopes.BROKER_SOURCE,
+            )
+            token_present = True
+            token_expires_at = document.get("expires_at")
+            token_scopes = document.get("scope")
+            token_source = spotify_scopes.BROKER_SOURCE
+        else:
+            # Fall back to the local Postgres PKCE token when Appwrite is over
+            # quota (HTTP 402) or empty, so Settings reports the real state.
+            owner = await _owner_token(db)
+            report = spotify_scopes.token_report(owner)
+            token_present = bool(owner.token)
+            token_expires_at = owner.expires_at
+            token_scopes = owner.scope
+            token_source = owner.source
+
         if probe:
             _, report = await _run_scope_probe(db)
         return {
             "broker_configured": broker.configured,
-            "login_url": broker.login_url if broker.configured else None,
-            "token_present": bool(document and document.get("access_token")),
-            "token_expires_at": document.get("expires_at") if document else None,
-            "token_scopes": document.get("scope") if document else None,
+            "login_url": "/api/spotify/connect",
+            "token_present": token_present,
+            "token_source": token_source,
+            "token_expires_at": token_expires_at,
+            "token_scopes": token_scopes,
             "probe_endpoint": "/api/spotify/scope-probe",
             "scope_report": report.as_dict(),
         }
     finally:
         broker.close()
+
+
+@router.post(
+    "/playlists/sync-local/{playlist_id:path}",
+    summary="Push a locally saved curated playlist to Spotify",
+)
+async def sync_local_playlist_to_spotify(
+    playlist_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Sync a ``local:curated:*`` playlist from Postgres to the user's Spotify account."""
+    from sqlalchemy import text as _text
+
+    from spotify_ai.services import playlist_creation
+    from spotify_ai.services.spotify_rate_limit import is_quota_blocked
+
+    quota_wait = is_quota_blocked()
+    if quota_wait > 0:
+        return {
+            "ok": False,
+            "reason": "quota_exceeded",
+            "retry_after_s": round(quota_wait, 1),
+            "detail": f"Spotify Development Mode daily write quota resets in ~{round(quota_wait / 3600.0, 1)}h.",
+        }
+
+    owner = await _owner_token(db)
+    if not owner.token:
+        return {
+            "ok": False,
+            "reason": "no_token",
+            "detail": "Connect Spotify first on Settings.",
+        }
+
+    pl_row = (
+        (
+            await db.execute(
+                _text(
+                    "SELECT id, spotify_id, name, description FROM user_playlists WHERE spotify_id = :sid LIMIT 1"
+                ),
+                {"sid": playlist_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if pl_row is None:
+        raise HTTPException(status_code=404, detail="Local playlist not found")
+
+    track_rows = (
+        await db.execute(
+            _text(
+                """
+                SELECT t.spotify_uri
+                FROM playlist_tracks pt
+                JOIN tracks t ON t.id = pt.track_id
+                WHERE pt.playlist_id = :pid AND t.spotify_uri LIKE 'spotify:track:%'
+                ORDER BY pt.position ASC
+                """
+            ),
+            {"pid": pl_row["id"]},
+        )
+    ).fetchall()
+    uris = [str(r[0]) for r in track_rows if r[0]]
+    created = await playlist_creation.create_playlist(
+        owner.token,
+        name=str(pl_row["name"] or "SpotRecap Mix"),
+        description=str(pl_row["description"] or ""),
+        track_uris=uris,
+        is_public=False,
+    )
+    if not created.get("ok"):
+        return created
+
+    new_spotify_uri = str(created.get("uri") or f"spotify:playlist:{created.get('id')}")
+    await db.execute(
+        _text("UPDATE user_playlists SET spotify_id = :new_sid WHERE id = :pid"),
+        {"new_sid": new_spotify_uri, "pid": pl_row["id"]},
+    )
+    await db.commit()
+    return {
+        "ok": True,
+        "id": created.get("id"),
+        "uri": new_spotify_uri,
+        "url": created.get("url"),
+        "track_count": len(uris),
+    }
 
 
 @router.get(

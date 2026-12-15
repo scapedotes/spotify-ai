@@ -1669,10 +1669,17 @@ async def page_library(
 async def page_library_liked(
     request: Request,
     q: str | None = Query(None),
+    sort: str = Query("recent"),
     page: int = Query(1, ge=1),
 ) -> HTMLResponse:
     """Full-page Liked Songs view under Playlists (backed by ``saved_tracks``)."""
     term = (q or "").strip()
+    sort_key = sort if sort in ("recent", "title", "artist") else "recent"
+    order_sql = {
+        "recent": "st.added_at DESC NULLS LAST, st.position ASC",
+        "title": "LOWER(t.name) ASC, st.added_at DESC NULLS LAST",
+        "artist": "LOWER(COALESCE(a.name, '')) ASC, LOWER(t.name) ASC",
+    }[sort_key]
     page_size = 50
     offset = (page - 1) * page_size
 
@@ -1721,7 +1728,7 @@ async def page_library_liked(
                         LEFT JOIN artists a ON a.id = t.artist_id
                         LEFT JOIN albums al ON al.id = t.album_id
                         {where}
-                        ORDER BY st.added_at DESC NULLS LAST, st.position ASC
+                        ORDER BY {order_sql}
                         LIMIT :limit OFFSET :offset
                         """
                         ),
@@ -1763,6 +1770,8 @@ async def page_library_liked(
         qs: list[tuple[str, str]] = []
         if term:
             qs.append(("q", term))
+        if sort_key != "recent":
+            qs.append(("sort", sort_key))
         if target > 1:
             qs.append(("page", str(target)))
         return "/library/liked" + (f"?{urlencode(qs)}" if qs else "")
@@ -1774,6 +1783,7 @@ async def page_library_liked(
             "tracks": tracks,
             "total": total,
             "query": term,
+            "sort": sort_key,
             "page": page,
             "pages": pages,
             "page_size": page_size,

@@ -2971,6 +2971,15 @@ class AnalyticsService:
         """
         window = max(1, min(int(window_days), releases_surface.WINDOW_MAX_DAYS))
         size = max(1, min(int(limit), releases_surface.MAX_LIMIT))
+        cache_key = (
+            self._cache_key("new_releases", window=window, limit=size)
+            if now is None
+            else None
+        )
+        if cache_key is not None:
+            cached = global_query_cache.get(cache_key)
+            if cached is not None:
+                return cached
         state = await self._fetch_one(new_releases_state(releases_surface.SOURCE))
         rows = await self._fetch_all(
             new_releases_for_followed_artists(
@@ -3050,7 +3059,7 @@ class AnalyticsService:
 
         ingest = self._release_ingest(state, now=now)
         shown = len(listed)
-        return NewReleases(
+        result = NewReleases(
             rows=listed,
             window_days=window,
             window_choices=list(releases_surface.WINDOW_CHOICES),
@@ -3083,6 +3092,9 @@ class AnalyticsService:
             truncated=new_count > shown,
             ingest=ingest,
         )
+        if cache_key is not None:
+            global_query_cache.set(cache_key, result)
+        return result
 
     @staticmethod
     def _releases_empty_reason(

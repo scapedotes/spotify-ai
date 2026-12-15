@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from spotify_ai.ai import runtime_llm
 from spotify_ai.analytics.cache import global_query_cache
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.api.streaming import stream_connections
@@ -50,11 +51,39 @@ async def get_system_status(request: Request) -> dict[str, Any]:
         else {"enabled": False, "running": False}
     )
 
-    # Resolve active LLM provider and model metadata from runtime rail or settings
+    # Resolve active LLM provider and model metadata from runtime selection first
     llm_provider = "unknown"
     llm_model = "unknown"
     chat_services = getattr(request.app.state, "chat_services", None)
-    if chat_services is not None and hasattr(chat_services, "llm"):
+    settings_obj = getattr(request.app.state, "session_settings", None)
+    if (
+        settings_obj is None
+        and chat_services is not None
+        and hasattr(chat_services, "llm")
+    ):
+        settings_obj = getattr(chat_services.llm, "settings", None)
+    if settings_obj is None:
+        try:
+            from spotify_ai.config.settings import Settings
+
+            settings_obj = Settings()
+        except Exception:
+            settings_obj = None
+
+    if settings_obj is not None:
+        try:
+            active_sel = runtime_llm.current_selection(settings_obj)
+            if active_sel is not None:
+                llm_provider = active_sel.provider
+                llm_model = active_sel.model
+        except Exception:
+            pass
+
+    if (
+        (llm_provider == "unknown" or llm_model == "unknown")
+        and chat_services is not None
+        and hasattr(chat_services, "llm")
+    ):
         try:
             info = chat_services.llm._provider_info()
             llm_provider = info.get("provider", "unknown")
@@ -63,25 +92,17 @@ async def get_system_status(request: Request) -> dict[str, Any]:
             pass
 
     if llm_provider == "unknown" or llm_model == "unknown":
-        settings = getattr(request.app.state, "session_settings", None)
-        if settings is None:
+        if settings_obj is not None:
+            llm_provider = getattr(settings_obj, "llm_provider", "unknown")
             try:
-                from spotify_ai.config.settings import Settings
-
-                settings = Settings()
-            except Exception:
-                settings = None
-        if settings is not None:
-            llm_provider = getattr(settings, "llm_provider", "unknown")
-            try:
-                cfg = settings.get_llm_config()
+                cfg = settings_obj.get_llm_config()
                 llm_model = (
                     cfg.get("model")
                     or cfg.get("model_id")
-                    or getattr(settings, "llm_model", "unknown")
+                    or getattr(settings_obj, "llm_model", "unknown")
                 )
             except Exception:
-                llm_model = getattr(settings, "llm_model", "unknown")
+                llm_model = getattr(settings_obj, "llm_model", "unknown")
 
     db_connected = bool(getattr(request.app.state, "db_available", False))
 

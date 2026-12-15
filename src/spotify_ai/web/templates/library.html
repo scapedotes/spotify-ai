@@ -229,6 +229,10 @@
       {%- endif %}
       {%- if card.spotify_url %}
       <a class="library-card-spotify" data-testid="library-card-spotify" href="{{ card.spotify_url }}" rel="noopener" target="_blank"> · Spotify</a>
+      {%- elif card.id and card.id.startswith('local:curated:') %}
+      <button type="button" class="ui-btn ui-btn-ghost" data-sync-local="{{ card.id }}"
+              onclick="(async function(btn){btn.disabled=true;btn.textContent='Syncing…';try{var r=await fetch('/api/spotify/playlists/sync-local/'+encodeURIComponent(btn.dataset.syncLocal),{method:'POST'});var d=await r.json();if(d.ok){btn.textContent='Synced ✓';if(d.url)window.open(d.url,'_blank','noopener');}else{btn.textContent=d.detail||'Quota active';btn.disabled=false;}}catch(e){btn.textContent='Retry sync';btn.disabled=false;}})(this)"
+              style="padding: var(--space-3xs) var(--space-2xs); font-size: var(--font-size-2xs);">Sync to Spotify</button>
       {%- endif %}
     </p>
   </li>

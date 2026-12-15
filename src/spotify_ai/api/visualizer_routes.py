@@ -8,11 +8,11 @@ Endpoints:
 import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select, text, and_
+from sqlalchemy import and_, desc, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from spotify_ai.db.models import Track, TrackFeatures, Artist
+from spotify_ai.db.models import Artist, ListeningHistory, Track, TrackFeatures
 from spotify_ai.db.session import get_db
 
 logger = logging.getLogger(__name__)
@@ -41,15 +41,25 @@ async def get_sample_tracks(
     """
     tracks = []
     try:
-        filters = []
+        filters = [Track.spotify_uri.like("spotify:track:%")]
+        play_counts = (
+            select(
+                ListeningHistory.track_id.label("track_id"),
+                func.count(ListeningHistory.id).label("plays"),
+            )
+            .group_by(ListeningHistory.track_id)
+            .subquery()
+        )
         stmt = (
             select(Track, TrackFeatures)
             .outerjoin(TrackFeatures, Track.id == TrackFeatures.track_id)
+            .outerjoin(play_counts, Track.id == play_counts.c.track_id)
             .join(Track.artist)
             # artist.name is read below; an un-loaded relationship raises
             # MissingGreenlet in async context, which the except block below
             # used to misreport as "database unavailable".
             .options(joinedload(Track.artist))
+            .order_by(desc(func.coalesce(play_counts.c.plays, 0)), Track.id)
         )
 
         if artist:
