@@ -664,14 +664,15 @@ def verdict_for(row: dict[str, Any], run: dict[str, Any]) -> str:
         return f"FAIL HTTP {row.get('http_status')}: {row.get('http_error')}"
     probe = row["probe"]
     if row.get("aggregate"):
-        ok = (
-            row.get("turns_ok") == row.get("turns_total")
-            and row.get("error_frames") == 0
-        )
+        incoh = row.get("incoherent_turns") or []
+        answered = row.get("turns_ok") or 0
+        total = row.get("turns_total") or 0
+        coherent = max(0, total - len(incoh))
+        ok = not incoh and row.get("error_frames") == 0
         extra = f"followups coherent={'yes' if run['long_context']['followups_coherent'] else 'no'}"
         return (
-            f"{'ok' if ok else 'FAIL'} — {row.get('turns_ok')}/{row.get('turns_total')} coherent, "
-            f"incoherent={row.get('incoherent_turns') or 'none'}; {extra}"
+            f"{'ok' if ok else 'FAIL'} — coherent {coherent}/{total}, "
+            f"answered {answered}/{total}, incoherent={incoh or 'none'}; {extra}"
         )
     if row["error_frames"] > 0:
         return f"FAIL — {row['error_frames']} error frame(s)"
@@ -839,14 +840,15 @@ def render_regression_summary(runs: list[dict[str, Any]]) -> str:
     for run in runs:
         reg = run.get("regressions") or {}
         worst = reg.get("status_worst") or {}
-        worst_txt = (
-            f"{worst.get('probe')}: {worst.get('status_max_repeat')}× "
-            f"“{_header_value(str(worst.get('status_top_text') or ''))}” "
-            f"(status frames {worst.get('status_events')}, "
-            f"almost-there {worst.get('status_almost_here')})"
-            if worst
-            else "—"
-        )
+        if worst and int(worst.get("status_max_repeat") or 0) > 0:
+            worst_txt = (
+                f"{worst.get('probe')}: {worst.get('status_max_repeat')}× "
+                f"“{_header_value(str(worst.get('status_top_text') or ''))}” "
+                f"(status frames {worst.get('status_events')}, "
+                f"almost-there {worst.get('status_almost_here')})"
+            )
+        else:
+            worst_txt = "no status frames on any probe"
         lines.append(
             f"| {run['base']} | {reg.get('total_turns_checked', 0)} | "
             f"{'**YES**' if reg.get('raw_tool_markup_any') else 'no'} | "

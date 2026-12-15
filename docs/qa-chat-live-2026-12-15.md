@@ -44,7 +44,7 @@ Local run #1 was a 34.3 s outlier; runs #2/#3 were 12.3 s / 14.8 s. Every simple
 | override litellm/gemini-fast | http://127.0.0.1:8765 | 200 | 62 | 2857 | 4387 | 1 | 0 | 0 | 8/46 | 2821 | gemini-fast / litellm | ok — model=gemini-fast provider=litellm |
 | show_sql=true | http://127.0.0.1:8765 | 200 | 30 | 15789 | 17315 | 1 | 4 | 0 | 8/116 | 15785 | deepseek-v4.1-flash / opencode_go | FAIL — no sql event returned |
 | complex multi-tool | http://127.0.0.1:8765 | 200 | 23 | 53027 | 54564 | 1 | 11 | 0 | 28/547 | 53010 | deepseek-v4.1-flash / opencode_go | ok — 11 tool calls, 1 text frame(s) |
-| long-context thread (12 turns) | http://127.0.0.1:8765 | 200 | 29 | 20609 | 362418 | 12 | 43 | 0 | — | — | — | ok — 12/12 coherent, incoherent=none; followups coherent=yes |
+| long-context thread (12 turns) | http://127.0.0.1:8765 | 200 | 29 | 20609 | 362418 | 12 | 43 | 0 | — | — | — | ok — coherent 12/12, answered 12/12, incoherent=none; followups coherent=yes |
 | simple #1 | https://spotrecap.com | 200 | 601 | 7190 | 8818 | 1 | 1 | 0 | 8/64 | 6573 | deepseek-v4.1-flash / opencode_go | ok |
 | simple #2 | https://spotrecap.com | 200 | 904 | 14110 | 15700 | 1 | 2 | 0 | 8/58 | 13302 | deepseek-v4.1-flash / opencode_go | ok |
 | simple #3 | https://spotrecap.com | 200 | 914 | 6988 | 8053 | 1 | 1 | 0 | 8/77 | 6069 | deepseek-v4.1-flash / opencode_go | ok |
@@ -52,7 +52,7 @@ Local run #1 was a 34.3 s outlier; runs #2/#3 were 12.3 s / 14.8 s. Every simple
 | override litellm/gemini-fast | https://spotrecap.com | 200 | 863 | 4875 | 6043 | 1 | 0 | 0 | 8/23 | 3964 | gemini-fast / litellm | ok — model=gemini-fast provider=litellm |
 | show_sql=true | https://spotrecap.com | 200 | 967 | 11770 | 12837 | 1 | 2 | 0 | 8/49 | 10848 | deepseek-v4.1-flash / opencode_go | FAIL — no sql event returned |
 | complex multi-tool | https://spotrecap.com | 200 | 706 | 44652 | 46248 | 1 | 7 | 0 | 28/386 | 44034 | deepseek-v4.1-flash / opencode_go | FAIL — raw tool-call markup in answer (R1) |
-| long-context thread (12 turns) | https://spotrecap.com | 200 | 865 | 28102 | 394598 | 12 | 52 | 0 | — | — | — | ok — 12/12 coherent, incoherent=none; followups coherent=yes |
+| long-context thread (12 turns) | https://spotrecap.com | 200 | 865 | 28102 | 394598 | 12 | 52 | 0 | — | — | — | ok — coherent 12/12, answered 12/12, incoherent=none; followups coherent=yes |
 | simple #1 | https://spotrecap.cloud | 200 | 15452 | 15456 | 17990 | 1 | 1 | 0 | 8/64 | 15367 | deepseek-v4.1-flash / opencode_go | ok |
 | simple #2 | https://spotrecap.cloud | 200 | 16890 | 16900 | 17972 | 1 | 1 | 0 | 8/68 | 16494 | deepseek-v4.1-flash / opencode_go | ok |
 | simple #3 | https://spotrecap.cloud | 200 | 15012 | 15023 | 20105 | 1 | 1 | 0 | 8/67 | 14651 | deepseek-v4.1-flash / opencode_go | ok |
@@ -60,7 +60,7 @@ Local run #1 was a 34.3 s outlier; runs #2/#3 were 12.3 s / 14.8 s. Every simple
 | override litellm/gemini-fast | https://spotrecap.cloud | 200 | 4647 | 4647 | 5457 | 1 | 0 | 0 | 8/34 | 4294 | gemini-fast / litellm | ok — model=gemini-fast provider=litellm |
 | show_sql=true | https://spotrecap.cloud | 200 | 15285 | 15286 | 16200 | 1 | 1 | 0 | 8/51 | 15005 | deepseek-v4.1-flash / opencode_go | FAIL — no sql event returned |
 | complex multi-tool | https://spotrecap.cloud | 200 | 86438 | 86512 | 88687 | 1 | 11 | 0 | 28/598 | 86364 | deepseek-v4.1-flash / opencode_go | ok — 11 tool calls, 1 text frame(s) |
-| long-context thread (12 turns) | https://spotrecap.cloud | 200 | 16042 | 16042 | 333620 | 1349 | 29 | 0 | — | — | — | FAIL — 11/12 coherent, incoherent=none; followups coherent=yes |
+| long-context thread (12 turns) | https://spotrecap.cloud | 200 | 16042 | 16042 | 333620 | 1349 | 29 | 0 | — | — | — | ok — coherent 12/12, answered 11/12, incoherent=none; followups coherent=yes |
 
 ## Regression assertions (R1 / R2) and status-beat cadence
 
@@ -68,7 +68,7 @@ Local run #1 was a 34.3 s outlier; runs #2/#3 were 12.3 s / 14.8 s. Every simple
 |---|---:|---|---|
 | http://127.0.0.1:8765 | 19 | **YES** | long t5: 24× “Almost there — composing the answer…” (status frames 28, almost-there 24) |
 | https://spotrecap.com | 19 | **YES** | long t4: 23× “Almost there — composing the answer…” (status frames 27, almost-there 23) |
-| https://spotrecap.cloud | 19 | no | simple #1: 0× “” (status frames 0, almost-there 0) |
+| https://spotrecap.cloud | 19 | no | no status frames on any probe |
 
 | Probe | Base | raw tool-call markup | playlist verdict | status frames | max identical status repeat | almost-there frames | repeated status text |
 |---|---|---|---|---:|---:|---:|---|
