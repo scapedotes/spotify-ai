@@ -18,6 +18,13 @@ from spotify_ai.db.models import (
     UserPlaylist,
 )
 from spotify_ai.services.appwrite_broker import AppwriteSpotifyBroker
+from spotify_ai.services.spotify_rate_limit import (
+    get_cached_me,
+    get_cached_search,
+    set_cached_me,
+    set_cached_search,
+    spotify_request_sync,
+)
 from spotify_ai.services.spotify_sync import SpotifySyncService
 
 logger = logging.getLogger(__name__)
@@ -88,13 +95,21 @@ class SpotifyService:
 
     @classmethod
     def get_current_user_profile(cls, access_token: str) -> Optional[Dict[str, Any]]:
-        """Fetch current user's profile from Spotify /v1/me."""
+        """Fetch current user's profile from Spotify /v1/me (cached & rate-limit safe)."""
+        cached = get_cached_me(access_token)
+        if cached and cached.get("id"):
+            return cached
         headers = {"Authorization": f"Bearer {access_token}"}
         try:
-            with httpx.Client(timeout=10.0) as client:
-                resp = client.get(f"{SPOTIFY_API_BASE}/me", headers=headers)
+            with httpx.Client(timeout=15.0) as client:
+                resp = spotify_request_sync(
+                    client, "GET", f"{SPOTIFY_API_BASE}/me", headers=headers
+                )
                 if resp.status_code == 200:
-                    return resp.json()
+                    data = resp.json()
+                    if isinstance(data, dict) and data.get("id"):
+                        set_cached_me(access_token, data)
+                    return data
                 logger.error(
                     f"Failed to fetch Spotify profile: {resp.status_code} {resp.text}"
                 )
@@ -108,21 +123,31 @@ class SpotifyService:
         cls, access_token: str, track_name: str, artist_name: Optional[str] = None
     ) -> Optional[str]:
         """Search Spotify API for a track's URI using track name and optional artist."""
-        headers = {"Authorization": f"Bearer {access_token}"}
         q = f"track:{track_name}"
         if artist_name:
             q += f" artist:{artist_name}"
+        cache_key = f"sync_track_uri:{q.strip().lower()}"
+        cached = get_cached_search(cache_key)
+        if isinstance(cached, str) and cached:
+            return cached
 
+        headers = {"Authorization": f"Bearer {access_token}"}
         params = {"q": q, "type": "track", "limit": 1}
         try:
-            with httpx.Client(timeout=10.0) as client:
-                resp = client.get(
-                    f"{SPOTIFY_API_BASE}/search", headers=headers, params=params
+            with httpx.Client(timeout=15.0) as client:
+                resp = spotify_request_sync(
+                    client,
+                    "GET",
+                    f"{SPOTIFY_API_BASE}/search",
+                    headers=headers,
+                    params=params,
                 )
                 if resp.status_code == 200:
                     items = resp.json().get("tracks", {}).get("items", [])
                     if items and "uri" in items[0]:
-                        return items[0]["uri"]
+                        uri = items[0]["uri"]
+                        set_cached_search(cache_key, uri)
+                        return uri
                 return None
         except Exception as exc:
             logger.error(f"Error searching track URI for '{track_name}': {exc}")
@@ -137,7 +162,7 @@ class SpotifyService:
         description: str = "Curated by Spotify AI Analytics",
         is_public: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Create a new playlist on Spotify for the user."""
+        """Create a new playlist on Spotify for the user (rate-limit safe)."""
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
@@ -149,8 +174,10 @@ class SpotifyService:
         }
         url = f"{SPOTIFY_API_BASE}/users/{user_id}/playlists"
         try:
-            with httpx.Client(timeout=10.0) as client:
-                resp = client.post(url, headers=headers, json=body)
+            with httpx.Client(timeout=15.0) as client:
+                resp = spotify_request_sync(
+                    client, "POST", url, headers=headers, json=body
+                )
                 if resp.status_code in (200, 201):
                     return resp.json()
                 logger.error(
@@ -165,7 +192,7 @@ class SpotifyService:
     def add_tracks_to_playlist(
         cls, access_token: str, playlist_id: str, track_uris: List[str]
     ) -> bool:
-        """Add a list of Spotify track URIs to a Spotify playlist (in chunks of 100)."""
+        """Add a list of Spotify track URIs to a Spotify playlist (in chunks of 100, paced)."""
         if not track_uris:
             return True
 
@@ -177,19 +204,21 @@ class SpotifyService:
 
         # Chunk into 100 URIs per request as specified by Spotify Web API
         chunk_size = 100
-        for i in range(0, len(track_uris), chunk_size):
-            chunk = track_uris[i : i + chunk_size]
-            try:
-                with httpx.Client(timeout=10.0) as client:
-                    resp = client.post(url, headers=headers, json={"uris": chunk})
+        with httpx.Client(timeout=20.0) as client:
+            for i in range(0, len(track_uris), chunk_size):
+                chunk = track_uris[i : i + chunk_size]
+                try:
+                    resp = spotify_request_sync(
+                        client, "POST", url, headers=headers, json={"uris": chunk}
+                    )
                     if resp.status_code not in (200, 201):
                         logger.error(
                             f"Failed to add tracks to playlist: {resp.status_code} {resp.text}"
                         )
                         return False
-            except Exception as exc:
-                logger.error(f"Error adding tracks to playlist: {exc}")
-                return False
+                except Exception as exc:
+                    logger.error(f"Error adding tracks to playlist: {exc}")
+                    return False
         return True
 
     @classmethod

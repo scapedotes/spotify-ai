@@ -1434,6 +1434,79 @@
           scrollToBottom();
           break;
 
+        case "curation": {
+          // Live interactive playlist curation bubble: explains what music
+          // is being resolved/added and why, track by track.
+          var cur;
+          try {
+            cur = JSON.parse(content);
+          } catch (_) {
+            cur = null;
+          }
+          if (!cur || typeof cur !== "object") break;
+
+          var curBox = bubble.querySelector('[data-chat-role="curation-log"]');
+          if (!curBox) {
+            curBox = document.createElement("div");
+            curBox.className = "chat-curation-log";
+            curBox.setAttribute("data-chat-role", "curation-log");
+            var header = document.createElement("div");
+            header.className = "chat-curation-header";
+            header.setAttribute("data-chat-role", "curation-header");
+            curBox.appendChild(header);
+            var list = document.createElement("ul");
+            list.className = "chat-curation-list";
+            list.setAttribute("data-chat-role", "curation-list");
+            curBox.appendChild(list);
+            var actionsNode = bubble.querySelector('[data-chat-role="msg-actions"]');
+            bubble.insertBefore(curBox, actionsNode || null);
+          }
+
+          var curHeader = curBox.querySelector('[data-chat-role="curation-header"]');
+          var curList = curBox.querySelector('[data-chat-role="curation-list"]');
+          var plName = cur.playlist_name || "Spotify playlist";
+          if (curHeader) {
+            if (cur.stage === "adding" && cur.track_index && cur.total_tracks) {
+              curHeader.textContent =
+                "Curating “" +
+                plName +
+                "” · adding track " +
+                cur.track_index +
+                " of " +
+                cur.total_tracks;
+            } else if (cur.detail) {
+              curHeader.textContent = cur.detail;
+            } else {
+              curHeader.textContent = "Curating “" + plName + "”…";
+            }
+          }
+          if (cur.track && curList) {
+            var item = document.createElement("li");
+            item.className = "chat-curation-item";
+            var titleHtml =
+              '<span class="chat-curation-track">' +
+              esc(cur.track.name || "Track") +
+              "</span>";
+            if (cur.track.artist) {
+              titleHtml +=
+                ' <span class="chat-curation-artist">— ' +
+                esc(cur.track.artist) +
+                "</span>";
+            }
+            if (cur.track.reason) {
+              titleHtml +=
+                '<div class="chat-curation-reason">' +
+                esc(cur.track.reason) +
+                "</div>";
+            }
+            item.innerHTML = titleHtml;
+            curList.appendChild(item);
+          }
+          setProgress(curHeader ? curHeader.textContent : "Curating playlist…");
+          scrollToBottom();
+          break;
+        }
+
         case "playlist": {
           // S3 · the tool wrote a playlist: draw the card.  The payload is the
           // one ``ai/handlers/playlist_handler.py`` produced, and the card is a
@@ -3776,6 +3849,9 @@
         typeof AbortController === "undefined" ? null : new AbortController();
 
       clearWelcome();
+      // The previous turn's chips are stale the moment a new question starts;
+      // the rail returns with fresh context when this turn finishes.
+      hideFollowups();
 
       var userBubble = createBubble("user", trimmed, null);
       messagesEl.appendChild(userBubble);

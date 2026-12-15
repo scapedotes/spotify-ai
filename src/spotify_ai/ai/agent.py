@@ -23,6 +23,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 from sqlalchemy import text
 
+from spotify_ai.ai import runtime_llm
 from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.handlers import HandlerResult, Intent
 from spotify_ai.ai.handlers.playback_handler import PlaybackHandler, owner_access
@@ -36,6 +37,7 @@ from spotify_ai.ai.memory import injector as memory_injector_mod
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.scorer import score_memory_text
+from spotify_ai.ai.prompt_profiles import build_agent_system_prompt
 from spotify_ai.db.session import async_session_factory
 from spotify_ai.services import playlist_creation
 from spotify_ai.services.spotify_rate_limit import (
@@ -238,6 +240,10 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "name": {"type": "string"},
                             "artist": {"type": "string"},
                             "uri": {"type": "string"},
+                            "reason": {
+                                "type": "string",
+                                "description": "Short explanation of why this track is being added to the playlist",
+                            },
                         },
                         "required": ["name", "artist"],
                     },
@@ -663,6 +669,33 @@ async def _spotify_search(
     return out
 
 
+_READ_ONLY_TOOLS: frozenset[str] = frozenset(
+    {
+        "recall_hindsight_memory",
+        "query_extended_history",
+        "query_playlists_and_likes",
+        "search_spotify_catalog",
+        "get_recommendations",
+        "query_database_sql",
+        "spotify_api_get",
+    }
+)
+
+_TOOL_STATUS_LABELS: dict[str, str] = {
+    "recall_hindsight_memory": "Recalling Hindsight taste memories…",
+    "save_hindsight_memory": "Saving preference to Hindsight memory…",
+    "query_extended_history": "Querying extended listening history…",
+    "query_playlists_and_likes": "Checking your playlists and Liked Songs…",
+    "search_spotify_catalog": "Searching live Spotify catalog…",
+    "get_recommendations": "Curating personalized track recommendations…",
+    "create_or_update_playlist": "Curating & syncing Spotify playlist…",
+    "control_playback": "Sending command to Spotify Connect…",
+    "toggle_liked_song": "Updating your Spotify Liked Songs…",
+    "query_database_sql": "Running analytics SQL query…",
+    "spotify_api_get": "Fetching live Spotify API data…",
+}
+
+
 class ToolCallingAgent:
     """Unified multi-tool chat execution loop over ``LLMClient.invoke_with_tools``."""
 
@@ -677,6 +710,22 @@ class ToolCallingAgent:
         self.memory_store = memory_store
         self.max_steps = max_steps
 
+    def _active_provider_model(self) -> tuple[str | None, str | None, str | None]:
+        """Resolve the active ``(provider, model, persona)`` for prompt profiling."""
+        settings = getattr(self.llm, "settings", None)
+        selection = (
+            runtime_llm.current_selection(settings) if settings is not None else None
+        )
+        gen_opts = runtime_llm.get_generation_options() or {}
+        provider: str | None = selection.provider if selection else None
+        model: str | None = selection.model if selection else None
+        persona_val = gen_opts.get("persona")
+        persona: str | None = str(persona_val) if persona_val else None
+        if settings is not None:
+            provider = provider or getattr(settings, "llm_provider", None)
+            model = model or getattr(settings, "llm_model", None)
+        return provider, model, persona
+
     async def run(
         self,
         question: str,
@@ -684,14 +733,15 @@ class ToolCallingAgent:
         context: list[dict[str, Any]] | None = None,
         session_id: str = "default",
         on_text: Callable[[str], Awaitable[None]] | None = None,
+        on_status: Callable[[str], Awaitable[None]] | None = None,
+        on_curation: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> tuple[Intent, HandlerResult]:
         """Execute a full tool-calling turn and return ``(Intent, HandlerResult)``.
 
         ``on_text`` (optional async sink) receives live answer-text deltas from
-        the model while the final step streams.  When it is provided the first
-        LLM call asks the rail for a streaming completion; a rail that cannot
-        stream falls back to non-streaming inside the client, in which case the
-        sink simply sees no deltas.
+        the model while the final step streams.  ``on_status`` receives real-time
+        tool-execution beats, and ``on_curation`` receives per-track interactive
+        playlist-curation updates (what is being added and why).
         """
         history: list[dict[str, Any]] = list(context or [])
         system_messages = [
@@ -699,11 +749,14 @@ class ToolCallingAgent:
             for m in history
             if m.get("role") == "system" and m.get("content")
         ]
-        system_prompt = _AGENT_SYSTEM_PROMPT + "\n" + _SCHEMA_BRIEF
-        if system_messages:
-            system_prompt += "\n\nRecalled user context:\n" + "\n\n".join(
-                system_messages
-            )
+        provider, model, persona = self._active_provider_model()
+        system_prompt = build_agent_system_prompt(
+            provider,
+            model,
+            schema_brief=_SCHEMA_BRIEF,
+            recalled_context=system_messages,
+            persona=persona,
+        )
         convo_messages: list[dict[str, Any]] = [
             m for m in history if m.get("role") in ("user", "assistant")
         ]
@@ -721,6 +774,8 @@ class ToolCallingAgent:
             "verified_tracks_by_uri": {},
             "verified_tracks_by_key": {},
             "sql_cache": {},
+            "on_status": on_status,
+            "on_curation": on_curation,
         }
 
         final_text = ""
@@ -816,17 +871,58 @@ class ToolCallingAgent:
             convo_messages.append({"role": "assistant", "content": assistant_blocks})
 
             tool_results_blocks: list[dict[str, Any]] = []
-            for tc in response.tool_calls:
-                call_id = tc.id or f"call_{len(state['tool_calls'])}"
-                output = await self._execute_tool(tc.name, tc.input or {}, state)
-                state["tool_calls"].append({"tool": tc.name, "params": tc.input or {}})
-                tool_results_blocks.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": call_id,
-                        "content": json.dumps(output, default=str)[:8000],
-                    }
+            # Emit a live, tool-specific status beat before executing this batch.
+            if on_status is not None and response.tool_calls:
+                first_name = response.tool_calls[0].name
+                if len(response.tool_calls) > 1 and all(
+                    tc.name in _READ_ONLY_TOOLS for tc in response.tool_calls
+                ):
+                    await on_status(
+                        f"Running {len(response.tool_calls)} lookups in parallel…"
+                    )
+                else:
+                    await on_status(
+                        _TOOL_STATUS_LABELS.get(first_name, "Working on your request…")
+                    )
+
+            # Run independent read-only tool calls concurrently to slash latency;
+            # keep mutating tool calls strictly sequential in declared order.
+            all_read_only = len(response.tool_calls) > 1 and all(
+                tc.name in _READ_ONLY_TOOLS for tc in response.tool_calls
+            )
+            if all_read_only:
+                outputs = await asyncio.gather(
+                    *(
+                        self._execute_tool(tc.name, tc.input or {}, state)
+                        for tc in response.tool_calls
+                    )
                 )
+                for tc, output in zip(response.tool_calls, outputs, strict=True):
+                    call_id = tc.id or f"call_{len(state['tool_calls'])}"
+                    state["tool_calls"].append(
+                        {"tool": tc.name, "params": tc.input or {}}
+                    )
+                    tool_results_blocks.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": call_id,
+                            "content": json.dumps(output, default=str)[:8000],
+                        }
+                    )
+            else:
+                for tc in response.tool_calls:
+                    call_id = tc.id or f"call_{len(state['tool_calls'])}"
+                    output = await self._execute_tool(tc.name, tc.input or {}, state)
+                    state["tool_calls"].append(
+                        {"tool": tc.name, "params": tc.input or {}}
+                    )
+                    tool_results_blocks.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": call_id,
+                            "content": json.dumps(output, default=str)[:8000],
+                        }
+                    )
             convo_messages.append({"role": "user", "content": tool_results_blocks})
 
         if not final_text:
@@ -1635,7 +1731,9 @@ class ToolCallingAgent:
 
         by_uri = state.get("verified_tracks_by_uri") or {}
         by_key = state.get("verified_tracks_by_key") or {}
+        on_curation = state.get("on_curation")
         resolved_map: dict[int, dict[str, Any]] = {}
+        reasons_by_idx: dict[int, str] = {}
         to_resolve: list[tuple[int, dict[str, Any]]] = []
         for idx, t in enumerate(raw_tracks):
             if not isinstance(t, dict) or not t.get("name"):
@@ -1643,11 +1741,18 @@ class ToolCallingAgent:
             name = str(t.get("name") or "").strip()
             artist = str(t.get("artist") or "").strip()
             uri = str(t.get("uri") or "").strip()
+            reason = str(t.get("reason") or "").strip()
+            if reason:
+                reasons_by_idx[idx] = reason
             matched = by_uri.get(uri) if uri else None
             if matched is None:
                 matched = by_key.get((name.lower(), artist.lower()))
             if matched is not None and matched.get("uri"):
-                resolved_map[idx] = {**matched, "source": "verified"}
+                resolved_map[idx] = {
+                    **matched,
+                    "reason": reason or str(matched.get("reason") or ""),
+                    "source": "verified",
+                }
             else:
                 entry = {"name": name, "artist": artist}
                 if uri:
@@ -1655,17 +1760,51 @@ class ToolCallingAgent:
                 to_resolve.append((idx, entry))
 
         if to_resolve:
+            if on_curation is not None:
+                await on_curation(
+                    {
+                        "stage": "resolving",
+                        "playlist_name": str(
+                            args.get("name") or "Spotify AI Mix"
+                        ).strip()[:100],
+                        "total_tracks": len(resolved_map) + len(to_resolve),
+                        "detail": f"Verifying {len(to_resolve)} track(s) on Spotify…",
+                    }
+                )
             async with async_session_factory() as session:
                 looked_up = await playlist_creation.find_track_uris(
                     [entry for _, entry in to_resolve], session, token=access.token
                 )
             for (idx, _), row in zip(to_resolve, looked_up, strict=True):
+                if reasons_by_idx.get(idx):
+                    row = {**row, "reason": reasons_by_idx[idx]}
                 resolved_map[idx] = row
 
         resolved = [resolved_map[i] for i in sorted(resolved_map)]
         uris = [row["uri"] for row in resolved if row.get("uri")]
         if not uris:
             return {"ok": False, "reason": "unresolved_tracks"}
+
+        if on_curation is not None and action in ("create", "add_tracks"):
+            pl_label = str(
+                args.get("name") or args.get("playlist_id") or "Spotify AI Mix"
+            ).strip()[:100]
+            resolved_with_uri = [row for row in resolved if row.get("uri")]
+            for t_idx, row in enumerate(resolved_with_uri, start=1):
+                await on_curation(
+                    {
+                        "stage": "adding",
+                        "playlist_name": pl_label,
+                        "track_index": t_idx,
+                        "total_tracks": len(resolved_with_uri),
+                        "track": {
+                            "name": str(row.get("name") or ""),
+                            "artist": str(row.get("artist") or ""),
+                            "uri": str(row.get("uri") or ""),
+                            "reason": str(row.get("reason") or ""),
+                        },
+                    }
+                )
 
         if action == "add_tracks" and args.get("playlist_id"):
             pid = str(args["playlist_id"]).strip()

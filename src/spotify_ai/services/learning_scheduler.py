@@ -41,20 +41,39 @@ def _seconds_between(started: datetime, finished: datetime) -> float:
     return round(max(0.0, (finished - started).total_seconds()), 3)
 
 
+#: How long the loop waits before its first tick (J-4).  Every job is "due" at
+#: boot because ``last_run`` is per-process, so without a grace the ingest starts
+#: fetching the whole library the moment the process comes up — competing with
+#: startup for the database and the network, and triggering Spotify rate limits.
+STARTUP_GRACE_SECONDS: float = 20.0
+
+
 class LearningScheduler:
     """Run the ingest, enrich, taste, snapshot and insight jobs on timers."""
 
     JOB_INTERVALS: dict[str, timedelta] = {}
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        startup_grace_seconds: float | None = None,
+    ) -> None:
         """Configure the loop from settings.
 
         Args:
             settings: App settings (defaults to ``Settings()``).
+            startup_grace_seconds: Override the first-tick delay; ``0`` runs the
+                first tick immediately, which is what the tests want.
         """
         self._settings = settings or Settings()
         self._tick = max(30, int(self._settings.learning_tick_seconds))
         self._enabled = bool(self._settings.learning_scheduler_enabled)
+        self._grace = (
+            STARTUP_GRACE_SECONDS
+            if startup_grace_seconds is None
+            else max(0.0, float(startup_grace_seconds))
+        )
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_tick: datetime | None = None
@@ -208,6 +227,8 @@ class LearningScheduler:
     async def _loop(self) -> None:
         """Tick forever: run every job whose interval has elapsed."""
         self._tick_count = 0
+        if self._grace:
+            await asyncio.sleep(self._grace)
         while self._running:
             self._last_tick = datetime.now(UTC)
             self._tick_count += 1

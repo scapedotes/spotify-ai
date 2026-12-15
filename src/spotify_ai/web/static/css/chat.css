@@ -3435,10 +3435,20 @@ body[data-chat-page="true"] .chat-tabs {
   align-self: center;
 }
 
-/* Provider chips are a second, larger provider picker.  The compact select in
-   the footer is the one that stays; the chips remain for the sheet/tests. */
+/* Desktop keeps the provider chips because they are also the reachability
+   display and the rail switcher.  On a phone they take a whole row, so the
+   compact footer select is the provider control there. */
 body[data-chat-page="true"] .chat-rails {
-  display: none;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+body[data-chat-page="true"] .chat-rail-chip {
+  min-height: 36px;
+  padding-inline: var(--space-xs);
 }
 
 body[data-chat-page="true"] .chat-railbar-actions {
@@ -3771,6 +3781,10 @@ body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-compo
     gap: var(--space-3xs);
   }
 
+  body[data-chat-page="true"] .chat-rails {
+    display: none;
+  }
+
   body[data-chat-page="true"] .chat-tool-btn {
     padding-inline: var(--space-2xs);
     font-size: var(--font-size-2xs);
@@ -3871,4 +3885,52 @@ body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-compo
   body[data-chat-page="true"] .chat-layout {
     max-width: 1920px;
   }
+}
+
+
+/* Interactive playlist curation bubble (streams track-by-track rationale) */
+.chat-curation-log {
+  margin-block: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--color-surface));
+}
+
+.chat-curation-header {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-accent, var(--color-text));
+  margin-bottom: var(--space-2xs);
+}
+
+.chat-curation-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.chat-curation-item {
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  padding-left: var(--space-xs);
+  border-left: 2px solid var(--color-accent, var(--border-strong));
+}
+
+.chat-curation-track {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.chat-curation-artist {
+  color: var(--color-text-secondary);
+}
+
+.chat-curation-reason {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  margin-top: 2px;
 }

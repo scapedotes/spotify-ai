@@ -491,11 +491,22 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # so a cold session pays the slower of the two, not the sum.
                 # Recall stays in this task so its ContextVar provenance
                 # (injector.used_memories) is visible to the rest of the turn.
+                # Bound recall so a slow Hindsight rerank never stalls the turn.
                 history_task = asyncio.create_task(
                     conversation.get_context_async(body.session_id, n_last=60)
                 )
                 injector = svc.memory_injector
-                memory_prefix = await injector.inject(body.session_id, asking, [])
+                try:
+                    memory_prefix = await asyncio.wait_for(
+                        injector.inject(body.session_id, asking, []),
+                        timeout=4.0,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        "Memory recall exceeded 4.0s budget for session=%s; continuing without prefix",
+                        body.session_id,
+                    )
+                    memory_prefix = []
                 context = await history_task
                 ctx_usage: dict[str, Any] = {
                     "turns": len(context) // 2,
@@ -525,17 +536,25 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # ``progress`` so the default event list stays unchanged).
                 # Answer deltas streamed by the agent are forwarded as small
                 # `text` SSE frames while the turn is still running.
-                delta_queue: asyncio.Queue[str | None] = asyncio.Queue()
+                event_queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
                 streamed_parts: list[str] = []
 
                 async def on_text(delta: str) -> None:
                     if delta:
                         streamed_parts.append(delta)
-                        delta_queue.put_nowait(delta)
+                        event_queue.put_nowait(("text", delta))
+
+                async def on_status(message: str) -> None:
+                    if body.progress and message:
+                        event_queue.put_nowait(("status", message))
+
+                async def on_curation(payload: dict[str, Any]) -> None:
+                    if payload:
+                        event_queue.put_nowait(("curation", json.dumps(payload)))
 
                 def _on_route_done(_task: asyncio.Task[Any]) -> None:
-                    # Sentinel: every queued delta was put before this runs.
-                    delta_queue.put_nowait(None)
+                    # Sentinel: every queued event was put before this runs.
+                    event_queue.put_nowait(None)
 
                 progress_beats = (
                     "Finding the right query…",
@@ -549,20 +568,27 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 try:
                     while True:
                         attempt += 1
+                        route_kwargs: dict[str, Any] = {
+                            "context": context,
+                            "session_id": body.session_id,
+                            "on_text": on_text,
+                        }
+                        # Pass on_status / on_curation only when the router accepts them
+                        # (preserves compatibility with simple test doubles).
+                        route_sig = inspect.signature(router_inst.route).parameters
+                        if "on_status" in route_sig:
+                            route_kwargs["on_status"] = on_status
+                        if "on_curation" in route_sig:
+                            route_kwargs["on_curation"] = on_curation
                         route_task = asyncio.create_task(
-                            router_inst.route(
-                                asking,
-                                context=context,
-                                session_id=body.session_id,
-                                on_text=on_text,
-                            )
+                            router_inst.route(asking, **route_kwargs)
                         )
                         route_task.add_done_callback(_on_route_done)
                         try:
                             while True:
                                 try:
-                                    piece = await asyncio.wait_for(
-                                        delta_queue.get(), timeout=2.5
+                                    item = await asyncio.wait_for(
+                                        event_queue.get(), timeout=2.5
                                     )
                                 except TimeoutError:
                                     if route_task.done():
@@ -585,19 +611,25 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                                     global_telemetry.track_sse_message()
                                     yield _sse_event("status", message)
                                     continue
-                                if piece is None:
+                                if item is None:
                                     break
+                                ev_type, ev_data = item
+                                if ev_type == "status":
+                                    if ev_data == last_beat:
+                                        continue
+                                    last_beat = ev_data
                                 lifecycle.record_message()
                                 global_telemetry.track_sse_message()
-                                yield _sse_event("text", piece)
+                                yield _sse_event(ev_type, ev_data)
                             # Drain anything queued ahead of the sentinel.
-                            while not delta_queue.empty():
-                                piece = delta_queue.get_nowait()
-                                if piece is None:
+                            while not event_queue.empty():
+                                item = event_queue.get_nowait()
+                                if item is None:
                                     continue
+                                ev_type, ev_data = item
                                 lifecycle.record_message()
                                 global_telemetry.track_sse_message()
-                                yield _sse_event("text", piece)
+                                yield _sse_event(ev_type, ev_data)
                         except asyncio.CancelledError:
                             route_task.cancel()
                             raise
@@ -1025,7 +1057,12 @@ async def chat_history(
 )
 async def chat_thread(
     request: Request,
-    limit: int = Query(50, ge=1, le=200, description="Maximum turns to return"),
+    limit: int = Query(
+        300,
+        ge=1,
+        le=500,
+        description="Maximum messages to return (a long thread is not truncated)",
+    ),
 ) -> dict[str, Any]:
     """Return the thread the owner's chat sheet opens on, read from the store.
 

@@ -9,6 +9,7 @@ Usage::
     app.mount("/analytics", create_app())
 """
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -52,6 +53,11 @@ from spotify_ai.web.routes import router as web_router
 from spotify_ai.web.setlist_routes import router as setlist_router
 
 
+#: How long the database probe may take before the app gives up on it and starts
+#: degraded (J-4, KI-022).
+STARTUP_DB_PROBE_TIMEOUT = 10.0
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan — database engine lifecycle + AI services."""
@@ -71,10 +77,16 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         # open this loop's own connection.  In production the pool is empty at
         # boot, so this is a no-op.
         await async_engine.dispose()
-        async with async_engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+        async with asyncio.timeout(STARTUP_DB_PROBE_TIMEOUT):
+            async with async_engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
         app.state.db_available = True
         logger.info("Database connection verified.")
+    except TimeoutError:
+        logger.warning(
+            "Database did not answer within %ss at startup — running in degraded mode.",
+            STARTUP_DB_PROBE_TIMEOUT,
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Database unreachable at startup (%s) — running in degraded mode.", exc
@@ -222,6 +234,12 @@ def create_app() -> FastAPI:
     # budget or reach a route.  Sessions are the human access path (A-1);
     # with SESSION_SECRET unset this is a pass-through.  See api/session.py.
     app.add_middleware(SessionAuthMiddleware, settings=_settings)
+    # HEAD on GET routes (FastAPI builds GET-only routes → 405 for HEAD):
+    # converted to GET here, inside the observability layer (so the log keeps
+    # the real method) but outside the session/auth gate (so both see GET).
+    from spotify_ai.api.http_compat import HeadAsGetMiddleware
+
+    app.add_middleware(HeadAsGetMiddleware)
 
     # I-5: one place where an error becomes an answer.  Correlation ids are
     # minted (or honoured from the caller) for every request, stamped on the
@@ -363,6 +381,13 @@ def create_app() -> FastAPI:
     app.include_router(taste_router)
     app.include_router(ui_router)
     app.include_router(visualizer_router)
+
+    # ── robots.txt ───────────────────────────────────────────────────────
+    # A private listening-history app: crawlers get a 200 and a disallow rule
+    # instead of a 404 that reads as a broken deploy in every SEO probe.
+    @app.get("/robots.txt", include_in_schema=False)
+    async def robots_txt() -> Response:
+        return Response(content="User-agent: *\nDisallow: /\n", media_type="text/plain")
 
     # ── Health check ─────────────────────────────────────────────────────
     @app.get("/health", include_in_schema=False)
