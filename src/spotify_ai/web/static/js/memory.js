@@ -166,6 +166,7 @@
     behavioral_pattern: { label: 'Behavioral pattern', kind: 'behavioral-pattern' },
     observation: { label: 'Observation', kind: 'observation' },
     preference: { label: 'Preference', kind: 'preference' },
+    sentimental: { label: 'Sentimental', kind: 'sentimental' },
   };
 
   /* A type this page has never heard of is still readable: the raw name is

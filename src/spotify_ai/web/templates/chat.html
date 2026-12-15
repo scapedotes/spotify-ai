@@ -60,29 +60,33 @@
         <button type="button" class="chat-tab" data-chat-role="tab-memory" aria-pressed="false">Memory</button>
       </div>
       <div class="chat-rails" data-chat-role="rails" role="group" aria-label="LLM provider">
-        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="litellm" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="LiteLLM — reachability unknown">
-          <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
-          <span class="chat-rail-label">LiteLLM</span>
-        </button>
         <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="opencode_go" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="OpenCode Go — reachability unknown">
           <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
           <span class="chat-rail-label">OpenCode Go</span>
         </button>
-        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="9router" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="9Router — reachability unknown">
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="opencode" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="OpenCode Zen — reachability unknown">
           <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
-          <span class="chat-rail-label">9Router</span>
+          <span class="chat-rail-label">OpenCode</span>
         </button>
         <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="agy" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="AGY (Antigravity) — reachability unknown">
           <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
           <span class="chat-rail-label">AGY</span>
         </button>
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="google" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="Google Gemini — reachability unknown">
+          <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
+          <span class="chat-rail-label">Gemini</span>
+        </button>
         <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="hermes" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="Hermes Agent — reachability unknown">
           <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
           <span class="chat-rail-label">Hermes</span>
         </button>
-        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="google" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="Google — reachability unknown">
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="litellm" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="LiteLLM — reachability unknown">
           <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
-          <span class="chat-rail-label">Google</span>
+          <span class="chat-rail-label">LiteLLM</span>
+        </button>
+        <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="9router" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="9Router — reachability unknown">
+          <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
+          <span class="chat-rail-label">9Router</span>
         </button>
         <button type="button" class="chat-rail-chip" data-chat-role="rail-chip" data-rail="deepseek" aria-pressed="false" aria-describedby="chat-rail-tooltip" title="DeepSeek — reachability unknown">
           <span class="chat-rail-dot" data-chat-role="rail-dot" data-state="unknown" aria-hidden="true"></span>
@@ -174,7 +178,7 @@
     </div>
   </div>
 
-  {# F-6b · Memory / Hindsight Inspector: 3-mode orchestrator drawer (Vault CRUD, Live Log, 60fps Fluid Graph) #}
+  {# F-6b · Memory / Hindsight Inspector: seamless-scrolling dashboard (Vault + Stats/Charts, Live Log, Hindsight Visual Graph) #}
   <section
     class="chat-memory"
     id="chat-memory-panel"
@@ -182,13 +186,50 @@
     aria-label="Memory and Hindsight"
     hidden
   >
-    <div class="chat-memory-subtabs" role="tablist" aria-label="Hindsight Inspector views">
-      <button type="button" class="chat-subtab is-active" role="tab" aria-selected="true" data-hindsight-tab="vault">Memory Vault</button>
-      <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="log">Live Log <span class="chat-subtab-badge" id="hindsight-log-count">0</span></button>
-      <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="graph">Visual Graph</button>
+    <div class="chat-memory-header-bar">
+      <div class="chat-memory-subtabs" role="tablist" aria-label="Hindsight Inspector views">
+        <button type="button" class="chat-subtab is-active" role="tab" aria-selected="true" data-hindsight-tab="vault">Memory Vault</button>
+        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="graph">Hindsight Graph</button>
+        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="log">Live Log <span class="chat-subtab-badge" id="hindsight-log-count">0</span></button>
+        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="insights">AI Lab</button>
+      </div>
+      <div class="chat-memory-header-actions">
+        <span class="mem-engine-pill" id="chat-hindsight-engine-pill" title="Hindsight memory engine status">Hindsight: checking…</span>
+        <button type="button" class="ui-btn ui-btn-secondary chat-mem-synth-btn" id="chat-memory-synthesize-btn" title="Synthesize higher-level Hindsight insights from atomic memories">✦ Synthesize</button>
+        <a class="ui-btn ui-btn-ghost chat-mem-full-link" href="/memory" title="Open full Memory & Journal page">Full Journal ↗</a>
+      </div>
     </div>
 
     <div class="chat-hindsight-pane" data-hindsight-pane="vault">
+      {# Rich Memory Statistics, Interactive Charts & Topic Cloud #}
+      <div class="mem-dash" id="chat-memory-dashboard" aria-label="Memory statistics and charts">
+        <div class="mem-kpi-grid" id="chat-memory-kpis">
+          <div class="mem-kpi-card"><span class="mem-kpi-label">Total Memories</span><strong class="mem-kpi-val" data-kpi="total">—</strong><span class="mem-kpi-sub" data-kpi-sub="total">loading…</span></div>
+          <div class="mem-kpi-card"><span class="mem-kpi-label">Pinned Core</span><strong class="mem-kpi-val" data-kpi="pinned">—</strong><span class="mem-kpi-sub">always prioritized</span></div>
+          <div class="mem-kpi-card"><span class="mem-kpi-label">Avg Confidence</span><strong class="mem-kpi-val" data-kpi="confidence">—</strong><span class="mem-kpi-sub" data-kpi-sub="confidence">across active</span></div>
+          <div class="mem-kpi-card"><span class="mem-kpi-label">Hindsight Insights</span><strong class="mem-kpi-val" data-kpi="insights">—</strong><span class="mem-kpi-sub">synthesized patterns</span></div>
+        </div>
+        <div class="mem-charts-grid">
+          <div class="mem-chart-card">
+            <div class="mem-chart-head"><strong>Category Breakdown</strong><span class="ui-text-muted">Tap to filter</span></div>
+            <div class="mem-cat-bar" id="chat-mem-cat-bar"></div>
+            <div class="mem-cat-legend" id="chat-mem-cat-legend"></div>
+          </div>
+          <div class="mem-chart-card">
+            <div class="mem-chart-head"><strong>Memory Activity (14d)</strong><span class="ui-text-muted" id="chat-mem-trend-meta"></span></div>
+            <div class="mem-sparkline" id="chat-mem-sparkline" role="img" aria-label="Memories created over last 14 days"></div>
+          </div>
+          <div class="mem-chart-card">
+            <div class="mem-chart-head"><strong>Confidence Distribution</strong><span class="ui-text-muted">Signal strength</span></div>
+            <div class="mem-conf-bars" id="chat-mem-conf-bars"></div>
+          </div>
+        </div>
+        <div class="mem-topics-row" id="chat-mem-topics" hidden>
+          <span class="mem-topics-label">Top Entities &amp; Topics:</span>
+          <div class="mem-topics-chips" id="chat-mem-topics-chips"></div>
+        </div>
+      </div>
+
       <form class="chat-memory-add" id="chat-memory-add-form" autocomplete="off">
         <input
           class="ui-input chat-memory-add-input"
@@ -202,6 +243,7 @@
           <option value="preference">Preference</option>
           <option value="observation">Observation</option>
           <option value="behavioral_pattern">Behavioral</option>
+          <option value="sentimental">Sentimental</option>
         </select>
         <button type="submit" class="ui-btn ui-btn-primary" id="chat-memory-add-btn">+ Add</button>
       </form>
@@ -214,7 +256,7 @@
             type="search"
             id="chat-memory-search"
             data-chat-role="memory-search"
-            placeholder="Search memories…"
+            placeholder="Search memories, artists, moods…"
             autocomplete="off"
             spellcheck="false"
           >
@@ -226,6 +268,16 @@
             <option value="preference">Preferences</option>
             <option value="observation">Observations</option>
             <option value="behavioral_pattern">Behavioral</option>
+          <option value="sentimental">Sentimental</option>
+            <option value="insight">Insights</option>
+          </select>
+        </label>
+        <label class="chat-memory-field">
+          <span class="ui-visually-hidden">Sort memories</span>
+          <select class="ui-select" id="chat-memory-sort" aria-label="Sort memories">
+            <option value="newest">Newest first</option>
+            <option value="confidence">Highest confidence</option>
+            <option value="pinned">Pinned first</option>
           </select>
         </label>
         <button type="button" class="ui-btn ui-btn-secondary" id="chat-memory-merge-btn" hidden>Merge selected (0)</button>
@@ -233,6 +285,19 @@
       </div>
       <p class="chat-memory-status" data-chat-role="memory-status" role="status" aria-live="polite">Loading…</p>
       <ul class="chat-memory-list" data-chat-role="memory-list"></ul>
+    </div>
+
+    <div class="chat-hindsight-pane" data-hindsight-pane="insights" hidden>
+      <div class="chat-ai-lab" id="chat-ai-lab" data-chat-ai-lab>
+        <div class="chat-ai-lab-head">
+          <div>
+            <strong>AI Lab: Memory, Learning &amp; Prediction</strong>
+            <p>How Spotify usage, audio features, Hindsight memory and LLM reasoning connect to personalise your assistant.</p>
+          </div>
+          <button type="button" class="ui-btn ui-btn-secondary" id="chat-ai-lab-refresh">Refresh</button>
+        </div>
+        <div class="chat-ai-lab-grid" id="chat-ai-lab-grid"><p class="chat-ai-lab-empty">Loading your learning graph…</p></div>
+      </div>
     </div>
 
     <div class="chat-hindsight-pane" data-hindsight-pane="log" hidden>
@@ -408,8 +473,7 @@
           </label>
         </div>
       </div>
-      {# v5.1 · bottom configuration bar: provider, specific model, reasoning;
-         the existing searchable model picker panel stays mounted behind it. #}
+      {# v5.2 · always-visible bottom configuration bar: provider, model picker, reasoning #}
       <div class="chat-config-bar" data-chat-role="config-bar" aria-label="Model and reasoning configuration">
         <label class="chat-config-field chat-config-field--provider">
           <span>Provider</span>
@@ -418,15 +482,9 @@
           </select>
         </label>
         <label class="chat-config-field chat-config-field--model">
-          <span>Primary model</span>
+          <span>Model</span>
           <select class="chat-config-select" data-chat-role="config-model" aria-label="Primary model">
             <option value="">Loading…</option>
-          </select>
-        </label>
-        <label class="chat-config-field chat-config-field--secondary">
-          <span>2nd / Fallback model</span>
-          <select class="chat-config-select" data-chat-role="config-secondary" aria-label="Secondary fallback model">
-            <option value="">Auto fallback chain</option>
           </select>
         </label>
         <label class="chat-config-field chat-config-field--reasoning">
@@ -435,6 +493,13 @@
             <option value="fast">Fast</option>
             <option value="balanced" selected>Balanced</option>
             <option value="deep">Deep</option>
+            <option value="max">Heavy / Max</option>
+          </select>
+        </label>
+        <label class="chat-config-field chat-config-field--secondary">
+          <span>Fallback</span>
+          <select class="chat-config-select" data-chat-role="config-secondary" aria-label="Secondary fallback model">
+            <option value="">Auto fallback chain</option>
           </select>
         </label>
         {% include "partials/_chat_model.html" %}

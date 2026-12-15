@@ -804,8 +804,8 @@ async def save_local_playlist(
     return {
         "ok": True,
         "id": local_id,
-        "uri": local_id,
-        "url": f"/playlist/{local_id}",
+        "uri": None,
+        "url": f"/playlist/{playlist_pk}",
         "name": name[:100],
         "description": description[:300],
         "track_count": len(uris),

@@ -58,11 +58,12 @@
             <option value="fast">Fast</option>
             <option value="balanced" selected>Balanced</option>
             <option value="deep">Deep</option>
+            <option value="max">Heavy / Max</option>
           </select>
         </label>
         <label class="ui-chat-model-reasoning-row">
-          <span>2nd / Fallback</span>
-          <select class="ui-select" data-chat-role="picker-secondary" aria-label="Secondary fallback model">
+          <span>2nd model (parallel / fallback)</span>
+          <select class="ui-select" data-chat-role="picker-secondary" aria-label="Secondary model for parallel race and fallback">
             <option value="">Auto fallback chain</option>
           </select>
         </label>

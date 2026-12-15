@@ -548,3 +548,21 @@
     init();
   }
 })();
+
+
+/* 2026-12-15 Enhance-your-prompt chips: append structured guidance to the prompt. */
+(function () {
+  "use strict";
+  document.addEventListener("click", function (event) {
+    var chip = event.target.closest ? event.target.closest("[data-prompt-append]") : null;
+    if (!chip) return;
+    var panel = chip.closest(".prompt-playlist-panel") || document;
+    var input = panel.querySelector("[data-prompt-playlist-input]");
+    if (!input) return;
+    var add = chip.getAttribute("data-prompt-append") || chip.textContent || "";
+    var cur = String(input.value || "").trim();
+    input.value = cur ? cur + " " + add : add;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  });
+})();

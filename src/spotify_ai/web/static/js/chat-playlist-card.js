@@ -329,7 +329,7 @@
         open.removeAttribute("href");
       }
     }
-    if (playAll) playAll.hidden = !payload.uri;
+    if (playAll) playAll.hidden = !(typeof payload.uri === "string" && payload.uri.indexOf("spotify:") === 0);
     if (viewer) viewer.hidden = tracks.length === 0;
     if (share) share.hidden = !(payload.url || payload.uri || payload.name);
 
@@ -382,7 +382,7 @@
       var action = role.getAttribute("data-role");
       if (action === "play-all") {
         event.preventDefault();
-        if (!payload.uri) return;
+        if (!payload.uri || payload.uri.indexOf("spotify:") !== 0) return;
         if (!playerCommand("play_uri", { context_uri: payload.uri })) {
           role.setAttribute("title", PLAYER_MISSING);
         }
@@ -553,7 +553,7 @@
     panel.appendChild(list);
 
     var footer = node("div", "chat-playlist-viewer-actions");
-    if (payload.uri) {
+    if (typeof payload.uri === "string" && payload.uri.indexOf("spotify:") === 0) {
       var playAll = node("button", "ui-btn ui-btn-primary", "Play entire playlist here");
       playAll.type = "button";
       playAll.setAttribute("data-needs-player", "true");

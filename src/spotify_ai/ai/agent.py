@@ -697,6 +697,30 @@ _TOOL_STATUS_LABELS: dict[str, str] = {
 }
 
 
+_SIMPLE_CHAT_RE = re.compile(
+    r"^(?:hi|hello|hey|yo|sup|thanks|thank you|thx|ok|okay|cool|nice|who are you|what are you|"
+    r"what can you do|help|good (?:morning|afternoon|evening)|how are you|tell me a joke)\b",
+    re.IGNORECASE,
+)
+_DATA_INTENT_RE = re.compile(
+    r"\b(play|pause|resume|stop|skip|next|previous|seek|volume|shuffle|repeat|queue|"
+    r"liked|saved|library|track|song|artist|album|playlist|listen|listening|history|"
+    r"plays|played|top|favorite|recommend|find|search|create|add|remove|delete|save|"
+    r"like|unlike|show|what did|how many|when did|which|memory|remember|hindsight|"
+    r"taste|mood|discover|recent|week|month|year)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_simple_chat_question(question: str) -> bool:
+    q = (question or "").strip()
+    if not q or len(q) > 140:
+        return False
+    if _DATA_INTENT_RE.search(q):
+        return False
+    return bool(_SIMPLE_CHAT_RE.search(q))
+
+
 class ToolCallingAgent:
     """Unified multi-tool chat execution loop over ``LLMClient.invoke_with_tools``."""
 
@@ -736,6 +760,8 @@ class ToolCallingAgent:
         on_text: Callable[[str], Awaitable[None]] | None = None,
         on_status: Callable[[str], Awaitable[None]] | None = None,
         on_curation: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        secondary_provider: str | None = None,
+        secondary_model: str | None = None,
     ) -> tuple[Intent, HandlerResult]:
         """Execute a full tool-calling turn and return ``(Intent, HandlerResult)``.
 
@@ -744,6 +770,105 @@ class ToolCallingAgent:
         tool-execution beats, and ``on_curation`` receives per-track interactive
         playlist-curation updates (what is being added and why).
         """
+        if _is_simple_chat_question(question):
+            try:
+                simple_hist = [
+                    m for m in list(context or [])
+                    if m.get("role") in ("user", "assistant")
+                ][-8:]
+                if not simple_hist or simple_hist[-1].get("content") != question:
+                    simple_hist.append({"role": "user", "content": question})
+
+                async def _simple_call(
+                    provider_override: str | None,
+                    model_override: str | None,
+                    stream_text: bool,
+                ) -> str:
+                    token = None
+                    if provider_override:
+                        settings_obj = getattr(self.llm, "settings", None)
+                        if settings_obj is not None:
+                            sel = runtime_llm.selection_from_request(
+                                settings_obj,
+                                provider=provider_override,
+                                model=model_override,
+                            )
+                            if sel is not None:
+                                token = runtime_llm.set_override(sel)
+                    try:
+                        gate = _DsmlTextGate() if (stream_text and on_text is not None) else None
+
+                        async def _emit_simple(piece: str) -> None:
+                            if not piece or not stream_text or on_text is None:
+                                return
+                            forwarded = gate.feed(piece) if gate is not None else piece
+                            if forwarded:
+                                await on_text(forwarded)
+
+                        simple_stream: dict[str, Any] = (
+                            {"stream": True, "on_text": _emit_simple}
+                            if (stream_text and on_text is not None)
+                            else {}
+                        )
+                        response = await self.llm.invoke_with_tools(
+                            "You are a helpful music assistant. Reply directly in plain text and do not call tools.",
+                            simple_hist,
+                            [],
+                            max_tokens=512,
+                            **simple_stream,
+                        )
+                        if gate is not None:
+                            tail = gate.flush()
+                            if tail and on_text is not None:
+                                await on_text(tail)
+                        return _strip_dsml_markup((response.text or "").strip())
+                    finally:
+                        if token is not None:
+                            runtime_llm.reset_override(token)
+
+                fast_text = ""
+                if secondary_provider and secondary_model:
+                    tasks = [
+                        asyncio.create_task(_simple_call(None, None, False)),
+                        asyncio.create_task(
+                            _simple_call(secondary_provider, secondary_model, False)
+                        ),
+                    ]
+                    try:
+                        pending = set(tasks)
+                        while pending:
+                            done, pending = await asyncio.wait(
+                                pending, return_when=asyncio.FIRST_COMPLETED
+                            )
+                            for task in done:
+                                try:
+                                    candidate = task.result()
+                                except Exception as exc:  # noqa: BLE001
+                                    logger.warning("Fast-path race call failed (%s)", exc)
+                                    continue
+                                if candidate:
+                                    fast_text = candidate
+                                    break
+                            if fast_text:
+                                break
+                    finally:
+                        for task in tasks:
+                            if not task.done():
+                                task.cancel()
+                    if fast_text and on_text is not None:
+                        await on_text(fast_text)
+                else:
+                    fast_text = await _simple_call(None, None, True)
+                if fast_text:
+                    return Intent.UNKNOWN, HandlerResult(
+                        intent=Intent.UNKNOWN,
+                        context={"agent": True, "fast_path": True, "tools_used": []},
+                        answer=fast_text,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Fast-path chat failed (%s); using full agent loop", exc)
+
+
         history: list[dict[str, Any]] = list(context or [])
         system_messages = [
             m["content"]
@@ -1867,7 +1992,7 @@ class ToolCallingAgent:
         desc = str(args.get("description") or f"Curated for: {state['question']}")[
             :DESCRIPTION_LIMIT
         ]
-        quota_wait = is_quota_blocked()
+        quota_wait = is_quota_blocked("write")
         saved_locally = False
         partial_error: dict[str, Any] | None = None
         partial_added = 0
@@ -1917,7 +2042,7 @@ class ToolCallingAgent:
                     created = local_res
                     saved_locally = True
                     quota_wait = float(
-                        err_dict.get("retry_after_s") or is_quota_blocked() or 0
+                        err_dict.get("retry_after_s") or is_quota_blocked("write") or 0
                     )
             elif not playlist_id:
                 return {"ok": False, "error": err}

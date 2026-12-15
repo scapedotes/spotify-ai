@@ -37,6 +37,7 @@ _HTTPX_CLIENT_CLS = httpx.Client
 # Process-wide rate-limit coordination state
 _blocked_until: float = 0.0
 _quota_blocked_until: float = 0.0
+_write_quota_blocked_until: float = 0.0
 _last_call_ts: float = 0.0
 _min_spacing_s: float = 0.25  # <= 4 req/s burst ceiling between calls
 
@@ -101,9 +102,10 @@ _MAX_CACHE_ENTRIES = 1024
 
 def reset_rate_limit_state() -> None:
     """Clear pacing state, circuit breakers, and caches (used by unit tests)."""
-    global _blocked_until, _quota_blocked_until, _last_call_ts
+    global _blocked_until, _quota_blocked_until, _write_quota_blocked_until, _last_call_ts
     _blocked_until = 0.0
     _quota_blocked_until = 0.0
+    _write_quota_blocked_until = 0.0
     _last_call_ts = 0.0
     _BUCKET.reset()
     _INFLIGHT_GETS.clear()
@@ -119,26 +121,26 @@ def token_fingerprint(token: str | None) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
 
 
-def is_quota_blocked() -> float:
-    """Return remaining seconds on the QUOTA_EXCEEDED circuit breaker (0 if clear)."""
-    remaining = _quota_blocked_until - time.monotonic()
+def is_quota_blocked(scope: str = "read") -> float:
+    # Remaining seconds on the quota breaker for scope (read or write).
+    until = _write_quota_blocked_until if scope == "write" else _quota_blocked_until
+    remaining = until - time.monotonic()
     return remaining if remaining > 0 else 0.0
 
 
-def mark_quota_blocked(seconds: float) -> float:
-    """Trip the QUOTA_EXCEEDED circuit breaker and return the bounded pause.
-
-    Spotify's docs are explicit that ``QUOTA_EXCEEDED`` must not be retried
-    automatically: wait out ``Retry-After`` instead. Clamp to sane bounds so a
-    missing/garbled header cannot cause a zero-second pause or an infinite one.
-    """
-    global _quota_blocked_until
+def mark_quota_blocked(seconds: float, scope: str = "read") -> float:
+    # Trip the quota breaker for read or write scope; return bounded pause.
+    global _quota_blocked_until, _write_quota_blocked_until
     try:
         requested = float(seconds)
     except TypeError, ValueError:
         requested = _QUOTA_BLOCK_MIN_S
     block_s = min(max(requested, _QUOTA_BLOCK_MIN_S), _QUOTA_BLOCK_MAX_S)
-    _quota_blocked_until = max(_quota_blocked_until, time.monotonic() + block_s)
+    deadline = time.monotonic() + block_s
+    if scope == "write":
+        _write_quota_blocked_until = max(_write_quota_blocked_until, deadline)
+    else:
+        _quota_blocked_until = max(_quota_blocked_until, deadline)
     return block_s
 
 
@@ -376,7 +378,7 @@ async def _execute_async_with_retry(
         if is_quota_exceeded(response):
             retry_after = parse_retry_after(response, attempt + 1)
             if not is_mock:
-                mark_quota_blocked(retry_after)
+                mark_quota_blocked(retry_after, scope="write" if str(method).upper() != "GET" else "read")
             logger.error(
                 "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s %s "
                 "(Retry-After=%.1fs) — pausing requests, no retry",
@@ -526,7 +528,7 @@ def spotify_request_sync(
         if is_quota_exceeded(response):
             retry_after = parse_retry_after(response, attempt + 1)
             if not is_mock:
-                mark_quota_blocked(retry_after)
+                mark_quota_blocked(retry_after, scope="write" if str(method).upper() != "GET" else "read")
             logger.error(
                 "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s %s "
                 "(Retry-After=%.1fs) — pausing requests, no retry",

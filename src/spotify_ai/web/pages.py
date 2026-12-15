@@ -4229,7 +4229,7 @@ async def _playlist_detail(
 )
 async def page_playlist(
     request: Request,
-    playlist_id: int,
+    playlist_id: str,
     service: AnalyticsService = ServiceDep,
     cursor: str | None = Query(None),
     limit: int = Query(
@@ -4259,6 +4259,22 @@ async def page_playlist(
     stable; the filter is carried on the "load more" request by
     ``partials/_playlist_rows.html``, built from the same resolved set.
     """
+    try:
+        numeric_id = int(playlist_id)
+    except ValueError:
+        row = None
+        try:
+            with sync_session_factory() as sdb:
+                row = sdb.execute(
+                    text("SELECT id FROM user_playlists WHERE spotify_id = :sid LIMIT 1"),
+                    {"sid": playlist_id},
+                ).first()
+        except Exception:  # noqa: BLE001
+            row = None
+        if row is None:
+            return RedirectResponse(url="/library", status_code=303)
+        return RedirectResponse(url=f"/playlist/{int(row[0])}", status_code=303)
+    playlist_id = numeric_id
     filters = resolve_track_filters(request.query_params)
     detail = await _playlist_detail(
         request, service, playlist_id, cursor, limit, filters

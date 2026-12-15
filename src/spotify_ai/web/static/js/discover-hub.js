@@ -1,0 +1,63 @@
+(function () {
+  "use strict";
+  var root = document.getElementById("discover-personal");
+  if (!root) return;
+  var picksEl = root.querySelector("[data-discover-picks]");
+  var narrativeEl = root.querySelector("[data-discover-taste]");
+  var metaEl = root.querySelector("[data-discover-taste-meta]");
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;");
+  }
+  function topPairs(value) {
+    if (!value) return [];
+    if (Array.isArray(value)) return value.map(function (x) { return typeof x === "string" ? x : (x && (x.name || x.label || x.genre || x.mood)) || ""; }).filter(Boolean).slice(0, 3);
+    if (typeof value === "object") return Object.keys(value).sort(function (a, b) { return Number(value[b] || 0) - Number(value[a] || 0); }).slice(0, 3);
+    return [String(value)];
+  }
+  function render(data) {
+    var profile = data.profile || {};
+    var forYou = data.forYou || {};
+    if (narrativeEl) narrativeEl.textContent = forYou.narrative || profile.narrative || "Discovery learns from your listening, saved songs, audio features and memory.";
+    if (metaEl) {
+      var chips = [];
+      if (profile.version != null) chips.push("<span class=\"discover-taste-chip\">Profile v" + esc(profile.version) + "</span>");
+      if (profile.confidence != null) chips.push("<span class=\"discover-taste-chip\">Confidence " + esc(Number(profile.confidence).toFixed(2)) + "</span>");
+      var genres = topPairs(profile.genre_affinity).join(" · ");
+      if (genres) chips.push("<span class=\"discover-taste-chip\">Top genres: " + esc(genres) + "</span>");
+      var moods = topPairs(profile.mood_mix).join(" · ");
+      if (moods) chips.push("<span class=\"discover-taste-chip\">Mood: " + esc(moods) + "</span>");
+      metaEl.innerHTML = chips.join("");
+    }
+    var items = Array.isArray(forYou.items) ? forYou.items : [];
+    if (!picksEl) return;
+    if (!items.length) {
+      picksEl.innerHTML = "<p class=\"discover-personal-empty\">No picks yet — play and save a few songs so your personal discoverer can learn your taste.</p>";
+      return;
+    }
+    picksEl.innerHTML = items.slice(0, 8).map(function (it) {
+      var laneLabel = it.lane === "new_ground" ? "New ground" : "Familiar favourite";
+      var reasons = Array.isArray(it.reasons) ? it.reasons.slice(0, 2).join(" · ") : "";
+      var match = it.similarity != null ? Math.round(Number(it.similarity) * 100) + "% match" : "";
+      var href = it.track_id != null ? "/track/" + encodeURIComponent(it.track_id) : "/discover";
+      return "<a class=\"discover-pick-card\" href=\"" + esc(href) + "\">" +
+        "<div class=\"discover-pick-top\"><span class=\"discover-pick-lane discover-pick-lane--" + esc(it.lane || "familiar") + "\">" + esc(laneLabel) + "</span><span class=\"discover-pick-match\">" + esc(match) + "</span></div>" +
+        "<strong class=\"discover-pick-track\">" + esc(it.track || "Untitled") + "</strong>" +
+        "<span class=\"discover-pick-artist\">" + esc(it.artist || "") + "</span>" +
+        "<p class=\"discover-pick-reason\">" + esc(reasons) + "</p></a>";
+    }).join("");
+  }
+  function load() {
+    if (picksEl) picksEl.innerHTML = "<p class=\"discover-personal-empty\">Personalising your pick of the day…</p>";
+    Promise.all([
+      fetch("/api/taste/profile", { headers: { Accept: "application/json" }, cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+      fetch("/api/recommend/for-you?limit=8&session_id=discover", { headers: { Accept: "application/json" }, cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+    ]).then(function (res) {
+      var profile = res[0] && res[0].profile ? res[0].profile : null;
+      if (!res[1]) throw new Error("no picks");
+      render({ profile: profile, forYou: res[1] });
+    }).catch(function () {
+      if (picksEl) picksEl.innerHTML = "<p class=\"discover-personal-empty\">Personal picks are unavailable right now. Open For You to retry.</p>";
+    });
+  }
+  load();
+})();

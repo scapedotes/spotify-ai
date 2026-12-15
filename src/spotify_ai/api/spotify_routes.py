@@ -606,7 +606,7 @@ async def sync_local_playlist_to_spotify(
     from spotify_ai.services import playlist_creation
     from spotify_ai.services.spotify_rate_limit import is_quota_blocked
 
-    quota_wait = is_quota_blocked()
+    quota_wait = is_quota_blocked("write")
     if quota_wait > 0:
         return {
             "ok": False,

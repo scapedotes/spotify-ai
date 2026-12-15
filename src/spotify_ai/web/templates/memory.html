@@ -192,6 +192,7 @@
           </div>
         </div>
         <div class="hindsight-graph-stage">
+          <div id="memory-fluid-graph" class="memory-fluid-graph" style="display:none"></div>
           <svg id="hindsight-graph-svg" viewBox="0 0 720 380" role="img" aria-label="Relationship graph of memories and Hindsight insights"></svg>
           <ul id="hindsight-graph-list" class="hindsight-graph-list" hidden></ul>
           <p id="hindsight-graph-empty" class="hindsight-graph-empty" hidden>No memories to graph yet — chat a little and the graph will fill in.</p>
@@ -1436,6 +1437,32 @@
     renderHindsightGraph();
   });
 </script>
+<script src="/static/js/hindsight-graph.js" defer></script>
+<script>
+window.addEventListener("DOMContentLoaded", function () {
+  var mountEl = document.getElementById("memory-fluid-graph");
+  if (!mountEl || !window.HindsightFluidGraph) return;
+  try {
+    var oldSvg = document.getElementById("hindsight-graph-svg");
+    var oldList = document.getElementById("hindsight-graph-list");
+    var oldEmpty = document.getElementById("hindsight-graph-empty");
+    var oldModes = document.querySelector(".hindsight-graph-modes");
+    if (oldModes) oldModes.style.display = "none";
+    if (oldSvg) oldSvg.style.display = "none";
+    if (oldList) oldList.style.display = "none";
+    if (oldEmpty) oldEmpty.style.display = "none";
+    mountEl.style.display = "block";
+    window.HindsightFluidGraph.mount(mountEl, {
+      onAskNode: function (promptText) {
+        window.location.href = "/chat?q=" + encodeURIComponent(promptText);
+      }
+    });
+  } catch (err) {
+    mountEl.style.display = "none";
+  }
+});
+</script>
+
 {% endif %}
 
 <!-- ── Mobile Bottom-Sheet Editor Modal (#memory-editor-sheet) ───────────── -->

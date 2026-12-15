@@ -391,28 +391,33 @@ class TestDueSelection:
         db.get.side_effect = lambda model, src: row if src == "playlists" else None
         assert "playlists" not in SpotifyIngestService.due_sources(db, now=now)
 
-    def test_persisted_quota_block_pauses_all_sources(self):
+    def test_per_source_quota_block_skips_only_blocked_source(self, monkeypatch):
         from unittest.mock import MagicMock
         from spotify_ai.db.models import SyncState
 
         now = datetime.now(UTC)
-        quota_row = SyncState(
-            source="spotify_quota",
+        blocked = SyncState(
+            source="playlists",
             last_run_at=now,
-            last_status="blocked",
+            last_status="error",
+            last_error="quota",
             details={
                 "quota_blocked_until": (now + timedelta(hours=1)).isoformat(),
                 "reason": "quota",
+                "root_cause": "quota_exceeded",
             },
         )
         db = MagicMock()
-        db.get.side_effect = lambda model, src: (
-            quota_row if src == "spotify_quota" else None
+        db.get.side_effect = lambda model, src: blocked if src == "playlists" else None
+        monkeypatch.setattr(
+            SpotifyIngestService, "source_handlers", classmethod(lambda cls, db: {})
         )
-        assert SpotifyIngestService.due_sources(db, now=now) == []
+        due = SpotifyIngestService.due_sources(db, now=now)
+        assert "playlists" not in due
+        assert "recently_played" in due
         outcome = SpotifyIngestService.run_due(db, now=now, force=True)
-        assert outcome["ran"] == []
-        assert "quota_blocked_until" in outcome
+        assert "playlists" not in outcome["ran"]
+        assert "recently_played" in outcome["ran"]
 
 
 class TestPlaylistSyncBudget:

@@ -499,11 +499,11 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 try:
                     memory_prefix = await asyncio.wait_for(
                         injector.inject(body.session_id, asking, []),
-                        timeout=4.0,
+                        timeout=2.0,
                     )
                 except TimeoutError:
                     logger.warning(
-                        "Memory recall exceeded 4.0s budget for session=%s; continuing without prefix",
+                        "Memory recall exceeded 2.0s budget for session=%s; continuing without prefix",
                         body.session_id,
                     )
                     memory_prefix = []
@@ -580,6 +580,13 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                             route_kwargs["on_status"] = on_status
                         if "on_curation" in route_sig:
                             route_kwargs["on_curation"] = on_curation
+                        if (
+                            "secondary_provider" in route_sig
+                            and body.fallback_provider
+                            and body.fallback_model
+                        ):
+                            route_kwargs["secondary_provider"] = body.fallback_provider
+                            route_kwargs["secondary_model"] = body.fallback_model
                         route_task = asyncio.create_task(
                             router_inst.route(asking, **route_kwargs)
                         )
@@ -1493,6 +1500,7 @@ class SuggestionFacts:
     total_tracks: int = 0
     #: Newest durable chat memories, ``{"text", "type"}`` — continuity signals.
     memories: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    taste_narrative: str | None = None
     #: The entity the page the owner is looking at named (F-2 surface context).
     active_context_kind: str | None = None
     active_context_label: str | None = None
@@ -1684,6 +1692,16 @@ def build_suggestions(
     # ── Continuity: what this chat already learned about the owner ──────
     # One continuity chip, not two: the rest of the rail belongs to the data
     # and to the conversation itself, or every refresh looks like a memory dump.
+    if facts.taste_narrative:
+        preview = _clean_name(facts.taste_narrative)[:80]
+        pool.append(
+            {
+                "label": "Explore my taste profile",
+                "query": "What does my music taste profile say about me, and what should I explore next?",
+                "kind": "taste",
+                "why": preview or "from your latest computed taste profile",
+            }
+        )
     for memory in facts.memories[:1]:
         text = _clean_name(memory.get("text"))
         if len(text) < 8:
@@ -2297,6 +2315,18 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
             seen_memory_texts.add(key)
             memories.append({"text": text_value, "type": row.memory_type})
         facts.memories = memories
+        try:
+            from spotify_ai.db.models import TasteProfile
+            taste_row = (
+                await db.execute(
+                    select(TasteProfile.narrative)
+                    .order_by(TasteProfile.version.desc(), TasteProfile.computed_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            facts.taste_narrative = str(taste_row).strip() if taste_row else None
+        except Exception:  # noqa: BLE001
+            facts.taste_narrative = None
 
     return facts
 
@@ -2355,6 +2385,39 @@ async def chat_suggestions(
     else:
         try:
             facts = await load_suggestion_facts(session_id)
+            cs_ctx = getattr(request.app.state, "chat_services", None)
+            store_ctx = getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
+            recall_ctx = getattr(store_ctx, "recall_hybrid", None) if store_ctx is not None else None
+            if callable(recall_ctx):
+                try:
+                    recall_query = (
+                        facts.last_message
+                        or facts.active_context_label
+                        or "recent music taste and listening patterns"
+                    )[:300]
+                    h_rows = await asyncio.wait_for(
+                        recall_ctx(
+                            session_id=session_id or "default",
+                            query_text=recall_query,
+                            top_k=4,
+                        ),
+                        timeout=1.2,
+                    )
+                    seen_h = {str(m.get("text", "")).strip() for m in facts.memories}
+                    for h_row in h_rows or []:
+                        h_text = str(
+                            h_row.get("memory_text")
+                            or h_row.get("content")
+                            or h_row.get("text")
+                            or ""
+                        ).strip()
+                        if h_text and h_text not in seen_h:
+                            seen_h.add(h_text)
+                            facts.memories.append(
+                                {"text": h_text, "type": h_row.get("memory_type") or "hindsight"}
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
             facts.active_context_kind = context_kind
             facts.active_context_label = context_label or context_reference
             facts.active_track_name = active_track

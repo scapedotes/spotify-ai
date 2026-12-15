@@ -153,6 +153,17 @@
   </div>
 </header>
 
+{# Live Discover Stats Ribbon (hydrated from /api/recommend/discover-stats; hub stays data-free on initial render) #}
+<section class="discover-stats-strip" id="discover-hub-stats" aria-label="Listening and discovery stats" hidden>
+  <div class="discover-stat-pill"><span>Today</span><strong data-dstat="plays-today">0</strong><small>plays</small></div>
+  <div class="discover-stat-pill"><span>This Week</span><strong data-dstat="plays-week">0</strong><small>plays</small></div>
+  <div class="discover-stat-pill"><span>This Month</span><strong data-dstat="plays-month">0</strong><small>plays</small></div>
+  <div class="discover-stat-pill"><span>Library</span><strong data-dstat="tracks">—</strong><small>tracks</small></div>
+  <div class="discover-stat-pill"><span>Artists</span><strong data-dstat="artists">—</strong><small>unique</small></div>
+  <div class="discover-stat-pill"><span>Hindsight</span><strong data-dstat="memories">0</strong><small>memories</small></div>
+  <div class="discover-stat-pill discover-stat-pill--wide"><span>Top Artist (7d)</span><strong data-dstat="top-artist">—</strong></div>
+</section>
+
 <div class="ui-grid ui-grid-2 ui-grid-3 discover-list" data-testid="discovery-hub">
   {% for entry in entry_points %}
   <a class="ui-card ui-card-hoverable discovery-card" href="{{ entry.href }}">
@@ -170,6 +181,21 @@
   {% endfor %}
 </div>
 
+<section class="discover-personal" id="discover-personal" aria-labelledby="discover-personal-title" data-testid="discover-personal">
+  <div class="discover-personal-head">
+    <div>
+      <h2 class="ui-card-title" id="discover-personal-title">Today for you</h2>
+      <p class="discover-personal-copy" data-discover-taste>Learning from your listening, audio features, saved songs and memory…</p>
+      <div class="discover-taste-meta" data-discover-taste-meta></div>
+    </div>
+    <a class="discover-liked-all" href="/recommend">Open For You</a>
+  </div>
+  <div class="discover-pick-grid" data-discover-picks>
+    <p class="discover-personal-empty">Personalising your pick of the day…</p>
+  </div>
+</section>
+
+
 {# Liked Songs rail. The hub itself stays data-free; this section asks the
    fragment route for the newest saves once the page is up. #}
 <section class="discover-liked" aria-labelledby="discover-liked-title" data-testid="discover-liked">
@@ -183,4 +209,9 @@
   </div>
 </section>
 
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/discover-similar.js" defer></script>
+<script src="/static/js/discover-hub.js" defer></script>
 {% endblock %}

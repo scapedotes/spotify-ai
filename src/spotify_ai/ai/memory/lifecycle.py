@@ -53,7 +53,7 @@ _PINNED_KEY = "pinned_at"
 #: The memory types the extractor writes.  Defined here, in the memory subsystem,
 #: rather than in the route module that exposes them, so the per-type filter the
 #: browser renders and the ``memory_type`` the API accepts cannot drift apart.
-MEMORY_TYPES = ("preference", "observation", "behavioral_pattern")
+MEMORY_TYPES = ("preference", "observation", "behavioral_pattern", "sentimental")
 
 # ---------------------------------------------------------------------------
 # F-10 · the lifecycle constants, in one place

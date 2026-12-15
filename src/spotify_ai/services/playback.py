@@ -404,6 +404,10 @@ def _play_body(
     target = context_uri or uri
     if not target:
         return None
+    if not isinstance(target, str) or not target.startswith(
+        ("spotify:track:", "spotify:album:", "spotify:playlist:", "spotify:artist:")
+    ):
+        raise ValueError(f"play target must be a Spotify URI; got {str(target)[:64]!r}")
     body: dict[str, Any] = (
         {"uris": [target]}
         if target.startswith("spotify:track:")

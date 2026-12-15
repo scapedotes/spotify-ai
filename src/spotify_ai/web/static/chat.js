@@ -2192,7 +2192,7 @@
               sel.innerHTML = "";
               var autoOpt = document.createElement("option");
               autoOpt.value = "";
-              autoOpt.textContent = "Auto fallback chain";
+              autoOpt.textContent = "Auto (no 2nd model)";
               sel.appendChild(autoOpt);
               rows.forEach(function (r) {
                 (r.models || []).forEach(function (mid) {
@@ -3153,8 +3153,9 @@
      * the page's fill-only interceptor never sees it.
      */
     function renderSuggestions(payload) {
-      if (!suggestionsEl || !payload || !Array.isArray(payload.suggestions)) {
-        return;
+      if (!suggestionsEl) return;
+      if (!payload || !Array.isArray(payload.suggestions) || !payload.suggestions.length) {
+        payload = { suggestions: fallbackFollowups(), degraded: true };
       }
       suggestionsEl.innerHTML = "";
       payload.suggestions.forEach(function (chip) {
@@ -3278,6 +3279,14 @@
      * service for a fresh 3-chip set built from listening history, saved
      * memories and the page's active context.
      */
+    function fallbackFollowups() {
+      return [
+        { query: "What did I listen to most this week?", label: "Top this week", why: "quick listening summary", kind: "fallback" },
+        { query: "Recommend 5 tracks based on my recent taste", label: "Recommend tracks", why: "uses your recent listening", kind: "fallback" },
+        { query: "What patterns do you see in my listening?", label: "Listening insights", why: "memory + history", kind: "fallback" }
+      ];
+    }
+
     function renderFollowups(payload) {
       if (!followupsEl || !followupChips) return null;
       var chips = payload && Array.isArray(payload.suggestions) ? payload.suggestions : [];
@@ -3290,9 +3299,7 @@
       });
       followupChips.innerHTML = "";
       if (!chosen.length) {
-        followupsEl.hidden = true;
-        state.lastFollowups = [];
-        return payload;
+        chosen = fallbackFollowups();
       }
       // A longer thread is shown more chips (server limit scales with depth);
       // each one is still a single tap wide on a phone via horizontal scroll.
@@ -3382,7 +3389,7 @@
         .catch(function () {
           state.followupLoading = false;
           if (followupsRefresh) followupsRefresh.disabled = false;
-          return null;
+          return renderFollowups({ suggestions: fallbackFollowups(), degraded: true });
         });
     }
 
@@ -3851,7 +3858,13 @@
       clearWelcome();
       // The previous turn's chips are stale the moment a new question starts;
       // the rail returns with fresh context when this turn finishes.
-      hideFollowups();
+      if (followupsEl) {
+        followupsEl.hidden = false;
+        followupsEl.setAttribute("data-followups-state", "stale");
+        if (followupChips && !followupChips.children.length) {
+          renderFollowups({ suggestions: fallbackFollowups(), degraded: true });
+        }
+      }
 
       var userBubble = createBubble("user", trimmed, null);
       messagesEl.appendChild(userBubble);
@@ -4277,7 +4290,7 @@
     // visible, so successive sets tour different features and data signals.
     // Server-side rotation guarantees each call differs from the last.
     function suggestionRotationIdle() {
-      if (document.hidden || state.streaming) return false;
+      if (document.hidden) return false;
       var active = document.activeElement;
       if (
         active &&
@@ -4518,7 +4531,7 @@
     }
 
     // Suggestion chips, and the SQL toggle/copy inside any message.
-    messagesEl.addEventListener("click", function (event) {
+    root.addEventListener("click", function (event) {
       // L2 · an action chip is a real command, not a question: it goes to the
       // player directly when one is on the page, and falls back to asking the
       // chat when there is none (so the button is never a dead end).

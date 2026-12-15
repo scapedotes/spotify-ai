@@ -734,28 +734,20 @@ class LiveArchivePort:
     # ── the A-11 gate and the two clients ───────────────────────────────────
 
     def _scope_report(self) -> Any:
-        """The capability report, built from the broker's granted scopes."""
+        # Capability report from the locally stored token scopes.
         if self._report is not None:
             return self._report
         from spotify_ai.services import spotify_scopes
 
         try:
-            from spotify_ai.services.appwrite_broker import AppwriteSpotifyBroker
-
-            broker = AppwriteSpotifyBroker()
-            document = broker.fetch_token_document() if broker.configured else None
-            self._report = spotify_scopes.build_report(
-                document.get("scope") if document else None,
-                source=(
-                    spotify_scopes.BROKER_SOURCE
-                    if broker.configured
-                    else spotify_scopes.NO_SOURCE
-                ),
-            )
-        except Exception:  # noqa: BLE001 — an unreadable report is not a grant
+            owner = spotify_scopes.load_owner_token()
+            source = owner.source if owner.scope is not None else spotify_scopes.NO_SOURCE
+            self._report = spotify_scopes.build_report(owner.scope, source=source)
+        except Exception:  # noqa: BLE001 - an unreadable report is not a grant
             log.warning("archive: could not read the scope report", exc_info=True)
             self._report = None
         return self._report
+
 
     def _require_capability(self) -> None:
         """Refuse a write the account's scopes do not cover (A-11's rule)."""

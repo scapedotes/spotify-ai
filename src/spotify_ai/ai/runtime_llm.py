@@ -79,9 +79,20 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "key_env": "OPENCODE_GO_API_KEY",
         "key_env_aliases": ("OPENCODE_API_KEY",),
         "needs_key": True,
-        "note": "OpenCode Go router (DeepSeek, GLM, and others).",
+        "note": "OpenCode Go router (DeepSeek V4.1, GLM 5.3, MiMo, Kimi, Qwen).",
         # The OpenCode Go console requires a session header on every chat call
         # (MissingSessionID otherwise); the agent uses the same header.
+        "default_headers": {"x-opencode-session": "spotify-ai-chat"},
+    },
+    "opencode": {
+        "label": "OpenCode Zen",
+        "kind": "openai_compatible",
+        "default_base_url": "https://opencode.ai/zen/v1",
+        "default_model": "deepseek-v4.1-flash-free",
+        "key_env": "OPENCODE_API_KEY",
+        "key_env_aliases": ("OPENCODE_ZEN_API_KEY", "OPENCODE_GO_API_KEY"),
+        "needs_key": True,
+        "note": "OpenCode Zen / Console curated models.",
         "default_headers": {"x-opencode-session": "spotify-ai-chat"},
     },
     "litellm": {

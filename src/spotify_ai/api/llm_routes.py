@@ -37,12 +37,13 @@ models_router = APIRouter(tags=["models"])
 
 #: The rails the chat header offers, in display order.
 RAIL_PROVIDERS: tuple[str, ...] = (
-    "litellm",
     "opencode_go",
-    "9router",
+    "opencode",
     "agy",
-    "hermes",
     "google",
+    "hermes",
+    "litellm",
+    "9router",
     "deepseek",
 )
 
@@ -52,12 +53,26 @@ RAIL_PROVIDERS: tuple[str, ...] = (
 #: The registry's ``default_model`` is always included, first.
 MODEL_CATALOG: dict[str, tuple[str, ...]] = {
     # v0.2 · the exact installed-Hermes ladder (opencode-go rail): the primary
-    # DeepSeek V4.1 Flash, then GLM/MiMo fallbacks the Hermes agent itself runs.
+    # DeepSeek V4.1 Flash, then GLM/MiMo/Kimi/Qwen models on OpenCode Go.
     "opencode_go": (
         "deepseek-v4.1-flash",
+        "deepseek-v4-pro",
         "glm-5.3-flash",
         "glm-5.3",
+        "glm-5.4",
         "mimo-v2.6-flash",
+        "mimo-v2.6-pro",
+        "kimi-k3",
+        "kimi-k3.1-pro",
+        "qwen3.8-max",
+        "gemini-4-argon",
+    ),
+    "opencode": (
+        "deepseek-v4.1-flash-free",
+        "big-pickle",
+        "mimo-v2.6-flash-free",
+        "nemotron-3.5-lightning-free",
+        "hy4-flash-free",
     ),
     # v0.2 · the LiteLLM gateway's live, working catalogue (verified against
     # /v1/models on the host): Gemini 4/3.x family, the strict shims and the
@@ -99,15 +114,25 @@ MODEL_CATALOG: dict[str, tuple[str, ...]] = {
         "ocg/deepseek-v4-flash",
     ),
     "agy": (
+        "Gemini 4 Neon (Medium)",
+        "Gemini 4 Neon (High)",
         "Gemini 4 Hydrogen (High)",
         "Gemini 4 Hydrogen (Medium)",
-        "Gemini 4 Neon (High)",
         "Gemini 4 Carbon (High)",
         "Claude Sonnet 5.5 (High)",
         "Claude Opus 5.5 (High)",
     ),
-    "hermes": ("hermes-agent",),
-    "google": ("gemini-2.5-flash", "gemini-2.5-pro"),
+    "hermes": (
+        "hermes-agent",
+        "opencode-go/deepseek-v4.1-flash",
+        "opencode-go/glm-5.3-flash",
+    ),
+    "google": (
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+    ),
     "deepseek": ("deepseek-chat", "deepseek-reasoner"),
     "vertex_ai": ("gemini-2.5-flash",),
     "openai": ("gpt-5-mini", "gpt-5", "gpt-5-nano"),

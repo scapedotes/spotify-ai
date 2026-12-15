@@ -123,6 +123,13 @@ class LearningScheduler:
                 "last_error": None,
                 "runs": 0,
             },
+            "memory-synthesis": {
+                "interval": timedelta(hours=24),
+                "last_run": None,
+                "last_status": None,
+                "last_error": None,
+                "runs": 0,
+            },
         }
 
     # ── Public API ──────────────────────────────────────────────────────────
@@ -199,6 +206,7 @@ class LearningScheduler:
             "discover": self._job_discover,
             "cost": self._job_cost,
             "memory-rebuild": self._job_memory_rebuild,
+            "memory-synthesis": self._job_memory_synthesis,
             "archive": self._job_archive,
         }
         handler = handlers.get(name)
@@ -614,6 +622,41 @@ class LearningScheduler:
             return await rebuild_job()
 
         return await _run()
+
+    async def _job_memory_synthesis(self) -> dict[str, Any]:
+        # Daily long-memory synthesis: clusters atomic memories and writes insights.
+        async def _run() -> dict[str, Any]:
+            from spotify_ai.ai.embedding import EmbeddingService
+            from spotify_ai.ai.memory import build_memory_store
+            from spotify_ai.ai.memory.hindsight import (
+                HindsightMemoryStore,
+                prune_duplicate_boilerplate,
+                run_hindsight_synthesis,
+            )
+            from spotify_ai.ai.memory.store import MemoryStore
+            from spotify_ai.db.session import async_session_factory
+
+            store = build_memory_store(
+                MemoryStore(embed_service=EmbeddingService()),
+                settings=self._settings,
+            )
+            mirror = store if isinstance(store, HindsightMemoryStore) else None
+            async with async_session_factory() as session:
+                await prune_duplicate_boilerplate(session)
+                results = await run_hindsight_synthesis(
+                    session,
+                    min_cluster_size=2,
+                    force=False,
+                    store=mirror,
+                )
+                await session.commit()
+            return {
+                "status": "success",
+                "items_processed": len(results or []),
+                "items_created": len(results or []),
+            }
+
+        return await self._run_tracked("memory-synthesis", _run)
 
     async def _job_cost(self) -> dict[str, Any]:
         """Check the month's spend and fire the 50/80/100 % alerts (roadmap H-8).
