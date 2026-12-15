@@ -6,6 +6,46 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-12-15 · Spotify `429 QUOTA_EXCEEDED` root-cause fix (`43c9c5f`)
+
+**What changed.** Spotify treats `429` with `"reason": "QUOTA_EXCEEDED"` as a
+quota error that must **not** be retried automatically; the Retry-After can be
+hours (we observed `62770s` on `POST /playlists/{id}/tracks`). The ingest path
+previously retried it up to 4 times, treated every source error as due again in
+5 minutes, and bypassed the central token bucket with a flat 0.2s page sleep;
+local and VPS also sync the same developer account concurrently. Fixes:
+`ingest_service._get` fast-fails quota errors, trips the breaker, and records a
+persisted `sync_state.spotify_quota` row (`quota_blocked_until`) honoured by
+`due_sources` / `run_due` across restarts and manual `Sync now`; rate-limited
+sources wait their full interval (min 1 h); background ingest uses the shared
+token bucket tuned to 2.5 req/s + 0.25s spacing per process; playlist snapshots
+are preserved when a later page fails; `new_releases` runs daily instead of 6h
+(~45 artist calls per run); `spotify_sync` recently-played uses the same pacing
+and quota breaker.
+
+**Measured.** Targeted suites: `tests/test_ingest_service.py`,
+`test_spotify_rate_limit.py`, `test_ingest_truth.py` → 60 passed; combined
+ingest/rate/release/sync set → 261 passed, 3 pre-existing live-DB failures
+(`unknown` surface door, pre-existing `new_releases` row assumptions). Live:
+playlist track add returned `429 QUOTA_EXCEEDED` with `Retry-After=62770s` while
+`PUT /me/tracks` save/unsave still returned 200 (separate bucket). Local + VPS
+deployed to `43c9c5f`, restarted, both report `due_sources == []` and
+`run_due(force=True).ran == []` under the persisted pause (until
+~2026-12-16 04:33 UTC).  3 pre-existing failures in `test_releases.py` were
+present in the baseline (live DB now has a `new_releases` row).
+
+**Unverified / blocked.** Playlist track-add success cannot be re-verified
+until Spotify's bucket resets (~04:33 UTC); the self-test created one empty
+playlist (`3hZprZ7uA0hvaO7bsRjoo6`) whose unfollow also returned
+`QUOTA_EXCEEDED` (will need cleanup after reset). Extended Quota application /
+new developer accounts were not created: Spotify's current personal-app quota
+is developer-account wide and multi-account/stealth rotation to evade it is
+not permitted; dashboard showed 9 personal apps and 70,801 requests in the last
+7 days sharing the same quota. Docker Desktop failed to start so the
+CloakBrowser Manager profile could not be reopened for the dashboard.
+
+---
+
 ## 2026-09-30 · `A-5` + `A-13` — the deploy asserts itself, and the cold start has a number
 
 **What changed.** (Landed on `master` — roadmap **I-2**.) `deploy/gcp/verify_deploy.sh` (new) runs
