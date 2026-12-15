@@ -21,6 +21,7 @@ and stored at ``app.state.chat_services``.  Endpoints retrieve them via the
 import inspect
 import json
 import logging
+import re
 import time
 import zlib
 from collections.abc import AsyncGenerator
@@ -1430,6 +1431,102 @@ def _next_rotation_offset(key: str) -> int:
     return bucket + seen + (zlib.crc32(key.encode("utf-8")) & 0xFFFF)
 
 
+async def _generate_llm_suggestions(
+    llm: Any,
+    facts: SuggestionFacts,
+    *,
+    surface: str = "context",
+    limit: int = 4,
+) -> list[dict[str, Any]] | None:
+    """Ask the configured LLM for fresh suggestion chips grounded in *facts*.
+
+    Best-effort: returns ``None`` on any failure so the deterministic builder
+    remains the fallback (latency and correctness over cleverness).
+    """
+    artists = ", ".join(
+        f"{_clean_name(row.get('name'))} ({_int_or_zero(row.get('plays'))} plays)"
+        for row in facts.top_artists[:5]
+    )
+    tracks = ", ".join(
+        f"{_clean_name(row.get('name'))} — {_clean_name(row.get('artist'))}"
+        for row in facts.top_tracks[:5]
+    )
+    memories = "; ".join(
+        _clean_name(m.get("text"))[:100]
+        for m in facts.memories[:4]
+        if isinstance(m, dict)
+    )
+    context = ""
+    if facts.active_context_label:
+        context = (
+            f"The owner is looking at {facts.active_context_kind or 'context'}: "
+            f"{facts.active_context_label}."
+        )
+    system = (
+        "You generate short, specific next-question suggestions for a personal "
+        "Spotify analytics chat. Return ONLY a JSON array of objects "
+        '{"label": short chip text (<= 42 chars), "query": user question (<= 110 chars), '
+        '"why": why it fits (<= 80 chars)}. Ground every chip in the owner context; '
+        "vary angles: memory continuity, listening pattern, rediscovery, action."
+    )
+    user = (
+        f"Surface: {surface}. {context}\n"
+        f"Last intent: {facts.last_intent or 'none'}\n"
+        f"Top artists: {artists or 'none'}\n"
+        f"Top tracks: {tracks or 'none'}\n"
+        f"Saved memories: {memories or 'none'}\n"
+        f"Return exactly {max(1, min(limit, 6))} suggestions."
+    )
+    options = runtime_llm.generation_from_request(
+        temperature=0.6,
+        max_tokens=600,
+        reasoning_effort="fast",
+        persona="analyst",
+    )
+    token = runtime_llm.set_generation_options(options)
+    try:
+        raw = await llm.invoke(
+            system, [{"role": "user", "content": user}], max_tokens=600
+        )
+    except Exception:  # noqa: BLE001 — suggestions must never fail a refresh
+        return None
+    finally:
+        runtime_llm.reset_generation_options(token)
+    text_value = (raw or "").strip()
+    if text_value.startswith("```"):
+        text_value = re.sub(r"^```(?:json)?\s*", "", text_value)
+        text_value = re.sub(r"\s*```$", "", text_value)
+    try:
+        parsed = json.loads(text_value)
+    except ValueError:
+        start, end = text_value.find("["), text_value.rfind("]")
+        if start == -1 or end <= start:
+            return None
+        try:
+            parsed = json.loads(text_value[start : end + 1])
+        except ValueError:
+            return None
+    if not isinstance(parsed, list):
+        return None
+    out: list[dict[str, Any]] = []
+    for item in parsed[:limit]:
+        if not isinstance(item, dict):
+            continue
+        query = _clean_name(item.get("query"))
+        label = _clean_name(item.get("label")) or query[:42]
+        if not query:
+            continue
+        out.append(
+            {
+                "label": label[:60],
+                "query": query[:160],
+                "kind": "llm",
+                "why": _clean_name(item.get("why"))[:120],
+            }
+        )
+    return out or None
+
+
 async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFacts:
     """Read the real data the chips are built from, in one short session.
 
@@ -1587,6 +1684,10 @@ async def chat_suggestions(
     context_reference: str | None = Query(
         None, description="Opaque reference for the surface context (optional)"
     ),
+    llm: bool = Query(
+        False,
+        description="When true, ask the configured LLM for fresh grounded chips (falls back to deterministic).",
+    ),
 ) -> JSONResponse:
     """The suggested prompts for a welcome screen, rotated per open.
 
@@ -1644,7 +1745,21 @@ async def chat_suggestions(
         pool = [dict(chip) for chip in FALLBACK_SUGGESTIONS]
         selected = pool[: max(1, min(limit, len(pool)))]
     else:
-        selected = build_suggestions(facts, surface=surface, limit=limit, offset=offset)
+        selected = None
+        if llm:
+            cs = getattr(request.app.state, "chat_services", None)
+            llm_client = getattr(cs, "llm", None) if cs is not None else None
+            if llm_client is not None:
+                try:
+                    selected = await _generate_llm_suggestions(
+                        llm_client, facts, surface=surface, limit=limit
+                    )
+                except Exception:  # noqa: BLE001 — fall back to deterministic
+                    selected = None
+        if not selected:
+            selected = build_suggestions(
+                facts, surface=surface, limit=limit, offset=offset
+            )
 
     # A rotation can only repeat when the pool is smaller than it looks
     # (one distinct chip, or a limit that covers the whole pool and the offset

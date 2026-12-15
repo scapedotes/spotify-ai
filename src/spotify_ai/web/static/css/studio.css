@@ -3360,7 +3360,14 @@ body {
 }
 
 @media (max-width: 767px) {
-  .build-info-label { display: none; }
+  .build-info-label,
+  .build-info-percent { display: none; }
+  .build-info-pill {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+    padding: var(--space-3xs);
+  }
 }
 
 @media (max-width: 767px) {

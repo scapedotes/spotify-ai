@@ -49,7 +49,7 @@
 
 const CACHE_PREFIX = 'spotify-ai-shell';
 /* v7 · campaign wave 2 (track 2 motion & mobile pwa transformation). */
-const CACHE_VERSION = '9';
+const CACHE_VERSION = '10';
 const CACHE_NAME = `${CACHE_PREFIX}-v${CACHE_VERSION}`;
 
 /* The app shell.  Every entry is a static file under /static/, so a typo
@@ -73,6 +73,7 @@ const PRECACHE_URLS = [
   '/static/js/clock.js',
   '/static/js/command-palette.js',
   '/static/js/track-actions.js',
+  '/static/js/prompt-playlist.js',
   '/static/chat.js',
   '/static/js/chat-sheet.js',
   '/static/js/connection.js',

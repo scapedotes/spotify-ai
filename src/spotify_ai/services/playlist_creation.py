@@ -406,6 +406,45 @@ def strip_quotes(text: str) -> str:
     return " ".join(normalized.split()).lower()
 
 
+async def replace_playlist_tracks(
+    client_or_token: httpx.AsyncClient | str | None,
+    playlist_id: str,
+    track_uris: Sequence[str],
+) -> dict[str, Any]:
+    """Replace a playlist's tracks with *track_uris* (up to 100).
+
+    Used by the prompted-playlist "Refine" flow: one PUT replaces the whole
+    playlist, so removed tracks really disappear instead of accumulating.
+    """
+    spotify = _caller(client_or_token)
+    if spotify is None:
+        return no_token_error()
+    clean = [uri for uri in track_uris if isinstance(uri, str) and uri][:TRACK_CHUNK]
+    try:
+        response = await spotify.client.put(
+            f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks",
+            headers=spotify.headers,
+            json={"uris": clean},
+        )
+    except httpx.HTTPError as exc:
+        return {
+            "ok": False,
+            "error": {
+                "reason": REASON_SPOTIFY_STATUS,
+                "status": 502,
+                "endpoint": f"/playlists/{playlist_id}/tracks",
+                "detail": str(exc)[:BODY_EXCERPT_LIMIT],
+            },
+        }
+    if response.status_code not in (200, 201):
+        return status_error(response, f"/playlists/{playlist_id}/tracks")
+    try:
+        snapshot = response.json().get("snapshot_id")
+    except ValueError:
+        snapshot = None
+    return {"ok": True, "snapshot_id": snapshot, "count": len(clean), "uris": clean}
+
+
 async def find_track_uris(
     names: Sequence[Any],
     db: AsyncSession,

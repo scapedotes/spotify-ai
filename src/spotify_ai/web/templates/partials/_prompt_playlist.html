@@ -1,0 +1,67 @@
+{# v5 · Prompted Playlist studio — heavy-reasoning playlist builder with
+   refine loop, LLM prompt ideas and Hindsight learning. #}
+<section class="prompt-playlist-panel"
+         data-chat-role="prompt-playlist-panel"
+         aria-label="Prompted Playlist"
+         hidden>
+  <div class="prompt-playlist-head">
+    <div class="prompt-playlist-heading">
+      <strong>Prompted Playlist</strong>
+      <span class="prompt-playlist-sub">Heavy reasoning · listening history + Hindsight memory</span>
+    </div>
+    <button type="button" class="prompt-playlist-close" data-prompt-playlist-close aria-label="Close prompted playlist">&times;</button>
+  </div>
+
+  <label class="prompt-playlist-label" for="prompt-playlist-input">
+    <span class="ui-visually-hidden">Describe your playlist</span>
+    <textarea id="prompt-playlist-input"
+              class="prompt-playlist-input"
+              data-prompt-playlist-input
+              rows="4"
+              maxlength="2000"
+              placeholder="Describe your perfect playlist in as much detail as you want. Music, mood, era, artists, sequencing, exclusions…"></textarea>
+  </label>
+
+  <div class="prompt-playlist-suggestions">
+    <div class="prompt-playlist-suggestions-head">
+      <span>Ideas for your playlist — from your listening and memory</span>
+      <button type="button" class="prompt-playlist-refresh" data-prompt-playlist-suggest-refresh>Refresh ideas</button>
+    </div>
+    <div class="prompt-playlist-chips" data-prompt-playlist-chips aria-live="polite"></div>
+  </div>
+
+  <div class="prompt-playlist-actions">
+    <button type="button" class="ui-btn ui-btn-primary" data-prompt-playlist-create>
+      Generate &amp; create playlist
+    </button>
+    <span class="prompt-playlist-status" data-prompt-playlist-status role="status" aria-live="polite"></span>
+  </div>
+
+  <div class="prompt-playlist-result" data-prompt-playlist-result hidden>
+    <div class="prompt-playlist-result-head">
+      <strong data-prompt-playlist-name></strong>
+      <a class="prompt-playlist-link" data-prompt-playlist-link target="_blank" rel="noopener" hidden>Open in Spotify &#8599;</a>
+    </div>
+    <p class="prompt-playlist-strategy" data-prompt-playlist-strategy></p>
+    <details class="prompt-playlist-reasoning" open>
+      <summary>Reasoning &amp; track notes</summary>
+      <p data-prompt-playlist-reasoning></p>
+      <p class="prompt-playlist-changes" data-prompt-playlist-changes hidden></p>
+    </details>
+    <ol class="prompt-playlist-tracks" data-prompt-playlist-tracks></ol>
+    <p class="prompt-playlist-note" data-prompt-playlist-note hidden></p>
+    <form class="prompt-playlist-refine" data-prompt-playlist-refine-form hidden>
+      <label class="prompt-playlist-label">
+        <span>Refine this playlist</span>
+        <input type="text"
+               class="prompt-playlist-refine-input"
+               data-prompt-playlist-refine-input
+               maxlength="1000"
+               placeholder="e.g. make every third song a recent release, remove slow tracks, add more 80s…">
+      </label>
+      <button type="submit" class="ui-btn ui-btn-secondary" data-prompt-playlist-refine-btn>
+        Refine playlist
+      </button>
+    </form>
+  </div>
+</section>

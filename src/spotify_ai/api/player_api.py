@@ -51,7 +51,12 @@ from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.scorer import score_memory_text
 from spotify_ai.db.models import SavedTrack, Track, TrackFeatures
 from spotify_ai.db.session import async_session_factory, get_db
-from spotify_ai.services import playback, playlist_creation, spotify_scopes
+from spotify_ai.services import (
+    playback,
+    playlist_creation,
+    prompt_playlist,
+    spotify_scopes,
+)
 from spotify_ai.services.playback import ConnectPlaybackClient, PlaybackState
 from spotify_ai.services.spotify_service import SPOTIFY_API_BASE
 from spotify_ai.web.player_routes import (
@@ -778,6 +783,22 @@ class CreatePlaylistRequest(BaseModel):
     uris: list[str] = Field(default_factory=list, max_length=100)
 
 
+class PromptPlaylistRequest(BaseModel):
+    """v5 · build a playlist from a natural-language prompt."""
+
+    prompt: str = Field(min_length=5, max_length=2000)
+    create: bool = True
+    previous_tracks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RefinePlaylistRequest(BaseModel):
+    """v5 · refine an existing prompted playlist with new instructions."""
+
+    prompt: str = Field(default="", max_length=2000)
+    instruction: str = Field(min_length=2, max_length=1000)
+    previous_tracks: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class AddPlaylistTracksRequest(BaseModel):
     uris: list[str] = Field(default_factory=list, max_length=100)
     uri: str | None = Field(default=None, max_length=256)
@@ -1090,6 +1111,169 @@ async def create_owner_playlist(
         rule="playlist created via player",
     )
     return {"ok": True, "playlist": created}
+
+
+def _prompt_playlist_llm(request: Request) -> Any:
+    cs = getattr(request.app.state, "chat_services", None)
+    return getattr(cs, "llm", None) if cs is not None else None
+
+
+@router.get("/api/spotify/playlists/prompt/examples")
+async def prompted_playlist_examples(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """LLM-generated prompt suggestions for the Prompted Playlist panel."""
+    llm = _prompt_playlist_llm(request)
+    if llm is None:
+        return {"examples": list(prompt_playlist._EXAMPLES_FALLBACK)}
+    examples = await prompt_playlist.generate_prompt_examples(llm, db)
+    return {"examples": examples}
+
+
+@router.post("/api/spotify/playlists/prompt")
+async def create_prompted_playlist(
+    request: Request,
+    body: PromptPlaylistRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Generate a heavily-reasoned playlist from a prompt and create it."""
+    llm = _prompt_playlist_llm(request)
+    if llm is None:
+        return _error(
+            503,
+            "No LLM rail is configured yet — connect a model in Settings.",
+            reason="no_llm",
+        )
+    plan = await prompt_playlist.generate_plan(
+        llm,
+        prompt=body.prompt,
+        db=db,
+        token=access.token,
+    )
+    if not plan.get("ok"):
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": False,
+                "error": {
+                    "reason": plan.get("reason") or "generation_failed",
+                    "detail": plan.get("detail") or "Could not generate a playlist",
+                },
+            },
+        )
+
+    created: dict[str, Any] | None = None
+    create_error: dict[str, Any] | None = None
+    if body.create and plan.get("uris"):
+        created = await playlist_creation.create_playlist(
+            access.token or "",
+            name=plan["name"],
+            description=plan["description"],
+            track_uris=plan["uris"],
+        )
+        if not created.get("ok"):
+            create_error = created.get("error") or {
+                "reason": "spotify_status",
+                "detail": "Could not create the playlist",
+            }
+        else:
+            note = (
+                f"Prompted playlist '{created.get('name') or plan['name']}' "
+                f"({plan['resolved_count']} tracks) requested with: "
+                f"{body.prompt.strip()[:280]}. Strategy: {plan.get('strategy', '')[:300]}"
+            )
+            await _mirror_taste_signal(
+                _memory_store_from(request),
+                note,
+                rule="prompted playlist",
+            )
+    elif body.create and not plan.get("uris"):
+        create_error = {
+            "reason": "no_resolved_tracks",
+            "detail": "No suggested track could be matched to Spotify.",
+        }
+
+    return {
+        "ok": created is not None and bool(created.get("ok")),
+        "plan": plan,
+        "created": bool(created and created.get("ok")),
+        "playlist": created if created and created.get("ok") else None,
+        "create_error": create_error,
+    }
+
+
+@router.post("/api/spotify/playlists/{playlist_id}/refine")
+async def refine_prompted_playlist(
+    playlist_id: str,
+    request: Request,
+    body: RefinePlaylistRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Refine a prompted playlist with heavier reasoning and replace its tracks."""
+    llm = _prompt_playlist_llm(request)
+    if llm is None:
+        return _error(
+            503,
+            "No LLM rail is configured yet — connect a model in Settings.",
+            reason="no_llm",
+        )
+    clean_pid = _normalise_playlist_id(playlist_id)
+    if not clean_pid:
+        return _error(422, "Invalid playlist id", reason="bad_parameters")
+
+    previous = list(body.previous_tracks)
+    if not previous and access.token:
+        previous = await prompt_playlist.fetch_playlist_tracks(access.token, clean_pid)
+    plan = await prompt_playlist.generate_plan(
+        llm,
+        prompt=body.prompt or "Refine this playlist",
+        db=db,
+        token=access.token,
+        refinement=body.instruction,
+        previous_tracks=previous,
+    )
+    if not plan.get("ok"):
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": False,
+                "error": {
+                    "reason": plan.get("reason") or "generation_failed",
+                    "detail": plan.get("detail") or "Could not refine the playlist",
+                },
+            },
+        )
+
+    updated = await playlist_creation.replace_playlist_tracks(
+        access.token or "", clean_pid, plan["uris"]
+    )
+    update_error: dict[str, Any] | None = None
+    if updated.get("ok"):
+        note = (
+            f"Refined prompted playlist {clean_pid} with: {body.instruction.strip()[:280]}. "
+            f"Now {plan['resolved_count']} tracks. Changes: {plan.get('changes', '')[:300]}"
+        )
+        await _mirror_taste_signal(
+            _memory_store_from(request),
+            note,
+            rule="prompted playlist refine",
+        )
+    else:
+        update_error = updated.get("error") or {
+            "reason": "spotify_status",
+            "detail": "Could not update the playlist",
+        }
+    return {
+        "ok": bool(updated.get("ok")),
+        "plan": plan,
+        "updated": bool(updated.get("ok")),
+        "playlist_id": clean_pid,
+        "url": f"https://open.spotify.com/playlist/{clean_pid}",
+        "update_error": update_error,
+    }
 
 
 @router.post("/api/spotify/playlists/{playlist_id}/tracks")

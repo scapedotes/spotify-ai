@@ -1897,3 +1897,410 @@
 .chat-player-preview-badge {
   letter-spacing: 0.04em;
 }
+
+/* =========================================================================
+   v5 · Chatbox overhaul — room to read, write and scroll
+   ========================================================================= */
+
+body[data-chat-page="true"] #ingest-health-banner,
+body[data-chat-page="true"] .ui-connection-status {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-layout {
+  max-width: 76rem;
+  padding-inline: var(--space-md);
+}
+
+body[data-chat-page="true"] .chat-railbar {
+  gap: var(--space-3xs);
+  padding: var(--space-2xs) 0 var(--space-xs);
+}
+
+/* The composer already shows the active model as a pill; hiding the duplicate
+   caption frees vertical room for the transcript. */
+body[data-chat-page="true"] .chat-railbar-meta {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-messages {
+  padding: var(--space-lg) var(--space-2xs) var(--space-md);
+  gap: var(--space-lg);
+  scrollbar-width: thin;
+}
+
+.chat-msg {
+  max-width: 88%;
+}
+
+.chat-msg.assistant {
+  max-width: min(100%, 64rem);
+}
+
+.chat-msg-content {
+  line-height: 1.68;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.chat-msg-content p,
+.chat-msg-content li {
+  overflow-wrap: anywhere;
+}
+
+.chat-messages::-webkit-scrollbar {
+  width: 10px;
+}
+
+.chat-messages::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.chat-composer {
+  padding-top: var(--space-xs);
+}
+
+.chat-composer-field {
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+}
+
+.chat-input,
+body #chat-input,
+body .chat-composer textarea {
+  min-height: 64px;
+  min-block-size: 64px;
+  max-height: 280px;
+  padding: var(--space-xs) 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.chat-composer-tools {
+  gap: var(--space-2xs);
+}
+
+.chat-composer-playlist-btn {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--border-color));
+  color: var(--color-accent);
+}
+
+.chat-composer-playlist-btn:hover {
+  background: var(--color-accent-dim);
+  color: var(--color-accent);
+}
+
+@media (max-width: 767px) {
+  body[data-chat-page="true"] .chat-layout {
+    padding-inline: var(--space-xs);
+  }
+  .chat-msg {
+    max-width: 94%;
+  }
+  .chat-msg.assistant {
+    max-width: 100%;
+  }
+  body[data-chat-page="true"] .chat-messages {
+    padding: var(--space-sm) 0 var(--space-xs);
+    gap: var(--space-md);
+  }
+  .chat-input,
+  body #chat-input,
+  body .chat-composer textarea {
+    min-height: 56px;
+    min-block-size: 56px;
+  }
+}
+
+/* ── Prompted Playlist studio ───────────────────────────────────────────── */
+.prompt-playlist-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  z-index: 1700;
+  width: min(760px, 96vw);
+  max-height: min(80vh, 760px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  overflow-y: auto;
+  padding: var(--space-lg);
+  border: var(--hairline) solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+}
+
+.prompt-playlist-panel[hidden] {
+  display: none;
+}
+
+.prompt-playlist-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.prompt-playlist-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prompt-playlist-heading strong {
+  font-size: var(--font-size-lg);
+}
+
+.prompt-playlist-sub {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xl);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.prompt-playlist-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-input {
+  width: 100%;
+  min-height: 130px;
+  padding: var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.prompt-playlist-input:focus,
+.prompt-playlist-refine-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-dim);
+}
+
+.prompt-playlist-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.prompt-playlist-suggestions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-refresh {
+  min-height: 36px;
+  padding: var(--space-3xs) var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.prompt-playlist-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.prompt-playlist-chip {
+  min-height: 40px;
+  padding: var(--space-2xs) var(--space-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.prompt-playlist-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--color-accent-dim);
+}
+
+.prompt-playlist-chips-loading {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.prompt-playlist-status {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.prompt-playlist-status[data-tone="error"] {
+  color: var(--color-danger);
+}
+
+.prompt-playlist-status[data-tone="ok"] {
+  color: var(--color-accent);
+}
+
+.prompt-playlist-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.prompt-playlist-result[hidden] {
+  display: none;
+}
+
+.prompt-playlist-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.prompt-playlist-link {
+  color: var(--color-accent);
+  font-size: var(--font-size-sm);
+  text-decoration: none;
+}
+
+.prompt-playlist-strategy,
+.prompt-playlist-reasoning,
+.prompt-playlist-changes,
+.prompt-playlist-note {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-note {
+  padding: var(--space-xs);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+
+.prompt-playlist-reasoning summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  margin-bottom: var(--space-2xs);
+}
+
+.prompt-playlist-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding-left: var(--space-lg);
+  font-size: var(--font-size-sm);
+}
+
+.prompt-playlist-track {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prompt-playlist-track-title {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.prompt-playlist-track.is-unresolved .prompt-playlist-track-title {
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-track-badge {
+  margin-left: var(--space-2xs);
+  padding: 1px var(--space-2xs);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-2xs);
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-track-reason {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.prompt-playlist-refine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.prompt-playlist-refine[hidden] {
+  display: none;
+}
+
+.prompt-playlist-refine-input {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2xs) var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+@media (max-width: 767px) {
+  .prompt-playlist-panel {
+    left: 0;
+    right: 0;
+    bottom: calc(var(--tabbar-height, 64px) + 8px);
+    width: 100%;
+    max-height: 82dvh;
+    transform: none;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding: var(--space-md);
+  }
+}

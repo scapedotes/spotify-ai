@@ -121,6 +121,7 @@
        so it also covers rows an HTMX fragment or a script adds later. #}
   <script src="/static/js/deep-link.js" defer></script>
   <script src="/static/js/track-actions.js" defer></script>
+  <script src="/static/js/prompt-playlist.js" defer></script>
   {# F-1 · the chat is a layer, so its engine loads on every page, not only on
        /chat.  ``chat.js`` binds to every ``[data-chat-surface]`` it finds —
        the shell's sheet, or the page-shaped surface on /chat — and is inert
@@ -430,7 +431,7 @@
         {% set _build = build_info() %}
         <div class="app-header-actions">
           <details class="build-info" data-testid="build-info">
-            <summary class="build-info-pill" title="Build, roadmap and last-updated status">
+            <summary class="build-info-pill" title="Build, roadmap and last-updated status" aria-label="Build, roadmap and last-updated status">
               <span class="build-info-icon" aria-hidden="true">&#9202;</span>
               <span class="build-info-label">{{ _build.updated_label or "Build info" }}</span>
               <span class="build-info-percent">Roadmap {{ _build.percent }}%</span>

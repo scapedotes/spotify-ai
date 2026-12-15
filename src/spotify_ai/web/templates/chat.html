@@ -185,6 +185,7 @@
      is the same element and the same state on every chat surface (page and
      sheet), so a track started in the sheet is still controlled after the sheet
      closes.  L2 owns this file: move the include, never drop it. #}
+  {% include "partials/_prompt_playlist.html" %}
   {% include "partials/_chat_followups.html" %}
   {% include "partials/_chat_player.html" %}
 
@@ -230,6 +231,7 @@
           >+</button>
           <div class="chat-plus-menu" id="chat-plus-menu" data-chat-role="plus-menu" role="menu" hidden>
             <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="create-playlist">Create playlist</button>
+            <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="prompt-playlist" data-prompt-playlist-open>Prompt playlist</button>
             <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="play-something">Play something</button>
             <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="paste-link">Paste a Spotify link</button>
             <button type="button" role="menuitem" class="chat-plus-item" data-chat-menu="switch-model">Switch model</button>
@@ -270,6 +272,12 @@
           data-testid="chat-model-pill"
           aria-label="Change the model answering this chat"
         >deployment default</button>
+        <button
+          type="button"
+          class="chat-composer-controls-btn chat-composer-playlist-btn"
+          data-prompt-playlist-open
+          aria-label="Open Prompted Playlist"
+          title="Prompted Playlist — create with heavy reasoning">&#9834; Prompt Playlist</button>
         <button
           type="button"
           class="chat-composer-controls-btn"

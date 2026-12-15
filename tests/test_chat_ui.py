@@ -200,7 +200,7 @@ class TestChatJsRenderPaths:
 
     def test_the_composer_grows_and_handles_both_enter_shortcuts(self) -> None:
         assert "updateInputHeight" in CHAT_JS
-        assert "lineHeight * 6" in CHAT_JS
+        assert "lineHeight * 12" in CHAT_JS
         assert "event.metaKey || event.ctrlKey" in CHAT_JS
         assert "event.shiftKey" in CHAT_JS
 

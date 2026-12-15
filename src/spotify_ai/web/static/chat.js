@@ -2295,7 +2295,7 @@
      * the document and is honest, so a network hiccup must not empty the
      * welcome.  The state attribute records what happened for the tests.
      */
-    function loadSuggestions() {
+    function loadSuggestions(useLlm) {
       if (!suggestionsEl) return Promise.resolve(null);
       // The chips belong to the welcome; a transcript with turns has no place
       // to put them.  Each activation re-asks so two opens differ (the server
@@ -2311,7 +2311,8 @@
         "&limit=" +
         SUGGESTION_LIMIT +
         "&session_id=" +
-        encodeURIComponent(state.threadId || "");
+        encodeURIComponent(state.threadId || "") +
+        (useLlm ? "&llm=1" : "");
       return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
@@ -2379,7 +2380,7 @@
       return payload;
     }
 
-    function loadFollowups(force) {
+    function loadFollowups(force, useLlm) {
       if (!followupsEl || !followupChips) return Promise.resolve(null);
       if (!force && !messagesEl.querySelector(".chat-msg")) {
         followupsEl.hidden = true;
@@ -2400,10 +2401,12 @@
           "context_reference=" + encodeURIComponent(state.context.reference || "")
         );
       }
+      if (useLlm) params.push("llm=1");
       var url =
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
         "?" +
         params.join("&");
+      if (followupsRefresh) followupsRefresh.disabled = true;
       return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
@@ -2411,10 +2414,12 @@
         })
         .then(function (payload) {
           state.followupLoading = false;
+          if (followupsRefresh) followupsRefresh.disabled = false;
           return renderFollowups(payload);
         })
         .catch(function () {
           state.followupLoading = false;
+          if (followupsRefresh) followupsRefresh.disabled = false;
           return null;
         });
     }
@@ -3202,13 +3207,16 @@
       suggestionsRefresh.addEventListener("click", function () {
         if (!suggestionsEl) return;
         if (messagesEl.querySelector(".chat-welcome")) {
-          loadSuggestions();
+          suggestionsRefresh.disabled = true;
+          loadSuggestions(true).then(function () {
+            suggestionsRefresh.disabled = false;
+          });
         }
       });
     }
     if (followupsRefresh) {
       followupsRefresh.addEventListener("click", function () {
-        loadFollowups(true);
+        loadFollowups(true, true);
       });
     }
     if (slashMenu) {
@@ -3240,8 +3248,8 @@
       input.style.height = "auto";
       // L2 · grow to ~6 rows, then scroll.  Measured from the computed line
       // height so a theme that changes the type scale does not clip the field.
-      var lineHeight = parseFloat(window.getComputedStyle(input).lineHeight) || 22;
-      var max = Math.round(lineHeight * 6);
+      var lineHeight = parseFloat(window.getComputedStyle(input).lineHeight) || 24;
+      var max = Math.round(lineHeight * 12);
       input.style.height = Math.min(input.scrollHeight, max) + "px";
     }
 
