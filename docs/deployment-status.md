@@ -372,3 +372,27 @@ uv run python smoke/test_deployed.py --tag $(git rev-parse --short HEAD)
 A deploy-only change (an env var, a flag such as the egress fix above) does not need a rebuild:
 `gcloud run services update spotify-ai --region europe-north2 <flag>` creates a revision on the same
 image, and the smoke test's tag check then passes unchanged.
+
+## Live topology (updated 2026-12-15)
+
+The 2026-12-15 release (`master` @ `e8b3bd6`) is what is running now; the Cloud Run notes above
+describe the retired GCP deployment.
+
+| Surface | Serves | How to update |
+|---|---|---|
+| `https://spotrecap.com` | WSL app on `127.0.0.1:8765` via the `spotrecap-tunnel` reverse tunnel (EC2 `:8081` → `:8765`) | the WSL checkout is the source of truth; restart the `:8765` process after a pull |
+| `https://spotrecap.cloud` | onecom VPS (`164.37.124.101`, `cloud-server-10763069`), Traefik → `127.0.0.1:8770`, systemd **user** unit `spotify-ai.service`, checkout `/home/ubuntu/repos/my-repo` | `git pull --ff-only origin master && systemctl --user restart spotify-ai.service` from the VPS |
+| WSL local app | systemd system unit `spotrecap-local.service` → `127.0.0.1:8770` (`scripts/serve_local.sh` exports `.env`) | `sudo systemctl restart spotrecap-local` |
+
+Verified this release: both public `/health` endpoints return `{"status":"ok","db_available":true,
+"ai_available":true}`, `/chat` on both carries the new focus/verbose controls, and
+`/discover/liked` returns 200. The VPS pull was fast-forwarded from `51b36b9` to `e8b3bd6`; local
+uncommitted VPS work was preserved in a `git stash` named `pre-deploy local tree …`.
+
+**Blocked:** the Appwrite project `69e55525003b3a548682` answers HTTP 402 `team_read_only`, so the
+`spotify-oauth` function could not be redeployed with the token/PKCE permission fix (`e8b3bd6` is in
+the repo; `spotify-oauth-function/main.py` is the fixed source). Until the Appwrite organisation
+becomes writable again, the live broker keeps the old public collection permissions and the app
+cannot persist refreshed Spotify tokens. Redeploy with the procedure in the
+`appwrite-spotify-broker` skill once billing is restored.
+
