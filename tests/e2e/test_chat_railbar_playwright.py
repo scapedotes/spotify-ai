@@ -38,7 +38,7 @@ BASE_URL = "http://localhost:8765"
 
 pytestmark = pytest.mark.e2e
 
-RAILS = ("litellm", "opencode_go", "9router")
+RAILS = ("litellm", "opencode_go", "9router", "agy", "hermes", "google", "deepseek")
 STATUSES = {"ok", "auth", "unreachable", "error"}
 
 
@@ -118,9 +118,9 @@ class TestRailChips:
     ) -> None:
         _open(page)
         chips = page.locator('[data-chat-role="rail-chip"]')
-        assert chips.count() == 3
+        assert chips.count() == len(RAILS)
         assert [
-            chips.nth(index).get_attribute("data-rail") for index in range(3)
+            chips.nth(index).get_attribute("data-rail") for index in range(len(RAILS))
         ] == list(RAILS)
         assert errors == []
 

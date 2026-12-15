@@ -57,6 +57,16 @@ export_if_set LLM_BACKGROUND_MODEL
 export_if_set LLM_BACKGROUND_API_KEY
 export_if_set HINDSIGHT_URL
 export_if_set HINDSIGHT_BANK
+# Provider rail credentials, shared with the Hermes agent environment.
+export_if_set OPENCODE_GO_API_KEY
+export_if_set OPENCODE_API_KEY
+export_if_set LITELLM_API_KEY
+export_if_set NINEROUTER_KEY
+export_if_set DEEPSEEK_API_KEY
+export_if_set HERMES_API_SERVER_KEY
+export_if_set API_SERVER_KEY
+export_if_set GOOGLE_APPLICATION_CREDENTIALS
+export_if_set VERTEX_CREDENTIALS_PATH
 
 cd "$ROOT"
 

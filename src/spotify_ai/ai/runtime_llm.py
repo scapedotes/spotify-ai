@@ -62,6 +62,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "default_base_url": "https://opencode.ai/zen/go/v1",
         "default_model": "deepseek-v4.1-flash",
         "key_env": "OPENCODE_GO_API_KEY",
+        "key_env_aliases": ("OPENCODE_API_KEY",),
         "needs_key": True,
         "note": "OpenCode Go router (DeepSeek, GLM, and others).",
         # The OpenCode Go console requires a session header on every chat call
@@ -76,7 +77,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         # default (pinned by tests) and let a deployment override it with
         # LITELLM_BASE_URL.
         "default_base_url": _litellm_base_url(),
-        "default_model": "gemini-3.8-flash",
+        "default_model": "gemini-fast",
         "key_env": "LLM_API_KEY",
         "key_env_aliases": ("LITELLM_API_KEY", "LITELLM_MASTER_KEY"),
         "needs_key": False,
@@ -86,11 +87,31 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "label": "9Router",
         "kind": "openai_compatible",
         "default_base_url": "http://127.0.0.1:20128/v1",
-        "default_model": "vx/gemini-3.8-flash",
+        "default_model": "litellm/gemini-cascade",
         "key_env": "NINEROUTER_API_KEY",
         "key_env_aliases": ("NINEROUTER_KEY", "NINE_ROUTER_API_KEY"),
         "needs_key": True,
         "note": "9Router passthrough with the rotating Gemini pool.",
+    },
+    "agy": {
+        "label": "AGY (Antigravity)",
+        "kind": "agy",
+        "default_base_url": "agy://cli",
+        "default_model": "Gemini 4 Hydrogen (High)",
+        "key_env": "",
+        "key_env_aliases": (),
+        "needs_key": False,
+        "note": "Antigravity CLI (agy) local agent — uses the same account as the agy terminal.",
+    },
+    "hermes": {
+        "label": "Hermes Agent",
+        "kind": "openai_compatible",
+        "default_base_url": "http://127.0.0.1:8642/v1",
+        "default_model": "hermes-agent",
+        "key_env": "HERMES_API_SERVER_KEY",
+        "key_env_aliases": ("API_SERVER_KEY",),
+        "needs_key": True,
+        "note": "Local Hermes Agent OpenAI-compatible API server (gateway on :8642).",
     },
     "google": {
         "label": "Google Gemini",
@@ -211,6 +232,26 @@ def _write_state(settings: Settings, state: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _key_for(settings: Settings, provider: str) -> str:
+    """The stored/env key for *provider*, following a spec's ``key_alias``.
+
+    ``hermes`` reuses the OpenCode Go key and ``agy`` the LiteLLM key, so a
+    rail added to the header does not require a second secret.
+    """
+    spec = PROVIDERS.get(provider, {})
+    stored = _stored_key(settings, provider)
+    if stored:
+        return stored
+    env_key = _env_key(spec)
+    if env_key:
+        return env_key
+    alias = str(spec.get("key_alias") or "")
+    if alias and alias in PROVIDERS:
+        alias_spec = PROVIDERS[alias]
+        return _stored_key(settings, alias) or _env_key(alias_spec)
+    return ""
+
+
 def _stored_key(settings: Settings, provider: str) -> str:
     keys = _read_state(settings).get("keys")
     if not isinstance(keys, dict):
@@ -258,7 +299,7 @@ def list_providers(settings: Settings) -> list[dict[str, Any]]:
                 "default_model": spec["default_model"],
                 "needs_key": spec["needs_key"],
                 "note": spec["note"],
-                "has_key": bool(keys.get(name) or _env_key(spec)),
+                "has_key": bool(keys.get(name) or _key_for(settings, name)),
             }
         )
     return rows
@@ -276,7 +317,7 @@ def get_selection(settings: Settings) -> RuntimeSelection | None:
         return None
     spec = PROVIDERS[provider]
     base_url = str(raw.get("base_url") or spec["default_base_url"])
-    api_key = _stored_key(settings, provider) or _env_key(spec)
+    api_key = _key_for(settings, provider)
     return RuntimeSelection(
         provider=provider,
         model=model,
@@ -295,7 +336,7 @@ def provider_key(settings: Settings, provider: str) -> str:
     spec = PROVIDERS.get(provider)
     if spec is None:
         return ""
-    return _stored_key(settings, provider) or _env_key(spec)
+    return _key_for(settings, provider)
 
 
 def set_selection(
@@ -466,7 +507,7 @@ def selection_from_request(
         provider=provider,
         model=model,
         base_url=base_url or spec["default_base_url"],
-        api_key=_stored_key(settings, provider) or _env_key(spec),
+        api_key=_key_for(settings, provider),
         extra_headers=dict(spec.get("default_headers") or {}),
     )
 
@@ -508,6 +549,16 @@ def apply_to_config(
             }
         )
         return merged
+    if selection.kind == "agy":
+        merged.update(
+            {
+                "provider": "agy",
+                "model": selection.model,
+                "model_id": selection.model,
+                "label": selection.provider,
+            }
+        )
+        return merged
     merged.update(
         {
             "provider": "openai_compatible",
@@ -517,7 +568,10 @@ def apply_to_config(
             "model": selection.model,
             "model_id": selection.model,
             "label": selection.provider,
-            "extra_headers": dict(selection.extra_headers),
+            "extra_headers": {
+                **dict(config.get("extra_headers") or {}),
+                **dict(selection.extra_headers),
+            },
         }
     )
     return merged

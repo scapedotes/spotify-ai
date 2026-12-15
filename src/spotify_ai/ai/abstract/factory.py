@@ -21,6 +21,7 @@ from spotify_ai.ai.abstract.openai_compatible import (
     OpenAICompatibleClient,
     OpenAICompatibleConfig,
 )
+from spotify_ai.ai.abstract.agy_cli import AgyCLIClient, AgyConfig
 
 
 class LLMClientFactory:
@@ -44,6 +45,8 @@ class LLMClientFactory:
             "opencode_go": "openai_compatible",
             "opencode-go": "openai_compatible",
             "openai": "openai_compatible",
+            "agy": "agy_cli",
+            "antigravity": "agy_cli",
         }
         return _ALIASES.get(provider.lower(), provider.lower())
 
@@ -102,6 +105,12 @@ class LLMClientFactory:
                 api_key=config_dict.get("api_key", ""),
                 model_id=config_dict.get("model_id", ""),
             )
+        elif provider == "agy_cli":
+            return AgyConfig(
+                model_id=config_dict.get("model_id", ""),
+                agy_bin=config_dict.get("agy_bin", ""),
+                timeout=config_dict.get("timeout", 0.0),
+            )
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")
 
@@ -123,5 +132,7 @@ class LLMClientFactory:
             return GoogleGenAIClient(config_dict)
         elif provider == "openai_compatible":
             return OpenAICompatibleClient(config_dict)
+        elif provider == "agy_cli":
+            return AgyCLIClient(config_dict)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")

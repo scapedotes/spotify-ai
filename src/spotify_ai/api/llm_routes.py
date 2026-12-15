@@ -39,6 +39,8 @@ RAIL_PROVIDERS: tuple[str, ...] = (
     "litellm",
     "opencode_go",
     "9router",
+    "agy",
+    "hermes",
     "google",
     "deepseek",
 )
@@ -95,6 +97,15 @@ MODEL_CATALOG: dict[str, tuple[str, ...]] = {
         "litellm/gemini-cascade",
         "ocg/deepseek-v4-flash",
     ),
+    "agy": (
+        "Gemini 4 Hydrogen (High)",
+        "Gemini 4 Hydrogen (Medium)",
+        "Gemini 4 Neon (High)",
+        "Gemini 4 Carbon (High)",
+        "Claude Sonnet 5.5 (High)",
+        "Claude Opus 5.5 (High)",
+    ),
+    "hermes": ("hermes-agent",),
     "google": ("gemini-2.5-flash", "gemini-2.5-pro"),
     "deepseek": ("deepseek-chat", "deepseek-reasoner"),
     "vertex_ai": ("gemini-2.5-flash",),
@@ -108,6 +119,7 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
     "mimo-v2.6-flash": "MiMo v2.6 Flash (Hermes fallback)",
     "gemini-3.8-flash": "Google Gemini 3.8 Flash",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "hermes/deepseek-v4.1-flash": "Hermes DeepSeek V4.1 Flash",
     "gemini-4-argon": "Gemini 4 Argon",
     "gemini-4-carbon": "Gemini 4 Carbon",
     "gemini-3.8-proxy": "Gemini 3.8 Proxy",
@@ -185,6 +197,7 @@ _BASE_URL_ENV: dict[str, tuple[str, ...]] = {
     "opencode_go": ("OPENCODE_GO_BASE_URL",),
     "9router": ("NINEROUTER_URL",),
     "deepseek": ("DEEPSEEK_BASE_URL",),
+    "hermes": ("HERMES_URL", "HERMES_BASE_URL"),
 }
 
 _health_cache: dict[str, Any] = {"key": "", "at": 0.0, "payload": None}
@@ -471,6 +484,57 @@ async def _probe_rail(base_url: str, api_key: str) -> dict[str, Any]:
     }
 
 
+async def _probe_agy() -> dict[str, Any]:
+    """Probe the local Antigravity CLI (no HTTP endpoint to ask)."""
+    from spotify_ai.ai.abstract.agy_cli import resolve_agy_bin
+
+    agy_bin = resolve_agy_bin()
+    if not agy_bin:
+        return {
+            "status": "unreachable",
+            "ok": False,
+            "http_status": None,
+            "latency_ms": 0.0,
+            "detail": "agy CLI not installed",
+        }
+    started = time.monotonic()
+    try:
+        process = await asyncio.create_subprocess_exec(
+            agy_bin,
+            "--version",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=15.0)
+    except (OSError, asyncio.TimeoutError) as exc:
+        return {
+            "status": "unreachable",
+            "ok": False,
+            "http_status": None,
+            "latency_ms": round((time.monotonic() - started) * 1000, 1),
+            "detail": type(exc).__name__,
+        }
+    latency_ms = round((time.monotonic() - started) * 1000, 1)
+    version = stdout.decode("utf-8", "replace").strip().splitlines()
+    if process.returncode != 0:
+        return {
+            "status": "error",
+            "ok": False,
+            "http_status": None,
+            "latency_ms": latency_ms,
+            "detail": f"agy --version exited {process.returncode}",
+        }
+    label = version[0].strip() if version else "available"
+    return {
+        "status": "ok",
+        "ok": True,
+        "http_status": None,
+        "latency_ms": latency_ms,
+        "detail": f"CLI {label}",
+    }
+
+
 class SelectionRequest(BaseModel):
     """Body for ``POST /api/system/llm``."""
 
@@ -690,7 +754,9 @@ async def _compute_health_payload(
 
     probes = await asyncio.gather(
         *(
-            _probe_rail(
+            _probe_agy()
+            if row["provider"] == "agy"
+            else _probe_rail(
                 row["base_url"], runtime_llm.provider_key(settings, row["provider"])
             )
             for row in rails

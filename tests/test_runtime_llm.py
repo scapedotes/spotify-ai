@@ -360,32 +360,49 @@ class TestRailHealth:
                 "detail": "1 models",
             }
 
+        async def fake_probe_agy() -> dict[str, object]:
+            return {
+                "status": "ok",
+                "ok": True,
+                "http_status": None,
+                "latency_ms": 1.0,
+                "detail": "CLI test",
+            }
+
         monkeypatch.setattr(llm_routes, "_probe_rail", fake_probe)
+        monkeypatch.setattr(llm_routes, "_probe_agy", fake_probe_agy)
         monkeypatch.setattr(
             llm_routes, "_health_cache", {"key": "", "at": 0.0, "payload": None}
         )
         return probed
 
-    def test_reports_the_five_rails_in_display_order(
+    def test_reports_the_rails_in_display_order(
         self, client: TestClient, probed: list[str]
     ) -> None:
+        from spotify_ai.api.llm_routes import RAIL_PROVIDERS
+
         resp = client.get("/api/system/llm/health")
 
         assert resp.status_code == 200
         data = resp.json()
-        assert [rail["provider"] for rail in data["rails"]] == [
+        assert [rail["provider"] for rail in data["rails"]] == list(RAIL_PROVIDERS)
+        assert list(RAIL_PROVIDERS) == [
             "litellm",
             "opencode_go",
             "9router",
+            "agy",
+            "hermes",
             "google",
             "deepseek",
         ]
         assert all(rail["status"] == "ok" for rail in data["rails"])
         assert all(
-            rail["base_url"] for rail in data["rails"] if rail["provider"] != "google"
+            rail["base_url"]
+            for rail in data["rails"]
+            if rail["provider"] not in ("google", "agy")
         )
         assert data["cached"] is False
-        assert len(probed) == 5
+        assert len(probed) == 6
 
     def test_second_call_is_served_from_cache(
         self, client: TestClient, probed: list[str]
@@ -395,7 +412,7 @@ class TestRailHealth:
 
         assert resp.status_code == 200
         assert resp.json()["cached"] is True
-        assert len(probed) == 5  # no second fan-out
+        assert len(probed) == 6  # no second fan-out
 
     def test_never_serialises_a_key(
         self, client: TestClient, settings: Settings, probed: list[str]
@@ -429,7 +446,17 @@ class TestRailHealth:
                 "detail": "ConnectError",
             }
 
+        async def fake_probe_agy() -> dict[str, object]:
+            return {
+                "status": "unreachable",
+                "ok": False,
+                "http_status": None,
+                "latency_ms": 2.5,
+                "detail": "ConnectError",
+            }
+
         monkeypatch.setattr(llm_routes, "_probe_rail", fake_probe)
+        monkeypatch.setattr(llm_routes, "_probe_agy", fake_probe_agy)
         monkeypatch.setattr(
             llm_routes, "_health_cache", {"key": "", "at": 0.0, "payload": None}
         )
@@ -499,7 +526,15 @@ class TestModelsEndpointAndProviders:
         assert "providers" in data
         assert "current_selection" in data
 
-        expected_providers = ["litellm", "opencode_go", "9router", "google", "deepseek"]
+        expected_providers = [
+            "litellm",
+            "opencode_go",
+            "9router",
+            "agy",
+            "hermes",
+            "google",
+            "deepseek",
+        ]
         assert data["providers"] == expected_providers
 
         # Ensure all 5 providers have models listed
