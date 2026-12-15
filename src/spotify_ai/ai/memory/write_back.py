@@ -254,11 +254,28 @@ def worth_remembering_from_ingest(result: Mapping[str, Any]) -> list[Candidate]:
         if count <= 0:
             continue
         noun = _plural(count)
+        mem_text = f"You {sentence.format(n=noun)} (Spotify sync)."
+        if category == "liked_songs":
+            recent_saves = summary.get("recent_saves")
+            if isinstance(recent_saves, list) and recent_saves:
+                named = [
+                    f"{s.get('name')} by {s.get('artist')}"
+                    if s.get("artist")
+                    else str(s.get("name"))
+                    for s in recent_saves[:6]
+                    if isinstance(s, Mapping) and s.get("name")
+                ]
+                if named:
+                    mem_text = (
+                        f"You {sentence.format(n=noun)} (Spotify sync): "
+                        + ", ".join(named)
+                        + "."
+                    )
         candidates.append(
             Candidate(
                 source=MemorySource.INGEST,
                 memory_type="observation",
-                memory_text=f"You {sentence.format(n=noun)} (Spotify sync).",
+                memory_text=mem_text,
                 confidence=INGEST_CONFIDENCE,
                 rule=rule,
                 note=(

@@ -654,59 +654,99 @@ class SpotifyIngestService:
             return cls._no_token(db, "liked_songs")
 
         max_items = min(limit, MAX_LIKED_ITEMS) if limit else MAX_LIKED_ITEMS
+        existing_total = db.execute(select(func.count(SavedTrack.id))).scalar() or 0
+        incremental = existing_total > 0 and limit == 0
+
+        fetched: list[dict[str, Any]] = []
+        inserted = 0
+        skipped = 0
+        recent_saves: list[dict[str, str]] = []
+        position = 0
+
         try:
             with httpx.Client(timeout=20.0) as client:
-                fetched = cls._paged(
-                    client,
-                    f"{SPOTIFY_API}/me/tracks",
-                    token,
-                    {"limit": 50},
-                    max_items=max_items,
-                )
+                next_url: str | None = f"{SPOTIFY_API}/me/tracks"
+                next_params: dict[str, Any] | None = {"limit": 50}
+                while next_url and len(fetched) < max_items:
+                    payload = cls._get(client, next_url, token, next_params)
+                    page_items = payload.get("items") or []
+                    if not page_items:
+                        break
+                    page_inserted = 0
+                    for item in page_items:
+                        if len(fetched) >= max_items:
+                            break
+                        fetched.append(item)
+                        track_data = item.get("track") or item
+                        track_id = cls._resolve_track(db, track_data)
+                        if track_id is None:
+                            skipped += 1
+                            position += 1
+                            continue
+                        exists = db.execute(
+                            select(SavedTrack.id).where(SavedTrack.track_id == track_id)
+                        ).scalar_one_or_none()
+                        if exists:
+                            skipped += 1
+                            position += 1
+                            continue
+                        artist_id = db.execute(
+                            select(Track.artist_id).where(Track.id == track_id)
+                        ).scalar_one_or_none()
+                        added_ts = cls._parse_ts(item.get("added_at"))
+                        db.add(
+                            SavedTrack(
+                                track_id=track_id,
+                                added_at=added_ts,
+                                position=position,
+                            )
+                        )
+                        db.add(
+                            AppFeedback(
+                                signal="save",
+                                track_id=track_id,
+                                artist_id=artist_id,
+                                weight=1.5,
+                                source="spotify_sync",
+                                context={"source": "liked_songs"},
+                            )
+                        )
+                        if len(recent_saves) < 10 and isinstance(track_data, dict):
+                            t_name = str(track_data.get("name") or "").strip()
+                            t_artists = ", ".join(
+                                str(a.get("name") or "").strip()
+                                for a in (track_data.get("artists") or [])
+                                if isinstance(a, dict) and a.get("name")
+                            )
+                            if t_name:
+                                recent_saves.append(
+                                    {
+                                        "name": t_name,
+                                        "artist": t_artists,
+                                        "added_at": added_ts.isoformat() if added_ts else "",
+                                    }
+                                )
+                        inserted += 1
+                        page_inserted += 1
+                        position += 1
+
+                    # Spotify /me/tracks is ordered newest-first (added_at DESC).
+                    # On incremental syncs, stop as soon as a full page has zero
+                    # new saves instead of crawling all 5,000 tracks every 30 min.
+                    if incremental and page_inserted == 0:
+                        break
+                    next_url = payload.get("next")
+                    next_params = None
+                    if next_url and len(fetched) < max_items:
+                        time.sleep(PAGE_SLEEP_SECONDS)
         except Exception as exc:  # noqa: BLE001 — reported, not raised
             state = cls._state(db, "liked_songs")
             cls._finish_state(state, "error", error=str(exc)[:500])
             cls._learning_run(
-                db, "ingest.liked", "error", 0, 0, {"error": str(exc)[:500]}
+                db, "ingest.liked", "error", len(fetched), inserted, {"error": str(exc)[:500]}
             )
             db.commit()
             return {"status": "error", "error": str(exc)[:500]}
-
-        inserted = 0
-        skipped = 0
-        for position, item in enumerate(fetched):
-            track_data = item.get("track") or item
-            track_id = cls._resolve_track(db, track_data)
-            if track_id is None:
-                skipped += 1
-                continue
-            exists = db.execute(
-                select(SavedTrack.id).where(SavedTrack.track_id == track_id)
-            ).scalar_one_or_none()
-            if exists:
-                skipped += 1
-                continue
-            artist_id = db.execute(
-                select(Track.artist_id).where(Track.id == track_id)
-            ).scalar_one_or_none()
-            db.add(
-                SavedTrack(
-                    track_id=track_id,
-                    added_at=cls._parse_ts(item.get("added_at")),
-                    position=position,
-                )
-            )
-            db.add(
-                AppFeedback(
-                    signal="save",
-                    track_id=track_id,
-                    artist_id=artist_id,
-                    weight=1.5,
-                    source="spotify_sync",
-                    context={"source": "liked_songs"},
-                )
-            )
-            inserted += 1
 
         state = cls._state(db, "liked_songs")
         cls._finish_state(
@@ -717,10 +757,11 @@ class SpotifyIngestService:
                 "last_fetched": len(fetched),
                 "inserted": inserted,
                 "skipped": skipped,
+                "incremental": incremental,
             },
         )
         cls._learning_run(
-            db, "ingest.liked", "success", len(fetched), inserted, {"skipped": skipped}
+            db, "ingest.liked", "success", len(fetched), inserted, {"skipped": skipped, "incremental": incremental}
         )
         db.commit()
         if inserted:
@@ -733,6 +774,8 @@ class SpotifyIngestService:
             "fetched": len(fetched),
             "inserted": inserted,
             "skipped": skipped,
+            "incremental": incremental,
+            "recent_saves": recent_saves,
         }
 
     @classmethod
