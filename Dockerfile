@@ -55,6 +55,8 @@ COPY --from=builder /app/.venv /app/.venv
 COPY src/ ./src/
 COPY migrations/ ./migrations/
 COPY .env.example ./.env.example
+# v0.2 · the shell's "Updated …" pill reads the campaign ledger; ship it.
+COPY PROGRESS.json ROADMAP.md CHANGELOG.md ./
 
 # Use the venv python directly; the package is imported from ./src rather than
 # installed into the venv (see --no-install-project above).

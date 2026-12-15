@@ -7,6 +7,8 @@
 .taskmaster
 *.md
 !README.md
+!ROADMAP.md
+!CHANGELOG.md
 .DS_Store
 __pycache__
 *.pyc
