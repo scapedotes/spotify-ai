@@ -32,8 +32,12 @@
     <span class="history-meta">
       <span class="badge history-time" data-history-time title="{{ play.observed_at.isoformat() }}">{{ play.observed_at_label }}</span>
       {% if play.genre %}<span class="ui-badge history-genre" data-history-genre>{{ play.genre }}</span>{% endif %}
-      <span class="ui-text-muted history-source" data-history-source>{{ play.source | source_label }}</span>
-      <span class="ui-text-muted history-platform" data-history-platform>{{ play.platform | platform_label }}</span>
+      {% set _src_lbl = play.source | source_label %}
+      {% set _plat_lbl = play.platform | platform_label %}
+      <span class="ui-text-muted history-source" data-history-source>{{ _src_lbl }}</span>
+      {% if _plat_lbl and _plat_lbl|lower != _src_lbl|lower %}
+      <span class="ui-text-muted history-platform" data-history-platform>{{ _plat_lbl }}</span>
+      {% endif %}
       {% if play.skipped %}<span class="ui-badge ui-badge-warning">skipped</span>{% endif %}
     </span>
     {{ track_actions(play) }}

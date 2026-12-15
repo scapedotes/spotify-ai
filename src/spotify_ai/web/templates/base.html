@@ -280,9 +280,9 @@
       ],
     },
   ] %}
-  {% set current = namespace(id="") %}
+  {% set current = namespace(id="", label="Analytics") %}
   {% for section in tab_sections %}
-    {% if path in section.paths %}{% set current.id = section.id %}{% endif %}
+    {% if path in section.paths %}{% set current.id = section.id %}{% set current.label = section.label %}{% endif %}
   {% endfor %}
   <div class="app-layout">
     <!-- Sidebar -->
@@ -300,7 +300,7 @@
           <path d="M126 84c0 23.2-18.8 42-42 42S42 107.2 42 84s18.8-42 42-42 42 18.8 42 42Z" fill="#121212"/>
           <path d="M84 54c-16.6 0-30 13.4-30 30s13.4 30 30 30 30-13.4 30-30-13.4-30-30-30Zm12.8 43.3c-.5.8-1.5 1.1-2.4.6-6.7-4.1-15.1-5-25.1-2.7-.9.2-1.9-.3-2.1-1.3-.2-.9.3-1.9 1.3-2.1 10.4-2.4 19.4-1.4 26.6 3 .9.5 1.1 1.6.7 2.5Zm3.4-8.2c-.6 1-1.9 1.4-2.9.8-7.7-4.7-19.5-6.1-28.6-3.3-1.1.3-2.2-.3-2.5-1.4-.3-1.1.3-2.2 1.4-2.5 10.6-3.2 23.6-1.6 32.6 3.9 1 .6 1.4 1.9.8 2.9l-.8.5Zm.3-8.5c-9.2-5.5-24.4-6-32.4-3.3-1.3.4-2.7-.3-3.1-1.6-.4-1.3.3-2.7 1.6-3.1 9.3-3 26.3-2.5 37 3.7 1.2.7 1.6 2.2.9 3.4-.7 1.2-2.2 1.6-3.4.9h-.6Z" fill="#1DB954"/>
         </svg>
-        <span class="sidebar-title">Spotify AI</span>
+        <span class="sidebar-title">SpotRecap</span>
         <button type="button"
                 class="sidebar-collapse-btn"
                 id="sidebar-collapse"
@@ -375,7 +375,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           <span>Blend</span>
         </a>
-        <a href="/system-status" class="sidebar-link {% if request.url.path == '/system-status' %}active{% endif %}" data-tooltip="System Observability & Status">
+        <a href="/system-status" class="sidebar-link dev-only-control {% if request.url.path == '/system-status' %}active{% endif %}" data-tooltip="System Observability & Status">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
           <span>Status</span>
         </a>
@@ -383,7 +383,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
           <span>Digest</span>
         </a>
-        <a href="/jobs" class="sidebar-link {% if request.url.path == '/jobs' %}active{% endif %}" data-tooltip="Every job run, with its rows in/out, cost, duration and verdict (G-6)">
+        <a href="/jobs" class="sidebar-link dev-only-control {% if request.url.path == '/jobs' %}active{% endif %}" data-tooltip="Every job run, with its rows in/out, cost, duration and verdict (G-6)">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span>Jobs</span>
         </a>
@@ -421,16 +421,16 @@
          `<header class="page-header">`, and two unnamed banner landmarks fail
          axe's landmark-unique. #}
       <div class="app-header" data-testid="app-header">
-        <a class="app-brand" href="/" aria-label="Spotify AI Analytics — home">
+        <a class="app-brand" href="/" aria-label="SpotRecap — home">
           <span class="app-brand-mark" aria-hidden="true">♪</span>
           <span class="app-brand-text">
-            <span class="app-brand-name">Spotify AI</span>
+            <span class="app-brand-name">SpotRecap</span>
             <span class="app-brand-sub">{{ current.label | default('Analytics') }}</span>
           </span>
         </a>
         {% set _build = build_info() %}
         <div class="app-header-actions">
-          <details class="build-info" data-testid="build-info">
+          <details class="build-info dev-only-control" data-testid="build-info">
             <summary class="build-info-pill" title="Build, roadmap and last-updated status" aria-label="Build, roadmap and last-updated status">
               <span class="build-info-icon" aria-hidden="true">&#9202;</span>
               <span class="build-info-label">{{ _build.updated_label or "Build info" }}</span>
@@ -454,11 +454,10 @@
                   title="Command palette (Ctrl/Cmd+K)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </button>
-          {# The debug console's one permanent affordance.  It reflects the
-             persisted toggle (``localStorage`` wins on a cold start) and opens
-             the overlay without leaving the page you are on. #}
+          {# The debug console's one permanent affordance — gated behind Developer Mode
+             (Settings -> Debug or Ctrl+Shift+D) so production views stay uncluttered. #}
           <button type="button"
-                  class="app-icon-btn app-header-debug"
+                  class="app-icon-btn app-header-debug dev-only-control"
                   id="debug-toggle"
                   data-testid="debug-toggle"
                   aria-pressed="false"
@@ -467,6 +466,16 @@
                   title="Debug console">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 9l3 3-3 3"/><path d="M12 15h6"/></svg>
           </button>
+          <form class="app-header-theme-form" method="post" action="/theme">
+            <input type="hidden" name="theme" value="{{ 'dark' if theme_resolved == 'light' else 'light' }}">
+            <input type="hidden" name="next" value="{{ request.url.path }}">
+            <button type="submit"
+                    class="app-icon-btn app-header-theme"
+                    aria-label="Switch to {{ 'dark' if theme_resolved == 'light' else 'light' }} theme"
+                    title="Switch theme">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            </button>
+          </form>
           <span id="app-ingest-pill" class="app-header-pill"
                 hx-get="/ingest-health/pill"
                 hx-trigger="load, every 60s"

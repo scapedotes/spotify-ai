@@ -238,6 +238,30 @@ def _conditional_json(request: Request, payload: dict[str, Any]) -> Response:
     return JSONResponse(status_code=200, content=payload, headers=headers)
 
 
+import time as _time
+
+_PLAYER_STATE_TTL_SECONDS = 5.0
+_SAVED_TRACKS_TTL_SECONDS = 30.0
+
+
+def _token_cache_key(token: str | None) -> str:
+    if not token:
+        return "anon"
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def _invalidate_player_state_cache(request: Request | None = None) -> None:
+    if request is not None:
+        setattr(request.app.state, "_player_state_cache", None)
+
+
+def _invalidate_saved_tracks_cache(request: Request | None = None) -> None:
+    if request is not None:
+        cache = getattr(request.app.state, "_saved_tracks_cache", None)
+        if isinstance(cache, dict):
+            cache.clear()
+
+
 @router.get(f"{BASE}/state")
 async def player_state(
     request: Request,
@@ -253,6 +277,17 @@ async def player_state(
             return refusal
     if client is None:  # pragma: no cover - token_gate already covers this
         return _error(503, "no Spotify client could be built", reason="no_token")
+    now = _time.monotonic()
+    tok_key = _token_cache_key(access.token)
+    bypass = request.query_params.get("fresh") in ("1", "true")
+    cached_state = getattr(request.app.state, "_player_state_cache", None)
+    if (
+        not bypass
+        and cached_state is not None
+        and cached_state[1] == tok_key
+        and (now - cached_state[0]) < _PLAYER_STATE_TTL_SECONDS
+    ):
+        return _conditional_json(request, cached_state[2])
     state = await run_in_threadpool(client.read_state)
     if not state.available:
         return _error(
@@ -260,7 +295,9 @@ async def player_state(
             f"the player state could not be read: {state.error}",
             reason="read_failed",
         )
-    return _conditional_json(request, state_payload(state))
+    payload = state_payload(state)
+    setattr(request.app.state, "_player_state_cache", (now, tok_key, payload))
+    return _conditional_json(request, payload)
 
 
 @router.get(f"{BASE}/devices")
@@ -676,6 +713,7 @@ async def toggle_liked_track(
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Shared canonical Liked Songs saver/remover across REST API and chat agent."""
+    _invalidate_saved_tracks_cache()
     tid = _normalise_track_id(spotify_id)
     if not tid:
         return {
@@ -818,6 +856,7 @@ def _memory_store_from(request: Request) -> Any:
 
 @router.get(f"{BASE}/saved")
 async def player_saved_tracks(
+    request: Request,
     ids: str = Query(..., description="Comma-separated Spotify track ids or URIs"),
     access: PlaybackAccess = Depends(get_playback_access),
 ) -> Any:
@@ -843,6 +882,19 @@ async def player_saved_tracks(
     if not clean_ids:
         return {"saved": {}, "source": "spotify"}
 
+    saved_cache: dict[tuple[str, tuple[str, ...]], tuple[float, dict[str, Any]]] = getattr(
+        request.app.state, "_saved_tracks_cache", None
+    )
+    if saved_cache is None:
+        saved_cache = {}
+        setattr(request.app.state, "_saved_tracks_cache", saved_cache)
+
+    cache_key = (_token_cache_key(access.token), tuple(sorted(clean_ids)))
+    now = _time.monotonic()
+    cached = saved_cache.get(cache_key)
+    if cached is not None and (now - cached[0]) < _SAVED_TRACKS_TTL_SECONDS:
+        return cached[1]
+
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(
@@ -853,14 +905,18 @@ async def player_saved_tracks(
         if resp.status_code == 200:
             flags = resp.json()
             if isinstance(flags, list) and len(flags) == len(clean_ids):
-                return {
+                result = {
                     "saved": {tid: bool(flag) for tid, flag in zip(clean_ids, flags)},
                     "source": "spotify",
                 }
+                saved_cache[cache_key] = (now, result)
+                return result
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("Spotify /me/tracks/contains fallback to local DB: %s", exc)
 
-    return {"saved": await _local_saved_map(clean_ids), "source": "local"}
+    local_result = {"saved": await _local_saved_map(clean_ids), "source": "local"}
+    saved_cache[cache_key] = (now, local_result)
+    return local_result
 
 
 @router.put(f"{BASE}/like")

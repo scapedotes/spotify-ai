@@ -42,8 +42,12 @@ ACTIONS: tuple[str, ...] = (
     "resume",
     "next",
     "previous",
+    "seek",
+    "shuffle",
+    "repeat",
     "queue",
     "transfer",
+    "devices",
     "volume",
 )
 
@@ -54,6 +58,9 @@ COMMAND_KEY: dict[str, str] = {
     "pause": "pause",
     "next": "next",
     "previous": "previous",
+    "seek": "seek",
+    "shuffle": "shuffle",
+    "repeat": "repeat",
     "transfer": "transfer",
 }
 
@@ -172,6 +179,14 @@ def action_from_text(text: str) -> str | None:
         return "next"
     # The account-level verbs come first: "transfer playback" carries both
     # "play" and "back", and queueing names no transport action at all.
+    if re.search(r"\b(?:shuffle|random order)\b", lowered):
+        return "shuffle"
+    if re.search(r"\b(?:repeat|loop)\b", lowered):
+        return "repeat"
+    if re.search(r"\b(?:seek|jump to|skip to \d)\b", lowered):
+        return "seek"
+    if re.search(r"\b(?:list devices|spotify devices|available devices|which devices)\b", lowered):
+        return "devices"
     if re.search(r"\bqueue\b", lowered):
         return "queue"
     if re.search(r"\b(?:transfer|move playback)\b", lowered) or "move it to" in lowered:
@@ -377,9 +392,23 @@ class PlaybackHandler(HandlerBase):
             )
 
         state = state_payload(getattr(result, "state", None))
+        accepted = getattr(result, "accepted", True)
+        status_code = getattr(result, "status_code", None)
+        if reason is None and accepted is False and action != "devices":
+            if status_code == 404:
+                reason = "no_device"
+            elif status_code == 429:
+                reason = "rate_limited"
+            elif status_code == 403:
+                reason = "missing_scope"
+            elif status_code == 401:
+                reason = "no_token"
+            else:
+                reason = "command_failed"
         ok = reason is None
         detail = getattr(result, "detail", "") or ""
-        artifact = {
+        devices_list = getattr(result, "devices", None)
+        artifact: dict[str, Any] = {
             "type": "player",
             "ok": ok,
             "action": action,
@@ -389,6 +418,20 @@ class PlaybackHandler(HandlerBase):
             artifact["detail"] = detail
         if reason:
             artifact["reason"] = reason
+        if devices_list is not None:
+            artifact["devices"] = devices_list
+        if not ok or reason in ("no_device", "command_failed", "rate_limited", "missing_scope", "no_token"):
+            track_uri = str(params.get("uri") or (state.get("track") or {}).get("uri") or "")
+            open_url = (
+                f"https://open.spotify.com/track/{track_uri.rsplit(':', 1)[-1]}"
+                if track_uri.startswith("spotify:track:")
+                else "https://open.spotify.com"
+            )
+            artifact["recovery"] = {
+                "open_spotify_url": open_url,
+                "settings_url": "/settings" if reason in ("no_token", "missing_scope") else None,
+                "devices": devices_list or [],
+            }
 
         return HandlerResult(
             intent=Intent.PLAYBACK_CONTROL,
@@ -462,16 +505,88 @@ class PlaybackHandler(HandlerBase):
                 except KeyError, TypeError:
                     pass
 
+        if action == "devices":
+            devices = client.read_devices()
+            dev_dicts = [
+                {
+                    "id": getattr(d, "id", None),
+                    "name": getattr(d, "name", None),
+                    "type": getattr(d, "kind", None) or getattr(d, "type", None),
+                    "is_active": bool(getattr(d, "is_active", False)),
+                    "volume_percent": getattr(d, "volume_percent", None),
+                }
+                for d in (devices or [])
+            ]
+            res = _EmptyResult(client.read_state())
+            res.devices = dev_dicts
+            res.detail = (
+                f"Found {len(dev_dicts)} Spotify Connect device(s)."
+                if dev_dicts
+                else "No active Spotify Connect devices found."
+            )
+            return res, None
+
+        if action == "seek":
+            raw_ms = params.get("position_ms")
+            if raw_ms is None:
+                raw_sec = params.get("position_seconds")
+                raw_ms = int(float(raw_sec) * 1000) if raw_sec is not None else 0
+            pos_ms = max(0, int(raw_ms))
+            return client.command(
+                "seek",
+                position_ms=pos_ms,
+                device_id=params.get("device_id") or None,
+            ), None
+
+        if action == "shuffle":
+            shuffle_val = params.get("shuffle")
+            if shuffle_val is None:
+                lowered_q = str(params.get("question") or "").lower()
+                shuffle_val = not any(w in lowered_q for w in ("off", "disable", "stop shuffle"))
+            return client.command(
+                "shuffle",
+                shuffle=bool(shuffle_val),
+                device_id=params.get("device_id") or None,
+            ), None
+
+        if action == "repeat":
+            rep = str(params.get("repeat_state") or "").strip().lower()
+            if rep not in ("track", "context", "off"):
+                lowered_q = str(params.get("question") or "").lower()
+                if "off" in lowered_q or "disable" in lowered_q:
+                    rep = "off"
+                elif "track" in lowered_q or "song" in lowered_q or "one" in lowered_q:
+                    rep = "track"
+                else:
+                    rep = "context"
+            return client.command(
+                "repeat",
+                repeat_state=rep,
+                device_id=params.get("device_id") or None,
+            ), None
+
         if action == "transfer":
             device_id = str(params.get("device_id") or "").strip()
+            devices = client.read_devices()
+            dev_dicts = [
+                {
+                    "id": getattr(d, "id", None),
+                    "name": getattr(d, "name", None),
+                    "type": getattr(d, "kind", None) or getattr(d, "type", None),
+                    "is_active": bool(getattr(d, "is_active", False)),
+                }
+                for d in (devices or [])
+            ]
             if not device_id:
-                devices = client.read_devices()
                 device_id = getattr(devices[0], "id", "") if devices else ""
             if not device_id:
-                return _EmptyResult(client.read_state()), "no_device"
-            return client.command(
+                res = _EmptyResult(client.read_state())
+                res.devices = dev_dicts
+                return res, "no_device"
+            res = client.command(
                 "transfer", device_id=device_id, start_playing=True
-            ), None
+            )
+            return res, None
 
         key = COMMAND_KEY.get(action)
         if key is None:
@@ -500,6 +615,10 @@ class PlaybackHandler(HandlerBase):
                 "is_playing": False,
                 "device": None,
                 "track": None,
+            },
+            "recovery": {
+                "open_spotify_url": "https://open.spotify.com",
+                "settings_url": "/settings" if reason in ("no_token", "missing_scope") else None,
             },
         }
         artifact.update(extra)
@@ -560,3 +679,4 @@ class _EmptyResult:
         self.detail = ""
         self.accepted = False
         self.agrees = None
+        self.devices: list[dict[str, Any]] | None = None

@@ -44,33 +44,53 @@
     ).trim();
   }
 
+  const hydratedState = new Map();
+  const inFlightIds = new Set();
+  let hydrateTimer = 0;
+
   function hydrate() {
     const buttons = Array.from(document.querySelectorAll("[data-track-save]"));
     if (!buttons.length) return;
-    const ids = [];
+    const idsToFetch = [];
     buttons.forEach((btn) => {
       const ref = trackRef(btn);
-      if (ref && !ids.includes(ref)) ids.push(ref);
+      if (!ref) return;
+      if (hydratedState.has(ref)) {
+        setId(btn, hydratedState.get(ref));
+        return;
+      }
+      if (!inFlightIds.has(ref) && !idsToFetch.includes(ref)) {
+        idsToFetch.push(ref);
+      }
     });
-    if (!ids.length) return;
+    if (!idsToFetch.length) return;
     const chunks = [];
-    for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
+    for (let i = 0; i < idsToFetch.length; i += 50) chunks.push(idsToFetch.slice(i, i + 50));
     chunks.forEach((chunk) => {
+      chunk.forEach((id) => inFlightIds.add(id));
       fetch("/api/spotify/player/saved?ids=" + encodeURIComponent(chunk.join(",")), {
         headers: { Accept: "application/json" },
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
+          chunk.forEach((id) => inFlightIds.delete(id));
           const saved = (data && data.saved) || {};
-          buttons.forEach((btn) => {
+          Object.keys(saved).forEach((k) => hydratedState.set(k, !!saved[k]));
+          document.querySelectorAll("[data-track-save]").forEach((btn) => {
             const ref = trackRef(btn);
             if (ref in saved) setId(btn, !!saved[ref]);
           });
         })
         .catch(() => {
+          chunk.forEach((id) => inFlightIds.delete(id));
           /* not connected / no token: keep the neutral save state */
         });
     });
+  }
+
+  function scheduleHydrate() {
+    window.clearTimeout(hydrateTimer);
+    hydrateTimer = window.setTimeout(hydrate, 60);
   }
 
   function saveOne(btn) {
@@ -245,9 +265,9 @@
   });
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", hydrate);
+    document.addEventListener("DOMContentLoaded", scheduleHydrate);
   } else {
-    hydrate();
+    scheduleHydrate();
   }
-  document.addEventListener("htmx:afterSwap", hydrate);
+  document.addEventListener("htmx:afterSwap", scheduleHydrate);
 })();

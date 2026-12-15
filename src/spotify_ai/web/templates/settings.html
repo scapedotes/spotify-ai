@@ -631,6 +631,26 @@
   <div class="card-body">
     <div class="settings-switch-row">
       <div class="settings-switch-copy">
+        <p class="settings-switch-label" id="settings-devmode-label">Developer mode</p>
+        <p class="settings-hint">
+          Shows the header's build/roadmap badge and debug console button. Toggle
+          anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>.
+        </p>
+      </div>
+      <button class="settings-switch" type="button" role="switch"
+              aria-checked="false" aria-labelledby="settings-devmode-label"
+              data-dev-mode-toggle data-testid="settings-devmode-switch"
+              onclick="window.SpotifyAIDevMode && window.SpotifyAIDevMode.toggle()"
+              data-state="off">
+        <span class="settings-switch-track" aria-hidden="true">
+          <span class="settings-switch-thumb"></span>
+        </span>
+        <span class="settings-switch-text" data-dev-mode-state>Off</span>
+      </button>
+    </div>
+
+    <div class="settings-switch-row">
+      <div class="settings-switch-copy">
         <p class="settings-switch-label" id="settings-debug-label">Live debug console</p>
         <p class="settings-hint">
           The same switch as the header's bug button: both faces read one value

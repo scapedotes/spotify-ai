@@ -911,7 +911,15 @@ def source_label(raw: str | None) -> str:
     name = (raw or "").strip()
     if not name:
         return ""
-    return "sample data" if name.lower() == "fixture" else name
+    lowered = name.lower()
+    _SOURCE_LABELS = {
+        "fixture": "sample data",
+        "spotify_api_sync": "Spotify",
+        "spotify_recent": "Spotify",
+        "spotify_export": "Spotify export",
+        "spotify_history": "Spotify history",
+    }
+    return _SOURCE_LABELS.get(lowered, name)
 
 
 # The template builds every sheet link through the one function above.

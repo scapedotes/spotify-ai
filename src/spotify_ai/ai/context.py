@@ -71,6 +71,79 @@ class ConversationManager:
             return list(history)
         return history[-n_last * 2 :]  # each turn = 2 messages
 
+    def get_compacted_context(
+        self,
+        session_id: str,
+        *,
+        keep_recent_turns: int = 8,
+        max_chars: int = 24000,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Return a token-safe sliding context window with automatic rolling summary.
+
+        When a conversation exceeds *keep_recent_turns* or *max_chars*, older turns
+        are compressed into a concise rolling-summary pair at the head of the window
+        so 20+ turn threads never crash on token limits while preserving key entities.
+        """
+        history = list(self._sessions.get(session_id, []))
+        total_msgs = len(history)
+        total_turns = total_msgs // 2
+        keep_msgs = max(2, keep_recent_turns * 2)
+
+        compacted = False
+        result: list[dict[str, Any]] = history
+        if total_msgs > keep_msgs:
+            older = history[:-keep_msgs]
+            recent = history[-keep_msgs:]
+            summary_lines: list[str] = []
+            for i in range(0, len(older), 2):
+                q = str(older[i].get("content", "")).strip().replace("\n", " ")[:120]
+                a = (
+                    str(older[i + 1].get("content", "")).strip().replace("\n", " ")[:140]
+                    if i + 1 < len(older)
+                    else ""
+                )
+                summary_lines.append(f"- User asked: {q} | Assistant: {a}")
+            summary_text = (
+                f"[Rolling summary of {len(older) // 2} earlier turns]\n"
+                + "\n".join(summary_lines[-14:])
+            )
+            if len(summary_text) > 3600:
+                summary_text = summary_text[:3580] + "…"
+            result = [
+                {"role": "user", "content": summary_text},
+                {
+                    "role": "assistant",
+                    "content": "Understood — I have the context from our earlier turns.",
+                },
+                *recent,
+            ]
+            compacted = True
+
+        # Enforce hard character budget (~4 chars/token)
+        while len(result) > 4 and sum(len(str(m.get("content", ""))) for m in result) > max_chars:
+            # Drop oldest non-summary turn pair
+            drop_idx = 2 if compacted and len(result) > 6 else 0
+            del result[drop_idx : drop_idx + 2]
+            compacted = True
+
+        total_chars = sum(len(str(m.get("content", ""))) for m in result)
+        est_tokens = max(1, total_chars // 4) if total_chars else 0
+        max_tokens = max(1024, max_chars // 4)
+        usage = {
+            "turns": total_turns,
+            "window_messages": len(result),
+            "estimated_tokens": est_tokens,
+            "max_tokens": max_tokens,
+            "pct": min(100, round((est_tokens / max_tokens) * 100)),
+            "compacted": compacted,
+        }
+        return result, usage
+
+    def context_usage(self, session_id: str, max_chars: int = 24000) -> dict[str, Any]:
+        """Return lightweight context-window usage stats for UI telemetry."""
+        _, usage = self.get_compacted_context(session_id, max_chars=max_chars)
+        return usage
+
     def add_turn(self, session_id: str, question: str, answer: str) -> None:
         """Record a user question and the assistant answer in memory."""
         self._sessions[session_id].append({"role": "user", "content": question})

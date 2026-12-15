@@ -46,11 +46,19 @@
         type="search"
         data-chat-role="model-search"
         data-testid="chat-model-search"
-        placeholder="Search models and providers…"
+        placeholder="Search all models and providers…"
         aria-label="Search models and providers"
         autocomplete="off"
         spellcheck="false"
       >
+      <label class="ui-chat-model-reasoning-row">
+        <span>Reasoning</span>
+        <select class="ui-select" data-chat-role="picker-reasoning" aria-label="Reasoning depth">
+          <option value="fast">Fast</option>
+          <option value="balanced" selected>Balanced</option>
+          <option value="deep">Deep</option>
+        </select>
+      </label>
     </div>
     <div
       class="ui-chat-model-options"

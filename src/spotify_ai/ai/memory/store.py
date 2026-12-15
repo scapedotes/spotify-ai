@@ -221,6 +221,31 @@ class MemoryStore:
                 session_id=session_id,
                 provenance=provenance,
             )
+            # Migration 024 · record per-memory vector & Hindsight sync state
+            # inside a nested savepoint so unit tests without the lifecycle
+            # schema never fail a memory write.
+            try:
+                async with session.begin_nested():
+                    await session.execute(
+                        text("""
+                            INSERT INTO lifecycle.hindsight_sync_state
+                                (memory_id, sync_status, vector_ready, last_synced_at, updated_at)
+                            VALUES (:mid, :status, :vready, :now, :now)
+                            ON CONFLICT (memory_id) DO UPDATE SET
+                                sync_status = EXCLUDED.sync_status,
+                                vector_ready = EXCLUDED.vector_ready,
+                                last_synced_at = EXCLUDED.last_synced_at,
+                                updated_at = EXCLUDED.updated_at
+                        """),
+                        {
+                            "mid": memory_id,
+                            "status": "synced" if vector else "pending",
+                            "vready": bool(vector),
+                            "now": now,
+                        },
+                    )
+            except Exception:  # noqa: BLE001 — fail open if migration 024 not yet applied
+                pass
             await session.commit()
             return memory_id
 

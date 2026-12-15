@@ -9,28 +9,16 @@ history (every play, track URI, audio feature, date) and grows a model of taste 
 conversation memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what
 the owner actually listens to next.
 
-> **Status — 2026-12-15 (v0.2.0, shipped).** `master` is deployed on both
-> `https://spotrecap.com` (WSL app behind the .com edge) and `https://spotrecap.cloud` (AWS EC2 +
-> RDS). The shell header carries a build pill (`⏱ Last updated · Roadmap 100%`). The 30-day KPI and
-> `get_daily_trend` now agree exactly (987/987 on production), Platform Breakdown is grouped into
-> device families, the Listening Clock toggles Local/UTC, and every chart has a compact
-> `ⓘ Query info` popover. Chat has generation controls, per-turn telemetry, slash commands,
-> Saved-to-Memory edit/undo and 7 model rails: LiteLLM, OpenCode Go, Hermes, AGY, 9Router, Google and
-> DeepSeek. OpenCode Go works again (the missing `x-opencode-session` header was the bug); Hermes and
-> AGY are wired to the installed local gateway/CLI.
+> **Status — 2026-12-15 (v0.3.0 / Focused Overhaul, live on `https://spotrecap.com`).**
+> Local WSL2 (`:8765` → `https://spotrecap.com`) now ships the complete **Chatbox Orchestrator, Hindsight Migrations & Full Spotify Control** overhaul on branch `feat/chatbox-hindsight-spotify-control`:
+> - **Chatbox & Dual-Model Picker:** Inline **Provider**, **Primary Model** (full catalog per provider), **2nd / Fallback Model** (automatic retry on failure), and **Reasoning Depth** (`Fast`/`Balanced`/`Deep`) right inside the composer on both Desktop (`1440×900`) and Mobile (`380×844`), plus searchable model picker modal and 25-turn rolling context compaction.
+> - **Full Spotify Control & Inline Cards:** 13 playback actions (`play`, `pause`, `resume`, `next`, `previous`, `seek`, `shuffle`, `repeat`, `queue`, `transfer`, `devices`, `volume_up`, `volume_down`), playlist `create`/`add_tracks`/`remove_tracks`/`reorder_tracks`, `toggle_liked_song`, and inline `.chat-spotify-card` confirmations + recovery buttons (`Select device`, `Connect Spotify`, `Open in Spotify ↗`) when Spotify rejects a command.
+> - **Hindsight Migration `024` & 3-Mode Inspector:** Idempotent `migrations/024_hindsight_memory_sync.sql` (+ non-destructive rollback) with `lifecycle.hindsight_sync_state` runtime tracking, **274/274** legacy memories backfilled with 768-dim pgvector embeddings (`0` nulls) and sentiment scores (`0` nulls), plus `Memory Vault` CRUD/Merge, `Live Log`, and 60fps Canvas `Visual Graph`.
+> - **Dynamic Now-Playing Suggestions:** `GET /api/chat/suggestions` pins live currently-playing track & active device actions on both welcome and post-turn rails.
+> - **Insights, Discovery & Latency:** Interactive Taste Drift Explorer (`/api/insights/taste-drift`), 42-cell Listening Velocity Heatmap, 5-axis Audio-Feature Radar, Smart Vibe Presets, `/recommend` history fallback, per-app TTL caching on `/api/spotify/player/state` & `/saved`, Appwrite HTTP 402 180s cooldown, and Developer Mode (`Ctrl+Shift+D`) gating.
+> - **Local vs. AWS VPS (`13.61.87.11` / `spotrecap.cloud`):** See [`audit/local-vs-vps-comparison.md`](audit/local-vs-vps-comparison.md) for the side-by-side audit, scores, and deployment upgrade plan.
 >
-> **Current audit — 26 desktop routes vs mobile (390×844):** every route renders, zero horizontal
-> overflow, zero sub-16 px inputs and zero console errors. Remaining gaps are **feature parity**, not
-> rendering: desktop exposes rail/model detail, pause/volume, model search and command palette that
-> mobile hides; chat suggestions only live on the welcome state; save/like, multi-select playlist
-> creation and Hindsight visualization are thinner than desktop. The v4 roadmap below turns those
-> observations into tracked work.
->
-> **Next:** [`ROADMAP.md`](ROADMAP.md) — **v4 Mobile Parity & Conversational Intelligence**
-> (P0 audit → P1 parity → P2 contextual suggestions → P3 playlist/saved-track studio → P4 Hindsight
-> visual graphs → P5 LLM latency/reliability → P6 deploy/QA). Historical evidence remains in
-> [`PROGRESS_REPORT.md`](PROGRESS_REPORT.md), [`HANDOVER_REPORT.md`](HANDOVER_REPORT.md) and
-> [`CRITIC_REPORT.md`](CRITIC_REPORT.md).
+> **Previous release (v0.2.0):** `master` was deployed on `https://spotrecap.cloud` (AWS EC2 + RDS) through migration `023_spotify_account.sql`. Historical evidence remains in [`PROGRESS_REPORT.md`](PROGRESS_REPORT.md), [`ROADMAP.md`](ROADMAP.md), [`HANDOVER_REPORT.md`](HANDOVER_REPORT.md), and [`CRITIC_REPORT.md`](CRITIC_REPORT.md).
 
 ## Quick start
 

@@ -187,15 +187,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "create_or_update_playlist",
         "description": (
-            "Create a new Spotify playlist or add tracks to an existing playlist_id, "
-            "returning a structured playlist card with resolved track URIs and URL."
+            "Create a new Spotify playlist, add tracks, remove tracks, or reorder tracks "
+            "in an existing playlist_id, syncing directly to Spotify."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create", "add_tracks"],
+                    "enum": ["create", "add_tracks", "remove_tracks", "reorder_tracks"],
                     "default": "create",
                 },
                 "name": {
@@ -204,6 +204,22 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 },
                 "description": {"type": "string", "default": ""},
                 "playlist_id": {"type": "string", "default": ""},
+                "range_start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "0-based start index for action=reorder_tracks",
+                },
+                "insert_before": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "0-based target index for action=reorder_tracks",
+                },
+                "range_length": {
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1,
+                    "description": "Number of consecutive tracks to move for action=reorder_tracks",
+                },
                 "tracks": {
                     "type": "array",
                     "items": {
@@ -217,14 +233,14 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                 },
             },
-            "required": ["tracks"],
         },
     },
     {
         "name": "control_playback",
         "description": (
             "Control Spotify Connect playback: play (with optional spotify uri or context_uri), "
-            "pause, resume, next, previous, queue, transfer, volume_up, or volume_down."
+            "pause, resume, next, previous, seek, shuffle, repeat, queue, transfer, devices, "
+            "volume_up, or volume_down."
         ),
         "input_schema": {
             "type": "object",
@@ -237,8 +253,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "resume",
                         "next",
                         "previous",
+                        "seek",
+                        "shuffle",
+                        "repeat",
                         "queue",
                         "transfer",
+                        "devices",
                         "volume_up",
                         "volume_down",
                     ],
@@ -246,6 +266,9 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "uri": {"type": "string", "default": ""},
                 "context_uri": {"type": "string", "default": ""},
                 "device_id": {"type": "string", "default": ""},
+                "position_ms": {"type": "integer", "minimum": 0},
+                "shuffle": {"type": "boolean"},
+                "repeat_state": {"type": "string", "enum": ["track", "context", "off"]},
                 "query": {"type": "string", "default": ""},
             },
             "required": ["action"],
@@ -263,6 +286,45 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "artist_name": {"type": "string", "default": ""},
             },
             "required": ["spotify_id_or_uri"],
+        },
+    },
+    {
+        "name": "orchestrate_app",
+        "description": (
+            "Control SpotRecap app features directly from chat: navigate to a route, "
+            "adjust /recommend Novelty/Diversity sliders, trigger a Seed Track lookup, "
+            "or update UI theme."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["navigate", "adjust_recommend", "seed_track_lookup", "set_theme"],
+                },
+                "route": {
+                    "type": "string",
+                    "description": "Target route for navigate (e.g. /recommend, /memory, /insights, /library, /explore, /visualizer, /quiz, /compatibility, /settings).",
+                },
+                "novelty": {
+                    "type": "number",
+                    "description": "Novelty slider value 0-100 for adjust_recommend.",
+                },
+                "diversity": {
+                    "type": "number",
+                    "description": "Diversity slider value 0-100 for adjust_recommend.",
+                },
+                "seed_query": {
+                    "type": "string",
+                    "description": "Track name or artist for seed_track_lookup.",
+                },
+                "theme": {
+                    "type": "string",
+                    "enum": ["dark", "light"],
+                    "description": "Target UI theme for set_theme.",
+                },
+            },
+            "required": ["action"],
         },
     },
 ]
@@ -576,6 +638,62 @@ class ToolCallingAgent:
                     return False
         return True
 
+    @staticmethod
+    async def _async_remove_playlist_tracks(
+        token: str, playlist_id: str, uris: list[str]
+    ) -> bool:
+        if not uris:
+            return True
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for i in range(0, len(uris), 100):
+                payload = {"tracks": [{"uri": u} for u in uris[i : i + 100]]}
+                resp = await client.request("DELETE", url, headers=headers, json=payload)
+                if resp.status_code not in (200, 201, 204):
+                    logger.warning(
+                        "Failed removing tracks from playlist %s: HTTP %s",
+                        playlist_id,
+                        resp.status_code,
+                    )
+                    return False
+        return True
+
+    @staticmethod
+    async def _async_reorder_playlist_tracks(
+        token: str,
+        playlist_id: str,
+        range_start: int,
+        insert_before: int,
+        range_length: int = 1,
+    ) -> bool:
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.put(
+                url,
+                headers=headers,
+                json={
+                    "range_start": max(0, int(range_start)),
+                    "insert_before": max(0, int(insert_before)),
+                    "range_length": max(1, int(range_length)),
+                },
+            )
+            if resp.status_code not in (200, 201):
+                logger.warning(
+                    "Failed reordering tracks in playlist %s: HTTP %s",
+                    playlist_id,
+                    resp.status_code,
+                )
+                return False
+        return True
+
     async def _execute_tool(
         self, name: str, args: dict[str, Any], state: dict[str, Any]
     ) -> dict[str, Any]:
@@ -591,6 +709,7 @@ class ToolCallingAgent:
             "create_or_update_playlist": self._tool_create_or_update_playlist,
             "control_playback": self._tool_control_playback,
             "toggle_liked_song": self._tool_toggle_liked_song,
+            "orchestrate_app": self._tool_orchestrate_app,
         }
         handler = dispatch.get(name)
         if handler is None:
@@ -1046,6 +1165,37 @@ class ToolCallingAgent:
                 "missing": list(capability.missing),
             }
 
+        if action == "reorder_tracks":
+            pid = str(args.get("playlist_id") or "").strip()
+            if not pid:
+                return {"ok": False, "reason": "missing_playlist_id"}
+            rs = int(args.get("range_start", 0))
+            ib = int(args.get("insert_before", 0))
+            rl = int(args.get("range_length", 1))
+            reordered = await self._async_reorder_playlist_tracks(
+                access.token, pid, rs, ib, rl
+            )
+            self._record_artifact(
+                state,
+                {
+                    "type": "player",
+                    "ok": reordered,
+                    "action": "reorder_tracks",
+                    "detail": f"Reordered playlist {pid} (moved {rl} track(s) from #{rs + 1} before #{ib + 1})."
+                    if reordered
+                    else f"Could not reorder playlist {pid}.",
+                    "state": {"available": True, "is_playing": False, "device": None, "track": None},
+                },
+            )
+            return {
+                "ok": reordered,
+                "action": "reorder_tracks",
+                "playlist_id": pid,
+                "range_start": rs,
+                "insert_before": ib,
+                "range_length": rl,
+            }
+
         by_uri = state.get("verified_tracks_by_uri") or {}
         by_key = state.get("verified_tracks_by_key") or {}
         resolved_map: dict[int, dict[str, Any]] = {}
@@ -1083,11 +1233,46 @@ class ToolCallingAgent:
         if action == "add_tracks" and args.get("playlist_id"):
             pid = str(args["playlist_id"]).strip()
             added = await self._async_add_playlist_tracks(access.token, pid, uris)
+            self._record_artifact(
+                state,
+                {
+                    "type": "player",
+                    "ok": added,
+                    "action": "add_tracks",
+                    "detail": f"Added {len(uris)} track(s) to playlist {pid}."
+                    if added
+                    else f"Failed adding tracks to playlist {pid}.",
+                    "state": {"available": True, "is_playing": False, "device": None, "track": None},
+                },
+            )
             return {
                 "ok": added,
                 "action": "add_tracks",
                 "playlist_id": pid,
                 "added_count": len(uris) if added else 0,
+                "uris": uris,
+            }
+
+        if action == "remove_tracks" and args.get("playlist_id"):
+            pid = str(args["playlist_id"]).strip()
+            removed = await self._async_remove_playlist_tracks(access.token, pid, uris)
+            self._record_artifact(
+                state,
+                {
+                    "type": "player",
+                    "ok": removed,
+                    "action": "remove_tracks",
+                    "detail": f"Removed {len(uris)} track(s) from playlist {pid}."
+                    if removed
+                    else f"Failed removing tracks from playlist {pid}.",
+                    "state": {"available": True, "is_playing": False, "device": None, "track": None},
+                },
+            )
+            return {
+                "ok": removed,
+                "action": "remove_tracks",
+                "playlist_id": pid,
+                "removed_count": len(uris) if removed else 0,
                 "uris": uris,
             }
 
@@ -1194,6 +1379,9 @@ class ToolCallingAgent:
             "uri": uri,
             "context_uri": context_uri,
             "device_id": args.get("device_id") or "",
+            "position_ms": args.get("position_ms"),
+            "shuffle": args.get("shuffle"),
+            "repeat_state": args.get("repeat_state"),
             "question": query,
         }
         res = await handler.execute(params)
@@ -1205,6 +1393,7 @@ class ToolCallingAgent:
             "reason": res.context.get("reason"),
             "detail": res.context.get("detail") or res.answer,
             "state": res.context.get("state"),
+            "devices": (res.artifact or {}).get("devices") if isinstance(res.artifact, dict) else None,
         }
 
     async def _tool_toggle_liked_song(
@@ -1214,15 +1403,123 @@ class ToolCallingAgent:
 
         sid = _extract_track_id(args.get("spotify_id_or_uri"))
         liked = bool(args.get("liked", True))
+        track_name = str(args.get("track_name") or "")
+        artist_name = str(args.get("artist_name") or "")
         if not sid:
             return {"ok": False, "error": "Invalid track id or URI"}
         access = await owner_access()
-        return await toggle_liked_track(
+        res = await toggle_liked_track(
             access=access,
             spotify_id=sid,
             liked=liked,
-            track_name=str(args.get("track_name") or ""),
-            artist_name=str(args.get("artist_name") or ""),
+            track_name=track_name,
+            artist_name=artist_name,
             memory_store=self.memory_store,
             session_id=state["session_id"],
         )
+        ok_flag = bool(res.get("ok"))
+        verb = "Saved to Liked Songs" if liked else "Removed from Liked Songs"
+        self._record_artifact(
+            state,
+            {
+                "type": "player",
+                "ok": ok_flag,
+                "action": "like" if liked else "unlike",
+                "detail": f"{verb}: {track_name or sid}"
+                + (f" — {artist_name}" if artist_name else ""),
+                "state": {
+                    "available": True,
+                    "is_playing": False,
+                    "device": None,
+                    "track": {
+                        "name": track_name or sid,
+                        "artists": artist_name or None,
+                        "uri": f"spotify:track:{sid}",
+                    },
+                },
+                **(
+                    {}
+                    if ok_flag
+                    else {
+                        "reason": res.get("reason") or "command_failed",
+                        "recovery": {
+                            "open_spotify_url": f"https://open.spotify.com/track/{sid}",
+                            "settings_url": "/settings" if not access.token else None,
+                        },
+                    }
+                ),
+            },
+        )
+        return res
+
+    async def _tool_orchestrate_app(
+        self, args: dict[str, Any], state: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Execute validated cross-app UI/navigation/recommendation orchestration."""
+        allowed_routes = {
+            "/",
+            "/dashboard",
+            "/chat",
+            "/library",
+            "/insights",
+            "/explore",
+            "/visualizer",
+            "/history",
+            "/discover",
+            "/recommend",
+            "/cultural",
+            "/quiz",
+            "/memory",
+            "/compatibility",
+            "/system-status",
+            "/digest",
+            "/jobs",
+            "/settings",
+        }
+        action = str(args.get("action") or "").strip().lower()
+        if action == "navigate":
+            route = str(args.get("route") or "/").strip()
+            if route not in allowed_routes:
+                return {"ok": False, "error": f"Route '{route}' is not a valid SpotRecap destination."}
+            payload = {"ok": True, "action": "navigate", "route": route, "label": f"Open {route}"}
+        elif action == "adjust_recommend":
+            novelty = max(0, min(100, int(args.get("novelty", 50))))
+            diversity = max(0, min(100, int(args.get("diversity", 50))))
+            url = f"/recommend?novelty={novelty}&diversity={diversity}"
+            payload = {
+                "ok": True,
+                "action": "adjust_recommend",
+                "route": url,
+                "novelty": novelty,
+                "diversity": diversity,
+                "label": f"Recommendations (Novelty {novelty}%, Diversity {diversity}%)",
+            }
+        elif action == "seed_track_lookup":
+            seed = str(args.get("seed_query") or "").strip()
+            if not seed:
+                return {"ok": False, "error": "seed_query is required for seed_track_lookup"}
+            from urllib.parse import quote
+            url = f"/recommend?seed={quote(seed)}"
+            payload = {
+                "ok": True,
+                "action": "seed_track_lookup",
+                "route": url,
+                "seed_query": seed,
+                "label": f"Seed Track lookup: {seed}",
+            }
+        elif action == "set_theme":
+            theme = str(args.get("theme") or "dark").strip().lower()
+            if theme not in ("dark", "light"):
+                return {"ok": False, "error": "theme must be 'dark' or 'light'"}
+            payload = {
+                "ok": True,
+                "action": "set_theme",
+                "theme": theme,
+                "route": f"?theme={theme}",
+                "label": f"Switch to {theme} theme",
+            }
+        else:
+            return {"ok": False, "error": f"Unsupported orchestrate_app action: {action}"}
+
+        self._record_artifact(state, {"type": "app_action", **payload})
+        return payload

@@ -15,12 +15,12 @@
   <div class="card" style="max-width: 720px; margin: 0 auto; padding: 24px; border: 1px solid rgba(139, 92, 246, 0.3);">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
       <span class="badge" style="background: var(--color-purple); color: var(--color-text-inverse);" id="quiz-step-badge">Question 1 of 5</span>
-      <div style="flex: 1; max-width: 240px; margin: 0 16px; height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden;">
+      <div style="flex: 1; max-width: 240px; margin: 0 16px; height: 6px; background: var(--border-subtle); border-radius: 3px; overflow: hidden;">
         <div id="quiz-progress-bar" style="height: 100%; width: 20%; background: var(--color-accent); transition: width 0.3s ease;"></div>
       </div>
     </div>
 
-    <h2 id="quiz-question-title" style="font-size: 1.25rem; font-weight: 600; margin-bottom: 20px; color: #fff;">
+    <h2 id="quiz-question-title" style="font-size: 1.25rem; font-weight: 600; margin-bottom: 20px; color: var(--color-text);">
       Loading quiz scenario...
     </h2>
 
@@ -36,13 +36,13 @@
     <span class="badge" id="res-badge" style="background: var(--color-purple); color: var(--color-text-inverse); font-size: 1.1rem; padding: 8px 18px; margin-bottom: 16px; display: inline-block;">
       Neon Synth Dreamer
     </span>
-    <h1 id="res-title" style="font-size: 2.2rem; font-weight: 800; color: #fff; margin-bottom: 12px;">Neon Synth Dreamer</h1>
+    <h1 id="res-title" style="font-size: 2.2rem; font-weight: 800; color: var(--color-text); margin-bottom: 12px;">Neon Synth Dreamer</h1>
     <p id="res-desc" style="font-size: 1.05rem; color: var(--text-secondary); max-width: 580px; margin: 0 auto 24px auto;">
       Thrives on high energy, driving electronic rhythms, and atmospheric late-night synthscapes.
     </p>
 
     <!-- Target Feature Sliders -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 28px; background: rgba(0,0,0,0.2); padding: 16px; border-radius: 12px;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 28px; background: var(--color-surface-raised); border: 1px solid var(--border-subtle); padding: 16px; border-radius: 12px;">
       <div>
         <span style="font-size: 0.8rem; color: var(--text-secondary);">Energy</span>
         <div id="feat-energy" style="font-weight: bold; color: var(--color-danger); font-size: 1.1rem;">0.85</div>
@@ -62,7 +62,7 @@
     </div>
 
     <!-- Recommendations List -->
-    <h3 style="font-size: 1.1rem; color: #fff; margin-bottom: 14px; text-align: left;">Recommended Vibe Tracks</h3>
+    <h3 style="font-size: 1.1rem; color: var(--color-text); margin-bottom: 14px; text-align: left;">Recommended Vibe Tracks</h3>
     <div id="res-recs-list" style="display: flex; flex-direction: column; gap: 8px; text-align: left; margin-bottom: 24px;">
     </div>
 

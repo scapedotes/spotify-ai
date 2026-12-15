@@ -321,10 +321,115 @@
     });
   };
 
+  // ── Developer Mode gating (Build Info + Debug Console) ──────────────────
+  const DEV_MODE_KEY = "spotify_ai_dev_mode";
+  const applyDevMode = (enabled) => {
+    if (enabled) {
+      body.setAttribute("data-dev-mode", "true");
+    } else {
+      body.removeAttribute("data-dev-mode");
+    }
+    try {
+      window.localStorage.setItem(DEV_MODE_KEY, enabled ? "true" : "false");
+    } catch {
+      /* ignore */
+    }
+    document.querySelectorAll("[data-dev-mode-toggle]").forEach((el) => {
+      if (el instanceof HTMLInputElement && el.type === "checkbox") {
+        el.checked = enabled;
+      } else {
+        el.setAttribute("aria-pressed", enabled ? "true" : "false");
+        el.setAttribute("aria-checked", enabled ? "true" : "false");
+        el.setAttribute("data-state", enabled ? "on" : "off");
+        const label = el.querySelector("[data-dev-mode-state]");
+        if (label) label.textContent = enabled ? "On" : "Off";
+      }
+    });
+  };
+
+  let devModeBound = false;
+  const initDevMode = () => {
+    let enabled = false;
+    try {
+      enabled =
+        window.localStorage.getItem(DEV_MODE_KEY) === "true" ||
+        window.localStorage.getItem("spotify_ai.debug_open") === "1";
+    } catch {
+      enabled = false;
+    }
+    applyDevMode(enabled);
+    if (!devModeBound) {
+      devModeBound = true;
+      window.SpotifyAIDevMode = {
+        isEnabled: () => body.getAttribute("data-dev-mode") === "true",
+        setEnabled: (val) => applyDevMode(Boolean(val)),
+        toggle: () => applyDevMode(body.getAttribute("data-dev-mode") !== "true"),
+      };
+      document.addEventListener("keydown", (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === "d") {
+          ev.preventDefault();
+          window.SpotifyAIDevMode.toggle();
+        }
+      });
+    }
+  };
+
+  const scrollActiveSectionIntoView = () => {
+    const active = document.querySelector(".section-bar .section-link.is-current");
+    if (active && typeof active.scrollIntoView === "function") {
+      try {
+        active.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
+      } catch {
+        active.scrollIntoView({ inline: "center", block: "nearest" });
+      }
+    }
+  };
+
+  const attachPageAwareChatContext = () => {
+    const sheet = document.getElementById("chat-sheet");
+    if (!sheet) return;
+    const chip = sheet.querySelector('[data-chat-role="context"]');
+    const nameEl = sheet.querySelector('[data-chat-role="context-name"]');
+    if (!chip || !nameEl) return;
+    // Do not overwrite an entity context the server already attached (e.g. track/playlist page)
+    if (chip.getAttribute("data-chat-context-kind")) return;
+    const path = window.location.pathname || "/";
+    const labels = {
+      "/": "Dashboard overview",
+      "/dashboard": "Dashboard overview",
+      "/insights": "Insights & listening analytics",
+      "/recommend": "Recommendations & sliders",
+      "/history": "Playback history",
+      "/library": "Library & playlists",
+      "/memory": "Hindsight memory vault",
+      "/explore": "Explore listening trends",
+      "/visualizer": "Audio visualizer",
+      "/compatibility": "Taste Blend",
+    };
+    const label = labels[path];
+    if (!label) return;
+    let detail = label;
+    if (path === "/recommend") {
+      const nov = document.getElementById("fy-novelty");
+      const div = document.getElementById("fy-diversity");
+      if (nov && div) {
+        detail = `Recommend (Novelty ${nov.value}%, Diversity ${div.value}%)`;
+      }
+    }
+    chip.setAttribute("data-chat-context-kind", "page");
+    chip.setAttribute("data-chat-context-label", detail);
+    chip.setAttribute("data-chat-context-reference", path);
+    nameEl.textContent = detail;
+    chip.hidden = false;
+  };
+
   const initShell = () => {
+    initDevMode();
     initSidebarCollapse();
     initQueryInfoHover();
     markAll();
+    scrollActiveSectionIntoView();
+    attachPageAwareChatContext();
     syncPlayerClearance();
     syncSheetState();
     syncSegmentedPills();

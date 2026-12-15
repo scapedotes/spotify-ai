@@ -97,6 +97,12 @@ def _parse_expiry(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+import time as _time
+
+_BROKER_402_COOLDOWN_SECONDS = 180.0
+_BROKER_402_CACHE: dict[str, tuple[float, str]] = {}
+
+
 def _unwrap_document(payload: dict[str, Any]) -> dict[str, Any]:
     """Return the flat token document from either Appwrite response shape.
 
@@ -202,6 +208,17 @@ class AppwriteSpotifyBroker:
                     "must all be set) — no Spotify credential can be read.",
                 )
             )
+        use_cooldown = self._client is None
+        if use_cooldown:
+            cached_402 = _BROKER_402_CACHE.get(self.document_url)
+            if cached_402 is not None and (_time.monotonic() - cached_402[0]) < _BROKER_402_COOLDOWN_SECONDS:
+                raise self._fail(
+                    BrokerError(
+                        ROOT_CAUSE_BROKER_HTTP_402,
+                        cached_402[1],
+                        status_code=402,
+                    )
+                )
         try:
             resp = self._http().get(self.document_url, headers=self._headers())
         except httpx.HTTPError as exc:
@@ -219,12 +236,17 @@ class AppwriteSpotifyBroker:
                 else ROOT_CAUSE_BROKER_HTTP_ERROR
             )
             body = (resp.text or "").strip()[:200]
+            detail = (
+                f"Appwrite broker answered HTTP {resp.status_code} for "
+                f"{self.document_url}" + (f": {body}" if body else "")
+            )
+            if resp.status_code == 402 and use_cooldown:
+                _BROKER_402_CACHE[self.document_url] = (_time.monotonic(), detail)
             logger.warning("Appwrite token fetch returned HTTP %s.", resp.status_code)
             raise self._fail(
                 BrokerError(
                     code,
-                    f"Appwrite broker answered HTTP {resp.status_code} for "
-                    f"{self.document_url}" + (f": {body}" if body else ""),
+                    detail,
                     status_code=resp.status_code,
                 )
             )

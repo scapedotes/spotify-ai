@@ -77,9 +77,8 @@
     </div>
 
     <div class="explore-filters-card">
-      <h3 class="explore-filters-title">Period</h3>
       <div class="explore-period-picker">
-        <input type="text" id="explore-date-range" class="explore-date-input" placeholder="Select date range..." data-input>
+        <input type="text" id="explore-date-range" class="explore-date-input" placeholder="Select date range..." aria-label="Select custom date range" data-input>
       </div>
       {% with extra_query = "chart_type=" ~ chart_type %}{% include "partials/_period_selector.html" %}{% endwith %}
     </div>

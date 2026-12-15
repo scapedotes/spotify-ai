@@ -3403,3 +3403,284 @@ body {
     min-height: 28dvh;
   }
 }
+
+/* ── Enterprise shell declutter & Developer Mode gating ────────────────── */
+body:not([data-dev-mode="true"]) .dev-only-control {
+  display: none !important;
+}
+
+.app-header-theme-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+/* On desktop the sidebar already carries the brand, Sign out, and Theme toggle. */
+@media (min-width: 768px) {
+  .app-header .app-brand {
+    display: none;
+  }
+  .section-bar .section-signout,
+  .section-bar .section-theme {
+    display: none;
+  }
+}
+
+/* Hide redundant healthy connection status bar to reclaim above-the-fold height
+   while keeping offline/reconnecting/error alerts prominent. */
+.ui-connection-status[data-connection-state="online"] {
+  display: none;
+}
+
+/* Compact horizontal action alignment on playback history rows. */
+.history-row .ranked-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+.history-row .ui-track-actions,
+.history-row .card-transport {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+/* Ensure mobile touch targets meet 44x44px ergonomic threshold. */
+@media (max-width: 767px) {
+  .app-header {
+    gap: var(--space-2xs);
+  }
+  .app-header .app-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .app-header-actions {
+    flex: 0 0 auto;
+    gap: var(--space-3xs);
+  }
+  .clock-tz-btn,
+  .ask-chat-link,
+  .ui-track-bulk,
+  .ui-track-save-all,
+  .ij-session-link {
+    min-block-size: var(--tap-min);
+    min-inline-size: var(--tap-min);
+  }
+  .ij-session-link {
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* ── Smart Vibe Presets (/recommend) ─────────────────────────────────── */
+.vibe-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-sm);
+}
+
+.vibe-preset-chip {
+  min-height: var(--tap-min, 44px);
+  padding: var(--space-3xs) var(--space-sm);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.vibe-preset-chip:hover,
+.vibe-preset-chip.is-active {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+/* ── Interactive Charts & Taste Drift Explorer (/insights) ────────────── */
+.ic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-md);
+  margin-bottom: var(--space-md);
+}
+
+.ic-hint {
+  font-size: var(--font-size-xs);
+}
+
+.ic-heatmap-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ic-hm-header,
+.ic-hm-row {
+  display: grid;
+  grid-template-columns: 34px repeat(6, 1fr);
+  gap: 4px;
+  align-items: center;
+}
+
+.ic-hm-header span {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.ic-hm-day {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.ic-hm-cell {
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.ic-hm-l1 { background: color-mix(in srgb, var(--color-accent) 18%, transparent); }
+.ic-hm-l2 { background: color-mix(in srgb, var(--color-accent) 38%, transparent); }
+.ic-hm-l3 { background: color-mix(in srgb, var(--color-accent) 62%, transparent); color: var(--color-text-inverse); }
+.ic-hm-l4 { background: var(--color-accent); color: var(--color-text-inverse); font-weight: var(--font-weight-semibold); }
+
+.ic-radar-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.ic-radar-svg {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+}
+
+.ic-radar-ring {
+  fill: none;
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+.ic-radar-poly-b {
+  fill: color-mix(in srgb, var(--color-text-muted) 18%, transparent);
+  stroke: var(--color-text-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.ic-radar-poly-a {
+  fill: color-mix(in srgb, var(--color-accent) 26%, transparent);
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+
+.ic-radar-label {
+  fill: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.ic-radar-dot {
+  fill: var(--color-accent);
+  cursor: pointer;
+}
+
+.ic-drift-head {
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.ic-drift-pickers {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex-wrap: wrap;
+}
+
+.ic-drift-select {
+  min-height: var(--tap-min, 44px);
+}
+
+.ic-drift-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
+.ic-drift-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--color-surface);
+}
+
+.ic-drift-k-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+}
+
+.ic-drift-shifts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.ic-drift-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: var(--tap-min, 44px);
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.ic-drift-chip.is-up {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--border-subtle));
+}
+
+.ic-drilldown-sheet {
+  position: fixed;
+  left: var(--space-sm);
+  right: var(--space-sm);
+  bottom: calc(var(--tabbar-height, 64px) + var(--space-sm));
+  max-width: 480px;
+  margin-inline: auto;
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
+}
+
+.ic-drilldown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-xs);
+}
+
+.ic-drilldown-body {
+  margin: 0 0 var(--space-sm);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}

@@ -330,8 +330,11 @@
     // v5.1 · bottom config bar: provider + specific model + quick reasoning.
     var configProvider = role(root, "config-provider");
     var configModel = role(root, "config-model");
+    var configSecondary = role(root, "config-secondary");
     var reasoningQuick = role(root, "reasoning-quick");
+    var pickerReasoning = role(root, "picker-reasoning");
     var configSyncing = false;
+    var SECONDARY_STORAGE_KEY = "spotrecap.secondaryModel";
 
     // L2 · the composer's own furniture: derived starters, the progress strip,
     // the + menu, the command chips that light up, and the model pill.
@@ -676,12 +679,21 @@
       var maxTokens = controlInput("max-tokens");
       var persona = controlInput("persona");
       var streaming = controlInput("streaming");
+      var secVal = configSecondary ? configSecondary.value : "";
+      if (!secVal) {
+        try {
+          secVal = window.localStorage.getItem(SECONDARY_STORAGE_KEY) || "";
+        } catch (_) {}
+      }
+      var secParts = secVal && secVal.indexOf("::") !== -1 ? secVal.split("::") : ["", ""];
       return {
         temperature: temp ? parseFloat(temp.value) : CONTROL_DEFAULTS.temperature,
         max_tokens: maxTokens ? parseInt(maxTokens.value, 10) : CONTROL_DEFAULTS.max_tokens,
         reasoning_effort: effort ? effort.value : CONTROL_DEFAULTS.reasoning_effort,
         persona: persona ? persona.value : CONTROL_DEFAULTS.persona,
         streaming: streaming ? Boolean(streaming.checked) : CONTROL_DEFAULTS.streaming,
+        fallback_provider: secParts[0] || "",
+        fallback_model: secParts[1] || "",
       };
     }
 
@@ -1064,6 +1076,36 @@
             // L2 · and in the strip above the composer, which is on screen
             // even when the bubble's own pill has scrolled away.
             setProgress(toolPillLabel(name));
+            // Render inline App Action card for orchestrate_app calls
+            if (name === "orchestrate_app" && call.params) {
+              var p = call.params;
+              var actionUrl =
+                p.route ||
+                (p.action === "adjust_recommend"
+                  ? "/recommend?novelty=" + (p.novelty || 50) + "&diversity=" + (p.diversity || 50)
+                  : p.action === "seed_track_lookup" && p.seed_query
+                    ? "/recommend?seed=" + encodeURIComponent(p.seed_query)
+                    : p.action === "set_theme" && p.theme
+                      ? "?theme=" + encodeURIComponent(p.theme)
+                      : "/");
+              var actionLabel =
+                p.label ||
+                (p.action === "adjust_recommend"
+                  ? "Open Recommendations (Novelty " + (p.novelty || 50) + "%, Diversity " + (p.diversity || 50) + "%)"
+                  : p.action === "seed_track_lookup"
+                    ? "Seed Track Lookup: " + (p.seed_query || "")
+                    : p.action === "set_theme"
+                      ? "Switch theme to " + (p.theme || "dark")
+                      : "Open " + actionUrl);
+              var card = document.createElement("div");
+              card.className = "chat-app-action-card";
+              card.setAttribute("data-testid", "chat-app-action-card");
+              card.innerHTML =
+                '<span class="ui-badge">App Action</span>' +
+                '<span class="chat-app-action-label">' + esc(actionLabel) + "</span>" +
+                '<a class="ui-btn ui-btn-primary chat-app-action-btn" href="' + esc(actionUrl) + '">Open</a>';
+              bubble.appendChild(card);
+            }
           });
           scrollToBottom();
           break;
@@ -1186,9 +1228,8 @@
         }
 
         case "player": {
-          // S3 · the transport tool acted.  The strip owns its own rendering, so
-          // this hands it the read-back state and nothing else; without a player
-          // on the page the event is a debug-console line, never an error.
+          // S3 · the transport tool acted. Sync the strip AND render a rich
+          // inline Spotify action confirmation / recovery card in the bubble.
           var playerEvent;
           try {
             playerEvent = JSON.parse(content);
@@ -1196,14 +1237,11 @@
             playerEvent = null;
           }
           if (!playerEvent || typeof playerEvent !== "object") break;
-          // L2 · the one shared place the play bar reads: the state the device
-          // reported, not the command that was hoped for.  L3's bar subscribes
-          // to this key, so a turn that pauses music moves the bar too.
           if (playerEvent.state && window.Store && typeof window.Store.set === "function") {
             try {
               window.Store.set("player", playerEvent.state);
             } catch (err) {
-              /* storage off: the player's own paint still happens below */
+              /* storage off */
             }
           }
           var playerApi = window.HermesPlayer;
@@ -1220,7 +1258,136 @@
           } else {
             debugLog("Spotify SDK", "player event", playerEvent);
           }
-          // L2 · a refused command is actionable, not an answer to read past.
+          // Render inline Spotify confirmation / device / recovery card
+          try {
+            var spSlot = document.createElement("div");
+            spSlot.className = "chat-spotify-card" + (playerEvent.ok === false ? " is-error" : " is-ok");
+            spSlot.setAttribute("data-chat-role", "spotify-action-card");
+            var spActionLabels = {
+              play: "Playing on Spotify",
+              resume: "Resumed Playback",
+              pause: "Paused Playback",
+              next: "Skipped to Next Track",
+              previous: "Previous Track",
+              seek: "Seeked Track",
+              shuffle: "Shuffle Updated",
+              repeat: "Repeat Mode Updated",
+              queue: "Added to Queue",
+              transfer: "Transferred Playback",
+              devices: "Spotify Connect Devices",
+              volume: "Volume Adjusted",
+              like: "Saved to Liked Songs",
+              unlike: "Removed from Liked Songs",
+              add_tracks: "Added Tracks to Playlist",
+              remove_tracks: "Removed Tracks from Playlist",
+              reorder_tracks: "Reordered Playlist"
+            };
+            var spAction = String(playerEvent.action || "play");
+            var spTitle = spActionLabels[spAction] || ("Spotify: " + spAction);
+            var spState = playerEvent.state || {};
+            var spTrack = spState.track || null;
+            var spDevice = spState.device || null;
+            var spOk = playerEvent.ok !== false;
+
+            var spHtml = '<div class="chat-spotify-card-head">' +
+              '<span class="chat-spotify-badge ' + (spOk ? 'is-ok' : 'is-warn') + '">' + (spOk ? '✓' : '!') + '</span>' +
+              '<strong class="chat-spotify-title">' + esc(spTitle) + '</strong>' +
+              (spDevice && spDevice.name ? '<span class="chat-spotify-device">♫ ' + esc(spDevice.name) + '</span>' : '') +
+              '</div>';
+
+            if (spTrack && spTrack.name) {
+              var artHtml = spTrack.image_url
+                ? '<img class="chat-spotify-art" src="' + esc(spTrack.image_url) + '" alt="" loading="lazy">'
+                : '<span class="chat-spotify-art chat-spotify-art--fallback" aria-hidden="true">♪</span>';
+              spHtml += '<div class="chat-spotify-track">' + artHtml +
+                '<div class="chat-spotify-track-meta">' +
+                '<div class="chat-spotify-track-name">' + esc(spTrack.name) + '</div>' +
+                (spTrack.artists ? '<div class="chat-spotify-track-artist">' + esc(spTrack.artists) + '</div>' : '') +
+                '</div></div>';
+            } else if (playerEvent.detail) {
+              spHtml += '<p class="chat-spotify-detail">' + esc(String(playerEvent.detail)) + '</p>';
+            }
+
+            var spDevices = Array.isArray(playerEvent.devices)
+              ? playerEvent.devices
+              : (playerEvent.recovery && Array.isArray(playerEvent.recovery.devices) ? playerEvent.recovery.devices : []);
+            if (spDevices.length) {
+              spHtml += '<div class="chat-spotify-devices">';
+              spDevices.slice(0, 5).forEach(function (dev) {
+                if (!dev || !dev.id) return;
+                spHtml += '<button type="button" class="ui-btn ui-btn-secondary chat-spotify-dev-btn" data-transfer-device="' + esc(dev.id) + '">' +
+                  (dev.is_active ? '● ' : '') + esc(dev.name || 'Device') + '</button>';
+              });
+              spHtml += '</div>';
+            }
+
+            if (!spOk) {
+              var rec = playerEvent.recovery || {};
+              var openUrl = rec.open_spotify_url || "https://open.spotify.com";
+              spHtml += '<div class="chat-spotify-recovery">';
+              if (playerEvent.reason === "no_device") {
+                spHtml += '<button type="button" class="ui-btn ui-btn-secondary chat-spotify-rec-btn" data-check-devices>Select device</button>';
+              }
+              if (rec.settings_url) {
+                spHtml += '<a class="ui-btn ui-btn-primary chat-spotify-rec-btn" href="' + esc(rec.settings_url) + '">Connect Spotify</a>';
+              }
+              spHtml += '<a class="ui-btn ui-btn-secondary chat-spotify-rec-btn" href="' + esc(openUrl) + '" target="_blank" rel="noopener noreferrer">Open in Spotify ↗</a>';
+              spHtml += '</div>';
+            }
+
+            spSlot.innerHTML = spHtml;
+            spSlot.addEventListener("click", function (ev) {
+              var devBtn = ev.target && ev.target.closest ? ev.target.closest("[data-transfer-device]") : null;
+              if (devBtn) {
+                var did = devBtn.getAttribute("data-transfer-device");
+                devBtn.disabled = true;
+                fetch("/api/spotify/player/command", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "transfer", device_id: did, start_playing: true })
+                }).then(function () {
+                  devBtn.textContent = "✓ " + devBtn.textContent.replace(/^●\s*/, "");
+                }).catch(function () {
+                  devBtn.disabled = false;
+                });
+                return;
+              }
+              var chkBtn = ev.target && ev.target.closest ? ev.target.closest("[data-check-devices]") : null;
+              if (chkBtn) {
+                chkBtn.disabled = true;
+                chkBtn.textContent = "Checking devices…";
+                fetch("/api/spotify/player/devices")
+                  .then(function (r) { return r.json(); })
+                  .then(function (data) {
+                    var devs = (data && data.devices) || [];
+                    if (!devs.length) {
+                      chkBtn.textContent = "No active devices — open Spotify";
+                      return;
+                    }
+                    var wrap = document.createElement("div");
+                    wrap.className = "chat-spotify-devices";
+                    devs.slice(0, 5).forEach(function (d) {
+                      var b = document.createElement("button");
+                      b.type = "button";
+                      b.className = "ui-btn ui-btn-secondary chat-spotify-dev-btn";
+                      b.setAttribute("data-transfer-device", d.id || "");
+                      b.textContent = (d.is_active ? "● " : "") + (d.name || "Device");
+                      wrap.appendChild(b);
+                    });
+                    chkBtn.replaceWith(wrap);
+                  })
+                  .catch(function () {
+                    chkBtn.disabled = false;
+                    chkBtn.textContent = "Select device";
+                  });
+              }
+            });
+            var spMsgActions = bubble.querySelector('[data-chat-role="msg-actions"]');
+            bubble.insertBefore(spSlot, spMsgActions || null);
+            scrollToBottom();
+          } catch (cardErr) {
+            console.error("chat: spotify card render failed", cardErr);
+          }
           if (playerEvent.ok === false) {
             showToolFailure(playerEvent, "Spotify refused the playback command.");
           }
@@ -1528,9 +1695,36 @@
                 : models[0];
           }
         }
+        if (configSecondary) {
+          var savedSec = "";
+          try {
+            savedSec = window.localStorage.getItem(SECONDARY_STORAGE_KEY) || "";
+          } catch (_) {}
+          var secSig = rows.map(function (r) { return r.provider + ":" + (r.models || []).length; }).join("|");
+          if (configSecondary.getAttribute("data-sig") !== secSig) {
+            configSecondary.innerHTML = "";
+            var autoOpt = document.createElement("option");
+            autoOpt.value = "";
+            autoOpt.textContent = "Auto fallback chain";
+            configSecondary.appendChild(autoOpt);
+            rows.forEach(function (r) {
+              (r.models || []).forEach(function (mid) {
+                var opt = document.createElement("option");
+                opt.value = r.provider + "::" + mid;
+                opt.textContent = (r.label || r.provider) + " · " + mid;
+                configSecondary.appendChild(opt);
+              });
+            });
+            configSecondary.setAttribute("data-sig", secSig);
+          }
+          if (savedSec) configSecondary.value = savedSec;
+        }
         if (reasoningQuick) {
           var effort = controlInput("effort");
-          if (effort && effort.value) reasoningQuick.value = effort.value;
+          if (effort && effort.value) {
+            reasoningQuick.value = effort.value;
+            if (pickerReasoning) pickerReasoning.value = effort.value;
+          }
         }
       } finally {
         configSyncing = false;
@@ -2134,6 +2328,29 @@
           effort.dispatchEvent(new Event("input", { bubbles: true }));
           effort.dispatchEvent(new Event("change", { bubbles: true }));
         }
+        if (pickerReasoning) pickerReasoning.value = reasoningQuick.value;
+      });
+    }
+    if (pickerReasoning) {
+      pickerReasoning.addEventListener("change", function () {
+        var effort = controlInput("effort");
+        if (effort) {
+          effort.value = pickerReasoning.value;
+          effort.dispatchEvent(new Event("input", { bubbles: true }));
+          effort.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (reasoningQuick) reasoningQuick.value = pickerReasoning.value;
+      });
+    }
+    if (configSecondary) {
+      configSecondary.addEventListener("change", function () {
+        try {
+          if (configSecondary.value) {
+            window.localStorage.setItem(SECONDARY_STORAGE_KEY, configSecondary.value);
+          } else {
+            window.localStorage.removeItem(SECONDARY_STORAGE_KEY);
+          }
+        } catch (_) {}
       });
     }
 
@@ -2454,6 +2671,27 @@
      * the document and is honest, so a network hiccup must not empty the
      * welcome.  The state attribute records what happened for the tests.
      */
+    function appendLivePlayerParams(params) {
+      if (window.Store && typeof window.Store.get === "function") {
+        try {
+          var livePlayer = window.Store.get("player");
+          if (livePlayer && typeof livePlayer === "object") {
+            if (livePlayer.track && livePlayer.track.name) {
+              params.push("active_track=" + encodeURIComponent(livePlayer.track.name));
+              if (livePlayer.track.artists) {
+                params.push("active_artist=" + encodeURIComponent(livePlayer.track.artists));
+              }
+            }
+            if (livePlayer.device && livePlayer.device.name) {
+              params.push("active_device=" + encodeURIComponent(livePlayer.device.name));
+            }
+          }
+        } catch (_) {
+          /* ignore storage read error */
+        }
+      }
+    }
+
     function loadSuggestions(useLlm) {
       if (!suggestionsEl) return Promise.resolve(null);
       // The chips belong to the welcome; a transcript with turns has no place
@@ -2463,15 +2701,17 @@
       if (state.suggestionsLoading) return Promise.resolve(null);
       state.suggestionsLoading = true;
       var surface = root.getAttribute("data-chat-surface") || "page";
+      var params = [
+        "surface=" + encodeURIComponent(surface),
+        "limit=" + SUGGESTION_LIMIT,
+        "session_id=" + encodeURIComponent(state.threadId || ""),
+      ];
+      appendLivePlayerParams(params);
+      if (useLlm) params.push("llm=1");
       var url =
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
-        "?surface=" +
-        encodeURIComponent(surface) +
-        "&limit=" +
-        SUGGESTION_LIMIT +
-        "&session_id=" +
-        encodeURIComponent(state.threadId || "") +
-        (useLlm ? "&llm=1" : "");
+        "?" +
+        params.join("&");
       return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
@@ -2559,6 +2799,24 @@
         params.push(
           "context_reference=" + encodeURIComponent(state.context.reference || "")
         );
+      }
+      if (window.Store && typeof window.Store.get === "function") {
+        try {
+          var livePlayer = window.Store.get("player");
+          if (livePlayer && typeof livePlayer === "object") {
+            if (livePlayer.track && livePlayer.track.name) {
+              params.push("active_track=" + encodeURIComponent(livePlayer.track.name));
+              if (livePlayer.track.artists) {
+                params.push("active_artist=" + encodeURIComponent(livePlayer.track.artists));
+              }
+            }
+            if (livePlayer.device && livePlayer.device.name) {
+              params.push("active_device=" + encodeURIComponent(livePlayer.device.name));
+            }
+          }
+        } catch (_) {
+          /* ignore storage read error */
+        }
       }
       if (useLlm) params.push("llm=1");
       var url =

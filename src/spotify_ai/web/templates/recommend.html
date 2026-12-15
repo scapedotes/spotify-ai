@@ -14,7 +14,7 @@
       Save Queue
     </button>
     <button class="btn btn-secondary" id="export-spotify-btn" onclick="exportQueueToSpotify()" style="margin-left: 8px;">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
       Sync to Spotify
     </button>
   </div>
@@ -85,6 +85,32 @@
     </div>
     <div class="card-body">
       <p class="page-subtitle" id="for-you-note">Ranked against your learned taste profile. Every pick states why it is here, and your 👎 changes the very next ranking.</p>
+      <div class="vibe-presets" id="smart-vibe-presets" role="group" aria-label="Smart Vibe Presets">
+        <button type="button" class="vibe-preset-chip" data-preset="late-night" onclick="applyVibePreset(75, 65, this)">Late-Night Focus</button>
+        <button type="button" class="vibe-preset-chip" data-preset="high-energy" onclick="applyVibePreset(55, 80, this)">High-Energy Run</button>
+        <button type="button" class="vibe-preset-chip" data-preset="deep-cuts" onclick="applyVibePreset(90, 85, this)">Deep Cuts Only</button>
+        <button type="button" class="vibe-preset-chip" data-preset="familiar" onclick="applyVibePreset(15, 40, this)">Familiar Favorites</button>
+      </div>
+      <script>
+        window.applyVibePreset = function (nov, div, btn) {
+          var nEl = document.getElementById("fy-novelty");
+          var dEl = document.getElementById("fy-diversity");
+          var nVal = document.getElementById("fy-novelty-value");
+          var dVal = document.getElementById("fy-diversity-value");
+          if (nEl) nEl.value = String(nov);
+          if (dEl) dEl.value = String(div);
+          if (nVal) nVal.textContent = nov + "%";
+          if (dVal) dVal.textContent = div + "%";
+          document.querySelectorAll(".vibe-preset-chip").forEach(function (b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          if (typeof window.forYouControlChanged === "function") {
+            window.forYouControlChanged();
+          } else if (typeof window.loadForYou === "function") {
+            window.loadForYou(false);
+          }
+        };
+      </script>
       <div class="fy-meta" id="for-you-controls">
         <div class="fy-control-group">
           <label for="fy-novelty" class="fy-control-label">Novelty <span id="fy-novelty-value">—</span></label>

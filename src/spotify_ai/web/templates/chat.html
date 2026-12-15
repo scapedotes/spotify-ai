@@ -138,9 +138,7 @@
     </div>
   </div>
 
-  {# F-6b · Memory / Hindsight.  The page surface gets its own browser for the
-     store the chat recalls from: search, category filter and a delete per row.
-     It is fetched lazily on first activation, never on page load. #}
+  {# F-6b · Memory / Hindsight Inspector: 3-mode orchestrator drawer (Vault CRUD, Live Log, 60fps Fluid Graph) #}
   <section
     class="chat-memory"
     id="chat-memory-panel"
@@ -148,29 +146,72 @@
     aria-label="Memory and Hindsight"
     hidden
   >
-    <div class="chat-memory-toolbar">
-      <label class="chat-memory-field">
-        <span class="ui-visually-hidden">Search memories</span>
-        <input
-          class="ui-input chat-memory-search"
-          type="search"
-          id="chat-memory-search"
-          data-chat-role="memory-search"
-          placeholder="Search memories…"
-          autocomplete="off"
-          spellcheck="false"
-        >
-      </label>
-      <label class="chat-memory-field">
-        <span class="ui-visually-hidden">Filter by category</span>
-        <select class="ui-select" id="chat-memory-filter" data-chat-role="memory-filter">
-          <option value="">All categories</option>
-        </select>
-      </label>
-      <button type="button" class="ui-btn ui-btn-secondary" id="chat-memory-refresh" data-chat-role="memory-refresh">Refresh</button>
+    <div class="chat-memory-subtabs" role="tablist" aria-label="Hindsight Inspector views">
+      <button type="button" class="chat-subtab is-active" role="tab" aria-selected="true" data-hindsight-tab="vault">Memory Vault</button>
+      <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="log">Live Log <span class="chat-subtab-badge" id="hindsight-log-count">0</span></button>
+      <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="graph">Visual Graph</button>
     </div>
-    <p class="chat-memory-status" data-chat-role="memory-status" role="status" aria-live="polite">Loading…</p>
-    <ul class="chat-memory-list" data-chat-role="memory-list"></ul>
+
+    <div class="chat-hindsight-pane" data-hindsight-pane="vault">
+      <form class="chat-memory-add" id="chat-memory-add-form" autocomplete="off">
+        <input
+          class="ui-input chat-memory-add-input"
+          type="text"
+          id="chat-memory-add-input"
+          placeholder="Add a Hindsight memory (e.g. 'I love late-night ambient synth')…"
+          aria-label="New memory text"
+          maxlength="500"
+        >
+        <select class="ui-select chat-memory-add-type" id="chat-memory-add-type" aria-label="Memory category">
+          <option value="preference">Preference</option>
+          <option value="observation">Observation</option>
+          <option value="behavioral_pattern">Behavioral</option>
+        </select>
+        <button type="submit" class="ui-btn ui-btn-primary" id="chat-memory-add-btn">+ Add</button>
+      </form>
+
+      <div class="chat-memory-toolbar">
+        <label class="chat-memory-field">
+          <span class="ui-visually-hidden">Search memories</span>
+          <input
+            class="ui-input chat-memory-search"
+            type="search"
+            id="chat-memory-search"
+            data-chat-role="memory-search"
+            placeholder="Search memories…"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </label>
+        <label class="chat-memory-field">
+          <span class="ui-visually-hidden">Filter by category</span>
+          <select class="ui-select" id="chat-memory-filter" data-chat-role="memory-filter">
+            <option value="">All categories</option>
+            <option value="preference">Preferences</option>
+            <option value="observation">Observations</option>
+            <option value="behavioral_pattern">Behavioral</option>
+          </select>
+        </label>
+        <button type="button" class="ui-btn ui-btn-secondary" id="chat-memory-merge-btn" hidden>Merge selected (0)</button>
+        <button type="button" class="ui-btn ui-btn-secondary" id="chat-memory-refresh" data-chat-role="memory-refresh">Refresh</button>
+      </div>
+      <p class="chat-memory-status" data-chat-role="memory-status" role="status" aria-live="polite">Loading…</p>
+      <ul class="chat-memory-list" data-chat-role="memory-list"></ul>
+    </div>
+
+    <div class="chat-hindsight-pane" data-hindsight-pane="log" hidden>
+      <div class="chat-log-head">
+        <strong>Live Hindsight Retrieval Log</strong>
+        <span class="ui-text-muted">Memories recalled and injected into your chat turns</span>
+      </div>
+      <ul class="chat-log-list" id="chat-hindsight-log-list">
+        <li class="chat-log-empty">Send a chat message to see which Hindsight memories fire in real time.</li>
+      </ul>
+    </div>
+
+    <div class="chat-hindsight-pane" data-hindsight-pane="graph" hidden>
+      <div id="chat-hindsight-graph-mount" data-testid="chat-hindsight-graph"></div>
+    </div>
   </section>
 
   <!-- Error toast -->
@@ -202,6 +243,11 @@
     and id the streaming tests drive is unchanged.
   #}
   <div class="chat-composer chat-input-bar" data-chat-role="composer">
+    <div class="chat-telemetry-strip" id="chat-telemetry-strip" data-chat-role="telemetry-strip" aria-label="Orchestrator telemetry">
+      <span class="chat-telemetry-pill" id="chat-ctx-pill" title="Sliding context window usage">Context: 0%</span>
+      <button type="button" class="chat-telemetry-pill chat-telemetry-btn" id="chat-hindsight-pill" title="Open Hindsight retrieval log">Hindsight: active</button>
+      <span class="chat-telemetry-pill" id="chat-latency-pill" hidden></span>
+    </div>
     {# L2 · what the turn is doing, in one line, above the field. #}
     <div class="chat-progress" data-chat-role="progress" role="status" aria-live="polite" hidden>
       <span class="chat-progress-dot" aria-hidden="true"></span>
@@ -335,9 +381,15 @@
           </select>
         </label>
         <label class="chat-config-field chat-config-field--model">
-          <span>Model</span>
-          <select class="chat-config-select" data-chat-role="config-model" aria-label="Specific model">
+          <span>Primary model</span>
+          <select class="chat-config-select" data-chat-role="config-model" aria-label="Primary model">
             <option value="">Loading…</option>
+          </select>
+        </label>
+        <label class="chat-config-field chat-config-field--secondary">
+          <span>2nd / Fallback model</span>
+          <select class="chat-config-select" data-chat-role="config-secondary" aria-label="Secondary fallback model">
+            <option value="">Auto fallback chain</option>
           </select>
         </label>
         <label class="chat-config-field chat-config-field--reasoning">
@@ -359,5 +411,6 @@
 {% block scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/sql.min.js"></script>
+<script src="/static/js/hindsight-graph.js" defer></script>
 <script src="/static/js/chat-page.js" defer></script>
 {% endblock %}

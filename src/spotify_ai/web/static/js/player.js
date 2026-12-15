@@ -508,7 +508,11 @@
 
     if (drawerOpen) paintDrawer(state);
     paintPlayButtons(state);
-    show(bar);
+    if (hasTrack || playing) {
+      show(bar);
+    } else {
+      hide(bar);
+    }
   }
 
   function paintDrawer(state) {

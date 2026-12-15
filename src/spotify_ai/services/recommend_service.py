@@ -726,6 +726,16 @@ class RecommendService:
             per_artist_cap=plan["per_artist_cap"],
             exclude_ids=hidden,
         )
+        if not candidates:
+            candidates = cls._history_fallback_candidates(
+                db,
+                profile,
+                limit=limit,
+                familiar_target=familiar_target,
+                per_artist_cap=plan["per_artist_cap"],
+                exclude_recent_days=exclude_recent_days,
+                exclude_ids=hidden,
+            )
         evidence = cls._play_evidence(db, [c["track_id"] for c in candidates])
 
         items: list[dict[str, Any]] = []
@@ -768,6 +778,138 @@ class RecommendService:
             "items": items,
             "loop": cls.loop_state(db),
         }
+
+    @classmethod
+    def _history_fallback_candidates(
+        cls,
+        db: Session,
+        profile: dict[str, Any],
+        *,
+        limit: int = 8,
+        familiar_target: int = 3,
+        per_artist_cap: int = 2,
+        exclude_recent_days: int = 30,
+        exclude_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Rank real tracks from listening history & top artists when audio-feature vectors are absent."""
+        excluded = exclude_ids or set()
+        weights = TasteEngine._affinity_weights(profile)
+        artist_scores: dict[int, float] = weights.get("artist_scores") or {}
+        top_artist_ids = [aid for aid, _ in sorted(artist_scores.items(), key=lambda kv: -kv[1])[:80]]
+
+        # 1. Familiar lane: beloved tracks by top artists not played in exclude_recent_days
+        familiar_rows: list[Any] = []
+        if top_artist_ids:
+            familiar_rows = (
+                db.execute(
+                    text(
+                        """
+                        SELECT t.id AS track_id, t.spotify_uri, t.name AS track,
+                               ar.id AS artist_id, ar.name AS artist_name, ar.genres AS genres,
+                               COUNT(lh.id) AS plays
+                        FROM tracks t
+                        JOIN artists ar ON ar.id = t.artist_id
+                        JOIN listening_history lh ON lh.track_id = t.id
+                        WHERE t.artist_id = ANY(:artist_ids)
+                          AND t.spotify_uri IS NOT NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM listening_history rh
+                              WHERE rh.track_id = t.id
+                                AND rh.ts >= NOW() - (:exclude_recent_days * INTERVAL '1 day')
+                          )
+                        GROUP BY t.id, t.spotify_uri, t.name, ar.id, ar.name, ar.genres
+                        HAVING COUNT(lh.id) >= 2
+                        ORDER BY COUNT(lh.id) DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {
+                        "artist_ids": top_artist_ids,
+                        "exclude_recent_days": exclude_recent_days,
+                        "lim": max(limit * 4, 32),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+
+        # 2. New ground lane: unplayed or rarely played tracks in the library from top artists or shared genres
+        fresh_rows: list[Any] = []
+        if top_artist_ids:
+            fresh_rows = (
+                db.execute(
+                    text(
+                        """
+                        SELECT t.id AS track_id, t.spotify_uri, t.name AS track,
+                               ar.id AS artist_id, ar.name AS artist_name, ar.genres AS genres,
+                               COALESCE(COUNT(lh.id), 0) AS plays
+                        FROM tracks t
+                        JOIN artists ar ON ar.id = t.artist_id
+                        LEFT JOIN listening_history lh ON lh.track_id = t.id
+                        WHERE t.artist_id = ANY(:artist_ids)
+                          AND t.spotify_uri IS NOT NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM listening_history rh
+                              WHERE rh.track_id = t.id
+                                AND rh.ts >= NOW() - (:exclude_recent_days * INTERVAL '1 day')
+                          )
+                        GROUP BY t.id, t.spotify_uri, t.name, ar.id, ar.name, ar.genres
+                        HAVING COALESCE(COUNT(lh.id), 0) <= 1
+                        ORDER BY COALESCE(COUNT(lh.id), 0) ASC, t.id DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {
+                        "artist_ids": top_artist_ids,
+                        "exclude_recent_days": exclude_recent_days,
+                        "lim": max(limit * 5, 40),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+
+        def _build(rows: list[Any], lane: str) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for row in rows:
+                uri = str(row["spotify_uri"] or "")
+                if not uri or uri in excluded:
+                    continue
+                aid = row["artist_id"]
+                a_score = float(artist_scores.get(aid, 0.5))
+                plays = int(row["plays"] or 0)
+                affinity = min(0.98, max(0.45, 0.55 + 0.35 * a_score + (0.04 if lane == "familiar" else 0.0)))
+                genres = list(row["genres"] or []) if row["genres"] else []
+                reasons = [
+                    "top artist in your library" if a_score >= 0.7 else "matches your artist affinity",
+                    f"{plays} past plays — due for a revisit" if lane == "familiar" else "unexplored cut from your library",
+                ]
+                out.append(
+                    {
+                        "track_id": row["track_id"],
+                        "spotify_uri": uri,
+                        "track": row["track"],
+                        "artist_id": aid,
+                        "artist": row["artist_name"] or "Unknown artist",
+                        "genre_hits": genres[:2],
+                        "plays": plays,
+                        "lane": lane,
+                        "affinity_score": round(affinity, 3),
+                        "reasons": reasons,
+                    }
+                )
+            return out
+
+        fresh_built = cls._dedupe(_build(fresh_rows, "new_ground"), per_artist_cap=per_artist_cap)
+        familiar_built = cls._dedupe(_build(familiar_rows, "familiar"), per_artist_cap=per_artist_cap)
+        return cls._merge_lanes(
+            fresh_built,
+            familiar_built,
+            limit=limit,
+            familiar_target=familiar_target,
+            per_artist_cap=per_artist_cap,
+            exclude_ids=excluded,
+        )
 
     @classmethod
     def _raw_features(cls, db: Session, track_id: int) -> dict[str, Any]:

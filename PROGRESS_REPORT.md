@@ -1,3 +1,23 @@
+# Progress Report — Focused Chatbox, Hindsight Migrations & Full Spotify Control (2026-12-15)
+
+Branch: `feat/chatbox-hindsight-spotify-control` · Live Local App: `https://spotrecap.com` (`127.0.0.1:8765`) · AWS VPS: `13.61.87.11` (`https://13-61-87-11.sslip.io` / `spotrecap.cloud`)
+
+## Completed in this release
+
+- **Live `spotrecap.com` cutover:** Restarted local port `8765` cleanly so `https://spotrecap.com` runs 100% of the updated codebase. Verified live `POST /api/chat/query` (`200`, SSE streaming + Hindsight recall), `GET /api/chat/history` persistence (`200`, turns saved to PostgreSQL), `GET /api/insights/taste-drift` (`200`), and `GET /api/chat/suggestions` with live `now_playing` context (`200`).
+- **Chatbox Dual-Model & Reasoning Controls:** Added inline **Provider**, **Primary Model** (full catalog per provider), **2nd / Fallback Model** (automatic server-side retry if Primary fails), and **Reasoning** (`Fast`/`Balanced`/`Deep`) right inside `.chat-config-bar` on both Desktop (`1440×900`) and Mobile (`380×844`), plus Reasoning inside the searchable `"Select Active Model"` modal (`partials/_chat_model.html`).
+- **Hindsight Migration `024` & Full Backfill:** Created idempotent `migrations/024_hindsight_memory_sync.sql` + non-destructive `024_hindsight_memory_sync_rollback.sql` in the `lifecycle` schema; backfilled **274/274** legacy `conversation_memory` rows into `lifecycle.memory_entry`, `lifecycle.hindsight_sync_state`, 768-dim `memory_vector` (`0` remaining nulls), and `sentiment_score`/`mood_tag` (`0` remaining nulls); wired runtime upsert into `MemoryStore.store_memory()`.
+- **Full Spotify Control & Inline Action/Recovery Cards:** Expanded `control_playback` to 13 actions (`play`, `pause`, `resume`, `next`, `previous`, `seek`, `shuffle`, `repeat`, `queue`, `transfer`, `devices`, `volume_up`, `volume_down`), expanded `create_or_update_playlist` with `remove_tracks` & `reorder_tracks`, added `toggle_liked_song` inline confirmation cards, fixed rejected Spotify Connect calls (`accepted=False`, 404/429/403/401) to emit honest `ok: False` + `recovery` actions (`Select device`, `Connect Spotify`, `Open in Spotify ↗`).
+- **Dynamic Context Suggestions:** Wired `active_track`, `active_artist`, and `active_device` from `window.Store.get("player")` into both `loadSuggestions()` and `loadFollowups()`, pinning `now_playing` chips ahead of rotation.
+- **Insights, Discovery & Backend Hardening:** Added Interactive Insights (`Taste Drift Explorer`, 42-cell Heatmap, 5-axis Radar, Drill-Down Sheet), Smart Vibe Presets, `/recommend` history fallback, per-app TTL caches on `/api/spotify/player/state` & `/saved`, Appwrite 402 180s cooldown, and Developer Mode (`Ctrl+Shift+D`) gating.
+- **Verification:** `170 passed, 1 skipped, 0 failed` across focused, design-token, chat, memory, playback, and player API suites; live Playwright E2E against `https://spotrecap.com` at `1440×900` & `380×844` (dark & light) passed with `0` console errors, `0` page errors, `0` failed network requests, and `0px` horizontal overflow.
+
+## Next / Upgrade Queue
+
+- Deploy `feat/chatbox-hindsight-spotify-control` + Migration `024` + vector backfill to the AWS EC2 VPS (`13.61.87.11` / `spotrecap.cloud`) — see [`audit/local-vs-vps-comparison.md`](audit/local-vs-vps-comparison.md).
+
+---
+
 # Progress Report — Mobile & Android Pass (2026-12-15)
 
 Branch: `feat/hindsight-runtime-llm` · App: Spotify AI Analytics (`https://spotrecap.cloud/`)

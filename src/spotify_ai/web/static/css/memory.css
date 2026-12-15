@@ -134,9 +134,9 @@
 }
 
 .mem-pills .period-btn.active {
-  background: var(--color-accent-dim);
-  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
-  color: var(--color-accent);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-inverse);
   transform: translateY(calc(var(--space-3xs) * -1));
 }
 
@@ -146,7 +146,9 @@
 }
 
 .mem-pills--quiet .period-btn.active {
-  color: var(--color-accent);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-inverse);
 }
 
 .mem-filters {
@@ -357,9 +359,9 @@
 
 .mem-rings {
   display: inline-flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 0;
+  gap: var(--space-xs);
   margin-inline-start: auto;
 }
 
@@ -1602,10 +1604,20 @@
   }
 
   .mem-filters {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: var(--space-xs);
+    max-width: 100%;
+  }
+
+  .mem-filter {
+    max-width: 100%;
+  }
+
+  .mem-filter .segmented {
+    max-width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
-    max-width: 100%;
   }
 
   .mem-card,

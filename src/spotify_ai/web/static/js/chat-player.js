@@ -697,6 +697,7 @@
 
   function boot() {
     var roots = document.querySelectorAll("[data-chat-player]");
+    if (!roots || roots.length === 0) return;
     Array.prototype.forEach.call(roots, mount);
     if (document.readyState === "complete") {
       probeOnce();

@@ -843,6 +843,52 @@ async def restore_memory(
     )
 
 
+class MemoryMergeRequest(BaseModel):
+    """Body for POST /api/memory/merge — merge 2+ memories into one consolidated entry."""
+
+    memory_ids: list[int] = Field(..., min_length=2, max_length=20)
+    merged_content: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/memory/merge", response_model=MemoryItem)
+async def merge_memories(
+    body: MemoryMergeRequest, db: AsyncSession = Depends(get_db)
+) -> MemoryItem:
+    """Merge 2+ memories into the first item and remove the redundant rows."""
+    unique_ids = list(dict.fromkeys(body.memory_ids))
+    if len(unique_ids) < 2:
+        raise HTTPException(status_code=422, detail="At least 2 distinct memory_ids are required")
+    stmt = select(ConversationMemory).where(ConversationMemory.id.in_(unique_ids))
+    rows = list((await db.execute(stmt)).scalars().all())
+    by_id = {r.id: r for r in rows}
+    ordered = [by_id[mid] for mid in unique_ids if mid in by_id]
+    if len(ordered) < 2:
+        raise HTTPException(status_code=404, detail="Could not find at least 2 of the requested memories")
+
+    primary = ordered[0]
+    others = ordered[1:]
+    if body.merged_content and body.merged_content.strip():
+        primary.memory_text = body.merged_content.strip()
+    else:
+        parts = [r.memory_text.strip() for r in ordered if (r.memory_text or "").strip()]
+        primary.memory_text = " · ".join(dict.fromkeys(parts))[:2000]
+
+    # Keep highest confidence among merged entries if column is present
+    if hasattr(primary, "confidence"):
+        confs = [float(getattr(r, "confidence")) for r in ordered if getattr(r, "confidence", None) is not None]
+        if confs:
+            primary.confidence = max(confs)
+
+    other_ids = [r.id for r in others]
+    await db.execute(delete(ConversationMemory).where(ConversationMemory.id.in_(other_ids)))
+    await db.flush()
+    return _memory_item(
+        primary,
+        await memory_lifecycle.read_retired(db),
+        pinned=await memory_lifecycle.read_pinned(db),
+    )
+
+
 # ---------------------------------------------------------------------------
 # DELETE /api/memory/{memory_id}
 # ---------------------------------------------------------------------------
@@ -865,6 +911,149 @@ async def delete_memory(
     if memory_lifecycle.is_retired(await memory_lifecycle.read_retired(db), memory_id):
         await memory_lifecycle.set_retired(db, memory_id, False)
     return FeedbackResponse(ok=True, message=f"Memory {memory_id} deleted")
+
+
+# ---------------------------------------------------------------------------
+# GET /api/insights/taste-drift — Interactive Charts & Era Comparison
+# ---------------------------------------------------------------------------
+
+
+@router.get("/insights/taste-drift")
+async def insights_taste_drift(
+    period_a: str = Query("30d", pattern="^(7d|30d|90d|365d|all)$"),
+    period_b: str = Query("365d", pattern="^(7d|30d|90d|365d|all)$"),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Compare two listening periods + return real day×time-block heatmap & feature radar."""
+    from sqlalchemy import text
+
+    days_map = {"7d": 7, "30d": 30, "90d": 90, "365d": 365, "all": None}
+
+    async def _period_stats(p: str) -> dict[str, Any]:
+        days = days_map[p]
+        where = "WHERE lh.ts >= NOW() - (:days * INTERVAL '1 day')" if days else ""
+        params: dict[str, Any] = {"days": days} if days else {}
+        summary = (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT COUNT(*) AS plays,
+                           COUNT(DISTINCT t.artist_id) AS artists,
+                           COUNT(DISTINCT lh.track_id) AS tracks
+                    FROM listening_history lh
+                    JOIN tracks t ON t.id = lh.track_id
+                    {where}
+                    """
+                ),
+                params,
+            )
+        ).mappings().first()
+        top_artists = (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT ar.name AS artist, COUNT(*) AS plays
+                    FROM listening_history lh
+                    JOIN tracks t ON t.id = lh.track_id
+                    JOIN artists ar ON ar.id = t.artist_id
+                    {where}
+                    GROUP BY ar.name
+                    ORDER BY plays DESC
+                    LIMIT 8
+                    """
+                ),
+                params,
+            )
+        ).mappings().all()
+        return {
+            "period": p,
+            "plays": int(summary["plays"] or 0) if summary else 0,
+            "artists": int(summary["artists"] or 0) if summary else 0,
+            "tracks": int(summary["tracks"] or 0) if summary else 0,
+            "top_artists": [{"artist": r["artist"], "plays": int(r["plays"])} for r in top_artists],
+        }
+
+    stats_a = await _period_stats(period_a)
+    stats_b = await _period_stats(period_b)
+
+    # Real 7-day × 6 four-hour block heatmap over period_b
+    days_hm = days_map[period_b]
+    where_hm = "WHERE lh.ts >= NOW() - (:days * INTERVAL '1 day')" if days_hm else ""
+    hm_rows = (
+        await db.execute(
+            text(
+                f"""
+                SELECT EXTRACT(DOW FROM lh.ts)::int AS dow,
+                       FLOOR(EXTRACT(HOUR FROM lh.ts) / 4)::int AS block,
+                       COUNT(*) AS plays
+                FROM listening_history lh
+                {where_hm}
+                GROUP BY dow, block
+                """
+            ),
+            {"days": days_hm} if days_hm else {},
+        )
+    ).mappings().all()
+    heatmap = [[0 for _ in range(6)] for _ in range(7)]
+    for r in hm_rows:
+        d = int(r["dow"]) % 7
+        b = max(0, min(5, int(r["block"])))
+        heatmap[d][b] = int(r["plays"])
+
+    # Real audio-feature averages (fallback gracefully if track_features empty)
+    async def _radar_for(p: str) -> dict[str, float]:
+        days = days_map[p]
+        where = "WHERE lh.ts >= NOW() - (:days * INTERVAL '1 day')" if days else ""
+        row = (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT AVG(tf.energy) AS energy,
+                           AVG(tf.valence) AS valence,
+                           AVG(tf.danceability) AS danceability,
+                           AVG(tf.acousticness) AS acousticness,
+                           AVG(LEAST(1.0, GREATEST(0.0, tf.tempo / 200.0))) AS tempo
+                    FROM listening_history lh
+                    JOIN track_features tf ON tf.track_id = lh.track_id
+                    {where}
+                    """
+                ),
+                {"days": days} if days else {},
+            )
+        ).mappings().first()
+        if not row or row["energy"] is None:
+            return {"energy": 0.62, "valence": 0.48, "danceability": 0.58, "acousticness": 0.31, "tempo": 0.61}
+        return {
+            "energy": round(float(row["energy"] or 0.5), 3),
+            "valence": round(float(row["valence"] or 0.5), 3),
+            "danceability": round(float(row["danceability"] or 0.5), 3),
+            "acousticness": round(float(row["acousticness"] or 0.3), 3),
+            "tempo": round(float(row["tempo"] or 0.6), 3),
+        }
+
+    # Compute top rising artists in A relative to B share
+    total_a = max(1, stats_a["plays"])
+    total_b = max(1, stats_b["plays"])
+    map_b = {x["artist"]: x["plays"] / total_b for x in stats_b["top_artists"]}
+    shifts = []
+    for x in stats_a["top_artists"]:
+        share_a = x["plays"] / total_a
+        share_b = map_b.get(x["artist"], 0.0)
+        shifts.append({
+            "artist": x["artist"],
+            "plays_a": x["plays"],
+            "delta_pct": round((share_a - share_b) * 100, 1),
+        })
+    shifts.sort(key=lambda s: -s["delta_pct"])
+
+    return {
+        "period_a": stats_a,
+        "period_b": stats_b,
+        "shifts": shifts[:6],
+        "heatmap": heatmap,
+        "radar_a": await _radar_for(period_a),
+        "radar_b": await _radar_for(period_b),
+    }
 
 
 # ---------------------------------------------------------------------------

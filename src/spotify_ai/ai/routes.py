@@ -245,6 +245,16 @@ class ChatQueryRequest(BaseModel):
         max_length=255,
         description="Runtime model override for this turn; empty as above.",
     )
+    fallback_provider: str = Field(
+        "",
+        max_length=64,
+        description="Optional 2nd/fallback LLM provider if the primary model fails.",
+    )
+    fallback_model: str = Field(
+        "",
+        max_length=255,
+        description="Optional 2nd/fallback LLM model if the primary model fails.",
+    )
     temperature: float | None = Field(
         default=None,
         ge=0.0,
@@ -452,8 +462,19 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
 
             with anyio.fail_after(lifecycle.seconds_remaining()):
                 context = await conversation.get_context_async(
-                    body.session_id, n_last=5
+                    body.session_id, n_last=20
                 )
+                ctx_usage: dict[str, Any] = {
+                    "turns": len(context) // 2,
+                    "estimated_tokens": sum(len(str(m.get("content", ""))) for m in context) // 4,
+                    "max_tokens": 6000,
+                    "pct": 0,
+                    "compacted": False,
+                }
+                if hasattr(conversation, "get_compacted_context"):
+                    context, ctx_usage = conversation.get_compacted_context(
+                        body.session_id, keep_recent_turns=8, max_chars=24000
+                    )
 
                 # F-2 · what the owner is looking at pins the question's deictic
                 # references ("this playlist") to the entity the sheet's chip
@@ -467,12 +488,38 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 injector = svc.memory_injector
                 context = await injector.inject(body.session_id, asking, context)
 
-                # Step 1: Classify and dispatch
-                intent_result, handler_result = await router_inst.route(
-                    asking,
-                    context=context,
-                    session_id=body.session_id,
-                )
+                # Step 1: Classify and dispatch (with optional user-selected 2nd/fallback model retry)
+                try:
+                    intent_result, handler_result = await router_inst.route(
+                        asking,
+                        context=context,
+                        session_id=body.session_id,
+                    )
+                except Exception as primary_exc:
+                    if body.fallback_provider and body.fallback_model:
+                        logger.warning(
+                            "Primary model failed (%s); retrying with 2nd model %s/%s",
+                            primary_exc,
+                            body.fallback_provider,
+                            body.fallback_model,
+                        )
+                        fb_token = runtime_llm.set_override(
+                            runtime_llm.selection_from_request(
+                                svc.llm.settings,
+                                provider=body.fallback_provider,
+                                model=body.fallback_model,
+                            )
+                        )
+                        try:
+                            intent_result, handler_result = await router_inst.route(
+                                asking,
+                                context=context,
+                                session_id=body.session_id,
+                            )
+                        finally:
+                            runtime_llm.reset_override(fb_token)
+                    else:
+                        raise
                 # I-13: what the trace says this turn turned out to be — the
                 # first thing a person diagnosing a chat complaint wants.
                 turn.set_attribute("intent", intent_result.intent.value)
@@ -639,6 +686,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     ),
                     "memories_saved": saved_memories,
                     "memory_ids": saved_memory_ids,
+                    "context_usage": ctx_usage,
                 }
                 yield {"comment": f"meta {json.dumps(meta)}"}
 
@@ -1175,6 +1223,10 @@ class SuggestionFacts:
     #: The entity the page the owner is looking at named (F-2 surface context).
     active_context_kind: str | None = None
     active_context_label: str | None = None
+    #: Currently playing Spotify track / active Connect device (live context).
+    active_track_name: str | None = None
+    active_track_artist: str | None = None
+    active_device_name: str | None = None
     #: Why the facts are empty, when they are.
     unavailable_reason: str | None = None
 
@@ -1236,6 +1288,38 @@ def build_suggestions(
     limit = max(1, min(int(limit), 8))
     surface = surface if surface in SUGGESTION_SURFACES else "page"
     pool: list[dict[str, Any]] = []
+
+    # ── Live currently playing Spotify track & active device ─────────────
+    now_track = _clean_name(facts.active_track_name)
+    now_artist = _clean_name(facts.active_track_artist)
+    now_device = _clean_name(facts.active_device_name)
+    if now_track:
+        byline = f" by {now_artist}" if now_artist else ""
+        pool.append(
+            {
+                "label": f"More like {now_track}"[:44],
+                "query": f'Find 5 tracks with a similar vibe to "{now_track}"{byline}',
+                "kind": "now_playing",
+                "why": f"currently playing on {now_device or 'Spotify'}",
+            }
+        )
+        pool.append(
+            {
+                "label": f"Save {now_track} to Liked"[:44],
+                "query": f'Save "{now_track}"{byline} to my Liked Songs',
+                "kind": "now_playing",
+                "why": "one-tap library action for your active track",
+            }
+        )
+    if now_device:
+        pool.append(
+            {
+                "label": f"Shuffle on {now_device}"[:44],
+                "query": f"Turn on shuffle on {now_device}",
+                "kind": "now_playing",
+                "why": f"active Spotify Connect device: {now_device}",
+            }
+        )
 
     # ── The last 30 days' top artists ───────────────────────────────────
     for row in facts.top_artists[:2]:
@@ -1334,12 +1418,20 @@ def build_suggestions(
     intent = (facts.last_intent or "").strip().lower()
     if intent in INTENT_PROMPTS:
         label, query = INTENT_PROMPTS[intent]
+        _INTENT_LABELS = {
+            "query_db": "listening history",
+            "recommend": "recommendations",
+            "playlist": "playlist curation",
+            "chat": "music chat",
+            "insights": "listening insights",
+        }
+        intent_label = _INTENT_LABELS.get(intent, intent.replace("_", " "))
         pool.append(
             {
                 "label": label,
                 "query": query,
                 "kind": "intent",
-                "why": f"your last chat turn was classified as {intent}",
+                "why": f"continuing from your last {intent_label} question",
             }
         )
 
@@ -1389,14 +1481,20 @@ def build_suggestions(
         )
 
     # ── Lead with the kinds this surface is for, then rotate ────────────
+    # Pin live now_playing chips ahead of rotation so currently playing track
+    # actions always surface immediately when Spotify Connect is active.
+    now_playing_chips = [c for c in pool if c.get("kind") == "now_playing"]
+    other_chips = [c for c in pool if c.get("kind") != "now_playing"]
     priority = SURFACE_PRIORITY.get(surface, SURFACE_PRIORITY["page"])
-    pool.sort(
+    other_chips.sort(
         key=lambda chip: (
             priority.index(chip["kind"]) if chip["kind"] in priority else len(priority)
         )
     )
 
-    selected = _rotate(pool, offset)[:limit]
+    pinned = now_playing_chips[: min(2, limit)]
+    remaining = max(0, limit - len(pinned))
+    selected = pinned + _rotate(other_chips, offset)[:remaining]
 
     # Top the list up — with honest general prompts, never with invented data.
     if len(selected) < limit:
@@ -1695,6 +1793,15 @@ async def chat_suggestions(
     context_reference: str | None = Query(
         None, description="Opaque reference for the surface context (optional)"
     ),
+    active_track: str | None = Query(
+        None, description="Currently playing Spotify track name (optional)"
+    ),
+    active_artist: str | None = Query(
+        None, description="Currently playing Spotify artist name (optional)"
+    ),
+    active_device: str | None = Query(
+        None, description="Active Spotify Connect device name (optional)"
+    ),
     llm: bool = Query(
         False,
         description="When true, ask the configured LLM for fresh grounded chips (falls back to deterministic).",
@@ -1725,6 +1832,9 @@ async def chat_suggestions(
             facts = await load_suggestion_facts(session_id)
             facts.active_context_kind = context_kind
             facts.active_context_label = context_label or context_reference
+            facts.active_track_name = active_track
+            facts.active_track_artist = active_artist
+            facts.active_device_name = active_device
             if not facts.plays and not facts.top_artists and not facts.top_tracks:
                 degraded = True
                 explanation = (

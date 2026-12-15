@@ -228,4 +228,226 @@
     stampBubbles();
     syncStreamingState();
   }, 2500);
+
+  // ── 5 · ?q= deep-link pre-fill (e.g. "Ask chat about this node") ────────
+  try {
+    var qs = new URLSearchParams(window.location.search);
+    var prefill = (qs.get("q") || "").trim();
+    if (prefill && input) {
+      input.value = prefill;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+    }
+  } catch (e) { /* ignore */ }
+
+  // ── 6 · Hindsight 3-mode Inspector (Vault CRUD + Live Log + 60fps Graph) ─
+  var memPanel = root.querySelector("#chat-memory-panel");
+  var graphInstance = null;
+  var selectedMergeIds = new Set();
+  var liveLogEntries = [];
+
+  function switchToChatWithPrompt(promptText) {
+    var chatTab = root.querySelector('[data-chat-role="tab-chat"]');
+    if (chatTab) chatTab.click();
+    if (input) {
+      input.value = promptText;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+    }
+  }
+
+  function updateMergeBtn() {
+    var btn = document.getElementById("chat-memory-merge-btn");
+    if (!btn) return;
+    btn.textContent = "Merge selected (" + selectedMergeIds.size + ")";
+    btn.hidden = selectedMergeIds.size < 2;
+  }
+
+  function renderLiveLog() {
+    var ul = document.getElementById("chat-hindsight-log-list");
+    var badge = document.getElementById("hindsight-log-count");
+    if (badge) badge.textContent = String(liveLogEntries.length);
+    if (!ul) return;
+    if (!liveLogEntries.length) {
+      ul.innerHTML = '<li class="chat-log-empty">Send a chat message to see which Hindsight memories fire in real time.</li>';
+      return;
+    }
+    ul.innerHTML = "";
+    liveLogEntries.slice(0, 30).forEach(function (entry) {
+      var li = document.createElement("li");
+      li.className = "chat-log-item";
+      li.innerHTML =
+        '<div class="chat-log-meta"><span class="ui-badge">' +
+        (entry.category || "memory") +
+        '</span><span>' +
+        (entry.confidence != null ? Math.round(Number(entry.confidence) * 100) + "% rel" : "") +
+        "</span><span>" +
+        entry.time +
+        '</span></div><p class="chat-log-text"></p>';
+      li.querySelector(".chat-log-text").textContent = entry.text;
+      ul.appendChild(li);
+    });
+  }
+
+  function enhanceMemoryRows() {
+    if (!memPanel) return;
+    var rows = memPanel.querySelectorAll(".chat-memory-list > li");
+    Array.prototype.forEach.call(rows, function (li) {
+      if (li.getAttribute("data-crud-enhanced") === "1") return;
+      var delBtn = li.querySelector("[data-memory-delete], button");
+      var memId = li.getAttribute("data-memory-id") || (delBtn && delBtn.getAttribute("data-memory-id"));
+      if (!memId) return;
+      li.setAttribute("data-crud-enhanced", "1");
+
+      var bar = document.createElement("div");
+      bar.className = "chat-mem-crud-bar";
+
+      var chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.className = "chat-mem-merge-chk";
+      chk.setAttribute("aria-label", "Select memory " + memId + " to merge");
+      chk.title = "Select to merge";
+      chk.checked = selectedMergeIds.has(Number(memId));
+      chk.addEventListener("change", function () {
+        if (chk.checked) selectedMergeIds.add(Number(memId));
+        else selectedMergeIds.delete(Number(memId));
+        updateMergeBtn();
+      });
+
+      bar.appendChild(chk);
+      li.insertBefore(bar, li.firstChild);
+    });
+  }
+
+  if (memPanel) {
+    var subtabs = memPanel.querySelectorAll("[data-hindsight-tab]");
+    var panes = memPanel.querySelectorAll("[data-hindsight-pane]");
+    Array.prototype.forEach.call(subtabs, function (btn) {
+      btn.addEventListener("click", function () {
+        var target = btn.getAttribute("data-hindsight-tab");
+        Array.prototype.forEach.call(subtabs, function (b) {
+          var active = b === btn;
+          b.classList.toggle("is-active", active);
+          b.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        Array.prototype.forEach.call(panes, function (p) {
+          p.hidden = p.getAttribute("data-hindsight-pane") !== target;
+        });
+        if (target === "graph" && window.HindsightFluidGraph) {
+          var mountEl = document.getElementById("chat-hindsight-graph-mount");
+          if (mountEl && !graphInstance) {
+            graphInstance = window.HindsightFluidGraph.mount(mountEl, {
+              onAskNode: function (promptText) {
+                switchToChatWithPrompt(promptText);
+              },
+            });
+          } else if (graphInstance) {
+            graphInstance.reload();
+          }
+        }
+      });
+    });
+
+    // Add memory form
+    var addForm = document.getElementById("chat-memory-add-form");
+    if (addForm) {
+      addForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var txtEl = document.getElementById("chat-memory-add-input");
+        var typeEl = document.getElementById("chat-memory-add-type");
+        var content = (txtEl && txtEl.value || "").trim();
+        if (!content) return;
+        fetch("/api/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            content: content,
+            memory_type: (typeEl && typeEl.value) || "preference",
+            confidence: 0.95,
+          }),
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (created) {
+            if (!created) return;
+            if (txtEl) txtEl.value = "";
+            var refBtn = document.getElementById("chat-memory-refresh");
+            if (refBtn) refBtn.click();
+            if (graphInstance) graphInstance.reload();
+          });
+      });
+    }
+
+    // Merge selected memories
+    var mergeBtn = document.getElementById("chat-memory-merge-btn");
+    if (mergeBtn) {
+      mergeBtn.addEventListener("click", function () {
+        var ids = Array.from(selectedMergeIds);
+        if (ids.length < 2) return;
+        fetch("/api/memory/merge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memory_ids: ids }),
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (merged) {
+            if (!merged) return;
+            selectedMergeIds.clear();
+            updateMergeBtn();
+            var refBtn = document.getElementById("chat-memory-refresh");
+            if (refBtn) refBtn.click();
+            if (graphInstance) graphInstance.reload();
+          });
+      });
+    }
+
+    var memList = memPanel.querySelector('[data-chat-role="memory-list"]');
+    if (memList) {
+      new MutationObserver(enhanceMemoryRows).observe(memList, { childList: true });
+    }
+  }
+
+  // Telemetry strip shortcut -> opens Hindsight Live Log
+  var hindsightPill = document.getElementById("chat-hindsight-pill");
+  if (hindsightPill) {
+    hindsightPill.addEventListener("click", function () {
+      var memTab = root.querySelector('[data-chat-role="tab-memory"]');
+      if (memTab) memTab.click();
+      var logTab = root.querySelector('[data-hindsight-tab="log"]');
+      if (logTab) logTab.click();
+    });
+  }
+
+  // Track turns for context usage pill & Hindsight memory citations
+  function updateContextPill() {
+    var ctxPill = document.getElementById("chat-ctx-pill");
+    if (!ctxPill || !messages) return;
+    var msgNodes = messages.querySelectorAll(".chat-msg");
+    var turns = Math.floor(msgNodes.length / 2);
+    var estChars = 0;
+    Array.prototype.forEach.call(msgNodes, function (el) {
+      estChars += (el.innerText || "").length;
+    });
+    var pct = msgNodes.length ? Math.min(100, Math.round((estChars / 24000) * 100)) : 0;
+    ctxPill.textContent = "Context: " + pct + "% (" + turns + "t)" + (turns > 8 ? " · Auto-compact" : "");
+    // Capture any memory pills rendered in assistant bubbles into Live Log
+    var pills = messages.querySelectorAll('[data-memory-used-item], .memory-pill-item');
+    if (pills.length && pills.length !== liveLogEntries.length) {
+      Array.prototype.forEach.call(pills, function (p) {
+        var txt = (p.textContent || "").trim();
+        if (txt && !liveLogEntries.some(function (e) { return e.text === txt; })) {
+          liveLogEntries.unshift({
+            text: txt,
+            category: p.getAttribute("data-category") || "memory",
+            confidence: p.getAttribute("data-confidence") || 0.85,
+            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          });
+        }
+      });
+      renderLiveLog();
+    }
+  }
+
+  if (messages) {
+    new MutationObserver(updateContextPill).observe(messages, { childList: true, subtree: true });
+  }
 })();

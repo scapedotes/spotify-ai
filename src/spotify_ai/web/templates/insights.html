@@ -44,6 +44,62 @@
   {% endwith %}
 </section>
 
+<!-- Interactive Charts Suite & Taste Drift / Era Explorer -->
+<section class="dashboard-section" id="interactive-charts-root" data-testid="interactive-charts">
+  <div class="ic-grid">
+    <div class="card ic-card">
+      <div class="card-header">
+        <h2 class="card-title">Listening Velocity Heatmap</h2>
+        <span class="ui-text-muted ic-hint">Tap any cell to drill down</span>
+      </div>
+      <div class="card-body">
+        <div id="ic-heatmap-grid" class="ic-heatmap-grid" role="grid" aria-label="Listening heatmap by day and hour"></div>
+      </div>
+    </div>
+
+    <div class="card ic-card">
+      <div class="card-header">
+        <h2 class="card-title">Audio-Feature Radar</h2>
+        <span class="ui-text-muted ic-hint">Current vs. Baseline</span>
+      </div>
+      <div class="card-body ic-radar-wrap">
+        <svg id="ic-radar-svg" class="ic-radar-svg" viewBox="0 0 280 250" role="img" aria-label="Audio feature radar"></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card ic-drift-card" data-testid="taste-drift-explorer">
+    <div class="card-header ic-drift-head">
+      <h2 class="card-title">Taste Drift &amp; Era Explorer</h2>
+      <div class="ic-drift-pickers">
+        <select id="ic-drift-a" class="ui-select ic-drift-select" aria-label="Compare period A">
+          <option value="7d">Last 7 days</option>
+          <option value="30d" selected>Last 30 days</option>
+          <option value="90d">Last 90 days</option>
+          <option value="365d">Last 12 months</option>
+        </select>
+        <span class="ui-text-muted">vs</span>
+        <select id="ic-drift-b" class="ui-select ic-drift-select" aria-label="Compare period B">
+          <option value="90d">Last 90 days</option>
+          <option value="365d" selected>Last 12 months</option>
+          <option value="all">All time</option>
+        </select>
+      </div>
+    </div>
+    <div class="card-body" id="ic-drift-summary"></div>
+  </div>
+
+  <div class="ic-drilldown-sheet" id="chart-drilldown-sheet" role="dialog" aria-label="Chart slice drill-down" hidden>
+    <div class="ic-drilldown-head">
+      <strong id="chart-drilldown-title"></strong>
+      <button type="button" class="ui-btn ui-btn-ghost" id="chart-drilldown-close" aria-label="Close drill-down">&times;</button>
+    </div>
+    <p id="chart-drilldown-body" class="ic-drilldown-body"></p>
+    <a class="ui-btn ui-btn-primary" id="chart-drilldown-ask" href="/chat">Ask Chat about this</a>
+  </div>
+</section>
+<script src="/static/js/interactive-charts.js" defer></script>
+
 <!-- =================================================================== -->
 <!-- Stats home (C-2): Top artists · Top songs · Top genres, one window  -->
 <!-- =================================================================== -->

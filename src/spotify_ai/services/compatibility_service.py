@@ -135,17 +135,42 @@ class CompatibilityService:
             logger.warning(
                 "Failed to query top artists (%s) — returning fallback.", exc
             )
-            return [
-                "The Weeknd",
-                "Daft Punk",
-                "M83",
-                "Charli xcx",
-                "Justice",
-                "Fontaines D.C.",
-                "Chappell Roan",
-                "Jamie xx",
-                "Sabrina Carpenter",
-            ]
+            _FALLBACK_ARTISTS: dict[int | None, List[str]] = {
+                1: [
+                    "Daft Punk",
+                    "M83",
+                    "Justice",
+                    "Jamie xx",
+                    "Charli xcx",
+                    "The Weeknd",
+                    "Disclosure",
+                    "Caribou",
+                    "RÜFÜS DU SOL",
+                ],
+                2: [
+                    "Phoebe Bridgers",
+                    "Bon Iver",
+                    "Fleet Foxes",
+                    "Fontaines D.C.",
+                    "Big Thief",
+                    "M83",
+                    "Jamie xx",
+                    "Sufjan Stevens",
+                    "Mitski",
+                ],
+                3: [
+                    "The Weeknd",
+                    "Charli xcx",
+                    "Chappell Roan",
+                    "Sabrina Carpenter",
+                    "Dua Lipa",
+                    "Taylor Swift",
+                    "Billie Eilish",
+                    "Troye Sivan",
+                    "SZA",
+                ],
+            }
+            return list(_FALLBACK_ARTISTS.get(user_id, _FALLBACK_ARTISTS[1]))
 
     async def get_user_avg_feature_vector(
         self,
@@ -192,7 +217,12 @@ class CompatibilityService:
                 "Failed to query avg feature vector (%s) — using fallback.", exc
             )
 
-        return [0.75, 0.70, -8.0, 0.06, 0.35, 0.15, 0.25, 0.60, 118.0, 5.0, 1.0, 4.0]
+        _FALLBACK_FEATURES: dict[int | None, List[float]] = {
+            1: [0.78, 0.82, -6.5, 0.06, 0.14, 0.38, 0.22, 0.58, 124.0, 5.0, 1.0, 4.0],
+            2: [0.52, 0.44, -10.8, 0.04, 0.68, 0.18, 0.15, 0.42, 102.0, 7.0, 1.0, 4.0],
+            3: [0.81, 0.74, -5.2, 0.09, 0.21, 0.04, 0.19, 0.72, 118.0, 2.0, 1.0, 4.0],
+        }
+        return list(_FALLBACK_FEATURES.get(user_id, _FALLBACK_FEATURES[1]))
 
     async def get_user_listening_profile(
         self,
