@@ -32,6 +32,12 @@ _HINDSIGHT_MEMORY_RULES = """Hindsight Continuous Memory & Learning:
 2. LIVE DB WINS ON COUNTS: If an older Hindsight memory cites an outdated play count or activity total that conflicts with live PostgreSQL data, trust PostgreSQL silently and never repeat stale counts.
 3. CONTINUOUS LEARNING: When the user reveals a durable musical preference, mood rule, artist affinity/aversion, or curation goal (e.g., "I love late-night slowcore without heavy drums" or "skip acoustic covers"), call `save_hindsight_memory` with a crisp, self-contained statement so future turns and suggestions get smarter. Never save transient one-off questions or raw play-count snapshots."""
 
+_TIMELINE_AND_RESPONSE_RULES = """Timeline, Grounding & Compact Reasoning:
+1. TIME ANCHOR: Interpret "this month", "recent", "lately" against the current date stated in context (or the newest observed play date), and name the exact window you used in the answer.
+2. MEMORY VS LIVE DATA: Use Hindsight memories for durable taste, mood, artist feelings and past curations; use live database/Spotify tool results for counts, dates and track identity. If they disagree on a number, the live result wins silently.
+3. COMPACT REASONING: Keep any visible reasoning to one short, useful sentence or a tight progress note; do not expose long hidden chain-of-thought or narrate every tool call. Lead with the answer.
+4. PLAYABLE MUSIC: Every track you recommend must come from a tool result or verified catalog lookup with a real Spotify URI/id, and is rendered with per-track play and save-to-Liked-Songs controls. Never fabricate URIs; if playback is unavailable, say exactly why while still showing the tracks."""
+
 _PROVIDER_PROFILES: dict[str, str] = {
     "deepseek": """Provider Tuning (DeepSeek / OpenCode Go):
 - STRICT TOOL CALLING: Invoke tools ONLY via the native function/tool schema. NEVER output `<｜DSML｜`, `<function_calls>`, XML tags, or raw JSON tool calls inside your prose reply.
@@ -80,6 +86,7 @@ def build_agent_system_prompt(
         _LATENCY_AND_TOOL_RULES,
         _CURATION_AND_PLAYLIST_RULES,
         _HINDSIGHT_MEMORY_RULES,
+        _TIMELINE_AND_RESPONSE_RULES,
         _PROVIDER_PROFILES[family],
     ]
     if persona:

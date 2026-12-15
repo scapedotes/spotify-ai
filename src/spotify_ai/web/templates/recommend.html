@@ -811,6 +811,36 @@
     }, 250);
   };
 
+  function trackIdFromUri(uri) {
+    var raw = String(uri || "");
+    if (raw.indexOf("spotify:track:") === 0) return raw.slice("spotify:track:".length);
+    if (raw.indexOf("http") === 0) {
+      var m = raw.match(/track\/([A-Za-z0-9]+)/);
+      return m ? m[1] : "";
+    }
+    return /^[A-Za-z0-9]+$/.test(raw) ? raw : "";
+  }
+
+  document.addEventListener("click", function (event) {
+    var btn = event.target && event.target.closest ? event.target.closest("[data-fy-play]") : null;
+    if (!btn) return;
+    event.preventDefault();
+    var uri = btn.getAttribute("data-uri") || "";
+    var url = btn.getAttribute("data-url") || "";
+    var player = window.HermesPlayer;
+    if (player && typeof player.command === "function" && uri) {
+      var track = {
+        uri: uri,
+        spotify_id: trackIdFromUri(uri),
+        name: btn.getAttribute("data-track") || "",
+        artist: btn.getAttribute("data-artist") || "",
+      };
+      player.command("play_uri", { uri: uri, track: track });
+      return;
+    }
+    if (url) window.open(url, "_blank", "noopener");
+  });
+
   function spotifyTrackUrl(uri) {
     if (!uri || uri.indexOf("spotify:track:") !== 0) return null;
     return "https://open.spotify.com/track/" + uri.slice("spotify:track:".length);
@@ -879,6 +909,13 @@
         "<div class='fy-bar'><span style='width:" + scorePct.toFixed(0) + "%'></span></div>" +
         "<div class='fy-meta'>" + meta.map(function (m) { return "<span>" + m + "</span>"; }).join("") + "</div>" +
         "<div class='fy-actions'>" +
+        "<button class='btn btn-primary' data-fy-play data-uri='" + uri + "' data-url='" + escAttr(url || "") +
+        "' data-track='" + escAttr(item.track || "") + "' data-artist='" + escAttr(item.artist || "") +
+        "'>▶ Play</button>" +
+        "<button class='btn btn-secondary ui-track-save' data-track-save data-spotify-id='" +
+        escAttr(trackIdFromUri(item.spotify_uri)) + "' data-spotify-uri='" + uri +
+        "' data-track-name='" + escAttr(item.track || "") + "' data-track-artist='" + escAttr(item.artist || "") +
+        "'>♡ Save</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 1, this)\">More like this</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 0, this)\">Not for me</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouDismiss('" + uri + "', this)\">Don't show me again</button>" +

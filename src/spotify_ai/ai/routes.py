@@ -39,6 +39,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sse_starlette.sse import EventSourceResponse
 
+from spotify_ai.ai.chat_preferences import (
+    DEFAULT_PREFERENCES,
+    effective_preferences,
+    load_preferences,
+    normalize_preferences,
+    reset_preferences,
+    save_preferences,
+)
 from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.ai.context import ConversationManager
 from spotify_ai.ai.embedding import EmbeddingService
@@ -306,6 +314,10 @@ class ChatQueryRequest(BaseModel):
             "exactly intent/tool_call/sql/text/done."
         ),
     )
+    preferences: dict[str, Any] | None = Field(
+        default=None,
+        description="Chatbox preference overrides for this turn (see /api/chat/settings).",
+    )
 
 
 class ChatQueryResponse(BaseModel):
@@ -380,6 +392,60 @@ class ThreadResponse(BaseModel):
     messages: list[StoredTurn] = Field(default_factory=list)
     turn_count: int = 0
     available: bool = True
+
+
+# ---------------------------------------------------------------------------
+# Chatbox preferences  (GET/PUT/DELETE /api/chat/settings)
+# ---------------------------------------------------------------------------
+
+
+def _prefs_settings(request: Request) -> Settings:
+    """Settings for the preference store, even before chat services boot."""
+    cs = getattr(request.app.state, "chat_services", None)
+    settings = getattr(getattr(cs, "llm", None), "settings", None)
+    return settings if settings is not None else Settings()
+
+
+def _settings_payload(settings: Settings) -> dict[str, Any]:
+    return {
+        "settings": load_preferences(settings),
+        "defaults": dict(DEFAULT_PREFERENCES),
+    }
+
+
+@router.get("/settings", summary="Read persisted chatbox preferences")
+async def get_chat_settings(request: Request) -> JSONResponse:
+    payload = _settings_payload(_prefs_settings(request))
+    payload["settings"] = normalize_preferences(payload["settings"])
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/settings", summary="Update persisted chatbox preferences")
+async def put_chat_settings(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except Exception as exc:  # noqa: BLE001 — malformed JSON is a client error
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(
+            status_code=400, detail="Preferences body must be an object"
+        )
+    updates = body.get("settings") if isinstance(body.get("settings"), dict) else body
+    settings = _prefs_settings(request)
+    saved = save_preferences(settings, updates)
+    return JSONResponse(
+        content={"settings": saved, "defaults": dict(DEFAULT_PREFERENCES)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/settings", summary="Reset chatbox preferences to defaults")
+async def delete_chat_settings(request: Request) -> JSONResponse:
+    saved = reset_preferences(_prefs_settings(request))
+    return JSONResponse(
+        content={"settings": saved, "defaults": dict(DEFAULT_PREFERENCES)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -458,12 +524,14 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 model=body.model or None,
             )
         )
+        prefs = effective_preferences(svc.llm.settings, body.preferences)
         generation_token = runtime_llm.set_generation_options(
             runtime_llm.generation_from_request(
                 temperature=body.temperature,
                 max_tokens=body.max_tokens,
                 reasoning_effort=body.reasoning_effort,
                 persona=body.persona,
+                preferences=prefs,
             )
         )
         turn_started = time.monotonic()
@@ -512,16 +580,21 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     conversation.get_context_async(body.session_id, n_last=60)
                 )
                 injector = svc.memory_injector
-                try:
-                    memory_prefix = await asyncio.wait_for(
-                        injector.inject(body.session_id, asking, []),
-                        timeout=2.0,
-                    )
-                except TimeoutError:
-                    logger.warning(
-                        "Memory recall exceeded 2.0s budget for session=%s; continuing without prefix",
-                        body.session_id,
-                    )
+                if prefs.get("memory_enabled", True) or prefs.get(
+                    "hindsight_enabled", True
+                ):
+                    try:
+                        memory_prefix = await asyncio.wait_for(
+                            injector.inject(body.session_id, asking, []),
+                            timeout=2.0,
+                        )
+                    except TimeoutError:
+                        logger.warning(
+                            "Memory recall exceeded 2.0s budget for session=%s; continuing without prefix",
+                            body.session_id,
+                        )
+                        memory_prefix = []
+                else:
                     memory_prefix = []
                 context = await history_task
                 ctx_usage: dict[str, Any] = {
@@ -600,6 +673,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                             "secondary_provider" in route_sig
                             and body.fallback_provider
                             and body.fallback_model
+                            and prefs.get("multi_model_mode") != "single"
                         ):
                             route_kwargs["secondary_provider"] = body.fallback_provider
                             route_kwargs["secondary_model"] = body.fallback_model
@@ -668,6 +742,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                             attempt == 1
                             and body.fallback_provider
                             and body.fallback_model
+                            and prefs.get("multi_model_mode") != "single"
                         ):
                             logger.warning(
                                 "Primary model failed (%s); retrying with 2nd model %s/%s",
@@ -819,44 +894,50 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 saved_memory_ids: list[str] = []
                 extractor = svc.memory_extractor
                 stored: list[Any] = []
-                extract_task = asyncio.create_task(
-                    extractor.extract(body.session_id, body.question, answer)
+                memory_write_enabled = bool(
+                    prefs.get("learning_enabled", True)
+                    and prefs.get("memory_enabled", True)
+                    and prefs.get("memory_auto_save", True)
                 )
-                # Don't hold the completed answer hostage to the memory
-                # extractor's LLM round-trip: give it a short grace window so
-                # fast/local extractors still surface the "Saved N to Memory"
-                # pill, then let the rest finish in the background.
-                try:
-                    stored = await asyncio.wait_for(
-                        asyncio.shield(extract_task), timeout=1.5
+                if memory_write_enabled:
+                    extract_task = asyncio.create_task(
+                        extractor.extract(body.session_id, body.question, answer)
                     )
-                except TimeoutError:
-                    stored = []
-                    logger.info(
-                        "Memory extraction still running for %s; continuing in background",
-                        body.session_id,
-                    )
+                    # Don't hold the completed answer hostage to the memory
+                    # extractor's LLM round-trip: give it a short grace window so
+                    # fast/local extractors still surface the "Saved N to Memory"
+                    # pill, then let the rest finish in the background.
+                    try:
+                        stored = await asyncio.wait_for(
+                            asyncio.shield(extract_task), timeout=1.5
+                        )
+                    except TimeoutError:
+                        stored = []
+                        logger.info(
+                            "Memory extraction still running for %s; continuing in background",
+                            body.session_id,
+                        )
 
-                    def _finish_extraction(task: asyncio.Task[Any]) -> None:
-                        try:
-                            result = task.result()
-                            logger.info(
-                                "Background memory extraction saved %s for %s",
-                                len(result) if isinstance(result, list) else 0,
-                                body.session_id,
-                            )
-                        except Exception:  # noqa: BLE001 — background best-effort
-                            logger.warning(
-                                "Background memory extraction failed for %s",
-                                body.session_id,
-                            )
+                        def _finish_extraction(task: asyncio.Task[Any]) -> None:
+                            try:
+                                result = task.result()
+                                logger.info(
+                                    "Background memory extraction saved %s for %s",
+                                    len(result) if isinstance(result, list) else 0,
+                                    body.session_id,
+                                )
+                            except Exception:  # noqa: BLE001 — background best-effort
+                                logger.warning(
+                                    "Background memory extraction failed for %s",
+                                    body.session_id,
+                                )
 
-                    extract_task.add_done_callback(_finish_extraction)
-                except Exception:  # noqa: BLE001 — remembering is decoration
-                    logger.warning(
-                        "Memory write-back failed for %s; the reply stands",
-                        body.session_id,
-                    )
+                        extract_task.add_done_callback(_finish_extraction)
+                    except Exception:  # noqa: BLE001 — remembering is decoration
+                        logger.warning(
+                            "Memory write-back failed for %s; the reply stands",
+                            body.session_id,
+                        )
                 if isinstance(stored, list):
                     saved_memories = len(stored)
                     saved_memory_ids = [
@@ -2333,10 +2414,13 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
         facts.memories = memories
         try:
             from spotify_ai.db.models import TasteProfile
+
             taste_row = (
                 await db.execute(
                     select(TasteProfile.narrative)
-                    .order_by(TasteProfile.version.desc(), TasteProfile.computed_at.desc())
+                    .order_by(
+                        TasteProfile.version.desc(), TasteProfile.computed_at.desc()
+                    )
                     .limit(1)
                 )
             ).scalar_one_or_none()
@@ -2345,6 +2429,99 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
             facts.taste_narrative = None
 
     return facts
+
+
+_HEAVY_CHIP_KINDS = {"conversation", "playlist", "deep_analysis"}
+_HEAVY_QUERY_TERMS = (
+    "playlist",
+    "compare",
+    "summar",
+    "why ",
+    "trend",
+    "over time",
+    "deep",
+    "discover",
+    "recommend",
+    "build",
+    "plan",
+)
+
+
+def _mark_chip_weight(chips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach a ``heavy`` flag without disturbing the existing chip shape."""
+    marked: list[dict[str, Any]] = []
+    for chip in chips:
+        item = dict(chip)
+        kind = str(item.get("kind") or "")
+        haystack = f"{item.get('label') or ''} {item.get('query') or ''}".lower()
+        item["heavy"] = bool(
+            item.get("heavy")
+            or kind in _HEAVY_CHIP_KINDS
+            or any(term in haystack for term in _HEAVY_QUERY_TERMS)
+        )
+        marked.append(item)
+    return marked
+
+
+def _suggestion_insights(facts: SuggestionFacts) -> list[dict[str, str]]:
+    """Compact, honest insight lines derived only from loaded facts."""
+    insights: list[dict[str, str]] = []
+    if facts.memories:
+        text = _clean_name(facts.memories[0].get("text"))
+        if text:
+            insights.append(
+                {
+                    "label": "Memory",
+                    "text": text[:180],
+                    "kind": str(facts.memories[0].get("type") or "memory"),
+                }
+            )
+    narrative = _clean_name(facts.taste_narrative)
+    if narrative:
+        insights.append(
+            {"label": "Taste profile", "text": narrative[:200], "kind": "taste"}
+        )
+    if facts.top_artists:
+        artist = _clean_name(facts.top_artists[0].get("name"))
+        plays = _int_or_zero(facts.top_artists[0].get("plays"))
+        if artist:
+            text = f"{artist} — {plays} plays in the last 30 days" if plays else artist
+            insights.append({"label": "Top artist", "text": text, "kind": "listening"})
+    elif facts.top_tracks:
+        track = facts.top_tracks[0]
+        name = _clean_name(track.get("name"))
+        artist = _clean_name(track.get("artist"))
+        if name:
+            insights.append(
+                {
+                    "label": "Top track",
+                    "text": f"{name}{' — ' + artist if artist else ''}",
+                    "kind": "listening",
+                }
+            )
+    if facts.turn_count >= 3:
+        insights.append(
+            {
+                "label": "Learning",
+                "text": (
+                    f"{facts.turn_count} turns in this thread — prompts now build on "
+                    "earlier context and get more specific."
+                ),
+                "kind": "learning",
+            }
+        )
+    if facts.active_track_name:
+        track_text = _clean_name(facts.active_track_name)
+        artist_text = _clean_name(facts.active_track_artist)
+        if track_text:
+            insights.append(
+                {
+                    "label": "Now playing",
+                    "text": f"{track_text}{' — ' + artist_text if artist_text else ''}",
+                    "kind": "live",
+                }
+            )
+    return insights
 
 
 @router.get("/suggestions", summary="Welcome chips built from real listening data")
@@ -2402,8 +2579,14 @@ async def chat_suggestions(
         try:
             facts = await load_suggestion_facts(session_id)
             cs_ctx = getattr(request.app.state, "chat_services", None)
-            store_ctx = getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
-            recall_ctx = getattr(store_ctx, "recall_hybrid", None) if store_ctx is not None else None
+            store_ctx = (
+                getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
+            )
+            recall_ctx = (
+                getattr(store_ctx, "recall_hybrid", None)
+                if store_ctx is not None
+                else None
+            )
             if callable(recall_ctx):
                 try:
                     recall_query = (
@@ -2430,7 +2613,10 @@ async def chat_suggestions(
                         if h_text and h_text not in seen_h:
                             seen_h.add(h_text)
                             facts.memories.append(
-                                {"text": h_text, "type": h_row.get("memory_type") or "hindsight"}
+                                {
+                                    "text": h_text,
+                                    "type": h_row.get("memory_type") or "hindsight",
+                                }
                             )
                 except Exception:  # noqa: BLE001
                     pass
@@ -2501,6 +2687,7 @@ async def chat_suggestions(
         )
         fingerprint = tuple(chip["query"] for chip in selected)
     _ROTATION_LAST[key] = fingerprint
+    selected = _mark_chip_weight(selected)
 
     return JSONResponse(
         content={
@@ -2509,6 +2696,8 @@ async def chat_suggestions(
             "degraded": degraded,
             "explanation": explanation,
             "suggestions": selected,
+            "insights": _suggestion_insights(facts),
+            "depth": facts.turn_count,
         },
         headers={
             "Cache-Control": "no-store, no-cache, must-revalidate",

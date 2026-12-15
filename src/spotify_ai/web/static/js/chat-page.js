@@ -608,8 +608,53 @@
             graphInstance.reload();
           }
         }
+        if (target === "settings") loadMemoryExamples();
       });
     });
+
+    // Raw examples for the Memory/Hindsight settings pane.
+    function loadMemoryExamples() {
+      var list = document.querySelector('[data-chat-role="memory-examples"]');
+      if (!list) return;
+      list.innerHTML = "<li>Loading raw memory examples…</li>";
+      fetch("/api/memory?limit=3&offset=0", {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (body) {
+          var items = Array.isArray(body)
+            ? body
+            : (body && (body.items || body.memories || [])) || [];
+          if (!items.length) {
+            list.innerHTML =
+              "<li>No saved memories yet — chat a little and examples will appear here.</li>";
+            return;
+          }
+          list.innerHTML = items
+            .slice(0, 3)
+            .map(function (m) {
+              var text = String(
+                (m && (m.content || m.memory_text || m.text)) || ""
+              ).trim();
+              var type = String((m && (m.memory_type || m.category)) || "memory");
+              return (
+                "<li><b>" +
+                type.replace(/[^a-z0-9_]/gi, "") +
+                "</b> · " +
+                text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").slice(0, 140) +
+                "</li>"
+              );
+            })
+            .join("");
+        })
+        .catch(function () {
+          list.innerHTML =
+            "<li>Raw memory examples are unavailable right now — open the Memory Vault tab or /memory.</li>";
+        });
+    }
 
     // Add memory form
     var addForm = document.getElementById("chat-memory-add-form");
