@@ -547,6 +547,11 @@ def _verdict(
     return None, "a skip has no target to compare the read-back against"
 
 
+#: Short server-side micro-cache for live GET /me/player (5s) and /devices (15s)
+#: so multi-tab polling and HTMX strips do not burn Spotify's daily Dev Mode quota.
+_PLAYER_READ_CACHE: dict[str, tuple[float, httpx.Response]] = {}
+
+
 class ConnectPlaybackClient:
     """One owner's Connect-API client: read the device state, then change it.
 
@@ -580,15 +585,58 @@ class ConnectPlaybackClient:
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        """One authenticated request; the client is per-request like the rest of the repo."""
-        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-            return client.request(
-                method,
-                f"{self._base_url}{path}",
-                headers={"Authorization": f"Bearer {self._token}"},
-                params=params,
-                json=json,
+        """One authenticated request with a short micro-cache on GET player/devices reads."""
+        import time as _time
+
+        from spotify_ai.services.spotify_rate_limit import (
+            spotify_request_sync,
+            token_fingerprint,
+        )
+
+        is_live = self._transport is None
+        cache_ttl = (
+            5.0
+            if method == "GET" and path == PLAYER_PATH and not params
+            else (
+                15.0 if method == "GET" and path == DEVICES_PATH and not params else 0.0
             )
+        )
+        cache_key = (
+            f"{token_fingerprint(self._token)}:{path}"
+            if is_live and cache_ttl > 0
+            else None
+        )
+        if cache_key is not None:
+            cached = _PLAYER_READ_CACHE.get(cache_key)
+            if cached and cached[0] > _time.monotonic():
+                return cached[1]
+        elif is_live and method != "GET":
+            # Any transport mutation invalidates the short player/devices cache.
+            fp = token_fingerprint(self._token)
+            _PLAYER_READ_CACHE.pop(f"{fp}:{PLAYER_PATH}", None)
+            _PLAYER_READ_CACHE.pop(f"{fp}:{DEVICES_PATH}", None)
+
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            if is_live:
+                resp = spotify_request_sync(
+                    client,
+                    method,
+                    f"{self._base_url}{path}",
+                    headers={"Authorization": f"Bearer {self._token}"},
+                    params=params,
+                    json=json,
+                )
+            else:
+                resp = client.request(
+                    method,
+                    f"{self._base_url}{path}",
+                    headers={"Authorization": f"Bearer {self._token}"},
+                    params=params,
+                    json=json,
+                )
+            if cache_key is not None and resp.status_code in (200, 204):
+                _PLAYER_READ_CACHE[cache_key] = (_time.monotonic() + cache_ttl, resp)
+            return resp
 
     def read_devices(self) -> tuple[PlaybackDevice, ...]:
         """Every Connect device the account has, for the transfer picker."""

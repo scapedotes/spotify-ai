@@ -792,13 +792,32 @@ class SpotifyIngestService:
 
     @classmethod
     def sync_playlists(cls, db: Session, limit: int = 0) -> dict[str, Any]:
-        """Sync the account's playlists and their memberships."""
+        """Sync the account's playlists and their memberships (snapshot-delta aware)."""
+        from spotify_ai.services.spotify_rate_limit import is_quota_blocked
+
+        if is_quota_blocked() > 0:
+            return {
+                "status": "skipped",
+                "reason": "quota_exceeded",
+                "playlists": 0,
+                "memberships": 0,
+            }
+
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "playlists")
 
+        state = cls._state(db, "playlists")
+        prev_details = state.details if isinstance(state.details, dict) else {}
+        stored_snapshots: dict[str, str] = dict(
+            prev_details.get("playlist_snapshots") or {}
+        )
+        updated_snapshots: dict[str, str] = dict(stored_snapshots)
+
         playlist_count = 0
         membership_count = 0
+        skipped_unchanged = 0
+        quota_aborted = False
         try:
             with httpx.Client(timeout=20.0) as client:
                 playlists = cls._paged(
@@ -809,6 +828,9 @@ class SpotifyIngestService:
                     max_items=limit,
                 )
                 for playlist in playlists:
+                    if is_quota_blocked() > 0:
+                        quota_aborted = True
+                        break
                     spotify_id = playlist.get("uri") or playlist.get("id")
                     if not spotify_id:
                         continue
@@ -826,14 +848,14 @@ class SpotifyIngestService:
                         db.flush()
                     row.name = playlist.get("name") or row.name
                     row.description = playlist.get("description") or row.description
-                    row.track_count = (playlist.get("tracks") or {}).get(
-                        "total"
-                    ) or row.track_count
+                    remote_total = int((playlist.get("tracks") or {}).get("total") or 0)
+                    row.track_count = remote_total or row.track_count
                     playlist_count += 1
 
                     playlist_id = playlist.get("id")
                     if not playlist_id:
                         continue
+                    remote_snapshot = str(playlist.get("snapshot_id") or "")
                     existing_positions = set(
                         db.execute(
                             select(PlaylistTrack.position).where(
@@ -841,6 +863,26 @@ class SpotifyIngestService:
                             )
                         ).scalars()
                     )
+                    # Delta skip: if Spotify's snapshot_id hasn't changed OR we
+                    # already hold all tracks for this playlist, skip fetching
+                    # /playlists/{id}/tracks completely (saves thousands of calls).
+                    if (
+                        remote_snapshot
+                        and stored_snapshots.get(playlist_id) == remote_snapshot
+                    ):
+                        skipped_unchanged += 1
+                        continue
+                    if remote_total > 0 and len(existing_positions) >= remote_total:
+                        if remote_snapshot:
+                            updated_snapshots[playlist_id] = remote_snapshot
+                        skipped_unchanged += 1
+                        continue
+                    if remote_total == 0:
+                        if remote_snapshot:
+                            updated_snapshots[playlist_id] = remote_snapshot
+                        skipped_unchanged += 1
+                        continue
+
                     try:
                         offset = 0
                         while True:
@@ -875,13 +917,22 @@ class SpotifyIngestService:
                                 break
                             offset += len(items)
                             time.sleep(PAGE_SLEEP_SECONDS)
+                        if remote_snapshot:
+                            updated_snapshots[playlist_id] = remote_snapshot
                     except Exception as pl_exc:  # noqa: BLE001
+                        err_text = str(pl_exc)
                         logger.warning(
                             "Failed to fetch tracks for playlist %s (%s): %s",
                             playlist_id,
                             row.name,
                             pl_exc,
                         )
+                        if "429" in err_text or "QUOTA_EXCEEDED" in err_text.upper():
+                            logger.error(
+                                "Aborting playlist track sync immediately on HTTP 429 to protect Spotify quota"
+                            )
+                            quota_aborted = True
+                            break
                         continue
         except Exception as exc:  # noqa: BLE001 — reported, not raised
             state = cls._state(db, "playlists")
@@ -904,22 +955,37 @@ class SpotifyIngestService:
         state = cls._state(db, "playlists")
         cls._finish_state(
             state,
-            "success",
+            "partial" if quota_aborted else "success",
             items_total=playlist_count,
-            details={"memberships_added": membership_count},
+            details={
+                "memberships_added": membership_count,
+                "skipped_unchanged": skipped_unchanged,
+                "quota_aborted": quota_aborted,
+                "playlist_snapshots": updated_snapshots,
+            },
         )
         cls._learning_run(
-            db, "ingest.playlists", "success", playlist_count, membership_count, {}
+            db,
+            "ingest.playlists",
+            "partial" if quota_aborted else "success",
+            playlist_count,
+            membership_count,
+            {
+                "skipped_unchanged": skipped_unchanged,
+                "quota_aborted": quota_aborted,
+            },
         )
         db.commit()
-        if playlist_count or membership_count:
+        if membership_count:
             # I-10: playlists/memberships moved; anything counting library rows
             # is stale.  Guarded — an unchanged sync clears nothing.
             invalidate_on_write("ingest.playlists")
         return {
-            "status": "success",
+            "status": "partial" if quota_aborted else "success",
             "playlists": playlist_count,
             "memberships_added": membership_count,
+            "skipped_unchanged": skipped_unchanged,
+            "quota_aborted": quota_aborted,
         }
 
     @classmethod
