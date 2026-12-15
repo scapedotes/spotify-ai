@@ -90,6 +90,25 @@
         </button>
         <div class="chat-rail-tooltip" id="chat-rail-tooltip" data-chat-role="rail-tooltip" role="tooltip" hidden></div>
       </div>
+      <div class="chat-railbar-actions" role="group" aria-label="Chat display">
+        <button
+          type="button"
+          class="chat-tool-btn"
+          id="chat-verbose-btn"
+          data-chat-role="verbose-toggle"
+          aria-pressed="false"
+          title="Verbose: show provider, model, timings and errors for each turn"
+        >Verbose</button>
+        <button
+          type="button"
+          class="chat-tool-btn chat-tool-btn-icon"
+          id="chat-focus-btn"
+          data-chat-role="focus-toggle"
+          aria-pressed="false"
+          title="Focus mode: chat fills the screen (Esc to exit)"
+          aria-label="Focus mode"
+        >&#10530;</button>
+      </div>
     </div>
     {#
       The caption line: ``LiteLLM · vertex-gemini-3.8-flash``.  It is the
@@ -103,6 +122,16 @@
       {% include "partials/_playlist_card.html" %}
     </div>
   </header>
+
+  {# Verbose diagnostics: local, opt-in, and never part of the answer. #}
+  <section class="chat-debug" data-chat-role="debug" aria-label="Verbose diagnostics" hidden>
+    <div class="chat-debug-head">
+      <strong>Verbose</strong>
+      <span class="chat-debug-summary" data-chat-role="debug-summary">provider, model, timings and errors for this turn</span>
+      <button type="button" class="chat-debug-clear" data-chat-role="debug-clear" aria-label="Clear verbose log">Clear</button>
+    </div>
+    <ol class="chat-debug-log" data-chat-role="debug-log" aria-live="polite"></ol>
+  </section>
 
   <!-- Chat messages -->
   <div class="chat-messages" id="chat-messages" data-chat-role="messages" role="log" aria-label="Chat messages" aria-live="polite">

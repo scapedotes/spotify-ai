@@ -42,7 +42,7 @@
 <div class="ui-banner ui-banner-warning" role="alert">
   <div>
     <strong>The job ledger could not be read</strong>
-    <p>The query failed, so this page is telling you that instead of showing an empty ledger — “we could not read it” and “there has been nothing” are different answers. The scheduler's last tick and the live connection count are on <a href="/system-status">Status</a>.</p>
+    <p>The query failed, so this page is telling you that instead of showing an empty ledger — “we could not read it” and “there has been nothing” are different answers. The scheduler's last tick and the live connection count are on <a class="jobs-status-link" href="/system-status">Status</a>.</p>
   </div>
 </div>
 {% elif not history.runs %}
@@ -172,7 +172,7 @@
         so it is visible without opening the logs. An em dash means the row carries no such figure (a duration of
         zero would be a claim, not a reading); cost is the LLM meter the process kept while the run went, and
         <code>cost_source</code> on the row says so. Live scheduler state is on
-        <a href="/system-status">Status</a>.
+        <a class="jobs-status-link" href="/system-status">Status</a>.
       </p>
     </div>
   </div>

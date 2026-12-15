@@ -55,7 +55,7 @@
   min-height: 0;
   height: auto;
   width: 100%;
-  max-width: 52rem;
+  max-width: 60rem;
   margin: 0 auto;
   padding: 0;
   overscroll-behavior-y: contain;
@@ -2521,8 +2521,7 @@ body .chat-composer textarea {
   }
   .ui-chat-sheet .ui-chat-model,
   .ui-chat-sheet .chat-composer-cmds,
-  .ui-chat-sheet .chat-composer-model,
-  .ui-chat-sheet .chat-followups {
+  .ui-chat-sheet .chat-composer-model {
     display: none;
   }
   .ui-chat-sheet .chat-config-bar {
@@ -2651,7 +2650,28 @@ body[data-chat-page="true"] .chat-memory {
 
 .chat-telemetry-btn {
   cursor: pointer;
-  min-height: 28px;
+  min-height: 36px;
+}
+
+@media (max-width: 767px) {
+  .chat-telemetry-btn,
+  .chat-mem-action-btn,
+  .chat-memory-saved-btn {
+    min-height: var(--tap-min, 44px);
+    min-width: var(--tap-min, 44px);
+  }
+  .chat-memory-add-input,
+  .chat-memory-add-type {
+    min-height: var(--tap-min, 44px);
+  }
+  /* Sheet follow-ups: keep the rail visible and easy to scroll on phones. */
+  .ui-chat-sheet .chat-followups {
+    margin-inline: var(--space-sm);
+    margin-bottom: var(--space-2xs);
+  }
+  .ui-chat-sheet .chat-suggestions-refresh {
+    margin-top: var(--space-xs);
+  }
 }
 
 .chat-telemetry-btn:hover {
@@ -3078,4 +3098,298 @@ body[data-chat-page="true"] .chat-memory {
   font-size: var(--font-size-xs);
   display: inline-flex;
   align-items: center;
+}
+
+/* ── Focus mode + verbose diagnostics (2026-12-15) ───────────────────────
+   Focus mode gives the chat the whole viewport: app chrome steps out, the
+   provider rail collapses to the model/reasoning controls that matter, and
+   the transcript + composer grow into the freed space.  Verbose is a local
+   event log so a stalled or errored turn is visible instead of silent. */
+
+.chat-railbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding-left: 8px;
+}
+
+.chat-tool-btn {
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-surface-input);
+  border-radius: 999px;
+  background: var(--color-surface-card);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.chat-tool-btn:hover,
+.chat-tool-btn:focus-visible {
+  border-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+.chat-tool-btn.is-active,
+.chat-tool-btn[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.chat-tool-btn-icon {
+  min-width: 44px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.chat-debug {
+  flex: 0 0 auto;
+  margin: 6px 12px 0;
+  border: 1px solid var(--color-surface-input);
+  border-radius: 12px;
+  background: var(--color-surface-card);
+  overflow: hidden;
+}
+
+.chat-debug-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-surface-input);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.chat-debug-head strong {
+  color: var(--color-text);
+}
+
+.chat-debug-summary {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-debug-clear {
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chat-debug-log {
+  list-style: none;
+  margin: 0;
+  padding: 4px 10px 8px;
+  max-height: 22vh;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.chat-debug-row {
+  display: flex;
+  gap: 8px;
+  padding: 1px 0;
+  color: var(--color-text-secondary);
+}
+
+.chat-debug-time {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+
+.chat-debug-kind {
+  flex: 0 0 auto;
+  min-width: 54px;
+  color: var(--color-accent);
+}
+
+.chat-debug-text {
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+/* Fullscreen: only the chat column, its model/reasoning controls and the
+   composer remain on screen. */
+body.chat-focus-mode .app-header,
+body.chat-focus-mode .sidebar,
+body.chat-focus-mode .tabbar,
+body.chat-focus-mode .mini-player,
+body.chat-focus-mode .chat-player,
+body.chat-focus-mode #chat-player,
+body.chat-focus-mode .app-footer {
+  display: none !important;
+}
+
+body.chat-focus-mode .main-content,
+body.chat-focus-mode .page-shell {
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0 !important;
+}
+
+/* The desktop sidebar offset is a margin on main-content, not a grid track:
+   without this the fixed chat layout stays 220 px in from the left edge. */
+body.chat-focus-mode .main-content {
+  margin-left: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+}
+
+body.chat-focus-mode .page-shell {
+  width: 100% !important;
+  max-width: none !important;
+  padding-bottom: 0 !important;
+}
+
+.chat-layout.chat-layout.is-focus {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  max-width: none;
+  height: 100dvh;
+  margin: 0;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--color-surface);
+}
+
+.chat-layout.is-focus .chat-railbar {
+  padding-inline: 16px;
+  border-bottom: 1px solid var(--color-surface-input);
+}
+
+.chat-layout.is-focus .chat-rails {
+  display: none;
+}
+
+.chat-layout.is-focus .chat-layout-row {
+  max-width: none;
+}
+
+.chat-layout.is-focus .chat-messages {
+  padding-inline: 16px;
+  font-size: var(--font-size-md);
+}
+
+.chat-layout.is-focus .chat-composer {
+  margin: 0;
+  border-radius: 0;
+  padding-inline: 16px;
+  padding-bottom: 12px;
+  border-top: 1px solid var(--color-surface-input);
+}
+
+.chat-layout.is-focus .chat-input-form,
+.chat-layout.is-focus .chat-composer-row {
+  max-width: none;
+}
+
+/* Fullscreen on a phone still needs the model + reasoning pickers the user
+   asked to keep; the normal mobile chrome hides every config field. */
+@media (max-width: 767px) {
+  body.chat-focus-mode[data-chat-page="true"] .chat-config-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--space-2xs);
+    padding-top: var(--space-2xs);
+    border-top: 1px solid var(--border-subtle);
+  }
+  body.chat-focus-mode[data-chat-page="true"] .chat-config-field {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  body.chat-focus-mode[data-chat-page="true"] .chat-config-field--provider,
+  body.chat-focus-mode[data-chat-page="true"] .chat-config-field--secondary {
+    display: none;
+  }
+  body.chat-focus-mode[data-chat-page="true"] .chat-config-select {
+    min-height: 36px;
+  }
+}
+
+
+/* 2026-12-15 · less chrome, larger reading and tapping surfaces. */
+.chat-layout .chat-messages { font-size: var(--font-size-md); }
+@media (min-width: 900px) {
+  .chat-layout { max-width: 64rem; }
+}
+.chat-layout .suggestion-chip,
+.chat-layout .chat-followup-chip {
+  min-height: 44px;
+  padding-inline: 14px;
+}
+
+/* ── Streaming polish · jump-to-latest pill, stall hint, empty-answer retry ─ */
+
+/* Only appears when the reader has scrolled away from the newest turn; it is
+   sticky at the foot of the transcript so it never scrolls out of reach. */
+.chat-messages .chat-jump-latest {
+  position: sticky;
+  bottom: var(--space-xs);
+  z-index: var(--z-raised);
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: var(--tap-min);
+  padding: var(--space-3xs) var(--space-sm);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--shadow-float);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  transition:
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.chat-messages .chat-jump-latest:hover,
+.chat-messages .chat-jump-latest:focus-visible {
+  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  color: var(--color-accent);
+}
+
+.chat-messages .chat-jump-latest[hidden] {
+  display: none;
+}
+
+.chat-empty-answer {
+  display: block;
+  margin-block-end: var(--space-2xs);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.chat-empty-retry {
+  margin-block-start: var(--space-2xs);
+  min-height: var(--tap-min);
+}
+
+/* The stall watchdog marks the progress strip once the stream goes quiet. */
+.chat-progress[data-stalled="true"] {
+  color: var(--color-warning);
+}
+
+.chat-progress[data-stalled="true"] .chat-progress-dot {
+  animation: none;
+  background: var(--color-warning);
 }

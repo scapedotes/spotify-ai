@@ -250,7 +250,10 @@ class TestSSEStreamIntegration:
 
         error_events = [e for e in events if e["type"] == "error"]
         assert len(error_events) == 1
-        assert "LLM unavailable" in error_events[0]["content"]
+        # The frame is a typed, human sentence and never echoes the exception
+        # string (it can carry a DSN or a provider key).
+        assert "internal error" in error_events[0]["content"].lower()
+        assert "LLM unavailable" not in error_events[0]["content"]
 
         done_events = [e for e in events if e["type"] == "done"]
         assert len(done_events) == 1
@@ -530,9 +533,10 @@ class TestSSEStreamIntegration:
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
 
-        # Check raw SSE frame
-        assert "event: error" in resp.text
-        assert 'data: {"error": "Database timeout / service degraded"}' in resp.text
+        # Check raw SSE frame — a typed sentence, never the raw exception text.
+        assert '"type": "error"' in resp.text
+        assert "Your listening database is temporarily unavailable." in resp.text
+        assert "service degraded" not in resp.text
 
         # Verify clean termination (no done or text events emitted after error)
         assert '"type": "done"' not in resp.text
@@ -554,8 +558,9 @@ class TestSSEStreamIntegration:
             json={"question": "top tracks"},
         )
         assert resp.status_code == 200
-        assert "event: error" in resp.text
-        assert 'data: {"error": "Database timeout / service degraded"}' in resp.text
+        assert '"type": "error"' in resp.text
+        assert "Your listening database is temporarily unavailable." in resp.text
+        assert "could not connect to server" not in resp.text
         assert '"type": "done"' not in resp.text
 
     def test_get_chat_stream_endpoint(self, client, mock_services):

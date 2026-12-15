@@ -32,6 +32,7 @@ client the strip already uses — rather than copying them, so the HTML strip an
 the JSON player can never disagree about what a token may do.
 """
 
+import time as _time
 from datetime import UTC, datetime
 import hashlib
 import json
@@ -237,8 +238,6 @@ def _conditional_json(request: Request, payload: dict[str, Any]) -> Response:
         return Response(status_code=304, headers=headers)
     return JSONResponse(status_code=200, content=payload, headers=headers)
 
-
-import time as _time
 
 _PLAYER_STATE_TTL_SECONDS = 5.0
 _SAVED_TRACKS_TTL_SECONDS = 30.0
@@ -882,8 +881,8 @@ async def player_saved_tracks(
     if not clean_ids:
         return {"saved": {}, "source": "spotify"}
 
-    saved_cache: dict[tuple[str, tuple[str, ...]], tuple[float, dict[str, Any]]] = getattr(
-        request.app.state, "_saved_tracks_cache", None
+    saved_cache: dict[tuple[str, tuple[str, ...]], tuple[float, dict[str, Any]]] = (
+        getattr(request.app.state, "_saved_tracks_cache", None)
     )
     if saved_cache is None:
         saved_cache = {}

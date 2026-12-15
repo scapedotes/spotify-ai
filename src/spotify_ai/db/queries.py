@@ -5369,3 +5369,37 @@ def setlist_catalogue_candidates(
             f"{_like_term(str(prefix))}%" for prefix in title_prefixes if prefix
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Discover · Liked songs rail
+# ---------------------------------------------------------------------------
+#: How many liked tracks the Discover hub shows before "Open library".
+LIKED_TRACKS_LIMIT_DEFAULT = 12
+LIKED_TRACKS_LIMIT_MAX = 50
+
+
+def liked_tracks(limit: int = LIKED_TRACKS_LIMIT_DEFAULT):
+    """Newest Liked Songs, joined to their artist and album.
+
+    ``saved_tracks`` is the local mirror of Spotify's Liked Songs (one row per
+    track, ``added_at`` from Spotify's own save timestamp).  The hub shows the
+    newest slice so a save made today is visible without opening the library.
+    """
+    return text(
+        """
+        SELECT
+            t.id            AS track_id,
+            t.name          AS track_name,
+            ar.name         AS artist_name,
+            al.name         AS album_name,
+            t.duration_ms   AS duration_ms,
+            st.added_at     AS added_at
+        FROM saved_tracks st
+        JOIN tracks t   ON t.id = st.track_id
+        LEFT JOIN artists ar ON ar.id = t.artist_id
+        LEFT JOIN albums al  ON al.id = t.album_id
+        ORDER BY st.added_at DESC NULLS LAST, st.id DESC
+        LIMIT :limit
+        """
+    ).bindparams(limit=_clamped(limit, LIKED_TRACKS_LIMIT_MAX))

@@ -53,7 +53,9 @@ def test_spotify_tool_schemas_cover_full_playback_and_playlist_ops() -> None:
     assert "repeat_state" in by_name["control_playback"]
 
     pl_actions = set(by_name["create_or_update_playlist"]["action"]["enum"])
-    assert {"create", "add_tracks", "remove_tracks", "reorder_tracks"}.issubset(pl_actions)
+    assert {"create", "add_tracks", "remove_tracks", "reorder_tracks"}.issubset(
+        pl_actions
+    )
     assert "range_start" in by_name["create_or_update_playlist"]
     assert "insert_before" in by_name["create_or_update_playlist"]
 
@@ -74,7 +76,9 @@ async def test_playback_handler_no_token_emits_recovery_card() -> None:
     handler = PlaybackHandler(llm=MagicMock())
     with patch(
         "spotify_ai.ai.handlers.playback_handler.owner_access",
-        new=AsyncMock(return_value=MagicMock(token=None, report=None, error="no_token")),
+        new=AsyncMock(
+            return_value=MagicMock(token=None, report=None, error="no_token")
+        ),
     ):
         res = await handler.execute({"action": "play"})
 
@@ -93,12 +97,24 @@ async def test_playback_handler_404_rejection_marks_not_ok_with_recovery() -> No
         accepted=False,
         status_code=404,
         detail="PUT /me/player/pause answered 404",
-        state=MagicMock(available=False, is_playing=False, device=None, track=None, error="no_device"),
+        state=MagicMock(
+            available=False,
+            is_playing=False,
+            device=None,
+            track=None,
+            error="no_device",
+        ),
         devices=[],
     )
     with (
-        patch("spotify_ai.ai.handlers.playback_handler.owner_access", new=AsyncMock(return_value=fake_access)),
-        patch("spotify_ai.ai.handlers.playback_handler.ConnectPlaybackClient.command", return_value=fake_result),
+        patch(
+            "spotify_ai.ai.handlers.playback_handler.owner_access",
+            new=AsyncMock(return_value=fake_access),
+        ),
+        patch(
+            "spotify_ai.ai.handlers.playback_handler.ConnectPlaybackClient.command",
+            return_value=fake_result,
+        ),
     ):
         res = await handler.execute({"action": "pause"})
 
@@ -121,22 +137,37 @@ async def test_agent_playlist_remove_and_reorder_emit_artifacts() -> None:
         "artifact_order": [],
         "intents_seen": [],
         "verified_tracks_by_uri": {
-            "spotify:track:abc": {"name": "Song", "artist": "Art", "uri": "spotify:track:abc"}
+            "spotify:track:abc": {
+                "name": "Song",
+                "artist": "Art",
+                "uri": "spotify:track:abc",
+            }
         },
         "verified_tracks_by_key": {},
     }
     fake_access = MagicMock(token="tok", report=None)
     with (
-        patch("spotify_ai.ai.agent.owner_access", new=AsyncMock(return_value=fake_access)),
-        patch.object(
-            ToolCallingAgent, "_async_reorder_playlist_tracks", new=AsyncMock(return_value=True)
+        patch(
+            "spotify_ai.ai.agent.owner_access", new=AsyncMock(return_value=fake_access)
         ),
         patch.object(
-            ToolCallingAgent, "_async_remove_playlist_tracks", new=AsyncMock(return_value=True)
+            ToolCallingAgent,
+            "_async_reorder_playlist_tracks",
+            new=AsyncMock(return_value=True),
+        ),
+        patch.object(
+            ToolCallingAgent,
+            "_async_remove_playlist_tracks",
+            new=AsyncMock(return_value=True),
         ),
     ):
         r1 = await agent._tool_create_or_update_playlist(
-            {"action": "reorder_tracks", "playlist_id": "pl1", "range_start": 0, "insert_before": 3},
+            {
+                "action": "reorder_tracks",
+                "playlist_id": "pl1",
+                "range_start": 0,
+                "insert_before": 3,
+            },
             state,
         )
         assert r1["ok"] is True
@@ -146,7 +177,9 @@ async def test_agent_playlist_remove_and_reorder_emit_artifacts() -> None:
             {
                 "action": "remove_tracks",
                 "playlist_id": "pl1",
-                "tracks": [{"name": "Song", "artist": "Art", "uri": "spotify:track:abc"}],
+                "tracks": [
+                    {"name": "Song", "artist": "Art", "uri": "spotify:track:abc"}
+                ],
             },
             state,
         )

@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 83 paths · 86 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 117 paths · 126 operations
 """
 
 from dataclasses import dataclass
@@ -18,6 +18,15 @@ from typing import Any, Literal, NotRequired, Required, TypedDict, Union
 import httpx
 
 # ── request / response models (components.schemas) ────────────────────────
+
+
+class AddPlaylistTracksRequest(TypedDict):
+    """AddPlaylistTracksRequest"""
+
+    artist: NotRequired[str]
+    name: NotRequired[str]
+    uri: NotRequired[str | None]
+    uris: NotRequired[list[str]]
 
 
 class AudioEnrichmentRequest(TypedDict):
@@ -44,13 +53,59 @@ class BlendRequest(TypedDict):
     user_b_name: NotRequired[str]
 
 
+class BulkLikeRequest(TypedDict):
+    """v4 · save or unsave up to 100 tracks in one request."""
+
+    liked: NotRequired[bool]
+    spotify_ids: Required[list[str]]
+
+
 class ChatQueryRequest(TypedDict):
     """Request body for ``POST /api/chat/query``."""
 
     context: NotRequired[Union["SurfaceContext", None]]
+    fallback_model: NotRequired[str]
+    fallback_provider: NotRequired[str]
+    max_tokens: NotRequired[int | None]
+    model: NotRequired[str]
+    persona: NotRequired[str]
+    progress: NotRequired[bool]
+    provider: NotRequired[str]
     question: Required[str]
+    reasoning_effort: NotRequired[str]
     session_id: NotRequired[str]
     show_sql: NotRequired[bool]
+    streaming: NotRequired[bool]
+    temperature: NotRequired[float | None]
+
+
+class ClearKeyRequest(TypedDict):
+    """Body for ``POST /api/system/llm/key/clear``."""
+
+    provider: Required[str]
+
+
+class CommandRequest(TypedDict):
+    """One transport action. Every field is optional except the action name."""
+
+    action: Required[str]
+    context_uri: NotRequired[str | None]
+    device_id: NotRequired[str | None]
+    position_ms: NotRequired[int | None]
+    repeat: NotRequired[str | None]
+    shuffle: NotRequired[bool | None]
+    start_playing: NotRequired[bool]
+    uri: NotRequired[str | None]
+    volume_percent: NotRequired[int | None]
+
+
+class CreatePlaylistRequest(TypedDict):
+    """CreatePlaylistRequest"""
+
+    description: NotRequired[str]
+    name: Required[str]
+    public: NotRequired[bool]
+    uris: NotRequired[list[str]]
 
 
 class DailyTrend(TypedDict):
@@ -163,6 +218,15 @@ class HourlyPattern(TypedDict):
     plays: Required[int]
 
 
+class LikeRequest(TypedDict):
+    """LikeRequest"""
+
+    artist: NotRequired[str]
+    name: NotRequired[str]
+    spotify_id: NotRequired[str | None]
+    uri: NotRequired[str | None]
+
+
 class ListeningStats(TypedDict):
     """Aggregated listening statistics for a date range."""
 
@@ -171,6 +235,14 @@ class ListeningStats(TypedDict):
     total_plays: Required[int]
     unique_artists: Required[int]
     unique_tracks: Required[int]
+
+
+class MemoryCreate(TypedDict):
+    """Body for POST /api/memory — a 1-click "Pin to Memory" from chat."""
+
+    category: NotRequired[str]
+    content: Required[str]
+    session_id: NotRequired[str]
 
 
 class MemoryItem(TypedDict):
@@ -183,10 +255,13 @@ class MemoryItem(TypedDict):
     id: Required[int]
     last_recalled_at: NotRequired[str | None]
     mood_tag: NotRequired[str | None]
+    pinned: NotRequired[bool]
     retired: NotRequired[bool]
     retired_at: NotRequired[str | None]
     sentiment_score: NotRequired[float | None]
     session_id: NotRequired[str | None]
+    source_memory_ids: NotRequired[list[int]]
+    topic: NotRequired[str | None]
 
 
 class MemoryListResponse(TypedDict):
@@ -195,6 +270,13 @@ class MemoryListResponse(TypedDict):
     memories: Required[list["MemoryItem"]]
     retired: NotRequired[int]
     total: Required[int]
+
+
+class MemoryMergeRequest(TypedDict):
+    """Body for POST /api/memory/merge — merge 2+ memories into one consolidated entry."""
+
+    memory_ids: Required[list[int]]
+    merged_content: NotRequired[str | None]
 
 
 class MemoryUpdate(TypedDict):
@@ -222,12 +304,38 @@ class PeriodRange(TypedDict):
     to_date: Required[str]
 
 
+class PlatformDeviceItem(TypedDict):
+    """One cleaned raw device row inside a platform family."""
+
+    hours: Required[float]
+    label: Required[str]
+    plays: Required[int]
+
+
+class PlatformFamilyItem(TypedDict):
+    """A grouped platform family (e.g. iOS, Windows) with its raw devices."""
+
+    devices: NotRequired[list["PlatformDeviceItem"]]
+    family: Required[str]
+    hours: Required[float]
+    plays: Required[int]
+    share: Required[float]
+
+
 class PlatformUsageItem(TypedDict):
     """Aggregated usage metrics for a single platform."""
 
     hours: Required[float]
     platform: Required[str]
     plays: Required[int]
+
+
+class PromptPlaylistRequest(TypedDict):
+    """v5 · build a playlist from a natural-language prompt."""
+
+    create: NotRequired[bool]
+    previous_tracks: NotRequired[list[dict[str, Any]]]
+    prompt: Required[str]
 
 
 class QuizSubmitRequest(TypedDict):
@@ -251,6 +359,21 @@ class RecommendResponse(TypedDict):
     track_name: Required[str]
 
 
+class RefinePlaylistRequest(TypedDict):
+    """v5 · refine an existing prompted playlist with new instructions."""
+
+    instruction: Required[str]
+    previous_tracks: NotRequired[list[dict[str, Any]]]
+    prompt: NotRequired[str]
+
+
+class RenamePlaylistRequest(TypedDict):
+    """RenamePlaylistRequest"""
+
+    description: NotRequired[str | None]
+    name: Required[str]
+
+
 class SearchResult(TypedDict):
     """One hit from the catalogue search — a track, artist, album or playlist. E-9 widened the old track-only result: ``kind`` says which catalogue the row came from, ``subtitle`` carries the second line where the row has one (a track's artist), and ``spotify_id`` is the bare Spotify id when the row's ``spotify_uri`` holds a real one — a ``local:`` URI (KI-027) yields ``None`` and the surface falls back to Spotify's search URL."""
 
@@ -262,6 +385,15 @@ class SearchResult(TypedDict):
     name: Required[str]
     spotify_id: NotRequired[str | None]
     subtitle: NotRequired[str]
+
+
+class SelectionRequest(TypedDict):
+    """Body for ``POST /api/system/llm``."""
+
+    api_key: NotRequired[str]
+    base_url: NotRequired[str]
+    model: Required[str]
+    provider: Required[str]
 
 
 class StoredTurn(TypedDict):
@@ -288,6 +420,35 @@ class SurfaceContext(TypedDict):
     kind: Required[Literal["playlist", "artist", "track", "period"]]
     label: Required[str]
     reference: NotRequired[str]
+
+
+class SynthesizeRequest(TypedDict):
+    """Body for POST /api/hindsight/synthesize."""
+
+    background: NotRequired[bool]
+    force: NotRequired[bool]
+    include_rebuild: NotRequired[bool]
+    min_cluster_size: NotRequired[int]
+    session_id: NotRequired[str | None]
+
+
+class SynthesizeResponse(TypedDict):
+    """Response model for POST /api/hindsight/synthesize."""
+
+    insights_created: NotRequired[int]
+    job_id: NotRequired[str | None]
+    status: NotRequired[str]
+    synthesized_memories: NotRequired[list["SynthesizedMemoryItem"]]
+
+
+class SynthesizedMemoryItem(TypedDict):
+    """One higher-level synthesized behavioral insight."""
+
+    content: Required[str]
+    created_at: Required[str]
+    insight_id: Required[int]
+    source_memory_ids: NotRequired[list[int]]
+    topic: Required[str]
 
 
 class ThreadResponse(TypedDict):
@@ -367,6 +528,29 @@ class GetApiChatSessionsQuery(TypedDict):
     limit: NotRequired[int]
 
 
+class GetApiChatStreamQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/stream``."""
+
+    question: Required[str]
+    session_id: NotRequired[str]
+    show_sql: NotRequired[bool]
+
+
+class GetApiChatSuggestionsQuery(TypedDict):
+    """Query parameters for ``GET /api/chat/suggestions``."""
+
+    active_artist: NotRequired[str | None]
+    active_device: NotRequired[str | None]
+    active_track: NotRequired[str | None]
+    context_kind: NotRequired[str | None]
+    context_label: NotRequired[str | None]
+    context_reference: NotRequired[str | None]
+    limit: NotRequired[int]
+    llm: NotRequired[bool]
+    session_id: NotRequired[str | None]
+    surface: NotRequired[str]
+
+
 class GetApiChatThreadQuery(TypedDict):
     """Query parameters for ``GET /api/chat/thread``."""
 
@@ -412,6 +596,12 @@ class GetApiGenresQuery(TypedDict):
     period: NotRequired[str]
 
 
+class GetApiHindsightSynthesizeStatusQuery(TypedDict):
+    """Query parameters for ``GET /api/hindsight/synthesize/status``."""
+
+    job_id: NotRequired[str | None]
+
+
 class GetApiInsightsDriftQuery(TypedDict):
     """Query parameters for ``GET /api/insights/drift``."""
 
@@ -439,6 +629,13 @@ class GetApiInsightsSessionsQuery(TypedDict):
     gap_minutes: NotRequired[int]
 
 
+class GetApiInsightsTasteDriftQuery(TypedDict):
+    """Query parameters for ``GET /api/insights/taste-drift``."""
+
+    period_a: NotRequired[str]
+    period_b: NotRequired[str]
+
+
 class GetApiInsightsVibeSearchQuery(TypedDict):
     """Query parameters for ``GET /api/insights/vibe-search``."""
 
@@ -456,6 +653,12 @@ class GetApiMemoryQuery(TypedDict):
     offset: NotRequired[int]
     period: NotRequired[str | None]
     search: NotRequired[str | None]
+
+
+class GetApiModelsQuery(TypedDict):
+    """Query parameters for ``GET /api/models``."""
+
+    probe: NotRequired[bool]
 
 
 class GetApiRecommendForYouQuery(TypedDict):
@@ -490,6 +693,44 @@ class GetApiSpotifyCallbackQuery(TypedDict):
     state: Required[str]
 
 
+class GetApiSpotifyConnectionQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/connection``."""
+
+    verify: NotRequired[int]
+
+
+class GetApiSpotifyLoginQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/login``."""
+
+    next: NotRequired[str | None]
+    show_dialog: NotRequired[bool]
+
+
+class GetApiSpotifyPlayerFeaturesQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/player/features``."""
+
+    spotify_id: Required[str]
+
+
+class DeleteApiSpotifyPlayerLikeQuery(TypedDict):
+    """Query parameters for ``DELETE /api/spotify/player/like``."""
+
+    spotify_id: NotRequired[str | None]
+    uri: NotRequired[str | None]
+
+
+class GetApiSpotifyPlayerSavedQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/player/saved``."""
+
+    ids: Required[str]
+
+
+class GetApiSpotifyPlaylistsMineQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/playlists/mine``."""
+
+    limit: NotRequired[int]
+
+
 class PostApiSpotifyPlaylistsTriggerSyncQuery(TypedDict):
     """Query parameters for ``POST /api/spotify/playlists/trigger-sync``."""
 
@@ -514,6 +755,12 @@ class GetApiSystemCostQuery(TypedDict):
     """Query parameters for ``GET /api/system/cost``."""
 
     budget: NotRequired[float | None]
+
+
+class GetApiSystemLlmQuery(TypedDict):
+    """Query parameters for ``GET /api/system/llm``."""
+
+    probe: NotRequired[bool]
 
 
 class GetApiSystemTracesQuery(TypedDict):
@@ -613,6 +860,13 @@ class GetCallbackQuery(TypedDict):
     state: Required[str]
 
 
+class GetLoginQuery(TypedDict):
+    """Query parameters for ``GET /login``."""
+
+    next: NotRequired[str | None]
+    show_dialog: NotRequired[bool]
+
+
 # ── documented operations ────────────────────────────────────────────────
 
 
@@ -676,6 +930,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "chat",
         "Delete a chat session",
         "delete_chat_session_api_chat_sessions__session_id__delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/stream",
+        "get_api_chat_stream",
+        "chat",
+        "Chat Stream Get",
+        "chat_stream_get_api_chat_stream_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/chat/stream",
+        "post_api_chat_stream",
+        "chat",
+        "Chat Stream Post",
+        "chat_stream_post_api_chat_stream_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/suggestions",
+        "get_api_chat_suggestions",
+        "chat",
+        "Welcome chips built from real listening data",
+        "chat_suggestions_api_chat_suggestions_get",
     ),
     ApiOperation(
         "GET",
@@ -831,6 +1109,38 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "GET",
+        "/api/hindsight/status",
+        "get_api_hindsight_status",
+        "ui",
+        "Hindsight Status",
+        "hindsight_status_api_hindsight_status_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/hindsight/synthesize",
+        "post_api_hindsight_synthesize",
+        "ui",
+        "Synthesize Hindsight",
+        "synthesize_hindsight_api_hindsight_synthesize_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/hindsight/synthesize/status",
+        "get_api_hindsight_synthesize_status",
+        "ui",
+        "Synthesize Status",
+        "synthesize_status_api_hindsight_synthesize_status_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/ingest/sync-now",
+        "post_api_ingest_sync_now",
+        "ingest-health",
+        "Api Ingest Sync Now",
+        "api_ingest_sync_now_api_ingest_sync_now_post",
+    ),
+    ApiOperation(
+        "GET",
         "/api/insights/drift",
         "get_api_insights_drift",
         "insights",
@@ -863,6 +1173,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "GET",
+        "/api/insights/taste-drift",
+        "get_api_insights_taste_drift",
+        "ui",
+        "Insights Taste Drift",
+        "insights_taste_drift_api_insights_taste_drift_get",
+    ),
+    ApiOperation(
+        "GET",
         "/api/insights/vibe-search",
         "get_api_insights_vibe_search",
         "insights",
@@ -878,6 +1196,22 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "list_memories_api_memory_get",
     ),
     ApiOperation(
+        "POST",
+        "/api/memory",
+        "post_api_memory",
+        "ui",
+        "Create Memory",
+        "create_memory_api_memory_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/memory/merge",
+        "post_api_memory_merge",
+        "ui",
+        "Merge Memories",
+        "merge_memories_api_memory_merge_post",
+    ),
+    ApiOperation(
         "DELETE",
         "/api/memory/{memory_id}",
         "delete_api_memory_memory_id",
@@ -886,12 +1220,28 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "delete_memory_api_memory__memory_id__delete",
     ),
     ApiOperation(
+        "GET",
+        "/api/memory/{memory_id}",
+        "get_api_memory_memory_id",
+        "ui",
+        "Get Memory",
+        "get_memory_api_memory__memory_id__get",
+    ),
+    ApiOperation(
         "PATCH",
         "/api/memory/{memory_id}",
         "patch_api_memory_memory_id",
         "ui",
         "Update Memory",
         "update_memory_api_memory__memory_id__patch",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/memory/{memory_id}/pin",
+        "post_api_memory_memory_id_pin",
+        "ui",
+        "Pin Memory",
+        "pin_memory_api_memory__memory_id__pin_post",
     ),
     ApiOperation(
         "POST",
@@ -910,6 +1260,22 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "retire_memory_api_memory__memory_id__retire_post",
     ),
     ApiOperation(
+        "POST",
+        "/api/memory/{memory_id}/unpin",
+        "post_api_memory_memory_id_unpin",
+        "ui",
+        "Unpin Memory",
+        "unpin_memory_api_memory__memory_id__unpin_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/models",
+        "get_api_models",
+        "models",
+        "List available models across providers",
+        "list_available_models_api_models_get",
+    ),
+    ApiOperation(
         "GET",
         "/api/patterns/hourly",
         "get_api_patterns_hourly",
@@ -924,6 +1290,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "analytics",
         "Platform usage breakdown",
         "get_platform_breakdown_api_platforms_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/platforms/families",
+        "get_api_platforms_families",
+        "analytics",
+        "Platform usage grouped into device families",
+        "get_platform_families_api_platforms_families_get",
     ),
     ApiOperation(
         "POST",
@@ -1023,6 +1397,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "GET",
+        "/api/spotify/connection",
+        "get_api_spotify_connection",
+        "spotify",
+        "The Spotify connection's measured state",
+        "spotify_connection_state_api_spotify_connection_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/disconnect",
+        "post_api_spotify_disconnect",
+        "spotify",
+        "Forget the active account's stored token",
+        "spotify_disconnect_api_spotify_disconnect_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/like/bulk",
+        "post_api_spotify_like_bulk",
+        "player",
+        "Player Bulk Like Tracks",
+        "player_bulk_like_tracks_api_spotify_like_bulk_post",
+    ),
+    ApiOperation(
+        "GET",
         "/api/spotify/login",
         "get_api_spotify_login",
         "spotify",
@@ -1039,11 +1437,107 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "POST",
+        "/api/spotify/player/command",
+        "post_api_spotify_player_command",
+        "player",
+        "Player Command",
+        "player_command_api_spotify_player_command_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/player/devices",
+        "get_api_spotify_player_devices",
+        "player",
+        "Player Devices",
+        "player_devices_api_spotify_player_devices_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/player/features",
+        "get_api_spotify_player_features",
+        "player",
+        "Player Features",
+        "player_features_api_spotify_player_features_get",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/spotify/player/like",
+        "delete_api_spotify_player_like",
+        "player",
+        "Player Unlike Track",
+        "player_unlike_track_api_spotify_player_like_delete",
+    ),
+    ApiOperation(
+        "PUT",
+        "/api/spotify/player/like",
+        "put_api_spotify_player_like",
+        "player",
+        "Player Like Track",
+        "player_like_track_api_spotify_player_like_put",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/player/saved",
+        "get_api_spotify_player_saved",
+        "player",
+        "Player Saved Tracks",
+        "player_saved_tracks_api_spotify_player_saved_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/player/state",
+        "get_api_spotify_player_state",
+        "player",
+        "Player State",
+        "player_state_api_spotify_player_state_get",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/player/token",
+        "get_api_spotify_player_token",
+        "player",
+        "Player Token",
+        "player_token_api_spotify_player_token_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/create",
+        "post_api_spotify_playlists_create",
+        "player",
+        "Create Owner Playlist",
+        "create_owner_playlist_api_spotify_playlists_create_post",
+    ),
+    ApiOperation(
+        "POST",
         "/api/spotify/playlists/export",
         "post_api_spotify_playlists_export",
         "spotify",
         "Export a curated playlist to Spotify account",
         "export_playlist_endpoint_api_spotify_playlists_export_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/playlists/mine",
+        "get_api_spotify_playlists_mine",
+        "player",
+        "List Owner Playlists",
+        "list_owner_playlists_api_spotify_playlists_mine_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/prompt",
+        "post_api_spotify_playlists_prompt",
+        "player",
+        "Create Prompted Playlist",
+        "create_prompted_playlist_api_spotify_playlists_prompt_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/spotify/playlists/prompt/examples",
+        "get_api_spotify_playlists_prompt_examples",
+        "player",
+        "Prompted Playlist Examples",
+        "prompted_playlist_examples_api_spotify_playlists_prompt_examples_get",
     ),
     ApiOperation(
         "GET",
@@ -1060,6 +1554,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "spotify",
         "Trigger immediate playlist auto-sync",
         "trigger_playlist_sync_api_spotify_playlists_trigger_sync_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/{playlist_id}/refine",
+        "post_api_spotify_playlists_playlist_id_refine",
+        "player",
+        "Refine Prompted Playlist",
+        "refine_prompted_playlist_api_spotify_playlists__playlist_id__refine_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/{playlist_id}/rename",
+        "post_api_spotify_playlists_playlist_id_rename",
+        "player",
+        "Rename Owner Playlist",
+        "rename_owner_playlist_api_spotify_playlists__playlist_id__rename_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/spotify/playlists/{playlist_id}/tracks",
+        "post_api_spotify_playlists_playlist_id_tracks",
+        "player",
+        "Add Tracks To Owner Playlist",
+        "add_tracks_to_owner_playlist_api_spotify_playlists__playlist_id__tracks_post",
     ),
     ApiOperation(
         "GET",
@@ -1110,6 +1628,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "get_dashboard_summary_api_summary_get",
     ),
     ApiOperation(
+        "GET",
+        "/api/system/build",
+        "get_api_system_build",
+        "system",
+        "Build date, roadmap progress and critic gate",
+        "get_build_info_api_system_build_get",
+    ),
+    ApiOperation(
         "POST",
         "/api/system/cache/flush",
         "post_api_system_cache_flush",
@@ -1140,6 +1666,54 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "system",
         "Run one learning job now",
         "run_learning_job_api_system_learning_run__job__post",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/system/llm",
+        "delete_api_system_llm",
+        "llm",
+        "Clear the runtime selection",
+        "clear_runtime_llm_api_system_llm_delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/llm",
+        "get_api_system_llm",
+        "llm",
+        "Get the LLM provider registry and current selection",
+        "get_runtime_llm_api_system_llm_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/system/llm",
+        "post_api_system_llm",
+        "llm",
+        "Set the runtime LLM provider/model",
+        "set_runtime_llm_api_system_llm_post",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/system/llm/health",
+        "get_api_system_llm_health",
+        "llm",
+        "Probe the three chat rails and report reachability",
+        "rail_health_api_system_llm_health_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/system/llm/key/clear",
+        "post_api_system_llm_key_clear",
+        "llm",
+        "Forget a stored provider API key",
+        "clear_runtime_llm_key_api_system_llm_key_clear_post",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/system/llm/test",
+        "post_api_system_llm_test",
+        "llm",
+        "Probe the selected LLM rail",
+        "test_runtime_llm_api_system_llm_test_post",
     ),
     ApiOperation(
         "GET",
@@ -1320,6 +1894,8 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/chat/sessions": ("get",),
     "/api/chat/sessions/stats": ("get",),
     "/api/chat/sessions/{session_id}": ("delete",),
+    "/api/chat/stream": ("get", "post"),
+    "/api/chat/suggestions": ("get",),
     "/api/chat/thread": ("get",),
     "/api/chat/thread/new": ("post",),
     "/api/chat/threads": ("get",),
@@ -1338,17 +1914,27 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/feedback/track": ("post",),
     "/api/gdpr/data": ("delete", "get"),
     "/api/genres": ("get",),
+    "/api/hindsight/status": ("get",),
+    "/api/hindsight/synthesize": ("post",),
+    "/api/hindsight/synthesize/status": ("get",),
+    "/api/ingest/sync-now": ("post",),
     "/api/insights/drift": ("get",),
     "/api/insights/mood-journey": ("get",),
     "/api/insights/session": ("get",),
     "/api/insights/sessions": ("get",),
+    "/api/insights/taste-drift": ("get",),
     "/api/insights/vibe-search": ("get",),
-    "/api/memory": ("get",),
-    "/api/memory/{memory_id}": ("delete", "patch"),
+    "/api/memory": ("get", "post"),
+    "/api/memory/merge": ("post",),
+    "/api/memory/{memory_id}": ("delete", "get", "patch"),
+    "/api/memory/{memory_id}/pin": ("post",),
     "/api/memory/{memory_id}/restore": ("post",),
     "/api/memory/{memory_id}/retire": ("post",),
+    "/api/memory/{memory_id}/unpin": ("post",),
+    "/api/models": ("get",),
     "/api/patterns/hourly": ("get",),
     "/api/platforms": ("get",),
+    "/api/platforms/families": ("get",),
     "/api/quiz/export": ("post",),
     "/api/quiz/questions": ("get",),
     "/api/quiz/submit": ("post",),
@@ -1361,20 +1947,42 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/spotify/callback": ("get",),
     "/api/spotify/capabilities": ("get",),
     "/api/spotify/connect": ("get",),
+    "/api/spotify/connection": ("get",),
+    "/api/spotify/disconnect": ("post",),
+    "/api/spotify/like/bulk": ("post",),
     "/api/spotify/login": ("get",),
     "/api/spotify/me": ("get",),
+    "/api/spotify/player/command": ("post",),
+    "/api/spotify/player/devices": ("get",),
+    "/api/spotify/player/features": ("get",),
+    "/api/spotify/player/like": ("delete", "put"),
+    "/api/spotify/player/saved": ("get",),
+    "/api/spotify/player/state": ("get",),
+    "/api/spotify/player/token": ("get",),
+    "/api/spotify/playlists/create": ("post",),
     "/api/spotify/playlists/export": ("post",),
+    "/api/spotify/playlists/mine": ("get",),
+    "/api/spotify/playlists/prompt": ("post",),
+    "/api/spotify/playlists/prompt/examples": ("get",),
     "/api/spotify/playlists/sync-status": ("get",),
     "/api/spotify/playlists/trigger-sync": ("post",),
+    "/api/spotify/playlists/{playlist_id}/refine": ("post",),
+    "/api/spotify/playlists/{playlist_id}/rename": ("post",),
+    "/api/spotify/playlists/{playlist_id}/tracks": ("post",),
     "/api/spotify/refresh": ("get", "post"),
     "/api/spotify/scope-probe": ("get",),
     "/api/spotify/sync-status": ("get",),
     "/api/stats": ("get",),
     "/api/summary": ("get",),
+    "/api/system/build": ("get",),
     "/api/system/cache/flush": ("post",),
     "/api/system/cost": ("get",),
     "/api/system/learning": ("get",),
     "/api/system/learning/run/{job}": ("post",),
+    "/api/system/llm": ("delete", "get", "post"),
+    "/api/system/llm/health": ("get",),
+    "/api/system/llm/key/clear": ("post",),
+    "/api/system/llm/test": ("post",),
     "/api/system/scheduler": ("get",),
     "/api/system/status": ("get",),
     "/api/system/trace/{correlation_id}": ("get",),
@@ -1510,6 +2118,20 @@ class Client:
             path_params={"session_id": session_id},
         )
 
+    def get_api_chat_stream(self, *, params: GetApiChatStreamQuery) -> httpx.Response:
+        """``GET /api/chat/stream`` — Chat Stream Get"""
+        return self.request("GET", "/api/chat/stream", params=params)
+
+    def post_api_chat_stream(self, *, body: "ChatQueryRequest") -> httpx.Response:
+        """``POST /api/chat/stream`` — Chat Stream Post"""
+        return self.request("POST", "/api/chat/stream", body=body)
+
+    def get_api_chat_suggestions(
+        self, *, params: GetApiChatSuggestionsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/chat/suggestions`` — Welcome chips built from real listening data"""
+        return self.request("GET", "/api/chat/suggestions", params=params)
+
     def get_api_chat_thread(
         self, *, params: GetApiChatThreadQuery | None = None
     ) -> httpx.Response:
@@ -1612,6 +2234,26 @@ class Client:
         """``GET /api/genres`` — Genre distribution for a trailing period"""
         return self.request("GET", "/api/genres", params=params)
 
+    def get_api_hindsight_status(self) -> httpx.Response:
+        """``GET /api/hindsight/status`` — Hindsight Status"""
+        return self.request("GET", "/api/hindsight/status")
+
+    def post_api_hindsight_synthesize(
+        self, *, body: Union["SynthesizeRequest", None] | None = None
+    ) -> httpx.Response:
+        """``POST /api/hindsight/synthesize`` — Synthesize Hindsight"""
+        return self.request("POST", "/api/hindsight/synthesize", body=body)
+
+    def get_api_hindsight_synthesize_status(
+        self, *, params: GetApiHindsightSynthesizeStatusQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/hindsight/synthesize/status`` — Synthesize Status"""
+        return self.request("GET", "/api/hindsight/synthesize/status", params=params)
+
+    def post_api_ingest_sync_now(self) -> httpx.Response:
+        """``POST /api/ingest/sync-now`` — Api Ingest Sync Now"""
+        return self.request("POST", "/api/ingest/sync-now")
+
     def get_api_insights_drift(
         self, *, params: GetApiInsightsDriftQuery | None = None
     ) -> httpx.Response:
@@ -1636,6 +2278,12 @@ class Client:
         """``GET /api/insights/sessions`` — Listening sessions and their openers"""
         return self.request("GET", "/api/insights/sessions", params=params)
 
+    def get_api_insights_taste_drift(
+        self, *, params: GetApiInsightsTasteDriftQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/insights/taste-drift`` — Insights Taste Drift"""
+        return self.request("GET", "/api/insights/taste-drift", params=params)
+
     def get_api_insights_vibe_search(
         self, *, params: GetApiInsightsVibeSearchQuery
     ) -> httpx.Response:
@@ -1648,10 +2296,24 @@ class Client:
         """``GET /api/memory`` — List Memories"""
         return self.request("GET", "/api/memory", params=params)
 
+    def post_api_memory(self, *, body: "MemoryCreate") -> httpx.Response:
+        """``POST /api/memory`` — Create Memory"""
+        return self.request("POST", "/api/memory", body=body)
+
+    def post_api_memory_merge(self, *, body: "MemoryMergeRequest") -> httpx.Response:
+        """``POST /api/memory/merge`` — Merge Memories"""
+        return self.request("POST", "/api/memory/merge", body=body)
+
     def delete_api_memory_memory_id(self, memory_id: int) -> httpx.Response:
         """``DELETE /api/memory/{memory_id}`` — Delete Memory"""
         return self.request(
             "DELETE", "/api/memory/{memory_id}", path_params={"memory_id": memory_id}
+        )
+
+    def get_api_memory_memory_id(self, memory_id: int) -> httpx.Response:
+        """``GET /api/memory/{memory_id}`` — Get Memory"""
+        return self.request(
+            "GET", "/api/memory/{memory_id}", path_params={"memory_id": memory_id}
         )
 
     def patch_api_memory_memory_id(
@@ -1663,6 +2325,12 @@ class Client:
             "/api/memory/{memory_id}",
             path_params={"memory_id": memory_id},
             body=body,
+        )
+
+    def post_api_memory_memory_id_pin(self, memory_id: int) -> httpx.Response:
+        """``POST /api/memory/{memory_id}/pin`` — Pin Memory"""
+        return self.request(
+            "POST", "/api/memory/{memory_id}/pin", path_params={"memory_id": memory_id}
         )
 
     def post_api_memory_memory_id_restore(self, memory_id: int) -> httpx.Response:
@@ -1681,6 +2349,20 @@ class Client:
             path_params={"memory_id": memory_id},
         )
 
+    def post_api_memory_memory_id_unpin(self, memory_id: int) -> httpx.Response:
+        """``POST /api/memory/{memory_id}/unpin`` — Unpin Memory"""
+        return self.request(
+            "POST",
+            "/api/memory/{memory_id}/unpin",
+            path_params={"memory_id": memory_id},
+        )
+
+    def get_api_models(
+        self, *, params: GetApiModelsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/models`` — List available models across providers"""
+        return self.request("GET", "/api/models", params=params)
+
     def get_api_patterns_hourly(self) -> httpx.Response:
         """``GET /api/patterns/hourly`` — Hourly listening patterns"""
         return self.request("GET", "/api/patterns/hourly")
@@ -1688,6 +2370,10 @@ class Client:
     def get_api_platforms(self) -> httpx.Response:
         """``GET /api/platforms`` — Platform usage breakdown"""
         return self.request("GET", "/api/platforms")
+
+    def get_api_platforms_families(self) -> httpx.Response:
+        """``GET /api/platforms/families`` — Platform usage grouped into device families"""
+        return self.request("GET", "/api/platforms/families")
 
     def post_api_quiz_export(self, *, body: "QuizSubmitRequest") -> httpx.Response:
         """``POST /api/quiz/export`` — Export quiz recommendations to Spotify"""
@@ -1743,19 +2429,102 @@ class Client:
         """``GET /api/spotify/connect`` — Connect Spotify via the Appwrite broker"""
         return self.request("GET", "/api/spotify/connect")
 
-    def get_api_spotify_login(self) -> httpx.Response:
+    def get_api_spotify_connection(
+        self, *, params: GetApiSpotifyConnectionQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/connection`` — The Spotify connection's measured state"""
+        return self.request("GET", "/api/spotify/connection", params=params)
+
+    def post_api_spotify_disconnect(self) -> httpx.Response:
+        """``POST /api/spotify/disconnect`` — Forget the active account's stored token"""
+        return self.request("POST", "/api/spotify/disconnect")
+
+    def post_api_spotify_like_bulk(self, *, body: "BulkLikeRequest") -> httpx.Response:
+        """``POST /api/spotify/like/bulk`` — Player Bulk Like Tracks"""
+        return self.request("POST", "/api/spotify/like/bulk", body=body)
+
+    def get_api_spotify_login(
+        self, *, params: GetApiSpotifyLoginQuery | None = None
+    ) -> httpx.Response:
         """``GET /api/spotify/login`` — Redirect to Spotify authorization URL"""
-        return self.request("GET", "/api/spotify/login")
+        return self.request("GET", "/api/spotify/login", params=params)
 
     def get_api_spotify_me(self) -> httpx.Response:
         """``GET /api/spotify/me`` — Call Spotify /v1/me with the owner's token"""
         return self.request("GET", "/api/spotify/me")
+
+    def post_api_spotify_player_command(
+        self, *, body: "CommandRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/player/command`` — Player Command"""
+        return self.request("POST", "/api/spotify/player/command", body=body)
+
+    def get_api_spotify_player_devices(self) -> httpx.Response:
+        """``GET /api/spotify/player/devices`` — Player Devices"""
+        return self.request("GET", "/api/spotify/player/devices")
+
+    def get_api_spotify_player_features(
+        self, *, params: GetApiSpotifyPlayerFeaturesQuery
+    ) -> httpx.Response:
+        """``GET /api/spotify/player/features`` — Player Features"""
+        return self.request("GET", "/api/spotify/player/features", params=params)
+
+    def delete_api_spotify_player_like(
+        self,
+        *,
+        body: Union["LikeRequest", None] | None = None,
+        params: DeleteApiSpotifyPlayerLikeQuery | None = None,
+    ) -> httpx.Response:
+        """``DELETE /api/spotify/player/like`` — Player Unlike Track"""
+        return self.request(
+            "DELETE", "/api/spotify/player/like", body=body, params=params
+        )
+
+    def put_api_spotify_player_like(self, *, body: "LikeRequest") -> httpx.Response:
+        """``PUT /api/spotify/player/like`` — Player Like Track"""
+        return self.request("PUT", "/api/spotify/player/like", body=body)
+
+    def get_api_spotify_player_saved(
+        self, *, params: GetApiSpotifyPlayerSavedQuery
+    ) -> httpx.Response:
+        """``GET /api/spotify/player/saved`` — Player Saved Tracks"""
+        return self.request("GET", "/api/spotify/player/saved", params=params)
+
+    def get_api_spotify_player_state(self) -> httpx.Response:
+        """``GET /api/spotify/player/state`` — Player State"""
+        return self.request("GET", "/api/spotify/player/state")
+
+    def get_api_spotify_player_token(self) -> httpx.Response:
+        """``GET /api/spotify/player/token`` — Player Token"""
+        return self.request("GET", "/api/spotify/player/token")
+
+    def post_api_spotify_playlists_create(
+        self, *, body: "CreatePlaylistRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/create`` — Create Owner Playlist"""
+        return self.request("POST", "/api/spotify/playlists/create", body=body)
 
     def post_api_spotify_playlists_export(
         self, *, body: "ExportPlaylistRequest"
     ) -> httpx.Response:
         """``POST /api/spotify/playlists/export`` — Export a curated playlist to Spotify account"""
         return self.request("POST", "/api/spotify/playlists/export", body=body)
+
+    def get_api_spotify_playlists_mine(
+        self, *, params: GetApiSpotifyPlaylistsMineQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/playlists/mine`` — List Owner Playlists"""
+        return self.request("GET", "/api/spotify/playlists/mine", params=params)
+
+    def post_api_spotify_playlists_prompt(
+        self, *, body: "PromptPlaylistRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/prompt`` — Create Prompted Playlist"""
+        return self.request("POST", "/api/spotify/playlists/prompt", body=body)
+
+    def get_api_spotify_playlists_prompt_examples(self) -> httpx.Response:
+        """``GET /api/spotify/playlists/prompt/examples`` — Prompted Playlist Examples"""
+        return self.request("GET", "/api/spotify/playlists/prompt/examples")
 
     def get_api_spotify_playlists_sync_status(self) -> httpx.Response:
         """``GET /api/spotify/playlists/sync-status`` — Get scheduled auto-sync status"""
@@ -1767,6 +2536,39 @@ class Client:
         """``POST /api/spotify/playlists/trigger-sync`` — Trigger immediate playlist auto-sync"""
         return self.request(
             "POST", "/api/spotify/playlists/trigger-sync", params=params
+        )
+
+    def post_api_spotify_playlists_playlist_id_refine(
+        self, playlist_id: str, *, body: "RefinePlaylistRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/{playlist_id}/refine`` — Refine Prompted Playlist"""
+        return self.request(
+            "POST",
+            "/api/spotify/playlists/{playlist_id}/refine",
+            path_params={"playlist_id": playlist_id},
+            body=body,
+        )
+
+    def post_api_spotify_playlists_playlist_id_rename(
+        self, playlist_id: str, *, body: "RenamePlaylistRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/{playlist_id}/rename`` — Rename Owner Playlist"""
+        return self.request(
+            "POST",
+            "/api/spotify/playlists/{playlist_id}/rename",
+            path_params={"playlist_id": playlist_id},
+            body=body,
+        )
+
+    def post_api_spotify_playlists_playlist_id_tracks(
+        self, playlist_id: str, *, body: "AddPlaylistTracksRequest"
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/{playlist_id}/tracks`` — Add Tracks To Owner Playlist"""
+        return self.request(
+            "POST",
+            "/api/spotify/playlists/{playlist_id}/tracks",
+            path_params={"playlist_id": playlist_id},
+            body=body,
         )
 
     def get_api_spotify_refresh(self) -> httpx.Response:
@@ -1797,6 +2599,10 @@ class Client:
         """``GET /api/summary`` — Dashboard summary — combined stats for the overview page"""
         return self.request("GET", "/api/summary")
 
+    def get_api_system_build(self) -> httpx.Response:
+        """``GET /api/system/build`` — Build date, roadmap progress and critic gate"""
+        return self.request("GET", "/api/system/build")
+
     def post_api_system_cache_flush(self) -> httpx.Response:
         """``POST /api/system/cache/flush`` — Flush analytical query cache"""
         return self.request("POST", "/api/system/cache/flush")
@@ -1816,6 +2622,34 @@ class Client:
         return self.request(
             "POST", "/api/system/learning/run/{job}", path_params={"job": job}
         )
+
+    def delete_api_system_llm(self) -> httpx.Response:
+        """``DELETE /api/system/llm`` — Clear the runtime selection"""
+        return self.request("DELETE", "/api/system/llm")
+
+    def get_api_system_llm(
+        self, *, params: GetApiSystemLlmQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/system/llm`` — Get the LLM provider registry and current selection"""
+        return self.request("GET", "/api/system/llm", params=params)
+
+    def post_api_system_llm(self, *, body: "SelectionRequest") -> httpx.Response:
+        """``POST /api/system/llm`` — Set the runtime LLM provider/model"""
+        return self.request("POST", "/api/system/llm", body=body)
+
+    def get_api_system_llm_health(self) -> httpx.Response:
+        """``GET /api/system/llm/health`` — Probe the three chat rails and report reachability"""
+        return self.request("GET", "/api/system/llm/health")
+
+    def post_api_system_llm_key_clear(
+        self, *, body: "ClearKeyRequest"
+    ) -> httpx.Response:
+        """``POST /api/system/llm/key/clear`` — Forget a stored provider API key"""
+        return self.request("POST", "/api/system/llm/key/clear", body=body)
+
+    def post_api_system_llm_test(self) -> httpx.Response:
+        """``POST /api/system/llm/test`` — Probe the selected LLM rail"""
+        return self.request("POST", "/api/system/llm/test")
 
     def get_api_system_scheduler(self) -> httpx.Response:
         """``GET /api/system/scheduler`` — Get background scheduler status"""
@@ -1933,9 +2767,9 @@ class Client:
         """``GET /callback`` — Handle Spotify OAuth callback (root)"""
         return self.request("GET", "/callback", params=params)
 
-    def get_login(self) -> httpx.Response:
+    def get_login(self, *, params: GetLoginQuery | None = None) -> httpx.Response:
         """``GET /login`` — Redirect to Spotify authorization (root)"""
-        return self.request("GET", "/login")
+        return self.request("GET", "/login", params=params)
 
     def get_status(self) -> httpx.Response:
         """``GET /status`` — Status"""
@@ -1948,10 +2782,15 @@ __all__ = [
     "OPERATIONS",
     "ApiOperation",
     "Client",
+    "AddPlaylistTracksRequest",
     "AudioEnrichmentRequest",
     "AudioEnrichmentResponse",
     "BlendRequest",
+    "BulkLikeRequest",
     "ChatQueryRequest",
+    "ClearKeyRequest",
+    "CommandRequest",
+    "CreatePlaylistRequest",
     "DailyTrend",
     "DashboardSummary",
     "DismissRequest",
@@ -1965,19 +2804,31 @@ __all__ = [
     "GenreDistribution",
     "HTTPValidationError",
     "HourlyPattern",
+    "LikeRequest",
     "ListeningStats",
+    "MemoryCreate",
     "MemoryItem",
     "MemoryListResponse",
+    "MemoryMergeRequest",
     "MemoryUpdate",
     "OembedResponse",
     "PeriodRange",
+    "PlatformDeviceItem",
+    "PlatformFamilyItem",
     "PlatformUsageItem",
+    "PromptPlaylistRequest",
     "QuizSubmitRequest",
     "RecommendRequest",
     "RecommendResponse",
+    "RefinePlaylistRequest",
+    "RenamePlaylistRequest",
     "SearchResult",
+    "SelectionRequest",
     "StoredTurn",
     "SurfaceContext",
+    "SynthesizeRequest",
+    "SynthesizeResponse",
+    "SynthesizedMemoryItem",
     "ThreadResponse",
     "TopArtistResponse",
     "TopTrackResponse",
@@ -1986,6 +2837,8 @@ __all__ = [
     "ValidationError",
     "GetApiChatHistoryQuery",
     "GetApiChatSessionsQuery",
+    "GetApiChatStreamQuery",
+    "GetApiChatSuggestionsQuery",
     "GetApiChatThreadQuery",
     "GetApiChatThreadsQuery",
     "GetApiCulturalReferencesQuery",
@@ -1993,20 +2846,30 @@ __all__ = [
     "GetApiFeedbackRecentQuery",
     "GetApiFeedbackSummaryQuery",
     "GetApiGenresQuery",
+    "GetApiHindsightSynthesizeStatusQuery",
     "GetApiInsightsDriftQuery",
     "GetApiInsightsMoodJourneyQuery",
     "GetApiInsightsSessionQuery",
     "GetApiInsightsSessionsQuery",
+    "GetApiInsightsTasteDriftQuery",
     "GetApiInsightsVibeSearchQuery",
     "GetApiMemoryQuery",
+    "GetApiModelsQuery",
     "GetApiRecommendForYouQuery",
     "GetApiSearchQuery",
     "GetApiSpotifyBrokerStatusQuery",
     "GetApiSpotifyCallbackQuery",
+    "GetApiSpotifyConnectionQuery",
+    "GetApiSpotifyLoginQuery",
+    "GetApiSpotifyPlayerFeaturesQuery",
+    "DeleteApiSpotifyPlayerLikeQuery",
+    "GetApiSpotifyPlayerSavedQuery",
+    "GetApiSpotifyPlaylistsMineQuery",
     "PostApiSpotifyPlaylistsTriggerSyncQuery",
     "GetApiSpotifyScopeProbeQuery",
     "GetApiStatsQuery",
     "GetApiSystemCostQuery",
+    "GetApiSystemLlmQuery",
     "GetApiSystemTracesQuery",
     "GetApiTasteCandidatesQuery",
     "GetApiTasteProfileQuery",
@@ -2021,4 +2884,5 @@ __all__ = [
     "GetApiUiRecommendTracksQuery",
     "GetApiVisualizerSampleTracksQuery",
     "GetCallbackQuery",
+    "GetLoginQuery",
 ]

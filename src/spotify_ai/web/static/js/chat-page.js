@@ -362,8 +362,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             content: content,
-            memory_type: (typeEl && typeEl.value) || "preference",
-            confidence: 0.95,
+            category: (typeEl && typeEl.value) || "preference",
+            session_id: (root && root.getAttribute("data-chat-thread-id")) || "manual",
           }),
         })
           .then(function (r) { return r.ok ? r.json() : null; })

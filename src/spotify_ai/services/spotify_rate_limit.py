@@ -83,7 +83,9 @@ def set_cached_search(key: str, value: Any) -> None:
 
 def parse_retry_after(response: httpx.Response, attempt: int) -> float:
     """Parse Spotify's ``Retry-After`` header (seconds) or compute backoff."""
-    raw = (response.headers.get("Retry-After") or response.headers.get("retry-after") or "").strip()
+    raw = (
+        response.headers.get("Retry-After") or response.headers.get("retry-after") or ""
+    ).strip()
     if raw:
         try:
             val = float(raw)
@@ -100,7 +102,10 @@ def is_quota_exceeded(response: httpx.Response) -> bool:
         data = response.json()
         if isinstance(data, dict):
             err = data.get("error")
-            if isinstance(err, dict) and str(err.get("reason") or "").upper() == "QUOTA_EXCEEDED":
+            if (
+                isinstance(err, dict)
+                and str(err.get("reason") or "").upper() == "QUOTA_EXCEEDED"
+            ):
                 return True
     except Exception:  # noqa: BLE001
         pass
@@ -167,7 +172,9 @@ async def spotify_request_async(
         retry_after = parse_retry_after(response, attempt + 1)
         buffer_s = 0.0 if is_mock else (0.5 + random.uniform(0.05, 0.35))
         wait_s = retry_after + buffer_s
-        _blocked_until = max(_blocked_until, time.monotonic() + (0.0 if is_mock else wait_s))
+        _blocked_until = max(
+            _blocked_until, time.monotonic() + (0.0 if is_mock else wait_s)
+        )
 
         if attempt >= max_retries or retry_after > max_wait_s:
             logger.warning(

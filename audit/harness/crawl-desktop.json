@@ -1,0 +1,2893 @@
+{
+  "base": "http://127.0.0.1:8770",
+  "viewport": "desktop",
+  "pages": {
+    "/": {
+      "path": "/",
+      "status": 200,
+      "load_s": 2.08,
+      "title": "Dashboard \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 5065,
+      "textLen": 3638,
+      "controls": 114,
+      "buttons": 28,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Refresh data now",
+        "Transfer playback",
+        "\u24d8 Query info",
+        "\u266a Create playlist",
+        "\u2661 Save all shown",
+        "\u2661 Save",
+        "Ask the assistant about Cow by Sparklehorse",
+        "Play",
+        "\u2665 Saved",
+        "Ask the assistant about Skeng Man (feat. Asap & Sj) by LD",
+        "Ask the assistant about Jubilee Street by Nick Cave & The Bad Seeds",
+        "Ask the assistant about China Girl - 2018 Remaster by David Bowie",
+        "Ask the assistant about Ghosts - 2003 Digital Remaster by Japan",
+        "Ask the assistant about One Hundred Days by Mark Lanegan",
+        "Ask the assistant about BUCHE' by DJ BANNED",
+        "Ask the assistant about Ignorant Piece of Shit by Carissa's Wierd",
+        "Ask the assistant about Thee 9 Is Up by Bladee",
+        "Ask the assistant about Japanese Denim by Baby Smoove",
+        "Local",
+        "UTC",
+        "Run Enrichment",
+        "Refresh"
+      ],
+      "links": 57,
+      "inputs": 1,
+      "smallInputs": 0,
+      "smallCount": 14,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "SELECT",
+          "label": "device_id",
+          "w": 189,
+          "h": 19,
+          "html": "<select id=\"now-playing-device\" name=\"device_id\" data-transfer-devices=\"\">\n            \n            <option value=\"48bcad2700d56f0fd645649ba"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "Local",
+          "w": 51,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"clock-tz-btn is-active\" data-clock-tz=\"local\" aria-pressed=\"true\">Local</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "UTC",
+          "w": 45,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"clock-tz-btn\" data-clock-tz=\"utc\" aria-pressed=\"false\">UTC</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "dashboard-refresh-btn",
+        "stats-bar-section",
+        "stats-bar-loading",
+        "stat-total-plays",
+        "stat-total-hours",
+        "stat-unique-artists",
+        "stat-years",
+        "stat-unique-tracks",
+        "dashboard-refresh-stamp",
+        "dashboard-last-refresh",
+        "dashboard-data-generation",
+        "now-playing-card",
+        "now-playing-strip",
+        "now-playing-device",
+        "streak-section",
+        "streak-card",
+        "streak-loading",
+        "top-artists-card",
+        "top-artists-loading",
+        "top-tracks-card",
+        "top-tracks-loading",
+        "daily-trend-card",
+        "daily-trend-loading",
+        "genres-card",
+        "genres-loading",
+        "listening-clock-card",
+        "listening-clock",
+        "platforms-card",
+        "enrich-card",
+        "enrich-run-btn",
+        "enrich-refresh-btn"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-home.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/chat": {
+      "path": "/chat",
+      "status": 200,
+      "load_s": 1.62,
+      "title": "Chat \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 900,
+      "textLen": 1011,
+      "controls": 58,
+      "buttons": 31,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Chat",
+        "Memory",
+        "LiteLLM",
+        "OpenCode Go",
+        "9Router",
+        "AGY",
+        "Hermes",
+        "Google",
+        "DeepSeek",
+        "Verbose",
+        "\u2922",
+        "What's in my Hindsight? recall your saved preferences, patterns and memories",
+        "Remember my taste saves a durable preference to Hindsight from chat",
+        "Check my Liked Songs Liked Songs library joined with your play history",
+        "Find my top insights insights across moods, sessions and taste drift",
+        "\u21bb Refresh prompts",
+        "Hindsight: active",
+        "+",
+        "Send message",
+        "Play",
+        "Pause",
+        "Queue",
+        "Create playlist",
+        "deployment default",
+        "\u266a Prompt Playlist",
+        "\u270e Tune"
+      ],
+      "links": 18,
+      "inputs": 5,
+      "smallInputs": 0,
+      "smallCount": 10,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "Hindsight: active",
+          "w": 106,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"chat-telemetry-pill chat-telemetry-btn\" id=\"chat-hindsight-pill\" title=\"Open Hindsight retrieval log\">Hindsight"
+        },
+        {
+          "tag": "SELECT",
+          "label": "Loading\u2026",
+          "w": 256,
+          "h": 32,
+          "html": "<select class=\"chat-config-select\" data-chat-role=\"config-provider\" aria-label=\"LLM provider\">\n            <option value=\"\">Loading\u2026</option"
+        },
+        {
+          "tag": "SELECT",
+          "label": "Loading\u2026",
+          "w": 256,
+          "h": 32,
+          "html": "<select class=\"chat-config-select\" data-chat-role=\"config-model\" aria-label=\"Primary model\">\n            <option value=\"\">Loading\u2026</option>\n"
+        },
+        {
+          "tag": "SELECT",
+          "label": "Auto fallback chain",
+          "w": 256,
+          "h": 32,
+          "html": "<select class=\"chat-config-select\" data-chat-role=\"config-secondary\" aria-label=\"Secondary fallback model\">\n            <option value=\"\">Aut"
+        },
+        {
+          "tag": "SELECT",
+          "label": "Fast Balanced Deep",
+          "w": 256,
+          "h": 32,
+          "html": "<select class=\"chat-config-select\" data-chat-role=\"reasoning-quick\" aria-label=\"Reasoning effort\">\n            <option value=\"fast\">Fast</op"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-verbose-btn",
+        "chat-focus-btn",
+        "chat-messages",
+        "chat-telemetry-strip",
+        "chat-ctx-pill",
+        "chat-hindsight-pill",
+        "chat-form",
+        "chat-plus-btn",
+        "chat-input",
+        "chat-send-btn"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-chat.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/library": {
+      "path": "/library",
+      "status": 200,
+      "load_s": 1.93,
+      "title": "Library \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 7383,
+      "textLen": 3759,
+      "controls": 327,
+      "buttons": 8,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Search",
+        "Play"
+      ],
+      "links": 245,
+      "inputs": 8,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [
+        "ui-btn ui-btn-secondary"
+      ],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-library.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/insights": {
+      "path": "/insights",
+      "status": 200,
+      "load_s": 2.03,
+      "title": "Insights \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 10851,
+      "textLen": 8064,
+      "controls": 252,
+      "buttons": 91,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "351",
+        "56",
+        "90",
+        "199",
+        "209",
+        "35",
+        "102",
+        "200",
+        "876",
+        "340",
+        "191",
+        "106",
+        "78",
+        "240",
+        "791",
+        "487",
+        "265",
+        "65",
+        "1",
+        "486",
+        "798",
+        "764",
+        "381",
+        "186",
+        "179",
+        "692",
+        "898",
+        "499",
+        "276",
+        "84",
+        "34",
+        "255",
+        "743",
+        "969"
+      ],
+      "links": 101,
+      "inputs": 4,
+      "smallInputs": 0,
+      "smallCount": 40,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "351",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l2\" data-day=\"Sun\" data-block=\"00\u201304\" data-plays=\"351\" aria-label=\"Sun 00\u201304: 351 plays\"><span"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "56",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Sun\" data-block=\"04\u201308\" data-plays=\"56\" aria-label=\"Sun 04\u201308: 56 plays\"><span c"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "90",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Sun\" data-block=\"08\u201312\" data-plays=\"90\" aria-label=\"Sun 08\u201312: 90 plays\"><span c"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "199",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Sun\" data-block=\"12\u201316\" data-plays=\"199\" aria-label=\"Sun 12\u201316: 199 plays\"><span"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "209",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Sun\" data-block=\"16\u201320\" data-plays=\"209\" aria-label=\"Sun 16\u201320: 209 plays\"><span"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "35",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Sun\" data-block=\"20\u201324\" data-plays=\"35\" aria-label=\"Sun 20\u201324: 35 plays\"><span c"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "56",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Mon\" data-block=\"00\u201304\" data-plays=\"56\" aria-label=\"Mon 00\u201304: 56 plays\"><span c"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "102",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Mon\" data-block=\"04\u201308\" data-plays=\"102\" aria-label=\"Mon 04\u201308: 102 plays\"><span"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "200",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l1\" data-day=\"Mon\" data-block=\"08\u201312\" data-plays=\"200\" aria-label=\"Mon 08\u201312: 200 plays\"><span"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "876",
+          "w": 80,
+          "h": 36,
+          "html": "<button type=\"button\" class=\"ic-hm-cell ic-hm-l4\" data-day=\"Mon\" data-block=\"12\u201316\" data-plays=\"876\" aria-label=\"Mon 12\u201316: 876 plays\"><span"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "catalog-search-input",
+        "stats-bar-loading",
+        "stat-total-plays",
+        "stat-total-hours",
+        "stat-unique-artists",
+        "stat-years",
+        "stat-unique-tracks",
+        "dashboard-refresh-stamp",
+        "dashboard-last-refresh",
+        "dashboard-data-generation",
+        "interactive-charts-root",
+        "ic-heatmap-grid",
+        "ic-radar-svg",
+        "ic-drift-a",
+        "ic-drift-b",
+        "ic-drift-summary",
+        "stats-home-loading",
+        "stats-home",
+        "top-artists-loading",
+        "top-tracks-loading",
+        "genres-loading",
+        "mood-map",
+        "sound-radar",
+        "monthly-trend-card",
+        "dow-card",
+        "skip-rate-card",
+        "listening-clock-card",
+        "listening-clock",
+        "tempo-breakdown-card",
+        "tempo-breakdown",
+        "streak-calendar-card",
+        "streak-calendar",
+        "platforms-insights-card",
+        "profile-card",
+        "top-artists-alltime-card",
+        "top-tracks-alltime-card",
+        "ij-mood-months",
+        "ij-mood-empty",
+        "ij-sessions-gap",
+        "ij-sessions",
+        "ij-sessions-longest",
+        "ij-vibe-q"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-insights.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/year-in-review": {
+      "path": "/year-in-review",
+      "status": 200,
+      "load_s": 1.61,
+      "title": "2026 in review \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 2794,
+      "textLen": 2078,
+      "controls": 85,
+      "buttons": 6,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music"
+      ],
+      "links": 75,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 15,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/6p1vtCoGeP6hmyOcJS65LE\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/6YLDeeuX5mnwSpQLrUTgjU\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/5ajKbV8k7JZNPdJ2JI4wXu\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/5IfMpD1bTE69TDbReGhjtN\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/37WPXK2MSChndtXi7HSykX\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/7uZoKSRY8JS1tDEFn88h6f\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/46wMY2mIfVGB8nOluPDi28\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/2YBQcvnNuFjIRt1JjaVxMn\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/2y1SoY9DRMZskylvu9dq4q\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        },
+        {
+          "tag": "A",
+          "label": "Spotify",
+          "w": 37,
+          "h": 16,
+          "html": "<a href=\"https://open.spotify.com/track/2tClC7vpivV4NlRnvOgtqo\" rel=\"noopener\" target=\"_blank\">Spotify</a>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/explore": {
+      "path": "/explore",
+      "status": 200,
+      "load_s": 1.72,
+      "title": "Explore \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 2936,
+      "textLen": 19228,
+      "controls": 130,
+      "buttons": 33,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Bar",
+        "Line",
+        "Heatmap",
+        "Reset",
+        "\u24d8 Query info",
+        "\u2661 Save",
+        "Ask the assistant about Cow by Sparklehorse",
+        "\u2665 Saved",
+        "Ask the assistant about Skeng Man (feat. Asap & Sj) by LD",
+        "Ask the assistant about Jubilee Street by Nick Cave & The Bad Seeds",
+        "Ask the assistant about China Girl - 2018 Remaster by David Bowie",
+        "Ask the assistant about Ghosts - 2003 Digital Remaster by Japan",
+        "Ask the assistant about One Hundred Days by Mark Lanegan",
+        "Ask the assistant about BUCHE' by DJ BANNED",
+        "Ask the assistant about Kick The Tragedy by Drop Nineteens",
+        "Ask the assistant about Absent Friend by Bark Psychosis",
+        "Ask the assistant about Footprints In The Snow by Disco Inferno",
+        "Ask the assistant about Portal by Innershades",
+        "Ask the assistant about Chicago Is So Two Years Ago by Fall Out Boy",
+        "Ask the assistant about Pallet Town by Free Throw",
+        "Ask the assistant about Satellites by Frost Children",
+        "Ask the assistant about Tidal Wave: Breakfast, Lunch, and Dinner by Dance Gavin ",
+        "Ask the assistant about Ignorant Piece of Shit by Carissa's Wierd",
+        "Ask the assistant about Sending Postcards From a Plane Crash (Wish You Were Here",
+        "Ask the assistant about Thee 9 Is Up by Bladee",
+        "Ask the assistant about Trauma (feat. Lil Tjay) by Fivio Foreign",
+        "Ask the assistant about Japanese Denim by Baby Smoove"
+      ],
+      "links": 71,
+      "inputs": 4,
+      "smallInputs": 0,
+      "smallCount": 14,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "Bar",
+          "w": 63,
+          "h": 30,
+          "html": "<button class=\"chart-type-btn active\" hx-get=\"/explore/chart?chart_type=bar&amp;period=30\" hx-target=\"#explore-chart-content\" hx-include=\"[n"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "Line",
+          "w": 68,
+          "h": 30,
+          "html": "<button class=\"chart-type-btn \" hx-get=\"/explore/chart?chart_type=line&amp;period=30\" hx-target=\"#explore-chart-content\" hx-include=\"[name='"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "Heatmap",
+          "w": 93,
+          "h": 30,
+          "html": "<button class=\"chart-type-btn \" hx-get=\"/explore/chart?chart_type=heatmap&amp;period=30\" hx-target=\"#explore-chart-content\" hx-include=\"[nam"
+        },
+        {
+          "tag": "A",
+          "label": "7 days",
+          "w": 27,
+          "h": 45,
+          "html": "<a class=\"period-btn \" href=\"?chart_type=bar&amp;period=7d\" data-period=\"7d\" role=\"tab\" aria-selected=\"false\">7 days</a>"
+        },
+        {
+          "tag": "A",
+          "label": "30 days",
+          "w": 27,
+          "h": 45,
+          "html": "<a class=\"period-btn active\" href=\"?chart_type=bar&amp;period=30d\" data-period=\"30d\" role=\"tab\" aria-selected=\"true\">30 days</a>"
+        },
+        {
+          "tag": "A",
+          "label": "90 days",
+          "w": 27,
+          "h": 45,
+          "html": "<a class=\"period-btn \" href=\"?chart_type=bar&amp;period=90d\" data-period=\"90d\" role=\"tab\" aria-selected=\"false\">90 days</a>"
+        },
+        {
+          "tag": "A",
+          "label": "12 months",
+          "w": 27,
+          "h": 45,
+          "html": "<a class=\"period-btn \" href=\"?chart_type=bar&amp;period=1y\" data-period=\"1y\" role=\"tab\" aria-selected=\"false\">12 months</a>"
+        },
+        {
+          "tag": "A",
+          "label": "All time",
+          "w": 27,
+          "h": 45,
+          "html": "<a class=\"period-btn \" href=\"?chart_type=bar&amp;period=all\" data-period=\"all\" role=\"tab\" aria-selected=\"false\">All time</a>"
+        },
+        {
+          "tag": "BUTTON",
+          "label": "\u24d8 Query info",
+          "w": 89,
+          "h": 23,
+          "html": "<button type=\"button\" class=\"query-info-badge\" aria-expanded=\"false\" title=\"Query provenance details\">\u24d8 Query info</button>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "export-csv-btn",
+        "explore-date-range",
+        "filter-artist",
+        "filter-genre",
+        "filter-platform",
+        "explore-chart-area",
+        "explore-chart-content",
+        "explore-chart-loading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/visualizer": {
+      "path": "/visualizer",
+      "status": 200,
+      "load_s": 1.57,
+      "title": "Audio Visualizer \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 1023,
+      "textLen": 1116,
+      "controls": 45,
+      "buttons": 10,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Play Audio",
+        "Spectrum Bars",
+        "Circular Ring",
+        "Particle Field"
+      ],
+      "links": 25,
+      "inputs": 6,
+      "smallInputs": 0,
+      "smallCount": 11,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "INPUT",
+          "label": "Volume",
+          "w": 80,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"volume-slider\" aria-label=\"Volume\" min=\"0\" max=\"1\" step=\"0.05\" value=\"0.7\" oninput=\"setVolume(this.value)\" style=\"wi"
+        },
+        {
+          "tag": "SELECT",
+          "label": "Select Sample Track... Nightshift \u2014 tenant_province Sidewalk Letters \u2014 tenant_pr",
+          "w": 284,
+          "h": 34,
+          "html": "<select id=\"track-selector\" aria-label=\"Audio source track\" onchange=\"loadSelectedTrack(this.value)\" style=\"max-width: 100%; min-width: 0; b"
+        },
+        {
+          "tag": "INPUT",
+          "label": "Energy",
+          "w": 159,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"slider-energy\" aria-label=\"Energy\" min=\"0.0\" max=\"1.0\" step=\"0.01\" value=\"0.75\" oninput=\"updateFeature('energy', thi"
+        },
+        {
+          "tag": "INPUT",
+          "label": "Valence (mood)",
+          "w": 150,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"slider-valence\" aria-label=\"Valence (mood)\" min=\"0.0\" max=\"1.0\" step=\"0.01\" value=\"0.60\" oninput=\"updateFeature('val"
+        },
+        {
+          "tag": "INPUT",
+          "label": "Tempo (BPM)",
+          "w": 157,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"slider-tempo\" aria-label=\"Tempo (BPM)\" min=\"60\" max=\"180\" step=\"1\" value=\"120\" oninput=\"updateFeature('tempo', this."
+        },
+        {
+          "tag": "INPUT",
+          "label": "Danceability",
+          "w": 130,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"slider-danceability\" aria-label=\"Danceability\" min=\"0.0\" max=\"1.0\" step=\"0.01\" value=\"0.65\" oninput=\"updateFeature('"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "visualizer-canvas",
+        "current-track-title",
+        "current-artist-name",
+        "mode-badge",
+        "play-btn",
+        "play-icon",
+        "play-btn-text",
+        "volume-slider",
+        "mode-bars",
+        "mode-ring",
+        "mode-particles",
+        "track-selector",
+        "energy-val",
+        "slider-energy",
+        "valence-val",
+        "slider-valence",
+        "tempo-val",
+        "slider-tempo",
+        "danceability-val",
+        "slider-danceability"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/history": {
+      "path": "/history",
+      "status": 200,
+      "load_s": 1.64,
+      "title": "Playback history \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 4887,
+      "textLen": 2816,
+      "controls": 161,
+      "buttons": 31,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "\u2661 Save",
+        "Ask the assistant about The Same Day by V Don",
+        "Play",
+        "\u2665 Saved",
+        "Ask the assistant about Trauma (feat. Lil Tjay) by Fivio Foreign",
+        "Ask the assistant about Cow by Sparklehorse",
+        "Ask the assistant about Eyes And Smiles by Bark Psychosis",
+        "Ask the assistant about Love No More - 2024 Remaster by The Durutti Column",
+        "Ask the assistant about Footprints In The Snow by Disco Inferno",
+        "Ask the assistant about Kick The Tragedy by Drop Nineteens",
+        "Ask the assistant about Lord Can You Hear Me by Spacemen 3",
+        "Ask the assistant about Cut Dead by The Jesus and Mary Chain",
+        "Ask the assistant about Ignorant Piece of Shit by Carissa's Wierd",
+        "Ask the assistant about Absent Friend by Bark Psychosis",
+        "Ask the assistant about Sketch For Dawn - I by The Durutti Column",
+        "Ask the assistant about Mind / Body / Light / Sound by Swans",
+        "Ask the assistant about Blind by Swans",
+        "Ask the assistant about Portal by Innershades",
+        "Ask the assistant about Japanese Denim by Baby Smoove",
+        "Ask the assistant about Jubilee Street by Nick Cave & The Bad Seeds",
+        "Ask the assistant about Ghosts - 2003 Digital Remaster by Japan",
+        "Ask the assistant about One Hundred Days by Mark Lanegan",
+        "Ask the assistant about Winning by The Sound",
+        "Ask the assistant about The Rhythm Of The Heat by Peter Gabriel",
+        "Load older plays"
+      ],
+      "links": 75,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "history-heading",
+        "history-stream",
+        "history-more"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-history.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/time-machine": {
+      "path": "/time-machine",
+      "status": 200,
+      "load_s": 2.4,
+      "title": "Time machine \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 15086,
+      "textLen": 20014,
+      "controls": 738,
+      "buttons": 170,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Travel",
+        "\u2661 Save",
+        "Ask the assistant about The Same Day by V Don",
+        "Ask the assistant about Trauma (feat. Lil Tjay) by Fivio Foreign",
+        "Ask the assistant about Cow by Sparklehorse",
+        "Ask the assistant about Eyes And Smiles by Bark Psychosis",
+        "Ask the assistant about Love No More - 2024 Remaster by The Durutti Column",
+        "Ask the assistant about Footprints In The Snow by Disco Inferno",
+        "Ask the assistant about Nina + Field of Cops by Cameron Winter",
+        "Ask the assistant about Husbands by Geese",
+        "Ask the assistant about Busy Boy by Chloe x Halle",
+        "Ask the assistant about Big Poppa by Soski",
+        "Ask the assistant about Seasons (Waiting on You) by Future Islands",
+        "Ask the assistant about AMERICAN MUSCLE by Thouxanbanfauni",
+        "Ask the assistant about Everybody Dies In Their Nightmares by XXXTENTACION",
+        "Ask the assistant about C\u00e9sar by 40000 Gang",
+        "Ask the assistant about Dawg For Dis by Lil Tony Official",
+        "Ask the assistant about Refuse / Resist by Sepultura",
+        "Ask the assistant about I Don't Know Dem by Chief Keef",
+        "Ask the assistant about Ape Shit by Chief Keef",
+        "Ask the assistant about Same Damn Time by Future",
+        "Ask the assistant about hakuna matata by Gunna",
+        "Ask the assistant about Same Damn Time (Remix) (feat. Diddy & Ludacris) by Futur",
+        "Ask the assistant about Who Is Him (feat. Pooh Shiesty) by Gucci Mane",
+        "Ask the assistant about Street Ni66a Christmas by Gucci Mane",
+        "Ask the assistant about Only the Lonely by Roy Orbison",
+        "Ask the assistant about Pretty Paper by Roy Orbison",
+        "Ask the assistant about You Got It by Roy Orbison",
+        "Ask the assistant about Shooters Only by 10K Steppa",
+        "Ask the assistant about Certified Dripper 2 (with MoneyBagg Yo) by Real Boston R",
+        "Ask the assistant about Bullseye 2 (with Future) by Real Boston Richey",
+        "Ask the assistant about Hustler Vs. Scammer by Peezy",
+        "Ask the assistant about Peace Of Mind by slowthai",
+        "Ask the assistant about WELFARE (feat. Westside Gunn) by RMR"
+      ],
+      "links": 375,
+      "inputs": 2,
+      "smallInputs": 0,
+      "smallCount": 7,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "INPUT",
+          "label": "on",
+          "w": 124,
+          "h": 21,
+          "html": "<input id=\"time-machine-on\" type=\"date\" name=\"on\" value=\"2026-12-15\">"
+        },
+        {
+          "tag": "INPUT",
+          "label": "window_days",
+          "w": 61,
+          "h": 19,
+          "html": "<input id=\"time-machine-window-days\" type=\"number\" name=\"window_days\" min=\"0\" max=\"31\" value=\"3\">"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "time-machine-on",
+        "time-machine-window-days",
+        "time-machine-years-heading",
+        "time-machine-rediscovery-heading"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-time-machine.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/discover": {
+      "path": "/discover",
+      "status": 200,
+      "load_s": 1.53,
+      "title": "Discover \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 1396,
+      "textLen": 1603,
+      "controls": 54,
+      "buttons": 10,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Late night",
+        "Focus",
+        "Commute",
+        "Gym"
+      ],
+      "links": 40,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "mood-queue-title",
+        "discover-liked-title",
+        "discover-liked-body"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-discover.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/discover/similar": {
+      "path": "/discover/similar",
+      "status": 200,
+      "load_s": 1.95,
+      "title": "Similar songs \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 900,
+      "textLen": 566,
+      "controls": 34,
+      "buttons": 7,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Search"
+      ],
+      "links": 22,
+      "inputs": 1,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "similar-pick-heading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/discover/discography": {
+      "path": "/discover/discography",
+      "status": 200,
+      "load_s": 1.6,
+      "title": "Artist discography \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 2101,
+      "textLen": 2007,
+      "controls": 55,
+      "buttons": 7,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Find"
+      ],
+      "links": 43,
+      "inputs": 1,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "discography-q",
+        "discography-artists",
+        "discography-artists-heading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/discover/genres": {
+      "path": "/discover/genres",
+      "status": 200,
+      "load_s": 1.6,
+      "title": "Explore genres \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 4942,
+      "textLen": 4814,
+      "controls": 83,
+      "buttons": 6,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music"
+      ],
+      "links": 73,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "genre-picker-heading",
+        "genre-playlist-heading",
+        "genre-playlist-more",
+        "genre-exclusion-heading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/discover/unknown": {
+      "path": "/discover/unknown",
+      "status": 200,
+      "load_s": 1.83,
+      "title": "Discover unknown \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 2526,
+      "textLen": 3673,
+      "controls": 55,
+      "buttons": 7,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Find"
+      ],
+      "links": 43,
+      "inputs": 1,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "unknown-q",
+        "unknown-artists",
+        "unknown-artists-heading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/discover/releases": {
+      "path": "/discover/releases",
+      "status": 200,
+      "load_s": 3.17,
+      "title": "Releases \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 5294,
+      "textLen": 8037,
+      "controls": 84,
+      "buttons": 7,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Play"
+      ],
+      "links": 50,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "releases-window-heading",
+        "releases-list-heading",
+        "releases-more"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/recommend": {
+      "path": "/recommend",
+      "status": 200,
+      "load_s": 1.57,
+      "title": "Recommendations \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 1696,
+      "textLen": 3483,
+      "controls": 73,
+      "buttons": 15,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Sync to Spotify",
+        "Refresh",
+        "Late-Night Focus",
+        "High-Energy Run",
+        "Deep Cuts Only",
+        "Familiar Favorites",
+        "More like this",
+        "Not for me",
+        "Don't show me again"
+      ],
+      "links": 30,
+      "inputs": 3,
+      "smallInputs": 0,
+      "smallCount": 7,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "INPUT",
+          "label": "Novelty: 0 keeps the list in your own library, 100 makes it all new ground",
+          "w": 553,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"fy-novelty\" class=\"fy-slider\" min=\"0\" max=\"100\" step=\"5\" value=\"25\" aria-label=\"Novelty: 0 keeps the list in your ow"
+        },
+        {
+          "tag": "INPUT",
+          "label": "Diversity: 0 leaves the score order alone, 100 allows one track per artist",
+          "w": 553,
+          "h": 16,
+          "html": "<input type=\"range\" id=\"fy-diversity\" class=\"fy-slider\" min=\"0\" max=\"100\" step=\"5\" value=\"50\" aria-label=\"Diversity: 0 leaves the score orde"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "export-spotify-btn",
+        "for-you-count",
+        "for-you-note",
+        "smart-vibe-presets",
+        "for-you-controls",
+        "fy-novelty-value",
+        "fy-novelty",
+        "fy-diversity-value",
+        "fy-diversity",
+        "for-you-controls-note",
+        "for-you-list",
+        "for-you-loop",
+        "seed-search"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-recommend.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/cultural": {
+      "path": "/cultural",
+      "status": 200,
+      "load_s": 1.56,
+      "title": "Cultural Discovery & Charts \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 4265,
+      "textLen": 9838,
+      "controls": 97,
+      "buttons": 11,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Refresh Scrapers Now",
+        "All Sources",
+        "Billboard",
+        "Pitchfork BNM",
+        "Spotify Viral"
+      ],
+      "links": 82,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 40,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/music/rb-hip-hop/usher-chris-brown-kings-rb-tour-ends-tampa-bay-concert-1236406465/\" target=\"_blank\" clas"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/music/rb-hip-hop/dionne-warwick-retires-performing-statement-1236406648/\" target=\"_blank\" class=\"source-l"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/culture/product-recommendations/where-to-buy-ella-langley-2027-dandelion-tour-tickets-1236399635/\" target"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/music/awards/david-bowie-united-nations-global-limelight-award-honoree-1236406669/\" target=\"_blank\" class"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/pro/music-industry-events-calendar-festivals-awards-conferences/\" target=\"_blank\" class=\"source-link\" sty"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/pro/trump-power-name-top-copyright-official-funding-bill/\" target=\"_blank\" class=\"source-link\" style=\"fon"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/music/music-news/phoebe-bridgers-postpones-uk-sick-1236406627/\" target=\"_blank\" class=\"source-link\" style"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/pro/dance-festival-breakaway-piper-heitzler-chief-revenue/\" target=\"_blank\" class=\"source-link\" style=\"fo"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/culture/product-recommendations/wwe-raw-2027-tour-shop-buy-tickets-online-1236404129/\" target=\"_blank\" cl"
+        },
+        {
+          "tag": "A",
+          "label": "View Source",
+          "w": 76,
+          "h": 17,
+          "html": "<a href=\"https://www.billboard.com/culture/product-recommendations/best-k-pop-gifts-official-fan-merch-collabs-buy-online-2026-1236406427/\" "
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "scrape-btn",
+        "ai-insights-list",
+        "tab-all",
+        "tab-billboard",
+        "tab-pitchfork",
+        "tab-viral",
+        "cultural-ref-grid"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/quiz": {
+      "path": "/quiz",
+      "status": 200,
+      "load_s": 1.59,
+      "title": "Vibe Quiz & Personality Profiler \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 900,
+      "textLen": 646,
+      "controls": 36,
+      "buttons": 10,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Cruising through glowing city neon lights",
+        "Sitting by a crackling fireplace with a warm drink",
+        "In the middle of a packed, high-octane concert crowd",
+        "Stargazing under a quiet rural night sky"
+      ],
+      "links": 22,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "quiz-wizard-section",
+        "quiz-step-badge",
+        "quiz-progress-bar",
+        "quiz-question-title",
+        "quiz-choices-container"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/memory": {
+      "path": "/memory",
+      "status": 200,
+      "load_s": 1.85,
+      "title": "Memory & Learning Journal \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 1242,
+      "textLen": 1647,
+      "controls": 59,
+      "buttons": 10,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Retired (0)",
+        "Actions for this memory",
+        "Prev",
+        "Next"
+      ],
+      "links": 40,
+      "inputs": 1,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "memory-facts",
+        "you-tabs-nav",
+        "view-tab-timeline",
+        "view-tab-insights",
+        "view-tab-vault",
+        "memory-panel",
+        "memory-search",
+        "tab-any",
+        "tab-behavioral_pattern",
+        "tab-observation",
+        "tab-preference",
+        "tab-retired",
+        "retired-count",
+        "period-all",
+        "period-today",
+        "period-7d",
+        "period-30d",
+        "period-365d",
+        "confidence-any",
+        "confidence-0.5",
+        "confidence-0.7",
+        "confidence-0.9",
+        "memory-count",
+        "mem-filter-note",
+        "memory-list",
+        "mem-5480",
+        "mem-text-5480",
+        "mem-5479",
+        "mem-text-5479",
+        "mem-5478",
+        "mem-text-5478",
+        "mem-5477",
+        "mem-text-5477",
+        "mem-5476",
+        "mem-text-5476",
+        "memory-pager",
+        "btn-prev",
+        "page-label",
+        "btn-next"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-memory.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/compatibility": {
+      "path": "/compatibility",
+      "status": 200,
+      "load_s": 1.58,
+      "title": "Taste Compatibility & AI Blend \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 900,
+      "textLen": 910,
+      "controls": 38,
+      "buttons": 8,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Generate Joint AI Blend",
+        "Export Blend to Spotify"
+      ],
+      "links": 24,
+      "inputs": 2,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "generate-blend-btn",
+        "select-user-a",
+        "select-user-b",
+        "compat-percentage",
+        "compat-label",
+        "val-artist-score",
+        "bar-artist",
+        "val-audio-score",
+        "bar-audio",
+        "val-vibe-score",
+        "bar-vibe",
+        "blend-title",
+        "blend-tracks-list"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/system-status": {
+      "path": "/system-status",
+      "status": 200,
+      "load_s": 1.56,
+      "title": "System Observability & Health \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 1515,
+      "textLen": 2084,
+      "controls": 36,
+      "buttons": 8,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "Flush cache",
+        "Sync now"
+      ],
+      "links": 24,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "flush-cache-btn",
+        "val-cache-ratio",
+        "val-cache-hits",
+        "val-cache-entries",
+        "val-llm-cost",
+        "val-llm-calls",
+        "val-sse-connections",
+        "val-sse-messages",
+        "usage-telemetry",
+        "val-chat-turns",
+        "val-memories-saved",
+        "val-llm-percentiles",
+        "val-fallback-rate",
+        "val-fallback-calls",
+        "val-model-count",
+        "val-model-distribution",
+        "val-llm-latency",
+        "val-db-latency",
+        "val-db-slow",
+        "events-log",
+        "ingest-health-panel"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/digest": {
+      "path": "/digest",
+      "status": 200,
+      "load_s": 1.54,
+      "title": "Weekly Digest \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 900,
+      "textLen": 1014,
+      "controls": 34,
+      "buttons": 6,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music"
+      ],
+      "links": 24,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/jobs": {
+      "path": "/jobs",
+      "status": 200,
+      "load_s": 1.78,
+      "title": "Job history \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 2650,
+      "textLen": 4790,
+      "controls": 35,
+      "buttons": 6,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music"
+      ],
+      "links": 25,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "per-job-heading",
+        "runs-heading",
+        "job-runs"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/settings": {
+      "path": "/settings",
+      "status": 200,
+      "load_s": 1.72,
+      "title": "Settings \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 6472,
+      "textLen": 10814,
+      "controls": 78,
+      "buttons": 15,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Check all rails",
+        "Test",
+        "Use",
+        "Clear key",
+        "Apply",
+        "Use the deployment default",
+        "Sync now",
+        "Re-verify",
+        "Disconnect",
+        "Off"
+      ],
+      "links": 39,
+      "inputs": 3,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "models",
+        "settings-provider",
+        "settings-model",
+        "ingest",
+        "ingest-health-panel",
+        "spotify",
+        "memory",
+        "appearance",
+        "debug",
+        "settings-devmode-label",
+        "settings-debug-label",
+        "settings-debug-filter",
+        "shortcuts"
+      ],
+      "overflow": 0,
+      "screenshot": "/home/hoffe/repos/my-repo/audit/harness/desktop-settings.png",
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/track/1": {
+      "path": "/track/1",
+      "status": 200,
+      "load_s": 1.65,
+      "title": "Nightshift \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 2214,
+      "textLen": 2001,
+      "controls": 50,
+      "buttons": 10,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music",
+        "\u2661 Save",
+        "Ask the assistant about Nightshift by tenant_province",
+        "Play",
+        "Fetch lyrics from LRCLIB"
+      ],
+      "links": 28,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "track-summary",
+        "track-summary-heading",
+        "track-features",
+        "track-features-heading",
+        "track-history",
+        "track-history-heading",
+        "track-history-stream",
+        "history-more",
+        "track-memories",
+        "track-memories-heading",
+        "track-lyrics",
+        "lyrics-pane",
+        "lyrics-heading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    },
+    "/artist/1": {
+      "path": "/artist/1",
+      "status": 200,
+      "load_s": 1.62,
+      "title": "tenant_province \u2014 Spotify AI Analytics",
+      "sw": 1440,
+      "iw": 1440,
+      "sh": 1035,
+      "textLen": 631,
+      "controls": 33,
+      "buttons": 6,
+      "buttonSample": [
+        "Collapse sidebar",
+        "Sign out",
+        "Switch to the dark theme",
+        "Open command palette",
+        "Switch to dark theme",
+        "Ask about your music"
+      ],
+      "links": 23,
+      "inputs": 0,
+      "smallInputs": 0,
+      "smallCount": 5,
+      "small": [
+        {
+          "tag": "BUTTON",
+          "label": "Collapse sidebar",
+          "w": 32,
+          "h": 32,
+          "html": "<button type=\"button\" class=\"sidebar-collapse-btn\" id=\"sidebar-collapse\" aria-label=\"Collapse sidebar\" aria-pressed=\"false\" title=\"Collapse "
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "CORE",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Core</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "LIBRARY",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Library</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "DISCOVER",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">Discover</summary>"
+        },
+        {
+          "tag": "SUMMARY",
+          "label": "SYSTEM",
+          "w": 179,
+          "h": 17,
+          "html": "<summary class=\"sidebar-group-title\">System</summary>"
+        }
+      ],
+      "overflowEls": [],
+      "noAria": [],
+      "dialogs": 0,
+      "screens": [
+        "sidebar-collapse",
+        "main-content",
+        "app-ingest-pill",
+        "chat-sheet-open",
+        "artist-summary",
+        "artist-summary-heading",
+        "artist-tracks",
+        "artist-tracks-heading"
+      ],
+      "overflow": 0,
+      "console_errors": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed_requests": []
+    }
+  }
+}

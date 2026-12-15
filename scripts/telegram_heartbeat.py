@@ -105,7 +105,7 @@ def load_progress() -> dict:
     if PROGRESS.is_file():
         try:
             return json.loads(PROGRESS.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
     return {}
 

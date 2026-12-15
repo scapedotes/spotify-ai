@@ -241,7 +241,21 @@ def test_request_models_carry_required_and_optional_fields() -> None:
     """
     assert generated.ChatQueryRequest.__required_keys__ == frozenset({"question"})
     assert generated.ChatQueryRequest.__optional_keys__ == frozenset(
-        {"session_id", "show_sql", "context"}
+        {
+            "session_id",
+            "show_sql",
+            "context",
+            "provider",
+            "model",
+            "reasoning_effort",
+            "temperature",
+            "max_tokens",
+            "persona",
+            "streaming",
+            "progress",
+            "fallback_provider",
+            "fallback_model",
+        }
     )
 
 

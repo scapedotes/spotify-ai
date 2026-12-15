@@ -474,11 +474,76 @@
     // chunk that arrives while someone is reading an earlier answer must not
     // yank the viewport back down.
     var pinned = true;
+    // Streaming polish · how close to the bottom still counts as "following".
+    var NEAR_BOTTOM_PX = 80;
+    // Streaming polish · the bubble is re-rendered at most this often while
+    // text deltas arrive; the final flush always lands synchronously.
+    var STREAM_RENDER_MS = 72;
+    // Streaming polish · silence longer than this turns the progress strip
+    // into a visible "still working…" hint.
+    var STALL_MS = 20000;
+    var jumpLatestBtn = null;
 
     function atBottom() {
       return (
-        messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <= 72
+        messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <=
+        NEAR_BOTTOM_PX
       );
+    }
+
+    /**
+     * Move the transcript without the CSS smooth-scroll animation: during a
+     * stream that animation emits scroll events at positions that are not yet
+     * the bottom, which reads as "the reader scrolled up" and breaks pinning.
+     */
+    function setScrollTopInstant(top) {
+      if (!messagesEl) return;
+      try {
+        if (typeof messagesEl.scrollTo === "function") {
+          messagesEl.scrollTo({ top: top, behavior: "instant" });
+          return;
+        }
+      } catch (_) {
+        /* fall through to the assignment */
+      }
+      messagesEl.scrollTop = top;
+    }
+
+    function jumpLatestElement() {
+      if (jumpLatestBtn && jumpLatestBtn.parentNode) return jumpLatestBtn;
+      jumpLatestBtn = root.querySelector('[data-chat-role="jump-latest"]');
+      if (jumpLatestBtn) return jumpLatestBtn;
+      if (!messagesEl) return null;
+      jumpLatestBtn = document.createElement("button");
+      jumpLatestBtn.type = "button";
+      jumpLatestBtn.className = "chat-jump-latest";
+      jumpLatestBtn.id = "chat-jump-latest";
+      jumpLatestBtn.setAttribute("data-chat-role", "jump-latest");
+      jumpLatestBtn.setAttribute("aria-label", "Jump to the latest message");
+      jumpLatestBtn.textContent = "Jump to latest \u2193";
+      jumpLatestBtn.hidden = true;
+      jumpLatestBtn.addEventListener("click", function () {
+        pinned = true;
+        scrollToBottom(true);
+        updateJumpLatest();
+      });
+      messagesEl.appendChild(jumpLatestBtn);
+      return jumpLatestBtn;
+    }
+
+    /** Show the jump pill only when the reader has scrolled away from the end. */
+    function updateJumpLatest() {
+      if (!messagesEl) return;
+      var btn = jumpLatestElement();
+      if (!btn) return;
+      var overflows = messagesEl.scrollHeight - messagesEl.clientHeight > NEAR_BOTTOM_PX;
+      if (!overflows || atBottom()) {
+        btn.hidden = true;
+        return;
+      }
+      // Sticky positioning needs the pill to be the last child of the scroller.
+      if (messagesEl.lastElementChild !== btn) messagesEl.appendChild(btn);
+      btn.hidden = false;
     }
 
     if (messagesEl) {
@@ -486,6 +551,7 @@
         "scroll",
         function () {
           pinned = atBottom();
+          updateJumpLatest();
         },
         { passive: true }
       );
@@ -493,7 +559,10 @@
 
     function scrollToBottom(force) {
       if (!messagesEl) return;
-      if (!force && !pinned) return;
+      if (!force && !pinned) {
+        updateJumpLatest();
+        return;
+      }
       window.requestAnimationFrame(function () {
         // v0.2 · on an empty transcript the welcome is taller than a phone's
         // message area; pin its top so the heading is not scrolled under the
@@ -502,18 +571,31 @@
           messagesEl.querySelector(".chat-welcome") &&
           !messagesEl.querySelector(".chat-msg")
         ) {
-          messagesEl.scrollTop = 0;
+          setScrollTopInstant(0);
           pinned = true;
+          updateJumpLatest();
           return;
         }
-        messagesEl.scrollTop = messagesEl.scrollHeight;
+        setScrollTopInstant(messagesEl.scrollHeight);
         pinned = true;
+        updateJumpLatest();
       });
     }
+
+    // Keep the original welcome node so "New chat" can bring the starter
+    // chips back without rebuilding (and re-binding) the whole block.
+    var welcomeNode = messagesEl ? messagesEl.querySelector(".chat-welcome") : null;
 
     function clearWelcome() {
       var welcome = messagesEl.querySelector(".chat-welcome");
       if (welcome) welcome.remove();
+    }
+
+    function restoreWelcome() {
+      if (!messagesEl || !welcomeNode) return;
+      if (!messagesEl.querySelector(".chat-welcome")) {
+        messagesEl.insertBefore(welcomeNode, messagesEl.firstChild);
+      }
     }
 
     // ── Message rendering ────────────────────────────────────────────────
@@ -600,26 +682,85 @@
     }
 
     /** The assistant bubble a page-scoped handler is filling, if any. */
-    var current = null; // {bubble, content, question}
+    var current = null; // {bubble, content, question, ...}
+
+    var renderTimer = null;
+    var renderPending = false;
+
+    function stampMs() {
+      if (window.performance && typeof window.performance.now === "function") {
+        return window.performance.now();
+      }
+      return Date.now();
+    }
+
+    /** Render the whole assistant text once and land it in the bubble. */
+    function renderAssistantContent() {
+      renderTimer = null;
+      renderPending = false;
+      if (!current) return;
+      var content = current.content;
+      // Preserve SQL blocks that were inserted via insertSqlBlock.
+      var blocks = Array.prototype.slice.call(
+        content.querySelectorAll(".chat-sql-block")
+      );
+      content.innerHTML = markdownToHtml(current.assistantText);
+      for (var i = 0; i < blocks.length; i++) content.appendChild(blocks[i]);
+      current.renderCount = (current.renderCount || 0) + 1;
+      current.lastRenderAt = stampMs();
+      scrollToBottom();
+      updateJumpLatest();
+    }
+
+    /**
+     * Throttled incremental render: many small text deltas coalesce into at
+     * most one markdown pass per STREAM_RENDER_MS, and the scroll is only
+     * touched when the reader is still pinned to the bottom.
+     */
+    function scheduleContentRender() {
+      if (!current || renderPending) return;
+      renderPending = true;
+      var since = stampMs() - (current.lastRenderAt || 0);
+      var wait = Math.max(0, STREAM_RENDER_MS - since);
+      renderTimer = window.setTimeout(function () {
+        renderTimer = null;
+        renderAssistantContent();
+      }, wait);
+    }
+
+    /** Land any pending text immediately (done / stop / error / last frame). */
+    function flushContentRender() {
+      if (renderTimer !== null) {
+        window.clearTimeout(renderTimer);
+        renderTimer = null;
+      }
+      if (!renderPending) return;
+      renderAssistantContent();
+    }
+
+    function cancelContentRender() {
+      if (renderTimer !== null) {
+        window.clearTimeout(renderTimer);
+        renderTimer = null;
+      }
+      renderPending = false;
+    }
 
     function updateContent(chunk) {
-      if (!current) return;
-      var blocks = Array.prototype.slice.call(
-        current.content.querySelectorAll(".chat-sql-block")
-      );
-      current.content.innerHTML = markdownToHtml(current.assistantText);
-      for (var i = 0; i < blocks.length; i++) current.content.appendChild(blocks[i]);
-      scrollToBottom();
+      scheduleContentRender();
     }
 
     function insertSqlBlock(sql) {
       if (!current || !sql) return;
-      current.content.classList.remove("typing-cursor");
+      flushContentRender();
+      var content = current.content;
+      content.classList.remove("typing-cursor");
       var holder = document.createElement("div");
       holder.innerHTML = sqlBlockMarkup(esc(sql));
-      current.content.appendChild(holder.firstChild);
-      current.content.classList.add("typing-cursor");
+      content.appendChild(holder.firstChild);
+      content.classList.add("typing-cursor");
       scrollToBottom();
+      updateJumpLatest();
     }
 
     function thinkingContainer(bubble) {
@@ -735,6 +876,13 @@
     // "Saved to Memory" pill with Edit / Undo when auto-hindsight stored facts.
     function renderTurnTelemetry(bubble, meta) {
       if (!bubble || !meta || typeof meta !== "object") return;
+      recordVerbose(
+        "meta",
+        "model=" + (meta.model || "?") +
+          " latency=" + (meta.latency_ms != null ? meta.latency_ms : "?") + "ms" +
+          " tokens=" + (meta.tokens_in || 0) + "/" + (meta.tokens_out || 0) +
+          " provider=" + (meta.provider || "?")
+      );
       var el = bubble.querySelector('[data-chat-role="turn-telemetry"]');
       if (!el) {
         el = document.createElement("div");
@@ -765,15 +913,44 @@
         var label = document.createElement("span");
         label.textContent = "Saved " + saved + " to Memory";
         pill.appendChild(label);
+        var ids = Array.isArray(meta.memory_ids) ? meta.memory_ids.slice() : [];
         var edit = document.createElement("button");
         edit.type = "button";
         edit.className = "chat-memory-saved-btn";
         edit.textContent = "Edit";
         edit.addEventListener("click", function () {
-          if (tabMemory) tabMemory.click();
+          if (tabMemory) {
+            tabMemory.click();
+            if (typeof setView === "function") setView("memory");
+            return;
+          }
+          // The global sheet has no Memory tab: edit the saved memory inline so
+          // the button never silently does nothing there.
+          if (!ids.length) return;
+          fetch("/api/memory/" + encodeURIComponent(ids[0]))
+            .then(function (response) {
+              return response.ok ? response.json() : null;
+            })
+            .then(function (memory) {
+              if (!memory) return;
+              var updated = window.prompt("Edit saved memory", memory.content || "");
+              if (updated === null) return;
+              var next = updated.trim();
+              if (!next) return;
+              return fetch("/api/memory/" + encodeURIComponent(ids[0]), {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: next }),
+              }).then(function (response) {
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                toast("Memory updated", "ok");
+              });
+            })
+            .catch(function (err) {
+              toast("Could not update memory: " + err.message, "error");
+            });
         });
         pill.appendChild(edit);
-        var ids = Array.isArray(meta.memory_ids) ? meta.memory_ids.slice() : [];
         if (ids.length) {
           var undo = document.createElement("button");
           undo.type = "button";
@@ -1019,12 +1196,127 @@
       }
     }
 
+    // ── Verbose mode ─────────────────────────────────────────────────────
+    //
+    // The LLM occasionally stalls, a rail 403s, or a tool refuses. Without a
+    // per-turn trace the UI just looks empty. Verbose is a local, opt-in log
+    // of exactly what the stream reported (event type, provider/model meta,
+    // timings, errors) so the failure is visible instead of silent.
+    var verboseEnabled = false;
+    var verboseLogEl = null;
+    var verboseSummaryEl = null;
+    var verboseEntries = [];
+
+    function verboseStamp() {
+      var d = new Date();
+      return (
+        String(d.getHours()).padStart(2, "0") +
+        ":" +
+        String(d.getMinutes()).padStart(2, "0") +
+        ":" +
+        String(d.getSeconds()).padStart(2, "0")
+      );
+    }
+
+    function renderVerbose() {
+      if (!verboseLogEl) return;
+      verboseLogEl.innerHTML = "";
+      verboseEntries.slice(-120).forEach(function (entry) {
+        var li = document.createElement("li");
+        li.className = "chat-debug-row";
+        var time = document.createElement("span");
+        time.className = "chat-debug-time";
+        time.textContent = entry.at;
+        var kind = document.createElement("span");
+        kind.className = "chat-debug-kind";
+        kind.textContent = entry.kind;
+        var text = document.createElement("span");
+        text.className = "chat-debug-text";
+        text.textContent = entry.text;
+        li.append(time, kind, text);
+        verboseLogEl.appendChild(li);
+      });
+      verboseLogEl.scrollTop = verboseLogEl.scrollHeight;
+    }
+
+    function recordVerbose(kind, text) {
+      if (!verboseEnabled) return;
+      verboseEntries.push({
+        at: verboseStamp(),
+        kind: String(kind || "info"),
+        text: String(text == null ? "" : text).slice(0, 400),
+      });
+      if (verboseEntries.length > 200) verboseEntries.shift();
+      if (
+        verboseSummaryEl &&
+        (kind === "status" || kind === "meta" || kind === "error" || kind === "mode")
+      ) {
+        verboseSummaryEl.textContent =
+          kind === "mode" ? "provider, model, timings and errors for this turn" : text;
+      }
+      renderVerbose();
+    }
+
+    function setVerbose(on) {
+      verboseEnabled = !!on;
+      var panel = root.querySelector('[data-chat-role="debug"]');
+      if (panel) panel.hidden = !verboseEnabled;
+      try {
+        window.localStorage.setItem("chatVerbose", verboseEnabled ? "1" : "0");
+      } catch (_) {
+        /* persistence is best-effort */
+      }
+      var toggle = root.querySelector('[data-chat-role="verbose-toggle"]');
+      if (toggle) {
+        toggle.setAttribute("aria-pressed", verboseEnabled ? "true" : "false");
+        toggle.classList.toggle("is-active", verboseEnabled);
+      }
+      if (verboseEnabled) recordVerbose("mode", "verbose logging on");
+    }
+
+    // ── Focus mode ───────────────────────────────────────────────────────
+    //
+    // Fullscreen chat: the transcript, the model/reasoning controls and the
+    // composer own the viewport; app chrome (header, tab bar, sheets, player)
+    // steps out of the way. Escape leaves it, and the choice is remembered.
+    function setFocus(on) {
+      if (!root || root.getAttribute("data-chat-surface") !== "page") return;
+      document.body.classList.toggle("chat-focus-mode", !!on);
+      root.classList.toggle("is-focus", !!on);
+      var toggle = root.querySelector('[data-chat-role="focus-toggle"]');
+      if (toggle) {
+        toggle.setAttribute("aria-pressed", on ? "true" : "false");
+        toggle.classList.toggle("is-active", !!on);
+      }
+      try {
+        window.localStorage.setItem("chatFocus", on ? "1" : "0");
+      } catch (_) {
+        /* persistence is best-effort */
+      }
+      if (messagesEl) {
+        window.setTimeout(function () {
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }, 60);
+      }
+    }
+
     // ── The stream ───────────────────────────────────────────────────────
 
     function handleEvent(event, bubble) {
       var type = event.type;
       var content = event.content || "";
+      if (type !== "text") {
+        recordVerbose(
+          "event",
+          type + (content ? ": " + String(content).slice(0, 160) : "")
+        );
+      }
       switch (type) {
+        case "status":
+          // Backend progress beats: the planner runs before the first answer
+          // token, so these keep the turn visibly alive.
+          if (content) setProgress(String(content));
+          break;
         case "intent":
           // A turn whose intent could not be classified is not worth a line of
           // the answer: "Intent: unknown" is developer telemetry, not an
@@ -1495,13 +1787,19 @@
             current.sqlFlushed = true;
           }
           current.assistantText += content;
-          updateContent(content);
+          current.deltas = (current.deltas || 0) + 1;
+          if (!current.firstDeltaAt) current.firstDeltaAt = stampMs();
+          current.lastDeltaAt = stampMs();
+          // Render is throttled: many small deltas become at most one markdown
+          // pass per STREAM_RENDER_MS, and done flushes the rest synchronously.
+          scheduleContentRender();
           // The answer is arriving, so the tool that produced it is done.
           clearToolPills(bubble);
           break;
 
         case "error":
           if (content) {
+            recordVerbose("error", String(content).slice(0, 300));
             hideLoading();
             removeBubble(bubble);
             // L2 · a tool refusal can arrive as JSON (``{"reason": "no_token"}``)
@@ -1527,7 +1825,10 @@
         case "done":
           hideLoading();
           clearToolPills(bubble);
-          if (current) {
+          if (current && current.bubble === bubble) {
+            current.doneSeen = true;
+            // Land whatever the throttle still holds before finishing.
+            flushContentRender();
             if (current.sql && !current.sqlFlushed) {
               insertSqlBlock(current.sql);
               current.sql = "";
@@ -1540,10 +1841,23 @@
                   window.hljs.highlightElement(el);
                 });
             }
+            if (!bubbleHasAnswer(bubble)) showEmptyAnswer(bubble);
+          } else if (bubble.parentNode && !bubbleHasAnswer(bubble)) {
+            showEmptyAnswer(bubble);
           }
-          // v4 · refresh the always-on rail once the turn is complete.
+          recordVerbose("turn", "complete");
+          // v4 · refresh the always-on rail once the turn is complete. The
+          // llm=1 pass derives chips from this session's last intent plus
+          // fresh listening facts, so they adapt after every answer instead
+          // of repeating the opening starters.
           window.setTimeout(function () {
-            loadFollowups(true);
+            // Deterministic grounded chips land first (instant, never stalled);
+            // the LLM pass then rewrites them from this turn's context if it
+            // answers within its 6 s cap.
+            loadFollowups(true, false).then(function () {
+              return loadFollowups(true, true);
+            });
+            if (messagesEl.querySelector(".chat-welcome")) loadSuggestions(false);
           }, 180);
           break;
       }
@@ -1552,6 +1866,88 @@
     function removeBubble(bubble) {
       if (bubble && bubble.parentNode) bubble.remove();
       if (current && current.bubble === bubble) current = null;
+      cancelContentRender();
+    }
+
+    /** True when the bubble carries something a reader can actually see. */
+    function bubbleHasAnswer(bubble) {
+      if (!bubble) return true;
+      if (current && current.bubble === bubble) {
+        if (current.assistantText.trim() || current.sql.trim()) return true;
+      }
+      var content = bubble.querySelector(".chat-msg-content");
+      if (content && content.textContent.trim()) return true;
+      return !!bubble.querySelector(
+        ".chat-sql-block, .chat-playlist-slot, .chat-spotify-card, " +
+          ".chat-app-action-card, .memory-indicator-multiple"
+      );
+    }
+
+    /**
+     * A turn that ended with nothing readable must not leave a blank bubble:
+     * say so, and make the existing retry path one click away.
+     */
+    function showEmptyAnswer(bubble) {
+      if (!bubble || !bubble.parentNode) return;
+      var question =
+        (current && current.bubble === bubble && current.question) || state.lastQuery;
+      var content = bubble.querySelector(".chat-msg-content");
+      if (content) {
+        content.classList.remove("typing-cursor");
+        if (!content.querySelector('[data-chat-role="empty-answer"]')) {
+          var note = document.createElement("span");
+          note.className = "chat-empty-answer";
+          note.setAttribute("data-chat-role", "empty-answer");
+          note.textContent = "No answer came back for this question.";
+          var retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "ui-btn ui-btn-secondary chat-empty-retry";
+          retry.setAttribute("data-chat-role", "empty-retry");
+          retry.textContent = "Retry";
+          retry.addEventListener("click", function () {
+            hideError();
+            ask(question);
+          });
+          content.appendChild(note);
+          content.appendChild(document.createTextNode(" "));
+          content.appendChild(retry);
+        }
+      }
+      recordVerbose("error", "empty answer \u2014 the stream ended with no text");
+      showError("No answer came back for that question.", true);
+    }
+
+    /** A partial answer whose stream closed without a done frame. */
+    function appendIncompleteNote(bubble) {
+      if (!bubble || !bubble.parentNode) return;
+      var content = bubble.querySelector(".chat-msg-content");
+      if (!content || content.querySelector('[data-chat-role="incomplete"]')) return;
+      var note = document.createElement("span");
+      note.className = "chat-empty-answer";
+      note.setAttribute("data-chat-role", "incomplete");
+      note.textContent = "The response ended early.";
+      content.appendChild(note);
+      recordVerbose("error", "stream ended without a done frame");
+      showError("The response ended early \u2014 Retry to ask again.", true);
+    }
+
+    /** Verbose timing record for one turn: delta count and the timings. */
+    function recordTurnTiming(turn) {
+      if (!turn) return;
+      var started = turn.turnStartedAt || stampMs();
+      var parts = [];
+      var deltas = turn.deltas || 0;
+      parts.push(deltas + " text delta" + (deltas === 1 ? "" : "s"));
+      var renders = turn.renderCount || 0;
+      parts.push(renders + " render" + (renders === 1 ? "" : "s"));
+      if (turn.firstDeltaAt) {
+        parts.push("first delta +" + Math.round(turn.firstDeltaAt - started) + "ms");
+      }
+      if (turn.lastDeltaAt) {
+        parts.push("last delta +" + Math.round(turn.lastDeltaAt - started) + "ms");
+      }
+      parts.push("total " + Math.round(stampMs() - started) + "ms");
+      recordVerbose("timing", parts.join(" \u00b7 "));
     }
 
     // ── Runtime model (LLM-1) ────────────────────────────────────────────
@@ -2588,11 +2984,49 @@
       if (!label) {
         progressEl.hidden = true;
         progressEl.removeAttribute("data-progress");
+        progressEl.removeAttribute("data-stalled");
         return;
       }
       if (progressLabel) progressLabel.textContent = label;
       progressEl.hidden = false;
       progressEl.setAttribute("data-progress", String(label));
+    }
+
+    // ── Stall watchdog ──────────────────────────────────────────────────
+    //
+    // A stream can go quiet in the middle of a turn (a slow rail, a hung
+    // tool) without closing.  The strip then says "still working…" instead of
+    // sitting on "Thinking…" forever, and the moment another line arrives the
+    // next event replaces it.
+    var stallTimer = null;
+
+    function clearStallWatchdog() {
+      if (stallTimer !== null) {
+        window.clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      if (progressEl) progressEl.removeAttribute("data-stalled");
+    }
+
+    function armStallWatchdog() {
+      if (stallTimer !== null) window.clearTimeout(stallTimer);
+      stallTimer = window.setTimeout(function () {
+        stallTimer = null;
+        if (!state.streaming) return;
+        setProgress("Still working\u2026");
+        if (progressEl) progressEl.setAttribute("data-stalled", "true");
+        recordVerbose(
+          "status",
+          "no stream activity for " + Math.round(STALL_MS / 1000) + "s \u2014 still working\u2026"
+        );
+        armStallWatchdog();
+      }, STALL_MS);
+    }
+
+    /** Any SSE line proves the turn is alive: re-arm the watchdog. */
+    function noteStreamActivity() {
+      if (progressEl) progressEl.removeAttribute("data-stalled");
+      armStallWatchdog();
     }
 
     /** What the intent/tool events say, in the strip's vocabulary. */
@@ -3257,6 +3691,12 @@
         var roleName = button.getAttribute("data-chat-role");
         var id = button.getAttribute("data-memory-id");
         if (roleName === "memory-delete") {
+          if (
+            typeof window.confirm === "function" &&
+            !window.confirm("Delete this memory? This cannot be undone.")
+          ) {
+            return;
+          }
           deleteMemory(id);
           return;
         }
@@ -3330,15 +3770,29 @@
         sql: "",
         sawSql: false,
         sqlFlushed: false,
+        // Streaming polish · per-turn counters for the verbose timing line.
+        deltas: 0,
+        renderCount: 0,
+        firstDeltaAt: 0,
+        lastDeltaAt: 0,
+        lastRenderAt: 0,
+        turnStartedAt: stampMs(),
+        doneSeen: false,
+        failed: false,
+        stopped: false,
       };
       loadingIndicator();
       // A question the reader just asked is always worth showing.
       scrollToBottom(true);
       setStreaming(true);
+      // The stream starts silent until the first byte: arm the watchdog now so
+      // a server that never answers is called out, not left spinning.
+      noteStreamActivity();
 
       var payload = {
         question: trimmed,
         show_sql: true,
+        progress: true,
         session_id: state.threadId,
       };
       if (currentTrack) {
@@ -3414,6 +3868,8 @@
               var lines = buffer.split("\n");
               buffer = lines.pop() || "";
               lines.forEach(function (line) {
+                // Any line (event or keepalive) proves the turn is alive.
+                noteStreamActivity();
                 if (line.indexOf(": meta ") === 0) {
                   try {
                     renderTurnTelemetry(bubble, JSON.parse(line.slice(7).trim()));
@@ -3442,28 +3898,56 @@
           if (err && err.name === "AbortError") {
             // U-6 · stop: the turn is abandoned on purpose.  What arrived is
             // kept, and the message says so rather than looking truncated.
+            // Land any throttled text first so the stop note is never wiped by
+            // a render that was still queued.
+            flushContentRender();
             if (current && current.bubble === bubble) {
+              current.stopped = true;
               current.content.classList.remove("typing-cursor");
               var stopped = document.createElement("span");
               stopped.className = "ui-chat-stopped";
               stopped.setAttribute("data-chat-role", "stopped");
               stopped.textContent = "Stopped.";
               content.appendChild(stopped);
+              scrollToBottom();
             }
             hideLoading();
+            setProgress(null);
             return;
           }
           hideLoading();
+          if (current && current.bubble === bubble) current.failed = true;
           removeBubble(bubble);
-          showError((err && err.message) || "Something went wrong", true);
+          showError(
+            (err && err.message) ||
+              (typeof err === "string" && err) ||
+              "Something went wrong",
+            true
+          );
           scrollToBottom();
         })
         .then(function () {
+          clearStallWatchdog();
           setStreaming(false);
           state.controller = null;
           if (current && current.bubble === bubble) {
-            current.content.classList.remove("typing-cursor");
+            var turn = current;
+            // A stream can close without a done frame (proxy timeout, dropped
+            // connection): flush what exists and say so instead of leaving a
+            // cursor or a blank bubble behind.
+            flushContentRender();
+            turn.content.classList.remove("typing-cursor");
+            if (!turn.doneSeen && !turn.failed && !turn.stopped) {
+              if (!bubbleHasAnswer(bubble)) {
+                showEmptyAnswer(bubble);
+              } else {
+                appendIncompleteNote(bubble);
+              }
+            }
+            recordTurnTiming(turn);
             current = null;
+          } else {
+            cancelContentRender();
           }
           if (sendBtn) sendBtn.disabled = !(input && input.value.trim());
           updateInputHeight();
@@ -3582,6 +4066,8 @@
             });
           hideError();
           hideFollowups();
+          restoreWelcome();
+          loadSuggestions(false);
           if (threadList) threadList.hidden = true;
           if (input) input.focus();
           return thread;
@@ -3636,23 +4122,118 @@
         if (!suggestionsEl) return;
         if (messagesEl.querySelector(".chat-welcome")) {
           suggestionsRefresh.disabled = true;
-          loadSuggestions(true).then(function () {
-            suggestionsRefresh.disabled = false;
-          });
+          loadSuggestions(false)
+            .then(function () {
+              return loadSuggestions(true);
+            })
+            .then(function () {
+              suggestionsRefresh.disabled = false;
+            });
         }
       });
     }
     if (followupsRefresh) {
       followupsRefresh.addEventListener("click", function () {
-        loadFollowups(true, true);
+        loadFollowups(true, false).then(function () {
+          return loadFollowups(true, true);
+        });
       });
     }
+
+    // ── Auto-rotating suggestions ───────────────────────────────────────
+    // Rotate the starter / follow-up chips while the surface is idle and
+    // visible, so successive sets tour different features and data signals.
+    // Server-side rotation guarantees each call differs from the last.
+    function suggestionRotationIdle() {
+      if (document.hidden || state.streaming) return false;
+      var active = document.activeElement;
+      if (
+        active &&
+        root.contains(active) &&
+        (active.tagName === "TEXTAREA" ||
+          active.tagName === "INPUT" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return false;
+      }
+      if (
+        root.querySelector &&
+        root.querySelector(".chat-suggestions:hover, .chat-followups:hover")
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    function rotateSuggestionsOnce() {
+      if (!suggestionRotationIdle()) return;
+      if (!root.offsetParent && !root.getClientRects().length) return;
+      if (messagesEl.querySelector(".chat-welcome")) {
+        loadSuggestions(false);
+      } else if (followupsEl && !followupsEl.hidden) {
+        loadFollowups(true, false);
+      } else if (followupsEl && messagesEl.querySelector(".chat-msg")) {
+        loadFollowups(true, false);
+      }
+    }
+
+    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 16000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) rotateSuggestionsOnce();
+    });
     if (slashMenu) {
       slashMenu.addEventListener("click", function (event) {
         var btn = event.target.closest(".chat-slash-item");
         if (!btn) return;
         runSlashCommand(btn.getAttribute("data-slash"));
       });
+    }
+
+    // ── Fullscreen focus + verbose diagnostics ──────────────────────────
+    verboseLogEl = root.querySelector('[data-chat-role="debug-log"]');
+    verboseSummaryEl = root.querySelector('[data-chat-role="debug-summary"]');
+    var focusToggle = root.querySelector('[data-chat-role="focus-toggle"]');
+    var verboseToggle = root.querySelector('[data-chat-role="verbose-toggle"]');
+    var debugClear = root.querySelector('[data-chat-role="debug-clear"]');
+    if (focusToggle) {
+      focusToggle.addEventListener("click", function () {
+        setFocus(!root.classList.contains("is-focus"));
+      });
+    }
+    if (verboseToggle) {
+      verboseToggle.addEventListener("click", function () {
+        setVerbose(!verboseEnabled);
+      });
+    }
+    if (debugClear) {
+      debugClear.addEventListener("click", function () {
+        verboseEntries = [];
+        renderVerbose();
+      });
+    }
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!root.classList.contains("is-focus")) return;
+      // A visible modal owns Escape first; only an unhandled Escape leaves
+      // fullscreen.  Visibility is checked, not just the hidden attribute:
+      // the closed model-sheet <details> also holds a role="dialog".
+      var dialogOpen = Array.prototype.some.call(
+        document.querySelectorAll('[role="dialog"]'),
+        function (el) {
+          if (el.hidden || el.closest("details:not([open])")) return false;
+          var rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        }
+      );
+      if (dialogOpen) return;
+      setFocus(false);
+    });
+    try {
+      if (window.localStorage.getItem("chatVerbose") === "1") setVerbose(true);
+      if (window.localStorage.getItem("chatFocus") === "1") setFocus(true);
+    } catch (_) {
+      /* storage can be denied; the defaults stay */
     }
 
     // ── Composer wiring ──────────────────────────────────────────────────

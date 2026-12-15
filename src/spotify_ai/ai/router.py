@@ -88,6 +88,8 @@ class Router:
         question: str,
         context: list[dict[str, Any]] | None = None,
         session_id: str = "default",
+        *,
+        on_text: Any = None,
     ) -> tuple[IntentResult, HandlerResult]:
         """Execute via unified tool-calling agent when supported, else classify & dispatch."""
         use_agent = (
@@ -97,7 +99,10 @@ class Router:
         if use_agent:
             try:
                 intent, handler_result = await self._agent.run(
-                    question, context=context, session_id=session_id
+                    question,
+                    context=context,
+                    session_id=session_id,
+                    on_text=on_text,
                 )
                 return IntentResult(
                     intent=intent, confidence=1.0, params={}

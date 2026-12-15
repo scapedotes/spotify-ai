@@ -704,6 +704,17 @@ async def _resolve_one(
         if spotify.token:
             set_cached_search(
                 cache_key,
-                {k: row[k] for k in ("uri", "source", "duration_ms", "spotify_id", "image_url", "preview_url") if k in row},
+                {
+                    k: row[k]
+                    for k in (
+                        "uri",
+                        "source",
+                        "duration_ms",
+                        "spotify_id",
+                        "image_url",
+                        "preview_url",
+                    )
+                    if k in row
+                },
             )
     return row

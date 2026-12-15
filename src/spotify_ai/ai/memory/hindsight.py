@@ -79,7 +79,7 @@ class HindsightMemoryStore:
         url: str,
         bank: str = "spotify-ai",
         timeout: float = 5.0,
-        recall_timeout: float = 30.0,
+        recall_timeout: float = 8.0,
         mirror_timeout: float = 120.0,
         inline_mirror: bool = False,
         client: httpx.AsyncClient | None = None,

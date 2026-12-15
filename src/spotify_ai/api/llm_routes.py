@@ -20,6 +20,7 @@ is stored, and the value is never serialised back to the browser.
 import asyncio
 import os
 import time
+from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
@@ -190,6 +191,74 @@ def _models_for(row: dict[str, Any], discovered: list[str] | None = None) -> lis
 #: must not fan out three HTTP calls each time, and a rail that just failed
 #: should not be hammered.
 HEALTH_TTL_SECONDS = 15.0
+
+#: Rolling latency history kept per rail in memory: the last N probe latencies
+#: (ms).  ``/health`` reduces this to p50/p95 so the Settings tooltip can show
+#: which rail is actually fast instead of only whether it answered.
+LATENCY_HISTORY_LIMIT = 20
+
+#: Hard ceiling for ``POST /api/system/llm/test``.  A hung provider must never
+#: hold the Settings panel (or an SSE connection) open, so the probe is raced
+#: against this timeout and reported as an ``error_kind: timeout`` failure.
+TEST_TIMEOUT_SECONDS = 8.0
+
+_rail_latency_history: dict[str, deque[float]] = {}
+
+
+def _record_latency(provider: str, latency_ms: Any) -> None:
+    """Append one probe latency to *provider*'s rolling ring (bounded)."""
+    if not provider or latency_ms is None:
+        return
+    try:
+        value = float(latency_ms)
+    except TypeError, ValueError:
+        return
+    if value < 0:
+        return
+    ring = _rail_latency_history.get(provider)
+    if ring is None or ring.maxlen != LATENCY_HISTORY_LIMIT:
+        ring = deque(ring or (), maxlen=LATENCY_HISTORY_LIMIT)
+        _rail_latency_history[provider] = ring
+    ring.append(value)
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    """Linear-interpolated percentile of *values* (empty list → 0.0)."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return round(ordered[0], 1)
+    rank = (len(ordered) - 1) * (pct / 100.0)
+    low = int(rank)
+    high = min(low + 1, len(ordered) - 1)
+    fraction = rank - low
+    return round(ordered[low] + (ordered[high] - ordered[low]) * fraction, 1)
+
+
+def latency_summary(provider: str) -> dict[str, Any]:
+    """p50/p95 latency stats for *provider* from the rolling ring."""
+    ring = _rail_latency_history.get(provider)
+    samples = list(ring) if ring else []
+    return {
+        "samples": len(samples),
+        "last_ms": round(samples[-1], 1) if samples else None,
+        "p50_ms": _percentile(samples, 50.0),
+        "p95_ms": _percentile(samples, 95.0),
+    }
+
+
+def _decorate_rails(rails: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach fresh latency stats and the recommended flag to rail rows."""
+    decorated: list[dict[str, Any]] = []
+    for row in rails:
+        updated = dict(row)
+        provider = str(updated.get("provider") or "")
+        updated["latency"] = latency_summary(provider)
+        updated["recommended"] = provider == runtime_llm.DEFAULT_PROVIDER
+        decorated.append(updated)
+    return decorated
+
 
 #: Deployment-level base-URL aliases, checked before the Settings rail.
 _BASE_URL_ENV: dict[str, tuple[str, ...]] = {
@@ -749,6 +818,8 @@ async def _compute_health_payload(
         and now - float(_health_cache["at"]) < HEALTH_TTL_SECONDS
     ):
         payload = dict(cached)
+        # Latency telemetry is kept fresh even when probe results are cached.
+        payload["rails"] = _decorate_rails(list(cached.get("rails") or []))
         payload["cached"] = True
         return payload
 
@@ -763,7 +834,42 @@ async def _compute_health_payload(
         )
     )
     for row, probe in zip(rails, probes, strict=True):
+        if (
+            row["provider"] == "google"
+            and probe.get("status") == "unreachable"
+            and probe.get("detail") == "no endpoint configured"
+            and not row.get("base_url")
+        ):
+            # The Google rail is SDK-backed (Vertex AI), not an OpenAI HTTP
+            # endpoint, so there is no /models URL to probe.  Report it as
+            # usable when local credentials/project are configured instead of
+            # permanently claiming "unreachable".
+            ready = bool(
+                settings.gcp_vertexai_project_id
+                or (
+                    os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+                    and os.path.exists(
+                        os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "")
+                    )
+                )
+                or (
+                    os.environ.get("VERTEX_CREDENTIALS_PATH")
+                    and os.path.exists(os.environ.get("VERTEX_CREDENTIALS_PATH", ""))
+                )
+            )
+            if ready:
+                probe = {
+                    "status": "ok",
+                    "ok": True,
+                    "http_status": None,
+                    "latency_ms": 0.0,
+                    "detail": "SDK-backed Vertex AI (no HTTP endpoint to probe)",
+                }
+            else:
+                probe = dict(probe)
+                probe["detail"] = "no Vertex credentials or project configured"
         row.update(probe)
+        _record_latency(str(row["provider"]), probe.get("latency_ms"))
 
     payload = {
         "checked_at": datetime.now(UTC).isoformat(),
@@ -774,7 +880,11 @@ async def _compute_health_payload(
             "provider": settings.llm_provider,
             "model": settings.llm_model,
         },
-        "rails": rails,
+        "recommended": {
+            "provider": runtime_llm.DEFAULT_PROVIDER,
+            "model": runtime_llm.DEFAULT_MODEL,
+        },
+        "rails": _decorate_rails(rails),
     }
     _health_cache.update({"key": cache_key, "at": now, "payload": payload})
     return payload
@@ -818,6 +928,10 @@ async def set_runtime_llm(body: SelectionRequest, request: Request) -> dict[str,
 async def test_runtime_llm(request: Request) -> dict[str, Any]:
     """Send a one-token prompt through the selection and report the outcome.
 
+    The probe is raced against :data:`TEST_TIMEOUT_SECONDS` and the request is
+    cancelled on expiry, so a hung provider fails fast instead of holding the
+    Settings panel open.
+
     The failure shape is the contract: ``error_kind`` names the family
     (``timeout``/``auth``/``unreachable``/``rate_limit``/``model_not_found``/
     ``bad_request``/``upstream_error``/``error``), ``error`` is one redacted
@@ -832,12 +946,40 @@ async def test_runtime_llm(request: Request) -> dict[str, Any]:
     token = runtime_llm.set_override(selection)
     started = time.monotonic()
     secrets = [
+        selection.api_key,
         runtime_llm.provider_key(settings, selection.provider),
         settings.llm_api_key,
     ]
     try:
-        text, client = await _invoke_probe(settings)
+        text, client = await asyncio.wait_for(
+            _invoke_probe(settings), timeout=TEST_TIMEOUT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+        _record_latency(selection.provider, elapsed_ms)
+        failure = describe_llm_failure(
+            asyncio.TimeoutError(
+                f"no reply within {TEST_TIMEOUT_SECONDS:.1f}s (hard probe timeout)"
+            ),
+            provider=selection.provider,
+            model=selection.model,
+            base_url=rail_base_url(selection.provider, settings, selection),
+            secrets=secrets,
+        )
+        return {
+            "ok": False,
+            "provider": selection.provider,
+            "model": selection.model,
+            "latency_ms": elapsed_ms,
+            "timeout_seconds": TEST_TIMEOUT_SECONDS,
+            "error_kind": failure["error_kind"],
+            "error": failure["error"],
+            "hint": failure["hint"],
+            "detail": failure["detail"],
+        }
     except Exception as exc:  # noqa: BLE001 - the point is to report the failure
+        elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+        _record_latency(selection.provider, elapsed_ms)
         failure = describe_llm_failure(
             exc,
             provider=selection.provider,
@@ -849,7 +991,7 @@ async def test_runtime_llm(request: Request) -> dict[str, Any]:
             "ok": False,
             "provider": selection.provider,
             "model": selection.model,
-            "latency_ms": round((time.monotonic() - started) * 1000, 1),
+            "latency_ms": elapsed_ms,
             "error_kind": failure["error_kind"],
             "error": failure["error"],
             "hint": failure["hint"],
@@ -858,11 +1000,13 @@ async def test_runtime_llm(request: Request) -> dict[str, Any]:
     finally:
         runtime_llm.reset_override(token)
 
+    elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+    _record_latency(selection.provider, elapsed_ms)
     return {
         "ok": True,
         "provider": client._active_provider or selection.provider,
         "model": client._active_model or selection.model,
-        "latency_ms": round((time.monotonic() - started) * 1000, 1),
+        "latency_ms": elapsed_ms,
         "reply": redact_secrets(text.strip()[:200], secrets),
     }
 

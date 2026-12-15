@@ -275,7 +275,9 @@ class TestOneTapToEveryEntryPoint:
         app.state.db_available = False
         app.include_router(pages.router)
         response = TestClient(app).get(f"{HUB_PATH}/{slug}")
-        if slug in {entry.slug for entry in ENTRY_POINTS}:
+        # "liked" is the hub's HTMX fragment rail (a surface, not a slug).
+        surfaces = {entry.slug for entry in ENTRY_POINTS} | {"liked"}
+        if slug in surfaces:
             assert response.status_code == 200, slug
         else:
             assert response.status_code == 404, slug

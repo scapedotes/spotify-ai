@@ -216,12 +216,14 @@ from spotify_ai.db.queries import (
     PLAYLIST_INSIGHTS_LIMIT_MAX,
     PLAYLIST_TRACKS_LIMIT_DEFAULT,
     PLAYLIST_TRACKS_LIMIT_MAX,
+    LIKED_TRACKS_LIMIT_DEFAULT,
     REDISCOVERY_LIMIT_DEFAULT,
     get_year_review_index,
     get_year_review_months,
     get_year_review_top_artists,
     get_year_review_top_genres,
     get_year_review_top_tracks,
+    liked_tracks as liked_tracks_query,
     get_year_review_totals,
     REDISCOVERY_LIMIT_MAX,
     REDISCOVERY_YEARS_DEFAULT,
@@ -1952,6 +1954,17 @@ class AnalyticsService:
             owned=self._coerce_int(row["owned"]),
             followed=self._coerce_int(row["followed"]),
         )
+
+    async def liked_tracks(
+        self, limit: int = LIKED_TRACKS_LIMIT_DEFAULT
+    ) -> list[dict[str, Any]]:
+        """The newest Liked Songs, for the Discover hub's rail.
+
+        One small indexed statement over ``saved_tracks``; a save made today
+        shows up on Discover without opening the library.
+        """
+        rows = await self._fetch_all(liked_tracks_query(limit=max(1, int(limit))))
+        return [dict(row) for row in rows]
 
     async def genre_tags(self, limit: int = GENRE_OPTION_LIMIT) -> list[str]:
         """The genre tags the library's artists carry, for D-4's chips (D-4).

@@ -108,6 +108,20 @@
     min-block-size: var(--tap-min);
   }
   .library-empty { margin: var(--space-lg) 0; }
+  .library-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+    margin: var(--space-lg) 0 var(--space-xl);
+  }
+  .library-pager-info {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .library-pager .ui-btn { min-height: var(--tap-min, 44px); }
 </style>
 
 <header class="page-header library-header">
@@ -155,7 +169,7 @@
 
 {% if grid.cards %}
 <ul class="library-grid" data-testid="library-grid">
-  {% for card in grid.cards %}
+  {% for card in (visible_cards if visible_cards is defined else grid.cards) %}
   <li class="library-card" data-testid="library-card"
       data-playlist-id="{{ card.id }}" data-ownership="{{ card.ownership }}">
     {% if card.spotify_url %}
@@ -201,6 +215,17 @@
   </li>
   {% endfor %}
 </ul>
+{% if pages is defined and pages > 1 %}
+<nav class="library-pager" aria-label="Playlist pages" data-testid="library-pager">
+  {% if prev_page_url %}
+  <a class="ui-btn ui-btn-secondary" href="{{ prev_page_url }}" rel="prev">&larr; Previous</a>
+  {% endif %}
+  <span class="library-pager-info">Page {{ page }} of {{ pages }} · showing {{ (page - 1) * page_size + 1 }}–{{ (page - 1) * page_size + visible_cards | length }} of {{ grid.counts.total }}</span>
+  {% if next_page_url %}
+  <a class="ui-btn ui-btn-secondary" href="{{ next_page_url }}" rel="next">Next &rarr;</a>
+  {% endif %}
+</nav>
+{% endif %}
 {% else %}
 <div class="empty-state library-empty" data-testid="library-empty">
   <h2>No playlists to show</h2>

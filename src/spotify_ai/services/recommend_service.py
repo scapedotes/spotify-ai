@@ -795,7 +795,9 @@ class RecommendService:
         excluded = exclude_ids or set()
         weights = TasteEngine._affinity_weights(profile)
         artist_scores: dict[int, float] = weights.get("artist_scores") or {}
-        top_artist_ids = [aid for aid, _ in sorted(artist_scores.items(), key=lambda kv: -kv[1])[:80]]
+        top_artist_ids = [
+            aid for aid, _ in sorted(artist_scores.items(), key=lambda kv: -kv[1])[:80]
+        ]
 
         # 1. Familiar lane: beloved tracks by top artists not played in exclude_recent_days
         familiar_rows: list[Any] = []
@@ -878,11 +880,21 @@ class RecommendService:
                 aid = row["artist_id"]
                 a_score = float(artist_scores.get(aid, 0.5))
                 plays = int(row["plays"] or 0)
-                affinity = min(0.98, max(0.45, 0.55 + 0.35 * a_score + (0.04 if lane == "familiar" else 0.0)))
+                affinity = min(
+                    0.98,
+                    max(
+                        0.45,
+                        0.55 + 0.35 * a_score + (0.04 if lane == "familiar" else 0.0),
+                    ),
+                )
                 genres = list(row["genres"] or []) if row["genres"] else []
                 reasons = [
-                    "top artist in your library" if a_score >= 0.7 else "matches your artist affinity",
-                    f"{plays} past plays — due for a revisit" if lane == "familiar" else "unexplored cut from your library",
+                    "top artist in your library"
+                    if a_score >= 0.7
+                    else "matches your artist affinity",
+                    f"{plays} past plays — due for a revisit"
+                    if lane == "familiar"
+                    else "unexplored cut from your library",
                 ]
                 out.append(
                     {
@@ -900,8 +912,12 @@ class RecommendService:
                 )
             return out
 
-        fresh_built = cls._dedupe(_build(fresh_rows, "new_ground"), per_artist_cap=per_artist_cap)
-        familiar_built = cls._dedupe(_build(familiar_rows, "familiar"), per_artist_cap=per_artist_cap)
+        fresh_built = cls._dedupe(
+            _build(fresh_rows, "new_ground"), per_artist_cap=per_artist_cap
+        )
+        familiar_built = cls._dedupe(
+            _build(familiar_rows, "familiar"), per_artist_cap=per_artist_cap
+        )
         return cls._merge_lanes(
             fresh_built,
             familiar_built,

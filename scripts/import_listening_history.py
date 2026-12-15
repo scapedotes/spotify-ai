@@ -96,7 +96,9 @@ def _parse_ts(raw: object) -> datetime:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Import Spotify Extended Streaming History ZIP.")
+    parser = argparse.ArgumentParser(
+        description="Import Spotify Extended Streaming History ZIP."
+    )
     parser.add_argument(
         "--zip",
         dest="zip_path",
@@ -113,7 +115,11 @@ def main(argv: list[str] | None = None) -> None:
     t0 = time.time()
     engine = sync_engine
     project_root = Path(__file__).resolve().parent.parent
-    zip_path = Path(args.zip_path) if args.zip_path else (project_root / "full_spotify_extended.zip")
+    zip_path = (
+        Path(args.zip_path)
+        if args.zip_path
+        else (project_root / "full_spotify_extended.zip")
+    )
 
     # ====================================================================
     # Phase 1 — Extract all rows from the zip

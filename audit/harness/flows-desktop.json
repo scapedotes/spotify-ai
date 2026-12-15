@@ -1,0 +1,108 @@
+{
+  "base": "http://127.0.0.1:8770",
+  "viewport": "desktop",
+  "checks": {
+    "chat_welcome_chips": {
+      "ok": true,
+      "detail": "['What I played on Saturday\\nyou played 23 tracks on Saturday', 'What have I not played in a while?\\n80606 of your 80706 tracks have had no play in 60 days', 'You told me: User tends to deep-dive into artist catalogs, as shown by lis\u2026\\nfrom your saved behavioral_pattern memory', \"You told me: The Smiths were the user's top artist in both 2021 and 2022\\nfrom your saved observation memory\"]"
+    },
+    "chat_refresh_changes_chips": {
+      "ok": true,
+      "detail": "{'before': ['What I played on Saturday\\nyou played 23 tracks on Saturday', 'What have I not played in a while?\\n80606 of your 80706 tracks have had no play in 60 days', 'You told me: User tends to deep-dive into artist catalogs, as shown by lis\u2026\\nfrom your saved behavioral_pattern memory', \"You told me: The Smiths were the user's top artist in both 2021 and 2022\\nfrom your saved observation memory\"], 'after': ['What have I not played in a while?\\n80606 of your 80706 tracks have had no play in 60"
+    },
+    "chat_suggestions_auto_rotate": {
+      "ok": true,
+      "detail": "{'before': ['What have I not played in a while?\\n80606 of your 80706 tracks have had no play in 60 days', 'You told me: User listens to a diverse breadth of music rather than loopin\u2026\\nfrom your saved preference memory', \"You told me: 2019 was the peak year of user's 2018-2020 listening arc with\u2026\\nfrom your saved observation memory\"], 'after': [\"You told me: The Smiths recur across nearly every era of user's music history\\nfrom your saved observation memory\", 'You told me: User listens to a diver"
+    },
+    "chat_turn_answer": {
+      "ok": true,
+      "detail": "14.2s"
+    },
+    "chat_followups_visible_after_turn": {
+      "ok": true,
+      "detail": "{'elapsed': 14.2, 'chips': [\"What's in my Hindsight?\", 'Remember my taste', 'Check my Liked Songs']}"
+    },
+    "chat_followups_refresh_changes": {
+      "ok": true,
+      "detail": "{'before': [\"What's in my Hindsight?\", 'Remember my taste', 'Check my Liked Songs'], 'after': ['Check my Liked Songs', 'Find my top insights', \"You told me: User's musical taste in 2025 skews more toward rock, post-pun\u2026\"]}"
+    },
+    "memory_add_appears": {
+      "ok": true,
+      "detail": "QA harness memory 1797319296"
+    },
+    "memory_add_category_preference": {
+      "ok": true,
+      "detail": ""
+    },
+    "chat_hindsight_graph_renders": {
+      "ok": true,
+      "detail": "nodes=1"
+    },
+    "chat_verbose-toggle_toggles": {
+      "ok": true,
+      "detail": "true"
+    },
+    "chat_focus-toggle_toggles": {
+      "ok": true,
+      "detail": "true"
+    },
+    "memory_hindsight_graph": {
+      "ok": true,
+      "detail": "nodes=270 meta=90 nodes \u00b7 170 links \u00b7 90 insights"
+    },
+    "discover_liked_rail": {
+      "ok": true,
+      "detail": "Liked songs\nOpen library\nMr. Brightside\nThe Killers \u00b7 Hot Fuss\n3:42\nOcean Rain\nEcho & the Bunnymen \u00b7 Ocean Rain (Expande"
+    },
+    "chat_sheet_opens": {
+      "ok": true,
+      "detail": ""
+    },
+    "chat_sheet_suggestions": {
+      "ok": true,
+      "detail": "['Keep digging into my history', 'What I played on Saturday', 'Play history for Cow']"
+    },
+    "chat_sheet_refresh_button": {
+      "ok": true,
+      "detail": "count=1"
+    },
+    "chat_sheet_followups_after_turn": {
+      "ok": true,
+      "detail": "1.0s"
+    },
+    "library_paginated": {
+      "ok": true,
+      "detail": "cards=60"
+    },
+    "library_pager_present": {
+      "ok": true,
+      "detail": "Page 1 of 19 \u00b7 showing 1\u201360 of 1113\nNext \u2192"
+    },
+    "library_page2": {
+      "ok": true,
+      "detail": "http://127.0.0.1:8770/library?page=2"
+    },
+    "no_console_errors": {
+      "ok": true,
+      "detail": "[]"
+    },
+    "no_page_errors": {
+      "ok": true,
+      "detail": "[]"
+    },
+    "no_failed_requests": {
+      "ok": true,
+      "detail": "[]"
+    }
+  },
+  "welcome_kinds": [
+    "memory",
+    "memory"
+  ],
+  "errors": {
+    "console": [],
+    "page": [],
+    "http": [],
+    "failed": []
+  }
+}

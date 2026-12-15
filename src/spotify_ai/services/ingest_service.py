@@ -723,7 +723,9 @@ class SpotifyIngestService:
                                     {
                                         "name": t_name,
                                         "artist": t_artists,
-                                        "added_at": added_ts.isoformat() if added_ts else "",
+                                        "added_at": added_ts.isoformat()
+                                        if added_ts
+                                        else "",
                                     }
                                 )
                         inserted += 1
@@ -743,7 +745,12 @@ class SpotifyIngestService:
             state = cls._state(db, "liked_songs")
             cls._finish_state(state, "error", error=str(exc)[:500])
             cls._learning_run(
-                db, "ingest.liked", "error", len(fetched), inserted, {"error": str(exc)[:500]}
+                db,
+                "ingest.liked",
+                "error",
+                len(fetched),
+                inserted,
+                {"error": str(exc)[:500]},
             )
             db.commit()
             return {"status": "error", "error": str(exc)[:500]}
@@ -761,7 +768,12 @@ class SpotifyIngestService:
             },
         )
         cls._learning_run(
-            db, "ingest.liked", "success", len(fetched), inserted, {"skipped": skipped, "incremental": incremental}
+            db,
+            "ingest.liked",
+            "success",
+            len(fetched),
+            inserted,
+            {"skipped": skipped, "incremental": incremental},
         )
         db.commit()
         if inserted:

@@ -562,9 +562,13 @@ class Settings(BaseSettings):
 
     # ── API Security ─────────────────────────────────────────────────────────
     api_key: str = ""
-    rate_limit_analytics: int = 60
-    rate_limit_enrichment: int = 10
-    rate_limit_chat: int = 30
+    #: Per-minute budgets. A single owner clicking through the app's tabs fires
+    #: several background reads per page (memory tabs, insights charts, player
+    #: state); 60/min tripped 429s mid-session, so the defaults leave headroom
+    #: while still bounding scripts and abuse.
+    rate_limit_analytics: int = 300
+    rate_limit_enrichment: int = 30
+    rate_limit_chat: int = 60
     #: Login attempts per minute per client — small on purpose: the password is
     #: the only credential, so guessing must be expensive.
     rate_limit_login: int = 5

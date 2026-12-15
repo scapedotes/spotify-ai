@@ -42,7 +42,12 @@ def test_multi_provider_gateway_registry_includes_all_major_providers():
         )
         cfg = apply_to_config(sel, {}, settings)
         assert cfg["model"] == spec["default_model"]
-        assert cfg["provider"] in ("openai_compatible", "google_genai", "google_vertexai", "agy")
+        assert cfg["provider"] in (
+            "openai_compatible",
+            "google_genai",
+            "google_vertexai",
+            "agy",
+        )
 
 
 def test_long_conversation_25_turn_compaction_and_token_budget():
@@ -50,7 +55,8 @@ def test_long_conversation_25_turn_compaction_and_token_budget():
     for i in range(1, 26):
         mgr.add_turn(
             "stress-thread",
-            f"Turn {i}: tell me about artist Artist_{i} and track Track_{i} " + ("x" * 200),
+            f"Turn {i}: tell me about artist Artist_{i} and track Track_{i} "
+            + ("x" * 200),
             f"Answer {i}: you played Artist_{i} {i * 3} times in 2026 " + ("y" * 240),
         )
 
@@ -77,12 +83,21 @@ async def test_orchestrate_app_tool_actions_and_validation():
     assert "toggle_liked_song" in names
 
     agent = ToolCallingAgent.__new__(ToolCallingAgent)
-    state: dict = {"session_id": "test-s", "artifacts": {}, "artifact_order": [], "tool_calls": []}
+    state: dict = {
+        "session_id": "test-s",
+        "artifacts": {},
+        "artifact_order": [],
+        "tool_calls": [],
+    }
 
-    nav = await agent._tool_orchestrate_app({"action": "navigate", "route": "/recommend"}, state)
+    nav = await agent._tool_orchestrate_app(
+        {"action": "navigate", "route": "/recommend"}, state
+    )
     assert nav["ok"] is True and nav["route"] == "/recommend"
 
-    bad_nav = await agent._tool_orchestrate_app({"action": "navigate", "route": "/admin/evil"}, state)
+    bad_nav = await agent._tool_orchestrate_app(
+        {"action": "navigate", "route": "/admin/evil"}, state
+    )
     assert bad_nav["ok"] is False
 
     rec = await agent._tool_orchestrate_app(
@@ -96,6 +111,8 @@ async def test_orchestrate_app_tool_actions_and_validation():
     )
     assert seed["ok"] is True and "seed=Burn" in seed["route"]
 
-    theme = await agent._tool_orchestrate_app({"action": "set_theme", "theme": "light"}, state)
+    theme = await agent._tool_orchestrate_app(
+        {"action": "set_theme", "theme": "light"}, state
+    )
     assert theme["ok"] is True and theme["theme"] == "light"
     assert "app_action" in state["artifacts"]

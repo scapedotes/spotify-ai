@@ -19,8 +19,10 @@ Both rails are plain OpenAI chat-completions.  ``stream()`` speaks SSE so the
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator
 from typing import Any, Dict, List, Optional
 
@@ -31,6 +33,13 @@ from spotify_ai.ai.abstract.interfaces import LLMClient, LLMResponse, ToolCall
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
+#: A single non-streaming attempt must not hold the turn for two minutes: a
+#: stalled rail fails over in ~35 s instead of blocking the chat.  Streaming
+#: keeps the longer default because a slow token stream is still useful.
+_ATTEMPT_TIMEOUT = httpx.Timeout(connect=5.0, read=35.0, write=15.0, pool=5.0)
+#: Cooldown windows for a rail that just failed at the transport/auth layer.
+_RAIL_COOLDOWN_AUTH = 60.0
+_RAIL_COOLDOWN_TRANSIENT = 20.0
 
 
 def _is_forbidden_model(model: str) -> bool:
@@ -237,6 +246,10 @@ class OpenAICompatibleClient(LLMClient):
         self._owns_client = self._client is None
         self._active_provider = ""
         self._active_model = ""
+        # Rail label -> monotonic deadline. A rail that answers auth/billing
+        # failures (401/402/403) is skipped for the cooldown instead of being
+        # probed again on every one of a turn's sequential model calls.
+        self._rail_dead_until: dict[str, float] = {}
 
     # ── plumbing ────────────────────────────────────────────────────────────
 
@@ -319,20 +332,39 @@ class OpenAICompatibleClient(LLMClient):
         errors: List[str] = []
         tool_rejections = 0
         attempts = 0
-        for rail in self._rails():
+        now = time.monotonic()
+        rails = self._rails()
+        alive = [r for r in rails if self._rail_dead_until.get(r.label, 0.0) <= now]
+        # Never skip every rail: if all are marked dead, probe them all again
+        # rather than failing a turn with no upstream attempt at all.
+        candidates = alive or rails
+        for rail in candidates:
             attempts += 1
+            post_kwargs = dict(kwargs)
+            post_kwargs.setdefault("timeout", _ATTEMPT_TIMEOUT)
             try:
                 response = await self._http().post(
                     rail.chat_url(),
                     headers=rail.headers(),
                     json=payload_fn(rail),
-                    **kwargs,
+                    **post_kwargs,
                 )
                 if response.status_code >= 400:
                     body_snippet = response.text[:200]
                     errors.append(
                         f"{rail.label}: HTTP {response.status_code} {body_snippet}"
                     )
+                    if response.status_code in (401, 402, 403):
+                        # Auth/billing dead: cool the rail down for a minute so
+                        # one bad key does not add a failed round-trip to every
+                        # model call inside the same turn.
+                        self._rail_dead_until[rail.label] = (
+                            time.monotonic() + _RAIL_COOLDOWN_AUTH
+                        )
+                    elif response.status_code >= 500:
+                        self._rail_dead_until[rail.label] = (
+                            time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
+                        )
                     low = body_snippet.lower()
                     if (
                         detect_unsupported_tools
@@ -341,9 +373,16 @@ class OpenAICompatibleClient(LLMClient):
                     ):
                         tool_rejections += 1
                     continue
+                self._rail_dead_until.pop(rail.label, None)
                 return response.json(), rail
             except (httpx.HTTPError, ValueError) as exc:
                 errors.append(f"{rail.label}: {type(exc).__name__} {exc}")
+                # Timeouts / refused connections / truncated bodies cool the
+                # rail down too, so a blackholed endpoint is not re-waited on
+                # every sequential model call in the same turn.
+                self._rail_dead_until[rail.label] = (
+                    time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
+                )
                 continue
         if detect_unsupported_tools and attempts > 0 and tool_rejections == attempts:
             raise NotImplementedError(
@@ -376,6 +415,16 @@ class OpenAICompatibleClient(LLMClient):
             )
         return text
 
+    @staticmethod
+    def _parse_tool_args(raw_args: Any) -> Dict[str, Any]:
+        if isinstance(raw_args, dict):
+            return raw_args
+        try:
+            parsed = json.loads(raw_args or "{}")
+        except json.JSONDecodeError, TypeError:
+            return {"_raw": raw_args}
+        return parsed if isinstance(parsed, dict) else {"_raw": raw_args}
+
     async def invoke_with_tools(
         self,
         system_prompt: str,
@@ -384,8 +433,36 @@ class OpenAICompatibleClient(LLMClient):
         max_tokens: int = 4096,
         **kwargs: Any,
     ) -> LLMResponse:
-        """Send a chat completion with OpenAI-style or Anthropic-style function tools."""
+        """Send a chat completion with OpenAI-style or Anthropic-style function tools.
+
+        When ``stream=True`` is passed, the completion is consumed as SSE: text
+        deltas are forwarded to the ``on_text`` callback (if given) while
+        ``delta.tool_calls`` fragments are accumulated and returned as the same
+        :class:`LLMResponse`.  If streaming fails for any reason (rail down,
+        malformed stream, mid-stream transport error) the call falls back to the
+        ordinary non-streaming request, without invoking ``on_text`` — the caller
+        then renders the complete answer from ``LLMResponse.text``.
+        """
+        stream = bool(kwargs.pop("stream", False))
+        on_text = kwargs.pop("on_text", None)
         norm_tools = _normalize_tools(tools)
+
+        if stream:
+            try:
+                return await self._invoke_with_tools_stream(
+                    system_prompt,
+                    messages,
+                    norm_tools,
+                    max_tokens,
+                    on_text,
+                    **kwargs,
+                )
+            except Exception as exc:  # noqa: BLE001 — any stream failure falls back
+                logger.warning(
+                    "Streaming tool call failed (%s: %s) — retrying non-streaming",
+                    type(exc).__name__,
+                    exc,
+                )
 
         def payload(rail: OpenAICompatibleConfig) -> Dict[str, Any]:
             body = self._body(
@@ -405,22 +482,159 @@ class OpenAICompatibleClient(LLMClient):
         calls: List[ToolCall] = []
         for call in message.get("tool_calls") or []:
             fn = call.get("function") or {}
-            raw_args = fn.get("arguments")
-            if isinstance(raw_args, dict):
-                args = raw_args
-            else:
-                try:
-                    args = json.loads(raw_args or "{}")
-                except json.JSONDecodeError:
-                    args = {"_raw": raw_args}
             calls.append(
-                ToolCall(id=call.get("id", ""), name=fn.get("name", ""), input=args)
+                ToolCall(
+                    id=call.get("id", ""),
+                    name=fn.get("name", ""),
+                    input=self._parse_tool_args(fn.get("arguments")),
+                )
             )
         return LLMResponse(
             text=self._extract_text(data),
             tool_calls=calls,
             stop_reason=choice.get("finish_reason"),
             usage=data.get("usage") or {},
+        )
+
+    async def _invoke_with_tools_stream(
+        self,
+        system_prompt: str,
+        messages: List[Dict[str, Any]],
+        norm_tools: List[Dict[str, Any]],
+        max_tokens: int,
+        on_text: Any,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        """Stream a tool-calling completion, accumulating text + tool-call deltas.
+
+        Raises on any failure so :meth:`invoke_with_tools` can fall back to the
+        non-streaming path; the caller's ``on_text`` sink is only invoked for
+        deltas that actually arrived.
+        """
+        errors: List[str] = []
+        now = time.monotonic()
+        rails = self._rails()
+        alive = [r for r in rails if self._rail_dead_until.get(r.label, 0.0) <= now]
+        for rail in alive or rails:
+            body = self._body(rail, system_prompt, messages, max_tokens, True, **kwargs)
+            if norm_tools:
+                body["tools"] = norm_tools
+            content_parts: List[str] = []
+            reasoning_parts: List[str] = []
+            tool_slots: Dict[int, Dict[str, Any]] = {}
+            finish_reason: Optional[str] = None
+            usage: Dict[str, Any] = {}
+            saw_tool_calls = False
+            emitted = False
+            try:
+                async with self._http().stream(
+                    "POST", rail.chat_url(), headers=rail.headers(), json=body
+                ) as response:
+                    if response.status_code >= 400:
+                        await response.aread()
+                        snippet = response.text[:200]
+                        errors.append(
+                            f"{rail.label}: HTTP {response.status_code} {snippet}"
+                        )
+                        if response.status_code in (401, 402, 403):
+                            self._rail_dead_until[rail.label] = (
+                                time.monotonic() + _RAIL_COOLDOWN_AUTH
+                            )
+                        elif response.status_code >= 500:
+                            self._rail_dead_until[rail.label] = (
+                                time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
+                            )
+                        continue
+                    self._rail_dead_until.pop(rail.label, None)
+                    self._active_provider = rail.label
+                    self._active_model = rail.model
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        chunk = line[5:].strip()
+                        if chunk == "[DONE]":
+                            break
+                        try:
+                            payload = json.loads(chunk)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(payload.get("usage"), dict):
+                            usage = payload["usage"]
+                        choices = payload.get("choices") or []
+                        if not choices:
+                            continue
+                        choice = choices[0] or {}
+                        delta = choice.get("delta") or {}
+                        if choice.get("finish_reason"):
+                            finish_reason = choice["finish_reason"]
+                        tool_deltas = delta.get("tool_calls") or []
+                        if tool_deltas:
+                            saw_tool_calls = True
+                            for tc in tool_deltas:
+                                if not isinstance(tc, dict):
+                                    continue
+                                idx = tc.get("index", 0)
+                                try:
+                                    idx = int(idx)
+                                except TypeError, ValueError:
+                                    idx = 0
+                                slot = tool_slots.setdefault(
+                                    idx, {"id": "", "name": "", "arguments": ""}
+                                )
+                                if tc.get("id"):
+                                    slot["id"] = tc["id"]
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    slot["name"] += fn["name"]
+                                if fn.get("arguments"):
+                                    slot["arguments"] += fn["arguments"]
+                        piece = delta.get("content") or ""
+                        if piece:
+                            content_parts.append(piece)
+                            # Text that accompanies tool-call deltas is the
+                            # model's preamble, not the final answer — never
+                            # forward it to the user-facing sink.
+                            if on_text is not None and not saw_tool_calls:
+                                emitted = True
+                                result = on_text(piece)
+                                if inspect.isawaitable(result):
+                                    await result
+                        elif delta.get("reasoning_content"):
+                            reasoning_parts.append(delta["reasoning_content"] or "")
+            except (httpx.HTTPError, ValueError, RuntimeError) as exc:
+                errors.append(f"{rail.label}: {type(exc).__name__} {exc}")
+                self._rail_dead_until[rail.label] = (
+                    time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
+                )
+                if emitted:
+                    raise RuntimeError(
+                        f"{rail.label}: mid-stream failure {type(exc).__name__}: {exc}"
+                    ) from exc
+                continue
+
+            if not content_parts and not reasoning_parts and not tool_slots:
+                errors.append(f"{rail.label}: empty stream")
+                continue
+
+            calls: List[ToolCall] = []
+            for idx in sorted(tool_slots):
+                slot = tool_slots[idx]
+                calls.append(
+                    ToolCall(
+                        id=slot.get("id", ""),
+                        name=slot.get("name", ""),
+                        input=self._parse_tool_args(slot.get("arguments") or "{}"),
+                    )
+                )
+            text = "".join(content_parts).strip() or "".join(reasoning_parts).strip()
+            return LLMResponse(
+                text=text,
+                tool_calls=calls,
+                stop_reason=finish_reason,
+                usage=usage,
+            )
+        raise RuntimeError(
+            "all LLM rails failed to stream tools → " + " | ".join(errors)
         )
 
     async def stream(
@@ -437,7 +651,10 @@ class OpenAICompatibleClient(LLMClient):
         through to the secondary rail without the user seeing an error.
         """
         errors: List[str] = []
-        for rail in self._rails():
+        now = time.monotonic()
+        rails = self._rails()
+        alive = [r for r in rails if self._rail_dead_until.get(r.label, 0.0) <= now]
+        for rail in alive or rails:
             emitted = False
             body = self._body(rail, system_prompt, messages, max_tokens, True, **kwargs)
             try:
@@ -447,7 +664,16 @@ class OpenAICompatibleClient(LLMClient):
                     if response.status_code >= 400:
                         await response.aread()
                         errors.append(f"{rail.label}: HTTP {response.status_code}")
+                        if response.status_code in (401, 402, 403):
+                            self._rail_dead_until[rail.label] = (
+                                time.monotonic() + _RAIL_COOLDOWN_AUTH
+                            )
+                        elif response.status_code >= 500:
+                            self._rail_dead_until[rail.label] = (
+                                time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
+                            )
                         continue
+                    self._rail_dead_until.pop(rail.label, None)
                     self._active_provider = rail.label
                     self._active_model = rail.model
                     async for line in response.aiter_lines():
@@ -469,6 +695,9 @@ class OpenAICompatibleClient(LLMClient):
                     errors.append(f"{rail.label}: empty stream")
             except httpx.HTTPError as exc:
                 errors.append(f"{rail.label}: {type(exc).__name__} {exc}")
+                self._rail_dead_until[rail.label] = (
+                    time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
+                )
                 if emitted:
                     return
                 continue

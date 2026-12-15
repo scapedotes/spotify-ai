@@ -18,8 +18,23 @@ Three pieces make that work:
   ``LLMClient`` (changing shared state per request would race concurrent chat
   turns).
 
-With no selection and no override the runtime layer is inert and
-``LLMClient`` behaves exactly as it did from the environment.
+Selection order (the policy ``get_selection`` implements):
+
+1. **environment selection alias** — an explicit deployment override in
+   ``SPOTIFY_LLM_PROVIDER`` / ``SPOTIFY_LLM_MODEL`` (aliases:
+   ``RUNTIME_LLM_PROVIDER`` / ``RUNTIME_LLM_MODEL``).  It wins over everything
+   so an operator can pin a rail without touching the state file; unknown
+   provider names are ignored.
+2. **persisted selection** — the owner's choice in ``llm.json`` (what the
+   Settings → Model picker writes).
+3. **smart default** — when nothing above is set and the OpenCode Go rail has
+   a key (``OPENCODE_GO_API_KEY`` or an alias such as ``OPENCODE_API_KEY``,
+   or a stored key), the chat defaults to **opencode_go /
+   deepseek-v4.1-flash** with the ``x-opencode-session`` header.  This makes
+   OpenCode Go the always-primary default rail for a fresh deployment.
+4. Otherwise ``get_selection`` returns ``None`` and ``LLMClient`` falls back
+   to the deployment's environment rail (``LLM_PROVIDER`` / ``LLM_ENDPOINT``),
+   exactly as it did before runtime selection existed.
 """
 
 import json
@@ -190,6 +205,21 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 
 _STATE_FILE = "llm.json"
 
+#: The rail the chat surface defaults to when no selection is persisted:
+#: OpenCode Go's DeepSeek V4.1 Flash (see :func:`default_selection`).
+DEFAULT_PROVIDER = "opencode_go"
+DEFAULT_MODEL = "deepseek-v4.1-flash"
+
+#: Environment selection aliases, checked before the persisted selection.
+_ENV_PROVIDER_NAMES: tuple[str, ...] = (
+    "SPOTIFY_LLM_PROVIDER",
+    "RUNTIME_LLM_PROVIDER",
+)
+_ENV_MODEL_NAMES: tuple[str, ...] = (
+    "SPOTIFY_LLM_MODEL",
+    "RUNTIME_LLM_MODEL",
+)
+
 
 @dataclass(frozen=True)
 class RuntimeSelection:
@@ -309,6 +339,62 @@ def _env_key(spec: dict[str, Any]) -> str:
     return ""
 
 
+def _first_env(names: tuple[str, ...]) -> str:
+    """Return the first non-empty environment value among *names*."""
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _build_selection(
+    settings: Settings, provider: str, model: str, base_url: str = ""
+) -> RuntimeSelection:
+    """Assemble a :class:`RuntimeSelection` for a registry provider."""
+    spec = PROVIDERS[provider]
+    return RuntimeSelection(
+        provider=provider,
+        model=model,
+        base_url=base_url or str(spec["default_base_url"]),
+        api_key=_key_for(settings, provider),
+        extra_headers=dict(spec.get("default_headers") or {}),
+    )
+
+
+def env_alias_selection(settings: Settings) -> RuntimeSelection | None:
+    """The deployment's explicit env selection (``SPOTIFY_LLM_PROVIDER`` etc.).
+
+    Highest precedence in :func:`get_selection`: an operator can pin a rail
+    without editing ``llm.json``.  An unknown provider name or an empty model
+    (when the rail has no registry default) is ignored so a typo cannot brick
+    the chat surface.
+    """
+    provider = _first_env(_ENV_PROVIDER_NAMES)
+    if not provider or provider not in PROVIDERS:
+        return None
+    spec = PROVIDERS[provider]
+    model = _first_env(_ENV_MODEL_NAMES) or str(spec.get("default_model") or "")
+    if not model:
+        return None
+    return _build_selection(settings, provider, model)
+
+
+def default_selection(settings: Settings) -> RuntimeSelection | None:
+    """The smart default rail: OpenCode Go / DeepSeek V4.1 Flash.
+
+    Applies only when the OpenCode Go rail actually has a credential — the
+    documented ``OPENCODE_GO_API_KEY``, an alias such as ``OPENCODE_API_KEY``
+    (see the registry's ``key_env_aliases``), or a key stored in ``llm.json``.
+    With no key there is no default and the deployment's environment rail
+    applies again.
+    """
+    spec = PROVIDERS[DEFAULT_PROVIDER]
+    if not _env_key(spec) and not _stored_key(settings, DEFAULT_PROVIDER):
+        return None
+    return _build_selection(settings, DEFAULT_PROVIDER, DEFAULT_MODEL)
+
+
 # ── public API ──────────────────────────────────────────────────────────────
 
 
@@ -334,25 +420,32 @@ def list_providers(settings: Settings) -> list[dict[str, Any]]:
 
 
 def get_selection(settings: Settings) -> RuntimeSelection | None:
-    """Return the persisted selection resolved with its key, or ``None``."""
+    """Return the active selection, in the documented precedence order.
+
+    1. environment selection alias (``env_alias_selection``),
+    2. the persisted ``llm.json`` selection,
+    3. the smart default (``default_selection``: OpenCode Go / DeepSeek V4.1
+       Flash when that rail has a key),
+    4. ``None`` — ``LLMClient`` falls back to the deployment env rail.
+    """
+    from_env = env_alias_selection(settings)
+    if from_env is not None:
+        return from_env
+
     state = _read_state(settings)
     raw = state.get("selection")
-    if not isinstance(raw, dict):
-        return None
-    provider = str(raw.get("provider") or "")
-    model = str(raw.get("model") or "")
-    if not provider or provider not in PROVIDERS or not model:
-        return None
-    spec = PROVIDERS[provider]
-    base_url = str(raw.get("base_url") or spec["default_base_url"])
-    api_key = _key_for(settings, provider)
-    return RuntimeSelection(
-        provider=provider,
-        model=model,
-        base_url=base_url,
-        api_key=api_key,
-        extra_headers=dict(spec.get("default_headers") or {}),
-    )
+    if isinstance(raw, dict):
+        provider = str(raw.get("provider") or "")
+        model = str(raw.get("model") or "")
+        if provider and provider in PROVIDERS and model:
+            spec = PROVIDERS[provider]
+            return _build_selection(
+                settings,
+                provider,
+                model,
+                base_url=str(raw.get("base_url") or spec["default_base_url"]),
+            )
+    return default_selection(settings)
 
 
 def provider_key(settings: Settings, provider: str) -> str:

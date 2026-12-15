@@ -185,7 +185,9 @@ def action_from_text(text: str) -> str | None:
         return "repeat"
     if re.search(r"\b(?:seek|jump to|skip to \d)\b", lowered):
         return "seek"
-    if re.search(r"\b(?:list devices|spotify devices|available devices|which devices)\b", lowered):
+    if re.search(
+        r"\b(?:list devices|spotify devices|available devices|which devices)\b", lowered
+    ):
         return "devices"
     if re.search(r"\bqueue\b", lowered):
         return "queue"
@@ -420,8 +422,16 @@ class PlaybackHandler(HandlerBase):
             artifact["reason"] = reason
         if devices_list is not None:
             artifact["devices"] = devices_list
-        if not ok or reason in ("no_device", "command_failed", "rate_limited", "missing_scope", "no_token"):
-            track_uri = str(params.get("uri") or (state.get("track") or {}).get("uri") or "")
+        if not ok or reason in (
+            "no_device",
+            "command_failed",
+            "rate_limited",
+            "missing_scope",
+            "no_token",
+        ):
+            track_uri = str(
+                params.get("uri") or (state.get("track") or {}).get("uri") or ""
+            )
             open_url = (
                 f"https://open.spotify.com/track/{track_uri.rsplit(':', 1)[-1]}"
                 if track_uri.startswith("spotify:track:")
@@ -429,7 +439,9 @@ class PlaybackHandler(HandlerBase):
             )
             artifact["recovery"] = {
                 "open_spotify_url": open_url,
-                "settings_url": "/settings" if reason in ("no_token", "missing_scope") else None,
+                "settings_url": "/settings"
+                if reason in ("no_token", "missing_scope")
+                else None,
                 "devices": devices_list or [],
             }
 
@@ -542,7 +554,9 @@ class PlaybackHandler(HandlerBase):
             shuffle_val = params.get("shuffle")
             if shuffle_val is None:
                 lowered_q = str(params.get("question") or "").lower()
-                shuffle_val = not any(w in lowered_q for w in ("off", "disable", "stop shuffle"))
+                shuffle_val = not any(
+                    w in lowered_q for w in ("off", "disable", "stop shuffle")
+                )
             return client.command(
                 "shuffle",
                 shuffle=bool(shuffle_val),
@@ -583,9 +597,7 @@ class PlaybackHandler(HandlerBase):
                 res = _EmptyResult(client.read_state())
                 res.devices = dev_dicts
                 return res, "no_device"
-            res = client.command(
-                "transfer", device_id=device_id, start_playing=True
-            )
+            res = client.command("transfer", device_id=device_id, start_playing=True)
             return res, None
 
         key = COMMAND_KEY.get(action)
@@ -618,7 +630,9 @@ class PlaybackHandler(HandlerBase):
             },
             "recovery": {
                 "open_spotify_url": "https://open.spotify.com",
-                "settings_url": "/settings" if reason in ("no_token", "missing_scope") else None,
+                "settings_url": "/settings"
+                if reason in ("no_token", "missing_scope")
+                else None,
             },
         }
         artifact.update(extra)

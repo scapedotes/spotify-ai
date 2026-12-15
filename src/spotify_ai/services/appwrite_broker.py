@@ -24,6 +24,7 @@ Never log or return token values; only presence/expiry metadata.
 """
 
 import logging
+import time as _time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -96,8 +97,6 @@ def _parse_expiry(value: Any) -> datetime | None:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
-
-import time as _time
 
 _BROKER_402_COOLDOWN_SECONDS = 180.0
 _BROKER_402_CACHE: dict[str, tuple[float, str]] = {}
@@ -211,7 +210,10 @@ class AppwriteSpotifyBroker:
         use_cooldown = self._client is None
         if use_cooldown:
             cached_402 = _BROKER_402_CACHE.get(self.document_url)
-            if cached_402 is not None and (_time.monotonic() - cached_402[0]) < _BROKER_402_COOLDOWN_SECONDS:
+            if (
+                cached_402 is not None
+                and (_time.monotonic() - cached_402[0]) < _BROKER_402_COOLDOWN_SECONDS
+            ):
                 raise self._fail(
                     BrokerError(
                         ROOT_CAUSE_BROKER_HTTP_402,

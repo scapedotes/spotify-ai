@@ -857,30 +857,43 @@ async def merge_memories(
     """Merge 2+ memories into the first item and remove the redundant rows."""
     unique_ids = list(dict.fromkeys(body.memory_ids))
     if len(unique_ids) < 2:
-        raise HTTPException(status_code=422, detail="At least 2 distinct memory_ids are required")
+        raise HTTPException(
+            status_code=422, detail="At least 2 distinct memory_ids are required"
+        )
     stmt = select(ConversationMemory).where(ConversationMemory.id.in_(unique_ids))
     rows = list((await db.execute(stmt)).scalars().all())
     by_id = {r.id: r for r in rows}
     ordered = [by_id[mid] for mid in unique_ids if mid in by_id]
     if len(ordered) < 2:
-        raise HTTPException(status_code=404, detail="Could not find at least 2 of the requested memories")
+        raise HTTPException(
+            status_code=404,
+            detail="Could not find at least 2 of the requested memories",
+        )
 
     primary = ordered[0]
     others = ordered[1:]
     if body.merged_content and body.merged_content.strip():
         primary.memory_text = body.merged_content.strip()
     else:
-        parts = [r.memory_text.strip() for r in ordered if (r.memory_text or "").strip()]
+        parts = [
+            r.memory_text.strip() for r in ordered if (r.memory_text or "").strip()
+        ]
         primary.memory_text = " · ".join(dict.fromkeys(parts))[:2000]
 
     # Keep highest confidence among merged entries if column is present
     if hasattr(primary, "confidence"):
-        confs = [float(getattr(r, "confidence")) for r in ordered if getattr(r, "confidence", None) is not None]
+        confs = [
+            float(getattr(r, "confidence"))
+            for r in ordered
+            if getattr(r, "confidence", None) is not None
+        ]
         if confs:
             primary.confidence = max(confs)
 
     other_ids = [r.id for r in others]
-    await db.execute(delete(ConversationMemory).where(ConversationMemory.id.in_(other_ids)))
+    await db.execute(
+        delete(ConversationMemory).where(ConversationMemory.id.in_(other_ids))
+    )
     await db.flush()
     return _memory_item(
         primary,
@@ -934,9 +947,10 @@ async def insights_taste_drift(
         where = "WHERE lh.ts >= NOW() - (:days * INTERVAL '1 day')" if days else ""
         params: dict[str, Any] = {"days": days} if days else {}
         summary = (
-            await db.execute(
-                text(
-                    f"""
+            (
+                await db.execute(
+                    text(
+                        f"""
                     SELECT COUNT(*) AS plays,
                            COUNT(DISTINCT t.artist_id) AS artists,
                            COUNT(DISTINCT lh.track_id) AS tracks
@@ -944,14 +958,18 @@ async def insights_taste_drift(
                     JOIN tracks t ON t.id = lh.track_id
                     {where}
                     """
-                ),
-                params,
+                    ),
+                    params,
+                )
             )
-        ).mappings().first()
+            .mappings()
+            .first()
+        )
         top_artists = (
-            await db.execute(
-                text(
-                    f"""
+            (
+                await db.execute(
+                    text(
+                        f"""
                     SELECT ar.name AS artist, COUNT(*) AS plays
                     FROM listening_history lh
                     JOIN tracks t ON t.id = lh.track_id
@@ -961,16 +979,21 @@ async def insights_taste_drift(
                     ORDER BY plays DESC
                     LIMIT 8
                     """
-                ),
-                params,
+                    ),
+                    params,
+                )
             )
-        ).mappings().all()
+            .mappings()
+            .all()
+        )
         return {
             "period": p,
             "plays": int(summary["plays"] or 0) if summary else 0,
             "artists": int(summary["artists"] or 0) if summary else 0,
             "tracks": int(summary["tracks"] or 0) if summary else 0,
-            "top_artists": [{"artist": r["artist"], "plays": int(r["plays"])} for r in top_artists],
+            "top_artists": [
+                {"artist": r["artist"], "plays": int(r["plays"])} for r in top_artists
+            ],
         }
 
     stats_a = await _period_stats(period_a)
@@ -980,9 +1003,10 @@ async def insights_taste_drift(
     days_hm = days_map[period_b]
     where_hm = "WHERE lh.ts >= NOW() - (:days * INTERVAL '1 day')" if days_hm else ""
     hm_rows = (
-        await db.execute(
-            text(
-                f"""
+        (
+            await db.execute(
+                text(
+                    f"""
                 SELECT EXTRACT(DOW FROM lh.ts)::int AS dow,
                        FLOOR(EXTRACT(HOUR FROM lh.ts) / 4)::int AS block,
                        COUNT(*) AS plays
@@ -990,10 +1014,13 @@ async def insights_taste_drift(
                 {where_hm}
                 GROUP BY dow, block
                 """
-            ),
-            {"days": days_hm} if days_hm else {},
+                ),
+                {"days": days_hm} if days_hm else {},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     heatmap = [[0 for _ in range(6)] for _ in range(7)]
     for r in hm_rows:
         d = int(r["dow"]) % 7
@@ -1005,9 +1032,10 @@ async def insights_taste_drift(
         days = days_map[p]
         where = "WHERE lh.ts >= NOW() - (:days * INTERVAL '1 day')" if days else ""
         row = (
-            await db.execute(
-                text(
-                    f"""
+            (
+                await db.execute(
+                    text(
+                        f"""
                     SELECT AVG(tf.energy) AS energy,
                            AVG(tf.valence) AS valence,
                            AVG(tf.danceability) AS danceability,
@@ -1017,12 +1045,21 @@ async def insights_taste_drift(
                     JOIN track_features tf ON tf.track_id = lh.track_id
                     {where}
                     """
-                ),
-                {"days": days} if days else {},
+                    ),
+                    {"days": days} if days else {},
+                )
             )
-        ).mappings().first()
+            .mappings()
+            .first()
+        )
         if not row or row["energy"] is None:
-            return {"energy": 0.62, "valence": 0.48, "danceability": 0.58, "acousticness": 0.31, "tempo": 0.61}
+            return {
+                "energy": 0.62,
+                "valence": 0.48,
+                "danceability": 0.58,
+                "acousticness": 0.31,
+                "tempo": 0.61,
+            }
         return {
             "energy": round(float(row["energy"] or 0.5), 3),
             "valence": round(float(row["valence"] or 0.5), 3),
@@ -1039,11 +1076,13 @@ async def insights_taste_drift(
     for x in stats_a["top_artists"]:
         share_a = x["plays"] / total_a
         share_b = map_b.get(x["artist"], 0.0)
-        shifts.append({
-            "artist": x["artist"],
-            "plays_a": x["plays"],
-            "delta_pct": round((share_a - share_b) * 100, 1),
-        })
+        shifts.append(
+            {
+                "artist": x["artist"],
+                "plays_a": x["plays"],
+                "delta_pct": round((share_a - share_b) * 100, 1),
+            }
+        )
     shifts.sort(key=lambda s: -s["delta_pct"])
 
     return {

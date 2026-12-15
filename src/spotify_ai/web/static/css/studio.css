@@ -3015,6 +3015,22 @@ body {
   background: var(--bg-input);
 }
 
+.jobs-status-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.lyrics-mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .chat-composer-tools {
   position: relative;
   display: flex;
@@ -3546,6 +3562,12 @@ body:not([data-dev-mode="true"]) .dev-only-control {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+@media (max-width: 767px) {
+  .ic-hm-cell {
+    min-height: 44px;
+  }
 }
 
 .ic-hm-l1 { background: color-mix(in srgb, var(--color-accent) 18%, transparent); }

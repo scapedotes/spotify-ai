@@ -1,0 +1,41 @@
+{
+  "chat": {
+    "chips_before": [
+      "What have I not played in a while?\n80606 of your 80706 tracks have had no play in 60 days",
+      "You told me: User has an inactive recent listening period, with zero plays\u2026\nfrom your saved behavioral_pattern memory"
+    ],
+    "chips_after": [],
+    "elapsed": 24.2,
+    "answer_sample": "on Dec 14 (Swans \"Blind\" and \"Mind / Body / Light / Sound\", Bark Psychosis \"Absent Friend\", Spacemen 3, Drop Nineteens, Carissa's Wierd, Jesus and Mary Chain, Innershades). If your local midnight is ahead of UTC, that block belongs to your yesterday and would push the total to 19 plays / ~1h 40m.\n\nCopy\nRetry\nPin to Memory\n\ud83e\udde0 Hindsight Active (5 memories used)\nUser listens least in the morning (06:00-\u2026\nUser listens to EARTHGANG.\nUser listens to EARTHGANG.\nUser listens to post-hardcore and emo mus\u2026",
+    "console": [],
+    "http": [],
+    "refresh_error": "Locator.click: Timeout 3000ms exceeded.\nCall log:\n  - waiting for locator(\"[data-chat-action=refresh-suggestions], [data-chat-role=suggest-refresh], b"
+  },
+  "discover": {
+    "liked_text": "Liked songs\nOpen library\nMr. Brightside\nThe Killers \u00b7 Hot Fuss\n3:42\nOcean Rain\nEcho & the Bunnymen \u00b7 Ocean Rain (Expanded; 2007 Remaster)\n5:12\nThe Killing Moon\nEcho & the Bunnymen \u00b7 Ocean Rain (Expanded; 2007 Remaster)\n5:48\nThe Rhythm Of The Heat\nPeter Gabriel \u00b7 Peter Gabriel 4: Security (Remastered)\n5:19\nWinning\nThe Sound \u00b7 From The Lion's Mouth\n4:18\nOne Hundred Days\nMark Lanegan \u00b7 Bubblegum\n4:36",
+    "status_cards": 5
+  },
+  "memory": {
+    "title": "Memory & Learning Journal \u2014 Spotify AI Analytics",
+    "controls": 103,
+    "canvas": 0,
+    "text_sample": "Skip to content\n\u266a\nSpotRecap\nYOU\nLIVE\nMEMORY\nBLEND\nSTATUS\nDIGEST\nJOBS\nSETTINGS\nSIGN OUT\nMemory & Journal\nUnified Timeline\nHindsight Insights\nRaw Memory Vault\nAll\nBehavioral\nObservations\nPreferences\nRetired\n(0)\nAll time\nToday\n7 days\n30 days\nA year\nAny\n0.5+\n0.7+\n0.9+\n316 MEMORIES\neverything the app remembers\nBehavioral pattern\nmood: happy\n70%\n\nUser has an inactive recent listening period, with zero plays recorded in the last 30 days.\n\n4 m ago\n\u2022\n0.70 conf\n\u2022\nScore 0.63\n\nfrom session qa-harness \u00b7 neve"
+  },
+  "settings": {
+    "title": "Settings \u2014 Spotify AI Analytics",
+    "text_sample": "Skip to content\n\u266a\nSpotRecap\nYOU\nLIVE\nMEMORY\nBLEND\nSTATUS\nDIGEST\nJOBS\nSETTINGS\nSIGN OUT\nSettings\nModels\nIngest\nSpotify\nMemory\nAppearance\nDebug\nKeys\n\nWHERE YOU LEFT OFF\nLast surface: /memory. No chat thread was recorded, so Chat will start on its default thread.\n\nLanguage model rails\n\nThe three rails the chat surface can talk to. Test asks the rail for its model list right now; Use makes it the rail"
+  },
+  "library": {
+    "title": "Library \u2014 Spotify AI Analytics",
+    "rows": 1113
+  },
+  "errors": {
+    "console": [],
+    "page": [],
+    "http": [],
+    "failed": [
+      "GET /api/spotify/player/state :: net::ERR_ABORTED",
+      "GET /api/chat/suggestions?surface=context&limit=3&session_id=default&llm=1 :: net::ERR_ABORTED"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{% if liked_tracks %}
+<ol class="discover-liked-list">
+  {% for track in liked_tracks %}
+  <li>
+    <a class="discover-liked-row" href="/track/{{ track.track_id }}">
+      <span class="discover-liked-meta">
+        <span class="discover-liked-name">{{ track.track_name }}</span>
+        <span class="discover-liked-sub">{{ track.artist_name or 'Unknown artist' }}{% if track.album_name %} · {{ track.album_name }}{% endif %}</span>
+      </span>
+      {% if track.duration_ms %}
+      <span class="discover-liked-time">{{ (track.duration_ms // 60000) }}:{{ '%02d' % ((track.duration_ms // 1000) % 60) }}</span>
+      {% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<p class="discover-liked-empty">No Liked Songs are mirrored yet. Sync Spotify in <a href="/settings">Settings</a> and they will appear here.</p>
+{% endif %}

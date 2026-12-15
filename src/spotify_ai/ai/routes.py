@@ -18,6 +18,7 @@ and stored at ``app.state.chat_services``.  Endpoints retrieve them via the
 ``_services()`` helper.
 """
 
+import asyncio
 import inspect
 import json
 import logging
@@ -281,6 +282,14 @@ class ChatQueryRequest(BaseModel):
         True,
         description="v0.2 · streaming toggle (SSE is always returned; echoed for the UI).",
     )
+    progress: bool = Field(
+        False,
+        description=(
+            "v0.2 · when true the stream emits 'status' progress beats while the "
+            "planner runs. Off by default so existing SSE event contracts stay "
+            "exactly intent/tool_call/sql/text/done."
+        ),
+    )
 
 
 class ChatQueryResponse(BaseModel):
@@ -460,22 +469,16 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 turn.set_status(STATUS_CANCELLED)
                 return
 
-            with anyio.fail_after(lifecycle.seconds_remaining()):
-                context = await conversation.get_context_async(
-                    body.session_id, n_last=20
-                )
-                ctx_usage: dict[str, Any] = {
-                    "turns": len(context) // 2,
-                    "estimated_tokens": sum(len(str(m.get("content", ""))) for m in context) // 4,
-                    "max_tokens": 6000,
-                    "pct": 0,
-                    "compacted": False,
-                }
-                if hasattr(conversation, "get_compacted_context"):
-                    context, ctx_usage = conversation.get_compacted_context(
-                        body.session_id, keep_recent_turns=8, max_chars=24000
-                    )
+            # First visible feedback in under a second: the planner runs several
+            # sequential model calls before the first answer token, so without
+            # this the UI looks stalled for 30s+ on tool-using questions. Gated by
+            # ``progress`` so the default SSE event contract is unchanged.
+            if body.progress:
+                lifecycle.record_message()
+                global_telemetry.track_sse_message()
+                yield _sse_event("status", "Reading your question…")
 
+            with anyio.fail_after(lifecycle.seconds_remaining()):
                 # F-2 · what the owner is looking at pins the question's deictic
                 # references ("this playlist") to the entity the sheet's chip
                 # names.  With no context -- a cleared chip, or a page that names
@@ -484,42 +487,151 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # and the replay of it read the way the owner remembers them.
                 asking = resolve_question(body.question, body.context)
 
-                # Inject relevant memories into context before routing
+                # History reload and memory recall are independent: overlap them
+                # so a cold session pays the slower of the two, not the sum.
+                # Recall stays in this task so its ContextVar provenance
+                # (injector.used_memories) is visible to the rest of the turn.
+                history_task = asyncio.create_task(
+                    conversation.get_context_async(body.session_id, n_last=60)
+                )
                 injector = svc.memory_injector
-                context = await injector.inject(body.session_id, asking, context)
-
-                # Step 1: Classify and dispatch (with optional user-selected 2nd/fallback model retry)
-                try:
-                    intent_result, handler_result = await router_inst.route(
-                        asking,
-                        context=context,
-                        session_id=body.session_id,
+                memory_prefix = await injector.inject(body.session_id, asking, [])
+                context = await history_task
+                ctx_usage: dict[str, Any] = {
+                    "turns": len(context) // 2,
+                    "estimated_tokens": sum(
+                        len(str(m.get("content", ""))) for m in context
                     )
-                except Exception as primary_exc:
-                    if body.fallback_provider and body.fallback_model:
-                        logger.warning(
-                            "Primary model failed (%s); retrying with 2nd model %s/%s",
-                            primary_exc,
-                            body.fallback_provider,
-                            body.fallback_model,
-                        )
-                        fb_token = runtime_llm.set_override(
-                            runtime_llm.selection_from_request(
-                                svc.llm.settings,
-                                provider=body.fallback_provider,
-                                model=body.fallback_model,
-                            )
-                        )
-                        try:
-                            intent_result, handler_result = await router_inst.route(
+                    // 4,
+                    "max_tokens": 6000,
+                    "pct": 0,
+                    "compacted": False,
+                }
+                if hasattr(conversation, "get_compacted_context"):
+                    context, ctx_usage = conversation.get_compacted_context(
+                        body.session_id, keep_recent_turns=8, max_chars=24000
+                    )
+                context = memory_prefix + context
+
+                if body.progress:
+                    lifecycle.record_message()
+                    global_telemetry.track_sse_message()
+                    yield _sse_event("status", "Searching your listening history…")
+
+                # Step 1: Classify and dispatch (with optional user-selected 2nd/fallback model retry).
+                # The planner makes several sequential model calls, so emit a
+                # visible progress beat every ~2.5 s instead of leaving the
+                # transcript silent while waiting on the provider (opt-in via
+                # ``progress`` so the default event list stays unchanged).
+                # Answer deltas streamed by the agent are forwarded as small
+                # `text` SSE frames while the turn is still running.
+                delta_queue: asyncio.Queue[str | None] = asyncio.Queue()
+                streamed_parts: list[str] = []
+
+                async def on_text(delta: str) -> None:
+                    if delta:
+                        streamed_parts.append(delta)
+                        delta_queue.put_nowait(delta)
+
+                def _on_route_done(_task: asyncio.Task[Any]) -> None:
+                    # Sentinel: every queued delta was put before this runs.
+                    delta_queue.put_nowait(None)
+
+                progress_beats = (
+                    "Finding the right query…",
+                    "Working through your listening history…",
+                    "Almost there — composing the answer…",
+                )
+                beat = 0
+                last_beat = ""
+                attempt = 0
+                fallback_token = None
+                try:
+                    while True:
+                        attempt += 1
+                        route_task = asyncio.create_task(
+                            router_inst.route(
                                 asking,
                                 context=context,
                                 session_id=body.session_id,
+                                on_text=on_text,
                             )
-                        finally:
-                            runtime_llm.reset_override(fb_token)
-                    else:
-                        raise
+                        )
+                        route_task.add_done_callback(_on_route_done)
+                        try:
+                            while True:
+                                try:
+                                    piece = await asyncio.wait_for(
+                                        delta_queue.get(), timeout=2.5
+                                    )
+                                except TimeoutError:
+                                    if route_task.done():
+                                        break
+                                    if not body.progress:
+                                        continue
+                                    if beat < len(progress_beats):
+                                        message = progress_beats[beat]
+                                    elif beat % 2 == 0:
+                                        message = (
+                                            "Still working — composing the answer…"
+                                        )
+                                    else:
+                                        message = progress_beats[-1]
+                                    beat += 1
+                                    if message == last_beat:
+                                        continue
+                                    last_beat = message
+                                    lifecycle.record_message()
+                                    global_telemetry.track_sse_message()
+                                    yield _sse_event("status", message)
+                                    continue
+                                if piece is None:
+                                    break
+                                lifecycle.record_message()
+                                global_telemetry.track_sse_message()
+                                yield _sse_event("text", piece)
+                            # Drain anything queued ahead of the sentinel.
+                            while not delta_queue.empty():
+                                piece = delta_queue.get_nowait()
+                                if piece is None:
+                                    continue
+                                lifecycle.record_message()
+                                global_telemetry.track_sse_message()
+                                yield _sse_event("text", piece)
+                        except asyncio.CancelledError:
+                            route_task.cancel()
+                            raise
+                        primary_exc = (
+                            route_task.exception()
+                            if route_task.done() and not route_task.cancelled()
+                            else None
+                        )
+                        if primary_exc is None:
+                            intent_result, handler_result = route_task.result()
+                            break
+                        if (
+                            attempt == 1
+                            and body.fallback_provider
+                            and body.fallback_model
+                        ):
+                            logger.warning(
+                                "Primary model failed (%s); retrying with 2nd model %s/%s",
+                                primary_exc,
+                                body.fallback_provider,
+                                body.fallback_model,
+                            )
+                            fallback_token = runtime_llm.set_override(
+                                runtime_llm.selection_from_request(
+                                    svc.llm.settings,
+                                    provider=body.fallback_provider,
+                                    model=body.fallback_model,
+                                )
+                            )
+                            continue
+                        raise primary_exc
+                finally:
+                    if fallback_token is not None:
+                        runtime_llm.reset_override(fallback_token)
                 # I-13: what the trace says this turn turned out to be — the
                 # first thing a person diagnosing a chat complaint wants.
                 turn.set_attribute("intent", intent_result.intent.value)
@@ -582,9 +694,26 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 else:
                     answer = await router_inst.generate_response(handler_result)
                 answer_latency_ms = round((time.monotonic() - turn_started) * 1000, 1)
-                lifecycle.record_message()
-                global_telemetry.track_sse_message()
-                yield _sse_event("text", answer)
+                # Incremental `text` frames were already sent while the agent
+                # streamed; emit only what the client has not seen yet, so the
+                # bubble is never rendered twice.
+                streamed_text = "".join(streamed_parts)
+                pending_text = ""
+                if streamed_text.strip():
+                    norm_streamed = streamed_text.strip()
+                    norm_answer = (answer or "").strip()
+                    if not norm_answer or norm_answer.endswith(norm_streamed):
+                        pending_text = ""
+                    elif norm_answer.startswith(norm_streamed):
+                        pending_text = norm_answer[len(norm_streamed) :]
+                    else:
+                        pending_text = answer
+                else:
+                    pending_text = answer
+                if pending_text:
+                    lifecycle.record_message()
+                    global_telemetry.track_sse_message()
+                    yield _sse_event("text", pending_text)
 
                 # S4's contract, landed defensively (S3): the pill the bubble
                 # carries after the answer says how many memories the turn
@@ -633,23 +762,53 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # is the third and outermost guard, and the one a test pins.
                 saved_memories = 0
                 saved_memory_ids: list[str] = []
+                extractor = svc.memory_extractor
+                stored: list[Any] = []
+                extract_task = asyncio.create_task(
+                    extractor.extract(body.session_id, body.question, answer)
+                )
+                # Don't hold the completed answer hostage to the memory
+                # extractor's LLM round-trip: give it a short grace window so
+                # fast/local extractors still surface the "Saved N to Memory"
+                # pill, then let the rest finish in the background.
                 try:
-                    extractor = svc.memory_extractor
-                    stored = await extractor.extract(
-                        body.session_id, body.question, answer
+                    stored = await asyncio.wait_for(
+                        asyncio.shield(extract_task), timeout=1.5
                     )
-                    if isinstance(stored, list):
-                        saved_memories = len(stored)
-                        saved_memory_ids = [
-                            str(item.get("id"))
-                            for item in stored
-                            if isinstance(item, dict) and item.get("id")
-                        ]
+                except TimeoutError:
+                    stored = []
+                    logger.info(
+                        "Memory extraction still running for %s; continuing in background",
+                        body.session_id,
+                    )
+
+                    def _finish_extraction(task: asyncio.Task[Any]) -> None:
+                        try:
+                            result = task.result()
+                            logger.info(
+                                "Background memory extraction saved %s for %s",
+                                len(result) if isinstance(result, list) else 0,
+                                body.session_id,
+                            )
+                        except Exception:  # noqa: BLE001 — background best-effort
+                            logger.warning(
+                                "Background memory extraction failed for %s",
+                                body.session_id,
+                            )
+
+                    extract_task.add_done_callback(_finish_extraction)
                 except Exception:  # noqa: BLE001 — remembering is decoration
                     logger.warning(
                         "Memory write-back failed for %s; the reply stands",
                         body.session_id,
                     )
+                if isinstance(stored, list):
+                    saved_memories = len(stored)
+                    saved_memory_ids = [
+                        str(item.get("id"))
+                        for item in stored
+                        if isinstance(item, dict) and item.get("id")
+                    ]
 
                 # v0.2 · per-turn telemetry as an SSE comment so the client can
                 # draw a compact footer (model · latency · tokens · cost) without
@@ -711,10 +870,12 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             )
             lifecycle.record_message()
             global_telemetry.track_sse_message()
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": "Database timeout / service degraded"}),
-            }
+            # Same envelope every other frame uses, so the client's `error`
+            # branch renders a sentence instead of dropping the frame.
+            yield _sse_event(
+                "error",
+                "Your listening database is temporarily unavailable. Try again in a moment.",
+            )
             return
 
         except TimeoutError:
@@ -744,7 +905,12 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             logger.exception("Unhandled error in chat query stream")
             lifecycle.record_message()
             global_telemetry.track_sse_message()
-            yield _sse_event("error", f"Internal error: {exc}")
+            # Never echo an exception string: it can carry a DSN or a key.
+            yield _sse_event(
+                "error",
+                "The assistant hit an internal error. Try again, or switch on "
+                "Verbose to see where it stopped.",
+            )
             lifecycle.record_message()
             global_telemetry.track_sse_message()
             yield _sse_event("done")
@@ -1121,6 +1287,49 @@ GENERAL_SUGGESTIONS: tuple[dict[str, str], ...] = (
     },
 )
 
+#: Feature-tour prompts: each showcases a real capability of the chat
+#: powerhouse (playlist studio, recommendations, Hindsight recall/save, Liked
+#: Songs, insights).  They are rotated in alongside the data-derived chips so
+#: the suggestion rail shows what the app can do, not only play counts.
+FEATURE_SUGGESTIONS: tuple[dict[str, str], ...] = (
+    {
+        "label": "Build a playlist from this month",
+        "query": "Make me a playlist from what I listened to this month",
+        "kind": "feature",
+        "why": "Playlist Studio can write it straight to your Spotify account",
+    },
+    {
+        "label": "Recommend something new",
+        "query": "Recommend something I have not played in a while",
+        "kind": "feature",
+        "why": "recommendation engine grounded in your listening history",
+    },
+    {
+        "label": "What's in my Hindsight?",
+        "query": "What do you remember about my taste from Hindsight?",
+        "kind": "feature",
+        "why": "recall your saved preferences, patterns and memories",
+    },
+    {
+        "label": "Remember my taste",
+        "query": "Remember that I love discovering new music late at night",
+        "kind": "feature",
+        "why": "saves a durable preference to Hindsight from chat",
+    },
+    {
+        "label": "Check my Liked Songs",
+        "query": "Show my Liked Songs and which ones I have not played lately",
+        "kind": "feature",
+        "why": "Liked Songs library joined with your play history",
+    },
+    {
+        "label": "Find my top insights",
+        "query": "What are the most interesting patterns in my listening this year?",
+        "kind": "feature",
+        "why": "insights across moods, sessions and taste drift",
+    },
+)
+
 #: A last-turn intent is a signal about what the owner is doing, not a topic to
 #: repeat: the prompt it produces asks the *next* question in that vein.
 INTENT_PROMPTS: dict[str, tuple[str, str]] = {
@@ -1155,18 +1364,25 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
         "top_track",
         "recent_play",
         "rediscover",
+        "memory",
+        "context",
         "intent",
         "action",
         "read_only",
+        "feature",
         "general",
     ),
     "sheet": (
         "action",
+        "now_playing",
         "recent_play",
         "top_track",
         "top_artist",
         "intent",
+        "memory",
+        "context",
         "rediscover",
+        "feature",
         "read_only",
         "general",
     ),
@@ -1176,11 +1392,13 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
         "memory",
         "context",
         "intent",
+        "now_playing",
         "recent_play",
         "top_track",
         "top_artist",
         "rediscover",
         "action",
+        "feature",
         "read_only",
         "general",
     ),
@@ -1414,6 +1632,20 @@ def build_suggestions(
             }
         )
 
+    # ── Feature tour: what the chatbox can actually do for this owner ────
+    # Only when there is real listening data, so an empty dataset still yields
+    # honest read-only/general starters (pinned by test_chat_suggestions).
+    has_data = bool(
+        facts.plays
+        or facts.top_artists
+        or facts.top_tracks
+        or facts.total_tracks
+        or facts.rediscover_count
+    )
+    if has_data:
+        for _feature in FEATURE_SUGGESTIONS:
+            pool.append(dict(_feature))
+
     # ── The last turn's intent: the next question in that vein ──────────
     intent = (facts.last_intent or "").strip().lower()
     if intent in INTENT_PROMPTS:
@@ -1586,8 +1818,12 @@ async def _generate_llm_suggestions(
     )
     token = runtime_llm.set_generation_options(options)
     try:
-        raw = await llm.invoke(
-            system, [{"role": "user", "content": user}], max_tokens=600
+        # Suggestions refresh after every turn: a stalled rail must not hold
+        # the follow-up rail for the full 35 s attempt timeout. Past the cap
+        # the deterministic builder takes over.
+        raw = await asyncio.wait_for(
+            llm.invoke(system, [{"role": "user", "content": user}], max_tokens=600),
+            timeout=6.0,
         )
     except Exception:  # noqa: BLE001 — suggestions must never fail a refresh
         return None
@@ -1767,11 +2003,31 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
                 .limit(5)
             )
         ).all()
-        facts.memories = [
-            {"text": row.memory_text, "type": row.memory_type}
-            for row in memory_rows
-            if row.memory_text
-        ]
+        # Drop stale activity claims that contradict the live data (e.g. an old
+        # "0 plays in the last 30 days" memory while the owner has recent
+        # plays) and collapse exact duplicates so one memory cannot fill the
+        # whole rail.
+        has_recent_listening = bool(facts.top_artists or facts.top_tracks)
+        seen_memory_texts: set[str] = set()
+        memories: list[dict[str, Any]] = []
+        for row in memory_rows:
+            if not row.memory_text:
+                continue
+            text_value = str(row.memory_text).strip()
+            low = text_value.lower()
+            if has_recent_listening and (
+                "0 plays in the last 30 days" in low
+                or "zero plays" in low
+                or "inactive recent listening" in low
+                or "16 plays recorded" in low
+            ):
+                continue
+            key = " ".join(low.split()).strip(".! ")
+            if key in seen_memory_texts:
+                continue
+            seen_memory_texts.add(key)
+            memories.append({"text": text_value, "type": row.memory_type})
+        facts.memories = memories
 
     return facts
 

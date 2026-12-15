@@ -1,0 +1,271 @@
+{
+  "base": "http://127.0.0.1:8770",
+  "routes": {
+    "/": {
+      "clicks": 6,
+      "clicked": [
+        "summary:More controls",
+        "summary:View raw devices (66)",
+        ".period-btn:7 days",
+        ".period-btn:30 days",
+        ".period-btn:90 days",
+        ".period-btn:12 months"
+      ],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/library": {
+      "clicks": 2,
+      "clicked": [
+        "summary:Sort & filter\nCustom order \u00b7 All playlis",
+        "summary:Filter tracks\nNo filters applied"
+      ],
+      "errors": [],
+      "library_search_url": "http://127.0.0.1:8770/library?q=rock&sort=custom&filter=all",
+      "library_search_results": 17,
+      "library_pager_after_search": 0,
+      "playlist_detail_url": "http://127.0.0.1:8770/playlist/472",
+      "playlist_detail_title": "ROCK \u2014 Playlist \u2014 Spotify AI Analytics",
+      "playlist_detail_ok": true,
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/insights": {
+      "clicks": 8,
+      "clicked": [
+        "summary:Top artists\n10 shown",
+        "summary:Top songs\n10 shown",
+        "summary:Top genres\n20 shown",
+        ".period-btn:7 days",
+        ".period-btn:30 days",
+        ".period-btn:90 days",
+        ".period-btn:12 months",
+        ".period-btn:All time"
+      ],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/year-in-review": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/explore": {
+      "clicks": 5,
+      "clicked": [
+        ".period-btn:7 days",
+        ".period-btn:30 days",
+        ".period-btn:90 days",
+        ".period-btn:12 months",
+        ".period-btn:All time"
+      ],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/visualizer": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/history": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/time-machine": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "time_machine_buttons": 425,
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/discover": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/recommend": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "recommend_sliders": 6,
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/cultural": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/quiz": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "quiz_advanced": true,
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/memory": {
+      "clicks": 14,
+      "clicked": [
+        ".period-btn:Unified Timeline",
+        ".period-btn:Hindsight Insights",
+        ".period-btn:Raw Memory Vault",
+        ".period-btn:All",
+        ".period-btn:Behavioral",
+        ".period-btn:Observations",
+        ".period-btn:Preferences",
+        ".period-btn:Retired\n(0)",
+        ".mem-tabs a, .mem-subnav a, .segmented a:Unified Timeline",
+        ".mem-tabs a, .mem-subnav a, .segmented a:Hindsight Insights",
+        ".mem-tabs a, .mem-subnav a, .segmented a:Raw Memory Vault",
+        ".mem-tabs a, .mem-subnav a, .segmented a:All",
+        ".mem-tabs a, .mem-subnav a, .segmented a:Behavioral",
+        ".mem-tabs a, .mem-subnav a, .segmented a:Observations"
+      ],
+      "errors": [],
+      "memory_tabs": 0,
+      "memory_graph_present": 0,
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/compatibility": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/system-status": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/digest": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/jobs": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/settings": {
+      "clicks": 7,
+      "clicked": [
+        "[data-settings-subnav] a:Models",
+        "[data-settings-subnav] a:Ingest",
+        "[data-settings-subnav] a:Spotify",
+        "[data-settings-subnav] a:Memory",
+        "[data-settings-subnav] a:Appearance",
+        "[data-settings-subnav] a:Debug",
+        "[data-settings-subnav] a:Keys"
+      ],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/track/1": {
+      "clicks": 0,
+      "clicked": [],
+      "errors": [],
+      "lyrics_mode_toggled": true,
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    },
+    "/artist/1": {
+      "clicks": 5,
+      "clicked": [
+        ".period-btn:7 days",
+        ".period-btn:30 days",
+        ".period-btn:90 days",
+        ".period-btn:12 months",
+        ".period-btn:All time"
+      ],
+      "errors": [],
+      "console": [],
+      "page_errors": [],
+      "http_errors": [],
+      "failed": [],
+      "ok": true
+    }
+  }
+}

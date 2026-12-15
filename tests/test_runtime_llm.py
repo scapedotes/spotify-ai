@@ -23,6 +23,7 @@ def settings(tmp_path, monkeypatch) -> Settings:
     """Settings pointed at a throwaway runtime dir so real state is untouched."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("NINEROUTER_API_KEY", raising=False)
@@ -511,9 +512,12 @@ class TestModelsEndpointAndProviders:
         assert spec["default_base_url"] == "https://api.deepseek.com/v1"
         assert spec["default_model"] == "deepseek-chat"
 
-    def test_litellm_default_base_url_port_4000(self) -> None:
-        spec = runtime_llm.PROVIDERS["litellm"]
-        assert spec["default_base_url"] == "http://127.0.0.1:4000/v1"
+    def test_litellm_default_base_url_port_4000(self, monkeypatch) -> None:
+        # The default is only observable with the operator's overrides cleared;
+        # .env may legitimately point the gateway at another port.
+        monkeypatch.delenv("LITELLM_BASE_URL", raising=False)
+        monkeypatch.delenv("LLM_ENDPOINT", raising=False)
+        assert runtime_llm._litellm_base_url() == "http://127.0.0.1:4000/v1"
 
     def test_get_api_models_returns_all_five_providers(
         self, client: TestClient

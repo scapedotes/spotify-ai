@@ -80,6 +80,70 @@
     font-size: var(--font-size-lg);
     line-height: 1;
   }
+
+  .discover-liked {
+    margin-top: var(--space-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+  .discover-liked-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-sm);
+  }
+  .discover-liked-all {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: var(--space-2xs);
+    font-size: var(--font-size-xs);
+    color: var(--color-accent);
+    text-decoration: none;
+  }
+  .discover-liked-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3xs);
+  }
+  .discover-liked-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-card);
+    text-decoration: none;
+  }
+  .discover-liked-row:hover { background: var(--color-surface-card-hover); }
+  .discover-liked-meta { display: flex; flex-direction: column; min-inline-size: 0; }
+  .discover-liked-name {
+    color: var(--color-text);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .discover-liked-sub {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-xs);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .discover-liked-time {
+    flex: 0 0 auto;
+    color: var(--color-text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+  }
+  .discover-liked-empty { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 </style>
 
 <header class="page-header">
@@ -105,4 +169,18 @@
   </a>
   {% endfor %}
 </div>
+
+{# Liked Songs rail. The hub itself stays data-free; this section asks the
+   fragment route for the newest saves once the page is up. #}
+<section class="discover-liked" aria-labelledby="discover-liked-title" data-testid="discover-liked">
+  <div class="discover-liked-head">
+    <h2 class="ui-card-title" id="discover-liked-title">Liked songs</h2>
+    <a class="discover-liked-all" href="/library">Open library</a>
+  </div>
+  <div id="discover-liked-body" data-testid="discover-liked-body"
+       hx-get="/discover/liked" hx-trigger="load" hx-swap="innerHTML" hx-target="this">
+    <p class="discover-liked-empty">Loading your newest Liked Songs…</p>
+  </div>
+</section>
+
 {% endblock %}

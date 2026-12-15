@@ -1606,11 +1606,40 @@ async def page_library(
     base_params: dict[str, str] = {"sort": state["sort"], "filter": state["filter"]}
     if term:
         base_params["q"] = term
+    # Paginate the grid server-side: the owner's library holds >1,100 playlists,
+    # and rendering every card at once made /library a 2 MB document with
+    # thousands of controls.  Page state is in the URL like every other filter.
+    page_size = 60
+    all_cards = list(getattr(grid, "cards", []) or [])
+    pages = max(1, (len(all_cards) + page_size - 1) // page_size)
+    try:
+        page = max(1, int(request.query_params.get("page", "1")))
+    except TypeError, ValueError:
+        page = 1
+    page = min(page, pages)
+    visible_cards = all_cards[(page - 1) * page_size : page * page_size]
+
+    def _page_url(target: int) -> str:
+        items = [
+            (key, value)
+            for key, value in request.query_params.multi_items()
+            if key != "page"
+        ]
+        if target > 1:
+            items.append(("page", str(target)))
+        return "/library" + (f"?{urlencode(items)}" if items else "")
+
     return _render(
         request,
         "library.html",
         {
             "grid": grid,
+            "visible_cards": visible_cards,
+            "page": page,
+            "pages": pages,
+            "page_size": page_size,
+            "prev_page_url": _page_url(page - 1) if page > 1 else None,
+            "next_page_url": _page_url(page + 1) if page < pages else None,
             **state,
             **track_filter_context(
                 filters,
@@ -2231,6 +2260,30 @@ async def page_discover(request: Request) -> HTMLResponse:
             "hub_title": HUB_TITLE,
             "hub_subtitle": HUB_SUBTITLE,
         },
+    )
+
+
+@router.get(f"{HUB_PATH}/liked", response_class=HTMLResponse, include_in_schema=False)
+async def fragment_discover_liked(
+    request: Request, service: AnalyticsService = ServiceDep
+) -> HTMLResponse:
+    """The hub's Liked Songs rail, fetched by HTMX after the hub renders.
+
+    Keeping this on its own fragment route is deliberate: the hub itself stays
+    dependency-free (the "no service, no prior selection" contract that
+    ``tests/test_discovery_hub.py`` pins), while the rail still shows the
+    owner's newest saves without opening the library.
+    """
+    liked = await _safe(
+        request,
+        lambda: service.liked_tracks(limit=12),
+        [],
+        what="liked_tracks",
+    )
+    return _render(
+        request,
+        "partials/_discover_liked.html",
+        {"liked_tracks": liked or []},
     )
 
 

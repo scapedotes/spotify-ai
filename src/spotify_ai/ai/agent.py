@@ -12,14 +12,18 @@ legacy ``IntentClassifier`` + single-handler pipeline.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
+import time
 from datetime import UTC, datetime
 from typing import Any, Awaitable, Callable
 
 import httpx
 from sqlalchemy import text
 
+from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.handlers import HandlerResult, Intent
 from spotify_ai.ai.handlers.playback_handler import PlaybackHandler, owner_access
 from spotify_ai.ai.handlers.playlist_handler import (
@@ -36,6 +40,7 @@ from spotify_ai.db.session import async_session_factory
 from spotify_ai.services import playlist_creation
 from spotify_ai.services.spotify_rate_limit import (
     get_cached_search,
+    parse_retry_after,
     set_cached_search,
     spotify_request_async,
 )
@@ -305,7 +310,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["navigate", "adjust_recommend", "seed_track_lookup", "set_theme"],
+                    "enum": [
+                        "navigate",
+                        "adjust_recommend",
+                        "seed_track_lookup",
+                        "set_theme",
+                    ],
                 },
                 "route": {
                     "type": "string",
@@ -332,7 +342,194 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "required": ["action"],
         },
     },
+    {
+        "name": "query_database_sql",
+        "description": (
+            "Developer mode: run ONE read-only SQL statement against the app's "
+            "PostgreSQL (listening_history, saved_tracks, tracks, artists, albums, "
+            "user_playlists, playlist_tracks, track_features, memory tables). "
+            "SELECT/WITH only; results are capped. Use this for exact counts, "
+            "joins and anything the canned queries cannot express."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "sql": {
+                    "type": "string",
+                    "description": "A single SELECT or WITH statement.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 100,
+                    "minimum": 1,
+                    "maximum": 200,
+                },
+            },
+            "required": ["sql"],
+        },
+    },
+    {
+        "name": "spotify_api_get",
+        "description": (
+            "Developer mode: real-time Spotify Web API GET with the owner's "
+            "token (e.g. /v1/me/player, /v1/me/tracks, /v1/me/top/artists, "
+            "/v1/search, /v1/artists/{id}/albums). Read-only."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "API path starting with /v1/.",
+                },
+                "params": {
+                    "type": "object",
+                    "description": "Optional query parameters (limit, offset, q, type, time_range, ...).",
+                    "additionalProperties": {"type": "string"},
+                },
+            },
+            "required": ["path"],
+        },
+    },
 ]
+
+
+#: Compact schema anchors for ``query_database_sql``.  Fed into the system
+#: prompt so the planner's first SQL is right and it does not burn steps
+#: introspecting ``information_schema`` (column names included verbatim).
+_SCHEMA_BRIEF = """
+Database schema anchors (PostgreSQL; use these exact names — do NOT query information_schema to discover columns):
+- listening_history(ts timestamptz, track_id int, ms_played int, skipped boolean, platform varchar, reason_start varchar, reason_end varchar, conn_country char(2), shuffle boolean, offline boolean) — ~281K rows, partitioned by ts year; filter with ts (e.g. ts >= '2025-01-01').
+- tracks(id int, name varchar, spotify_uri text, artist_id int, album_id int, lyrical_sentiment_score float, cultural_relevance_tags jsonb, album_completion_rate float, historical_skip_ratio float)
+- artists(id int, name varchar, spotify_uri text)
+- albums(id int, name varchar, spotify_uri text)
+- track_features(track_id int, danceability, energy, loudness, speechiness, acousticness, instrumentalness, liveness, valence, tempo, key, mode, time_signature, duration_ms)
+- saved_tracks(track_id int, added_at timestamptz)
+- user_playlists(id int, spotify_id text, name varchar, description text, track_count int, last_modified timestamptz)
+- playlist_tracks(playlist_id int, track_id int)
+- Views: daily_listening(day date, plays int, hours_listened float, unique_tracks int, skip_rate float); artist_affinity(name text, plays int, total_ms bigint, skip_rate float, days_listened int); hourly_patterns(hour int, plays int, avg_play_ms float, skip_rate float); platform_usage(platform varchar, plays int, hours float, active_days int)
+- Joins: listening_history.track_id = tracks.id; tracks.artist_id = artists.id; tracks.album_id = albums.id; track_features.track_id = tracks.id; playlist_tracks.playlist_id = user_playlists.id; playlist_tracks.track_id = tracks.id; saved_tracks.track_id = tracks.id.
+- ms_played / 3600000.0 = hours; ms_played > 30000 counts a meaningful play. Prefer the views for aggregate questions. LIMIT results. Never re-run SQL you already ran this turn.
+"""
+
+#: DeepSeek occasionally leaks its tool-call syntax as plain text.  These are
+#: the marker variants seen in the wild (fullwidth and ASCII pipes).  Raw
+#: markup must never reach the user or the stored transcript.
+_DSML_MARKERS = (
+    "<｜DSML｜",
+    "<|DSML|>",
+    "<|DSML｜",
+    "<｜DSML|",
+    "<｜tool_call｜",
+    "<|tool_call|>",
+)
+
+_DSML_INVOKE_RE = re.compile(
+    r"<[｜|]\s*DSML\s*[｜|]\s*invoke\b[^>]*?name\s*=\s*[\"']([^\"']+)[\"'][^>]*>"
+    r"(.*?)"
+    r"</\s*[｜|]\s*DSML\s*[｜|]\s*invoke\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+_DSML_PARAM_RE = re.compile(
+    r"<[｜|]\s*DSML\s*[｜|]\s*parameter\b[^>]*?name\s*=\s*[\"']([^\"']+)[\"'][^>]*>"
+    r"(.*?)"
+    r"</\s*[｜|]\s*DSML\s*[｜|]\s*parameter\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+_DSML_STRAY_TAG_RE = re.compile(r"<[｜|][^>\n]{0,80}[｜|]>")
+
+
+def _has_dsml_markup(text: Any) -> bool:
+    """True when *text* contains leaked DSML/tool-call markup."""
+    return isinstance(text, str) and any(marker in text for marker in _DSML_MARKERS)
+
+
+def _strip_dsml_markup(text: Any) -> Any:
+    """Remove leaked DSML markup, keeping any legitimate prose around it."""
+    if not isinstance(text, str):
+        return text
+    if not text:
+        return ""
+    cleaned = _DSML_INVOKE_RE.sub("", text)
+    cleaned = _DSML_PARAM_RE.sub("", cleaned)
+    cleaned = _DSML_STRAY_TAG_RE.sub("", cleaned)
+    for marker in _DSML_MARKERS:
+        idx = cleaned.find(marker)
+        if idx != -1:
+            cleaned = cleaned[:idx]
+    return cleaned.strip()
+
+
+def _parse_dsml_tool_calls(text: str | None) -> list[ToolCall]:
+    """Recover ``ToolCall`` objects from DSML ``invoke``/``parameter`` blocks."""
+    if not text:
+        return []
+    calls: list[ToolCall] = []
+    for idx, match in enumerate(_DSML_INVOKE_RE.finditer(text)):
+        name = (match.group(1) or "").strip()
+        if not name:
+            continue
+        args: dict[str, Any] = {}
+        for param in _DSML_PARAM_RE.finditer(match.group(2) or ""):
+            key = (param.group(1) or "").strip()
+            raw_value = (param.group(2) or "").strip()
+            if not key:
+                continue
+            value: Any = raw_value
+            if raw_value[:1] in "{[":
+                try:
+                    value = json.loads(raw_value)
+                except json.JSONDecodeError:
+                    value = raw_value
+            elif raw_value.lower() in ("true", "false"):
+                value = raw_value.lower() == "true"
+            args[key] = value
+        calls.append(ToolCall(id=f"dsml_call_{idx}", name=name, input=args))
+    return calls
+
+
+class _DsmlTextGate:
+    """Hold back streamed text that could be the start of leaked DSML markup.
+
+    Prose flows through immediately; a few trailing characters that might be a
+    marker prefix are held until the next delta disambiguates them.  Once a
+    marker is seen the gate blocks the rest of the step so raw markup never
+    reaches the SSE sink.
+    """
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self.blocked = False
+
+    def feed(self, piece: str) -> str:
+        if not piece or self.blocked:
+            return ""
+        self._buf += piece
+        hits = [self._buf.find(m) for m in _DSML_MARKERS if m in self._buf]
+        if hits:
+            out = self._buf[: min(hits)]
+            self._buf = ""
+            self.blocked = True
+            return out
+        keep = 0
+        for marker in _DSML_MARKERS:
+            upper = min(len(marker), len(self._buf))
+            for length in range(upper, 0, -1):
+                if self._buf.endswith(marker[:length]):
+                    keep = max(keep, length)
+                    break
+        if keep:
+            out, self._buf = self._buf[:-keep], self._buf[-keep:]
+        else:
+            out, self._buf = self._buf, ""
+        return out
+
+    def flush(self) -> str:
+        if self.blocked:
+            self._buf = ""
+            return ""
+        out, self._buf = self._buf, ""
+        return out
 
 
 def _extract_track_id(value: str | None) -> str:
@@ -433,7 +630,9 @@ async def _spotify_search(
     cache_key = f"agent_search:{query.strip().lower()}:{min(max(limit, 1), 20)}"
     cached = get_cached_search(cache_key)
     if isinstance(cached, list):
-        return [dict(item, liked=(item.get("spotify_id") in liked_ids)) for item in cached]
+        return [
+            dict(item, liked=(item.get("spotify_id") in liked_ids)) for item in cached
+        ]
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await spotify_request_async(
@@ -484,15 +683,23 @@ class ToolCallingAgent:
         *,
         context: list[dict[str, Any]] | None = None,
         session_id: str = "default",
+        on_text: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[Intent, HandlerResult]:
-        """Execute a full tool-calling turn and return ``(Intent, HandlerResult)``."""
+        """Execute a full tool-calling turn and return ``(Intent, HandlerResult)``.
+
+        ``on_text`` (optional async sink) receives live answer-text deltas from
+        the model while the final step streams.  When it is provided the first
+        LLM call asks the rail for a streaming completion; a rail that cannot
+        stream falls back to non-streaming inside the client, in which case the
+        sink simply sees no deltas.
+        """
         history: list[dict[str, Any]] = list(context or [])
         system_messages = [
             m["content"]
             for m in history
             if m.get("role") == "system" and m.get("content")
         ]
-        system_prompt = _AGENT_SYSTEM_PROMPT
+        system_prompt = _AGENT_SYSTEM_PROMPT + "\n" + _SCHEMA_BRIEF
         if system_messages:
             system_prompt += "\n\nRecalled user context:\n" + "\n\n".join(
                 system_messages
@@ -513,23 +720,90 @@ class ToolCallingAgent:
             "intents_seen": [],
             "verified_tracks_by_uri": {},
             "verified_tracks_by_key": {},
+            "sql_cache": {},
         }
 
         final_text = ""
+        dsml_retries = 0
         for _step in range(self.max_steps):
+            gate = _DsmlTextGate() if on_text is not None else None
+
+            async def _emit_text(piece: str) -> None:
+                if not piece or on_text is None:
+                    return
+                forwarded = gate.feed(piece) if gate is not None else piece
+                if forwarded:
+                    await on_text(forwarded)
+
+            stream_kwargs: dict[str, Any] = (
+                {"stream": True, "on_text": _emit_text} if on_text is not None else {}
+            )
             response = await self.llm.invoke_with_tools(
                 system_prompt,
                 convo_messages,
                 TOOL_SCHEMAS,
                 max_tokens=2048,
+                **stream_kwargs,
             )
+            if gate is not None:
+                tail = gate.flush()
+                if tail and on_text is not None:
+                    await on_text(tail)
+
+            raw_text = response.text or ""
+            if not response.tool_calls and _has_dsml_markup(raw_text):
+                leaked_calls = _parse_dsml_tool_calls(raw_text)
+                cleaned = _strip_dsml_markup(raw_text)
+                if leaked_calls:
+                    logger.info(
+                        "Recovered %d tool call(s) from leaked DSML markup",
+                        len(leaked_calls),
+                    )
+                    response = LLMResponse(
+                        text=cleaned,
+                        tool_calls=leaked_calls,
+                        stop_reason=response.stop_reason,
+                        usage=response.usage,
+                    )
+                elif dsml_retries < 1:
+                    dsml_retries += 1
+                    logger.warning(
+                        "Model emitted raw DSML markup as text; re-driving the step once"
+                    )
+                    convo_messages.append(
+                        {
+                            "role": "assistant",
+                            "content": cleaned or "(tool call markup)",
+                        }
+                    )
+                    convo_messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Do not write tool-call markup in your reply. Call the "
+                                "tool through the provided function tool schema, or "
+                                "answer the user in plain prose."
+                            ),
+                        }
+                    )
+                    continue
+                else:
+                    response = LLMResponse(
+                        text=cleaned,
+                        tool_calls=[],
+                        stop_reason=response.stop_reason,
+                        usage=response.usage,
+                    )
+
             if not response.tool_calls:
                 final_text = (response.text or "").strip()
                 break
 
             assistant_blocks: list[dict[str, Any]] = []
             if response.text:
-                assistant_blocks.append({"type": "text", "text": response.text})
+                assistant_blocks.append(
+                    {"type": "text", "text": _strip_dsml_markup(response.text)}
+                )
             for tc in response.tool_calls:
                 assistant_blocks.append(
                     {
@@ -556,11 +830,12 @@ class ToolCallingAgent:
             convo_messages.append({"role": "user", "content": tool_results_blocks})
 
         if not final_text:
-            final_text = await self.llm.invoke(
+            fallback_text = await self.llm.invoke(
                 system_prompt,
                 convo_messages,
                 max_tokens=1536,
             )
+            final_text = _strip_dsml_markup(fallback_text)
 
         intent = self._resolve_intent(state["intents_seen"])
         ordered = [
@@ -630,7 +905,11 @@ class ToolCallingAgent:
 
     @staticmethod
     async def _async_add_playlist_tracks(
-        token: str, playlist_id: str, uris: list[str]
+        token: str,
+        playlist_id: str,
+        uris: list[str],
+        *,
+        retry_budget_s: float = 15.0,
     ) -> bool:
         if not uris:
             return True
@@ -639,12 +918,33 @@ class ToolCallingAgent:
             "Content-Type": "application/json",
         }
         url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        deadline = time.monotonic() + retry_budget_s
         async with httpx.AsyncClient(timeout=20.0) as client:
+            is_mock = isinstance(
+                getattr(client, "_transport", None), httpx.MockTransport
+            )
             for i in range(0, len(uris), 100):
-                resp = await spotify_request_async(
-                    client, "POST", url, headers=headers, json={"uris": uris[i : i + 100]}
-                )
-                if resp.status_code not in (200, 201):
+                chunk = uris[i : i + 100]
+                for attempt in range(3):
+                    resp = await spotify_request_async(
+                        client, "POST", url, headers=headers, json={"uris": chunk}
+                    )
+                    if resp.status_code in (200, 201):
+                        break
+                    if resp.status_code == 429 and attempt < 2:
+                        wait_s = parse_retry_after(resp, attempt + 2)
+                        remaining = deadline - time.monotonic()
+                        if wait_s <= min(remaining, 30.0):
+                            logger.warning(
+                                "Spotify 429 adding tracks to playlist %s — waiting "
+                                "%.1fs and retrying (attempt %d/3)",
+                                playlist_id,
+                                wait_s,
+                                attempt + 2,
+                            )
+                            await resp.aclose()
+                            await asyncio.sleep(0.01 if is_mock else wait_s + 0.3)
+                            continue
                     logger.warning(
                         "Failed adding tracks to playlist %s: HTTP %s",
                         playlist_id,
@@ -729,6 +1029,8 @@ class ToolCallingAgent:
             "control_playback": self._tool_control_playback,
             "toggle_liked_song": self._tool_toggle_liked_song,
             "orchestrate_app": self._tool_orchestrate_app,
+            "query_database_sql": self._tool_query_database_sql,
+            "spotify_api_get": self._tool_spotify_api_get,
         }
         handler = dispatch.get(name)
         if handler is None:
@@ -737,6 +1039,117 @@ class ToolCallingAgent:
             return await handler(args, state)
         except Exception as exc:  # noqa: BLE001 — tool error feeds back into ReAct loop cleanly
             logger.warning("Agent tool %s failed: %s", name, exc)
+            return {"error": f"{type(exc).__name__}: {exc}"}
+
+    async def _tool_query_database_sql(
+        self, args: dict[str, Any], state: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Developer mode: one read-only SQL statement, hard-capped.
+
+        The guard is deliberately conservative — a single SELECT/WITH, no
+        statement separator, wrapped so the model's own ORDER BY still works
+        but the row count is bounded by the server, never by the model.
+        """
+        state["intents_seen"].append(Intent.QUERY_DB)
+        sql = str(args.get("sql") or "").strip()
+        if not sql:
+            return {"error": "sql is required"}
+        stripped = sql.rstrip().rstrip(";").strip()
+        low = stripped.lower()
+        if not (low.startswith("select") or low.startswith("with")):
+            return {"error": "read-only: only SELECT or WITH statements are allowed"}
+        if ";" in stripped:
+            return {"error": "read-only: one statement per call"}
+        if any(
+            token in low
+            for token in (
+                " insert ",
+                " update ",
+                " delete ",
+                " drop ",
+                " alter ",
+                " create ",
+                " grant ",
+                " revoke ",
+                " truncate ",
+                " copy ",
+                " pg_sleep",
+                " nextval",
+                " set_config",
+                " pg_read_file",
+                " lo_import",
+                " dblink",
+            )
+        ):
+            return {"error": "read-only: write/DDL/side-effect keywords are refused"}
+        # Credentials live in their own tables; a data question never needs
+        # them, and a prompt-injected listening row must not be able to read
+        # them back into a reply.
+        blocked_tables = (
+            "spotify_tokens",
+            "appwrite",
+            "credential",
+            "api_key",
+            "secret",
+            "password",
+        )
+        if any(name in low for name in blocked_tables):
+            return {"error": "read-only: credential/secret tables are not queryable"}
+        cache = state.setdefault("sql_cache", {})
+        cache_key = " ".join(stripped.split()).lower()
+        if cache_key in cache:
+            cached = dict(cache[cache_key])
+            cached["note"] = (
+                "Identical SQL already ran earlier this turn — these are the same "
+                "rows; do not re-run it."
+            )
+            return cached
+        limit = min(max(int(args.get("limit") or 100), 1), 200)
+        try:
+            async with async_session_factory() as session:
+                await session.execute(text("SET TRANSACTION READ ONLY"))
+                await session.execute(text("SET LOCAL statement_timeout = '5000'"))
+                result = await session.execute(
+                    text(f"SELECT * FROM ({stripped}) AS dev_query LIMIT {limit}")
+                )
+                rows = [dict(row) for row in result.mappings().all()]
+        except Exception as exc:  # noqa: BLE001 — surfaced to the model verbatim
+            return {"error": f"{type(exc).__name__}: {exc}"}
+        payload = {"count": len(rows), "limit": limit, "rows": rows}
+        cache[cache_key] = payload
+        return payload
+
+    async def _tool_spotify_api_get(
+        self, args: dict[str, Any], state: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Developer mode: live Spotify Web API GET (read-only)."""
+        state["intents_seen"].append(Intent.RECOMMEND)
+        path = str(args.get("path") or "").strip()
+        if not path.startswith("/v1/") or "://" in path:
+            return {"error": "path must be a Spotify Web API path starting with /v1/"}
+        params = args.get("params") or {}
+        if not isinstance(params, dict):
+            params = {}
+        access = await owner_access()
+        if not access.token:
+            return {
+                "error": "spotify_not_connected",
+                "recovery": "Connect Spotify in Settings.",
+            }
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.get(
+                    f"https://api.spotify.com{path}",
+                    headers={"Authorization": f"Bearer {access.token}"},
+                    params={str(k): str(v) for k, v in params.items()},
+                )
+                body: Any
+                try:
+                    body = resp.json()
+                except Exception:
+                    body = resp.text[:2000]
+                return {"status": resp.status_code, "ok": resp.is_success, "data": body}
+        except httpx.HTTPError as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
     async def _tool_recall_memory(
@@ -1203,7 +1616,12 @@ class ToolCallingAgent:
                     "detail": f"Reordered playlist {pid} (moved {rl} track(s) from #{rs + 1} before #{ib + 1})."
                     if reordered
                     else f"Could not reorder playlist {pid}.",
-                    "state": {"available": True, "is_playing": False, "device": None, "track": None},
+                    "state": {
+                        "available": True,
+                        "is_playing": False,
+                        "device": None,
+                        "track": None,
+                    },
                 },
             )
             return {
@@ -1261,7 +1679,12 @@ class ToolCallingAgent:
                     "detail": f"Added {len(uris)} track(s) to playlist {pid}."
                     if added
                     else f"Failed adding tracks to playlist {pid}.",
-                    "state": {"available": True, "is_playing": False, "device": None, "track": None},
+                    "state": {
+                        "available": True,
+                        "is_playing": False,
+                        "device": None,
+                        "track": None,
+                    },
                 },
             )
             return {
@@ -1284,7 +1707,12 @@ class ToolCallingAgent:
                     "detail": f"Removed {len(uris)} track(s) from playlist {pid}."
                     if removed
                     else f"Failed removing tracks from playlist {pid}.",
-                    "state": {"available": True, "is_playing": False, "device": None, "track": None},
+                    "state": {
+                        "available": True,
+                        "is_playing": False,
+                        "device": None,
+                        "track": None,
+                    },
                 },
             )
             return {
@@ -1306,8 +1734,38 @@ class ToolCallingAgent:
             track_uris=uris,
             is_public=False,
         )
+        partial_error: dict[str, Any] | None = None
+        partial_added = 0
         if not created.get("ok"):
-            return {"ok": False, "error": created.get("error")}
+            err = created.get("error")
+            err_dict = err if isinstance(err, dict) else {}
+            playlist_id = str(err_dict.get("playlist_id") or "").strip()
+            already_added = int(err_dict.get("added") or 0)
+            if not playlist_id:
+                return {"ok": False, "error": err}
+            # The playlist itself exists on Spotify; only the track-add step
+            # was rate-limited.  Spend a bounded retry window on the missing
+            # tracks before telling the model the write was partial.
+            remaining = uris[already_added:]
+            recovered = (
+                await self._async_add_playlist_tracks(
+                    access.token, playlist_id, remaining
+                )
+                if remaining
+                else True
+            )
+            if not recovered:
+                partial_error = err_dict
+                partial_added = already_added
+            created = {
+                "ok": True,
+                "id": playlist_id,
+                "uri": f"spotify:playlist:{playlist_id}",
+                "url": f"https://open.spotify.com/playlist/{playlist_id}",
+                "name": name,
+                "description": desc,
+                "track_count": len(uris) if recovered else already_added,
+            }
 
         written = [row for row in resolved if row.get("uri")]
         liked_ids = await _local_liked_ids()
@@ -1331,13 +1789,63 @@ class ToolCallingAgent:
 
         card = _card(
             ok=True,
-            name=created.get("name") or name,
-            description=created.get("description") or desc,
-            url=created.get("url"),
-            uri=created.get("uri"),
-            playlist_id=created.get("id"),
+            name=str(created.get("name") or name),
+            description=str(created.get("description") or desc),
+            url=str(created.get("url")) if created.get("url") else None,
+            uri=str(created.get("uri")) if created.get("uri") else None,
+            playlist_id=str(created.get("id")) if created.get("id") else None,
             tracks=card_tracks,
         )
+        if partial_error is not None:
+            reason = (
+                "rate_limited"
+                if partial_error.get("status") == 429
+                else str(partial_error.get("reason") or "spotify_status")
+            )
+            partial_tracks = card_tracks[:partial_added]
+            detail = (
+                f"Playlist created on Spotify, but only {partial_added} of {len(uris)} "
+                "tracks could be added before Spotify rate-limited the request. The "
+                "playlist exists and is shown; retry adding the remaining tracks shortly."
+            )
+            card = _card(
+                ok=partial_added > 0,
+                name=card["name"],
+                description=card["description"],
+                url=card.get("url"),
+                uri=card.get("uri"),
+                playlist_id=card.get("id"),
+                tracks=partial_tracks,
+                reason=reason,
+                detail=detail,
+            )
+            self._record_artifact(state, card)
+            return {
+                "ok": False,
+                "reason": reason,
+                "retryable": reason == "rate_limited",
+                "playlist_id": card.get("id"),
+                "added_count": partial_added,
+                "requested_count": len(uris),
+                "detail": detail,
+                "error": {
+                    "reason": reason,
+                    "status": partial_error.get("status"),
+                    "retry_after_s": partial_error.get("retry_after_s"),
+                    "playlist_id": card.get("id"),
+                    "added": partial_added,
+                },
+                "playlist": {
+                    "id": card.get("id"),
+                    "name": card["name"],
+                    "url": card.get("url"),
+                    "track_count": partial_added,
+                    "tracks": [
+                        {"name": t["name"], "artist": t["artist"], "uri": t["uri"]}
+                        for t in partial_tracks
+                    ],
+                },
+            }
         self._record_artifact(state, card)
 
         if self.memory_store is not None:
@@ -1412,7 +1920,9 @@ class ToolCallingAgent:
             "reason": res.context.get("reason"),
             "detail": res.context.get("detail") or res.answer,
             "state": res.context.get("state"),
-            "devices": (res.artifact or {}).get("devices") if isinstance(res.artifact, dict) else None,
+            "devices": (res.artifact or {}).get("devices")
+            if isinstance(res.artifact, dict)
+            else None,
         }
 
     async def _tool_toggle_liked_song(
@@ -1499,8 +2009,16 @@ class ToolCallingAgent:
         if action == "navigate":
             route = str(args.get("route") or "/").strip()
             if route not in allowed_routes:
-                return {"ok": False, "error": f"Route '{route}' is not a valid SpotRecap destination."}
-            payload = {"ok": True, "action": "navigate", "route": route, "label": f"Open {route}"}
+                return {
+                    "ok": False,
+                    "error": f"Route '{route}' is not a valid SpotRecap destination.",
+                }
+            payload = {
+                "ok": True,
+                "action": "navigate",
+                "route": route,
+                "label": f"Open {route}",
+            }
         elif action == "adjust_recommend":
             novelty = max(0, min(100, int(args.get("novelty", 50))))
             diversity = max(0, min(100, int(args.get("diversity", 50))))
@@ -1516,8 +2034,12 @@ class ToolCallingAgent:
         elif action == "seed_track_lookup":
             seed = str(args.get("seed_query") or "").strip()
             if not seed:
-                return {"ok": False, "error": "seed_query is required for seed_track_lookup"}
+                return {
+                    "ok": False,
+                    "error": "seed_query is required for seed_track_lookup",
+                }
             from urllib.parse import quote
+
             url = f"/recommend?seed={quote(seed)}"
             payload = {
                 "ok": True,
@@ -1538,7 +2060,10 @@ class ToolCallingAgent:
                 "label": f"Switch to {theme} theme",
             }
         else:
-            return {"ok": False, "error": f"Unsupported orchestrate_app action: {action}"}
+            return {
+                "ok": False,
+                "error": f"Unsupported orchestrate_app action: {action}",
+            }
 
         self._record_artifact(state, {"type": "app_action", **payload})
         return payload

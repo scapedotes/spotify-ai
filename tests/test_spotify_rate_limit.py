@@ -39,13 +39,17 @@ async def test_create_playlist_recovers_from_429_when_adding_tracks() -> None:
                     "id": "2iwiFY46rvPnNiEbkLnb80",
                     "uri": "spotify:playlist:2iwiFY46rvPnNiEbkLnb80",
                     "name": "Late Night Mix",
-                    "external_urls": {"spotify": "https://open.spotify.com/playlist/2iwiFY46rvPnNiEbkLnb80"},
+                    "external_urls": {
+                        "spotify": "https://open.spotify.com/playlist/2iwiFY46rvPnNiEbkLnb80"
+                    },
                 },
             )
         if request.url.path.endswith("/playlists/2iwiFY46rvPnNiEbkLnb80/tracks"):
             track_add_attempts += 1
             if track_add_attempts == 1:
-                return httpx.Response(429, headers={"Retry-After": "1"}, json={"error": {"status": 429}})
+                return httpx.Response(
+                    429, headers={"Retry-After": "1"}, json={"error": {"status": 429}}
+                )
             return httpx.Response(201, json={"snapshot_id": "snap1"})
         return httpx.Response(404)
 
@@ -78,11 +82,15 @@ async def test_rate_limit_fast_fails_on_quota_exceeded_or_huge_retry_after() -> 
         return httpx.Response(429, headers={"Retry-After": "3600"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        r_quota = await spotify_request_async(client, "GET", "https://api.spotify.com/v1/quota")
+        r_quota = await spotify_request_async(
+            client, "GET", "https://api.spotify.com/v1/quota"
+        )
         assert r_quota.status_code == 429
         assert calls == 1
 
-        r_long = await spotify_request_async(client, "GET", "https://api.spotify.com/v1/long", max_wait_s=15.0)
+        r_long = await spotify_request_async(
+            client, "GET", "https://api.spotify.com/v1/long", max_wait_s=15.0
+        )
         assert r_long.status_code == 429
         assert calls == 2
 

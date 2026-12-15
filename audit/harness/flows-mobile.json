@@ -1,0 +1,110 @@
+{
+  "base": "http://127.0.0.1:8770",
+  "viewport": "mobile",
+  "checks": {
+    "chat_welcome_chips": {
+      "ok": true,
+      "detail": "['Find my top insights\\ninsights across moods, sessions and taste drift', 'Dig into Sparklehorse\\nyou played Sparklehorse 5 times in the last 30 days', 'Dig into LD\\nyou played LD 5 times in the last 30 days', 'Play history for Cow\\nyou played it 5 times in the last 30 days']"
+    },
+    "chat_refresh_changes_chips": {
+      "ok": true,
+      "detail": "{'before': ['Find my top insights\\ninsights across moods, sessions and taste drift', 'Dig into Sparklehorse\\nyou played Sparklehorse 5 times in the last 30 days', 'Dig into LD\\nyou played LD 5 times in the last 30 days', 'Play history for Cow\\nyou played it 5 times in the last 30 days'], 'after': ['Dig into Sparklehorse\\nyou played Sparklehorse 5 times in the last 30 days', 'Dig into LD\\nyou played LD 5 times in the last 30 days', 'Play history for Cow\\nyou played it 5 times in the last 30 days'"
+    },
+    "chat_suggestions_auto_rotate": {
+      "ok": true,
+      "detail": "{'before': ['Dig into Sparklehorse\\nyou played Sparklehorse 5 times in the last 30 days', 'Dig into LD\\nyou played LD 5 times in the last 30 days', 'Play history for Cow\\nyou played it 5 times in the last 30 days', 'Play history for Skeng Man (feat. Asap & Sj)\\nyou played it 4 times in the last 30 days'], 'after': ['Dig into LD\\nyou played LD 5 times in the last 30 days', 'Play history for Cow\\nyou played it 5 times in the last 30 days', 'Play history for Skeng Man (feat. Asap & Sj)\\nyou played "
+    },
+    "chat_turn_answer": {
+      "ok": true,
+      "detail": "11.2s"
+    },
+    "chat_followups_visible_after_turn": {
+      "ok": true,
+      "detail": "{'elapsed': 11.2, 'chips': ['Remember my taste', 'Check my Liked Songs', 'Find my top insights']}"
+    },
+    "chat_followups_refresh_changes": {
+      "ok": true,
+      "detail": "{'before': ['Remember my taste', 'Check my Liked Songs', 'Find my top insights'], 'after': ['Find my top insights', \"You told me: User's music taste shifted between 2022 and 2025 from jangly\u2026\", 'You told me: User listens to artists including The Smiths, Viagra Boys, BR\u2026']}"
+    },
+    "memory_add_appears": {
+      "ok": true,
+      "detail": "QA harness memory 1797319237"
+    },
+    "memory_add_category_preference": {
+      "ok": true,
+      "detail": ""
+    },
+    "chat_hindsight_graph_renders": {
+      "ok": true,
+      "detail": "nodes=1"
+    },
+    "chat_verbose-toggle_toggles": {
+      "ok": true,
+      "detail": "true"
+    },
+    "chat_focus-toggle_toggles": {
+      "ok": true,
+      "detail": "true"
+    },
+    "memory_hindsight_graph": {
+      "ok": true,
+      "detail": "nodes=270 meta=90 nodes \u00b7 170 links \u00b7 90 insights"
+    },
+    "discover_liked_rail": {
+      "ok": true,
+      "detail": "Liked songs\nOpen library\nMr. Brightside\nThe Killers \u00b7 Hot Fuss\n3:42\nOcean Rain\nEcho & the Bunnymen \u00b7 Ocean Rain (Expande"
+    },
+    "chat_sheet_opens": {
+      "ok": true,
+      "detail": ""
+    },
+    "chat_sheet_suggestions": {
+      "ok": true,
+      "detail": "['What I played on Saturday', 'Play history for Cow', 'Play history for Skeng Man (feat. Asap & Sj)']"
+    },
+    "chat_sheet_refresh_button": {
+      "ok": true,
+      "detail": "count=1"
+    },
+    "chat_sheet_followups_after_turn": {
+      "ok": true,
+      "detail": "1.0s"
+    },
+    "library_paginated": {
+      "ok": true,
+      "detail": "cards=60"
+    },
+    "library_pager_present": {
+      "ok": true,
+      "detail": "Page 1 of 19 \u00b7 showing 1\u201360 of 1113\nNext \u2192"
+    },
+    "library_page2": {
+      "ok": true,
+      "detail": "http://127.0.0.1:8770/library?page=2"
+    },
+    "no_console_errors": {
+      "ok": true,
+      "detail": "[]"
+    },
+    "no_page_errors": {
+      "ok": true,
+      "detail": "[]"
+    },
+    "no_failed_requests": {
+      "ok": true,
+      "detail": "[]"
+    }
+  },
+  "welcome_kinds": [
+    "top_artist",
+    "top_track",
+    "top_track",
+    "recent_play"
+  ],
+  "errors": {
+    "console": [],
+    "page": [],
+    "http": [],
+    "failed": []
+  }
+}

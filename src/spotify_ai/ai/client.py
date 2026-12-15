@@ -564,13 +564,20 @@ class LLMClient:
                 proxy provider supports tool use in this implementation).
         """
         kwargs.setdefault("thinking", {"type": "disabled"})
+        stream = bool(kwargs.pop("stream", False))
+        on_text = kwargs.pop("on_text", None)
         provider = self._rail_provider
 
         if self.rail == "chat" and provider == "openai_compatible":
             t0 = time.monotonic()
             compat = self._ensure_compat_client()
+            compat_kwargs = dict(kwargs)
+            if stream:
+                compat_kwargs["stream"] = True
+            if on_text is not None:
+                compat_kwargs["on_text"] = on_text
             result = await compat.invoke_with_tools(
-                system_prompt, messages, tools, max_tokens, **kwargs
+                system_prompt, messages, tools, max_tokens, **compat_kwargs
             )
             self._active_provider = compat._active_provider or "openai_compatible"
             self._active_model = compat._active_model or self.settings.llm_model
