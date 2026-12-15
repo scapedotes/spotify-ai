@@ -1109,6 +1109,7 @@
 
     function showError(message, retry) {
       if (!errorEl) return;
+      recordVerbose("error", String(message || "unknown error"));
       clearErrorLink();
       if (errorText) errorText.textContent = message;
       errorEl.hidden = false;

@@ -1715,18 +1715,25 @@ def build_suggestions(
     # ── Lead with the kinds this surface is for, then rotate ────────────
     # Pin live now_playing chips ahead of rotation so currently playing track
     # actions always surface immediately when Spotify Connect is active.
+    # Rotation happens *inside* each kind group: rotating the sorted list
+    # itself let low-priority feature/general chips jump ahead of the
+    # context-backed ones on every offset.
     now_playing_chips = [c for c in pool if c.get("kind") == "now_playing"]
     other_chips = [c for c in pool if c.get("kind") != "now_playing"]
     priority = SURFACE_PRIORITY.get(surface, SURFACE_PRIORITY["page"])
-    other_chips.sort(
-        key=lambda chip: (
-            priority.index(chip["kind"]) if chip["kind"] in priority else len(priority)
-        )
-    )
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for chip in other_chips:
+        groups.setdefault(str(chip.get("kind") or ""), []).append(chip)
+    ordered_kinds = [k for k in priority if k in groups] + [
+        k for k in groups if k not in priority
+    ]
+    rotated: list[dict[str, Any]] = []
+    for kind in ordered_kinds:
+        rotated.extend(_rotate(groups[kind], offset))
 
     pinned = now_playing_chips[: min(2, limit)]
     remaining = max(0, limit - len(pinned))
-    selected = pinned + _rotate(other_chips, offset)[:remaining]
+    selected = pinned + rotated[:remaining]
 
     # Top the list up — with honest general prompts, never with invented data.
     if len(selected) < limit:

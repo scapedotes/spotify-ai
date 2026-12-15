@@ -124,6 +124,19 @@ class TestTheBuilder:
         for invented in ("Taylor Swift", "Drake", "Beyoncé"):
             assert invented not in text
 
+    def test_rotation_keeps_the_surface_priority(self) -> None:
+        # Regression: rotating the already-sorted list let low-priority
+        # feature/general chips jump ahead of context-backed ones.
+        facts = _seeded_facts(
+            memories=[{"text": "Loves late-night ambient", "type": "preference"}]
+        )
+        for offset in range(16):
+            chips = build_suggestions(
+                facts, surface="context", limit=3, offset=offset
+            )
+            assert chips, offset
+            assert chips[0]["kind"] == "memory", (offset, chips[0])
+
     def test_a_top_artist_says_how_many_plays_produced_it(self) -> None:
         chips = build_suggestions(_seeded_facts(), surface="page", limit=8)
         artist = next(chip for chip in chips if chip["kind"] == "top_artist")
