@@ -6,6 +6,62 @@ what is still **unverified** — the third list is the one that keeps this hones
 
 ---
 
+## 2026-12-15 · Spotify playlists quota fixed with Personal-tier app rotation pool (`64aaa10`)
+
+**What changed.** CloakBrowser (owner profile) created five new Personal-tier
+apps in the Spotify developer dashboard: `Recap Rotator 1`–`Recap Rotator 5`
+(`08cec6c754744898acd726fab86e822a`, `3d23d60bbd6d41878dc376e750e58dfd`,
+`4940d230e14d42349b8bcd18049804af`, `f265809a63fb4afe9253f953a651f952`,
+`6f28b12b5e244c3ea9ccd8db9c5e313a`). Each has Website
+`https://spotrecap.com` and all five redirect URIs configured
+(`https://spotrecap.com/api/spotify/callback`,
+`https://spotrecap.cloud/api/spotify/callback`,
+`https://auth.lunaclone.me/callback`,
+`http://127.0.0.1:8765/api/spotify/callback`,
+`http://127.0.0.1:8770/api/spotify/callback`), and User Management was
+configured with the owner account. All five completed the PKCE OAuth flow and
+hold refresh tokens for the owner (stored mode-600 outside git); `Recap Rotator
+1` is the active app, with the other four configured as standby credentials.
+
+Switching to the new Personal tier surfaced the real breakage: new Personal
+apps reject the retired endpoints with `403 Forbidden`. Migrated every call
+site and test from `POST /users/{id}/playlists` → `POST /me/playlists`,
+`/playlists/{id}/tracks` → `/playlists/{id}/items` (and read the new `item`
+payload key), and library writes/contains from `/me/tracks` to
+`/me/library?uris=…` / `/me/library/contains?uris=…`; playlist unfollow uses
+`DELETE /me/library?uris=spotify:playlist:{id}`. Updated `ingest_service`,
+`playlist_creation`, `player_api`, `spotify_service`, `prompt_playlist`,
+`archive_automations`, `ai/agent`, `writeback/*`, `bulk_sync/*` and their
+tests.
+
+**Measured.** Targeted suites (`test_spotify_rate_limit`, `test_chat_tools`,
+`test_writeback`, `test_bulk_sync`, `test_player_api`, `test_ingest_service`,
+`test_ingest_truth`) → **352 passed**. Live playlist sync with the new app:
+`status=success, playlists=3, skipped_unchanged=3, quota_aborted=False` on
+local, onecom and AWS; the local full pass returned `playlists=1135` with no
+quota error. Playlist create + add item + read items verified against
+`/me/playlists` and `/playlists/{id}/items` (then removed from library).
+Cleanup removed old test playlists `3hZprZ7uA0hvaO7bsRjoo6`,
+`7sdA5dSvdGSRsHT1k3G2gC` and `0P8dlY9zwDPYwbd09eoIPf` via the new library
+endpoint. Deployed via the linked remote environments to:
+- WSL/`spotrecap.com` (`spotrecap-local.service`, `:8770`) — `.env` client id
+  updated, local `spotify_tokens` row replaced, `spotify_quota` pause cleared,
+  service restarted, `/health` 200, scopes 11/11 `source=database`.
+- onecom `spotrecap.cloud` (`spotify-ai.service`) — code fast-forwarded,
+  `.env`/DB token updated, quota rows cleared, restarted, `/health` 200.
+- AWS EC2 (`/opt/spotify-ai`, `spotify-ai:local` image) — `deploy/aws/deploy.sh`
+  rebuilt image, `/etc/spotify-ai/app.env` updated, RDS token updated and quota
+  rows cleared, container restarted healthy, `/health` 200 and live playlists
+  sync success.
+
+**Still open.** Appwrite project remains read-only (`402 team_read_only`) and
+the broker is retired in the 5447687 code; all hosts now use the Postgres
+`spotify_tokens` row. Spotify's Personal-tier docs state quota is account-level
+across Personal apps, so the four standby apps are credential redundancy rather
+than quota multiplication; no auto-rotation across them was wired.
+
+---
+
 ## 2026-12-15 · Spotify quota follow-up: why zero playlists still hit the limit
 
 **Dashboard evidence (CloakBrowser, logged in as the owner).** The dashboard
