@@ -18,6 +18,11 @@ from sqlalchemy.orm import Session
 
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import Album, Artist, ListeningHistory, SpotifyToken, Track
+from spotify_ai.services.spotify_rate_limit import (
+    is_quota_exceeded,
+    mark_quota_blocked,
+    pace_spotify_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -167,11 +172,24 @@ class SpotifySyncService:
         params = {"limit": min(limit, 50)}
 
         with httpx.Client(timeout=10.0) as client:
+            pace_spotify_request(client)
             resp = client.get(
                 SPOTIFY_RECENTLY_PLAYED_URL, headers=headers, params=params
             )
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After", "5")
+                if is_quota_exceeded(resp):
+                    try:
+                        retry_s = float(retry_after)
+                    except TypeError, ValueError:
+                        retry_s = 3600.0
+                    block_s = mark_quota_blocked(retry_s)
+                    raise httpx.HTTPStatusError(
+                        f"Spotify 429 QUOTA_EXCEEDED (retry_after={int(block_s)}): "
+                        "developer quota exhausted",
+                        request=resp.request,
+                        response=resp,
+                    )
                 raise httpx.HTTPStatusError(
                     f"Rate limited by Spotify API (429). Retry after {retry_after}s",
                     request=resp.request,

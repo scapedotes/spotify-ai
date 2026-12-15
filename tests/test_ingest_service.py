@@ -98,7 +98,7 @@ class TestSourceIntervals:
             "artist_genres": 21600,
             # E-6's release rail, whose key and interval are the releases
             # module's own constants (``releases.SOURCE_INTERVAL_SECONDS``).
-            "new_releases": 21600,
+            "new_releases": 86400,
         }
 
     def test_every_category_names_a_run(self):
@@ -211,6 +211,33 @@ class TestGet:
         )
         SpotifyIngestService._get(client, "https://x/y", "tok")
         assert slept == [300.0]
+
+    def test_quota_exceeded_raises_immediately_without_retry(self):
+        from spotify_ai.services.spotify_rate_limit import (
+            is_quota_blocked,
+            reset_rate_limit_state,
+        )
+
+        reset_rate_limit_state()
+        try:
+            client: Any = FakeClient(
+                [
+                    FakeResponse(
+                        {"error": {"status": 429, "reason": "QUOTA_EXCEEDED"}},
+                        status_code=429,
+                        headers={"Retry-After": "7200"},
+                    ),
+                    FakeResponse({"never": "reached"}),
+                ]
+            )
+            with pytest.raises(RuntimeError) as excinfo:
+                SpotifyIngestService._get(client, "https://x/y", "tok")
+            assert "QUOTA_EXCEEDED" in str(excinfo.value)
+            assert "retry_after=" in str(excinfo.value)
+            assert len(client.calls) == 1, "quota errors must never be retried"
+            assert is_quota_blocked() > 0
+        finally:
+            reset_rate_limit_state()
 
     def test_retries_on_502_and_transport_error(self, monkeypatch):
         import httpx
@@ -348,3 +375,41 @@ class TestDueSelection:
         )
         due = SpotifyIngestService.due_sources(db, now=now)
         assert "playlists" not in due
+
+    def test_rate_limited_failure_waits_full_interval_not_5_minutes(self):
+        from unittest.mock import MagicMock
+        from spotify_ai.db.models import SyncState
+
+        now = datetime.now(UTC)
+        row = SyncState(
+            source="playlists",
+            last_run_at=now - timedelta(seconds=600),
+            last_status="error",
+            details={"root_cause": "rate_limited"},
+        )
+        db = MagicMock()
+        db.get.side_effect = lambda model, src: row if src == "playlists" else None
+        assert "playlists" not in SpotifyIngestService.due_sources(db, now=now)
+
+    def test_persisted_quota_block_pauses_all_sources(self):
+        from unittest.mock import MagicMock
+        from spotify_ai.db.models import SyncState
+
+        now = datetime.now(UTC)
+        quota_row = SyncState(
+            source="spotify_quota",
+            last_run_at=now,
+            last_status="blocked",
+            details={
+                "quota_blocked_until": (now + timedelta(hours=1)).isoformat(),
+                "reason": "quota",
+            },
+        )
+        db = MagicMock()
+        db.get.side_effect = lambda model, src: (
+            quota_row if src == "spotify_quota" else None
+        )
+        assert SpotifyIngestService.due_sources(db, now=now) == []
+        outcome = SpotifyIngestService.run_due(db, now=now, force=True)
+        assert outcome["ran"] == []
+        assert "quota_blocked_until" in outcome

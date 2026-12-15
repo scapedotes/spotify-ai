@@ -14,8 +14,9 @@ Three clauses, three homes, one module:
   artist and records the result in the same ``sync_state`` row shape the other
   six use, which is what makes the staleness half (§3) fall out of the rail
   instead of being invented here.  Interval
-  :data:`SOURCE_INTERVAL_SECONDS` — six hours, the cadence the followed-artist
-  list itself moves at.
+  :data:`SOURCE_INTERVAL_SECONDS` — daily, because one run makes one
+  artist-albums call per followed artist (~85) and Spotify's personal-app quota
+  is shared across the whole developer account.
 * **the match score** — one arithmetic, stated once
   (:func:`match_score`), mirrored by the SQL in
   :func:`spotify_ai.db.queries.new_releases_for_followed_artists` and pinned to
@@ -79,9 +80,10 @@ logger = logging.getLogger(__name__)
 #: one of the two halves of the stale-ingest criterion.
 SOURCE = "new_releases"
 
-#: How often the rail asks for new releases: six hours, the same cadence as the
-#: followed-artist list the question is *about*.
-SOURCE_INTERVAL_SECONDS = 21600
+#: How often the rail asks for new releases: once a day. New releases change
+#: slowly, and a run costs one /artists/{id}/albums call per followed artist
+#: (~85), so a 6-hour cadence alone spent ~340 quota units/day per deployment.
+SOURCE_INTERVAL_SECONDS = 86400
 
 #: The hub slug this item fills (``E-1``'s *Releases* card) and the surface's id
 #: in ``web/surfaces.py`` (the name the offline shell lists it under).

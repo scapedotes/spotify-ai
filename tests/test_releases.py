@@ -617,8 +617,8 @@ class TestTheRun:
         assert len(seen) == 1
         assert "followed_artists" in seen[0] and "artists" in seen[0]
 
-    def test_the_category_interval_is_six_hours(self) -> None:
-        assert releases.SOURCE_INTERVAL_SECONDS == 21600
+    def test_the_category_interval_is_daily(self) -> None:
+        assert releases.SOURCE_INTERVAL_SECONDS == 86400
         assert SOURCE_INTERVALS[releases.SOURCE] == releases.SOURCE_INTERVAL_SECONDS
 
 
@@ -986,10 +986,11 @@ class TestTheRail:
         assert health.stale is False and health.overdue_label == "on time"
 
     def test_a_recorded_success_older_than_the_interval_is_stale(self) -> None:
+        interval_hours = releases.SOURCE_INTERVAL_SECONDS // 3600
         health = ingest_health.assess(
             releases.SOURCE,
             interval=releases.SOURCE_INTERVAL_SECONDS,
-            last_run_at=NOW - timedelta(hours=10),
+            last_run_at=NOW - timedelta(hours=interval_hours + 4),
             last_status="success",
             now=NOW,
         )
@@ -1155,11 +1156,12 @@ class TestTheStaleBanner:
     """Criterion three: the banner is an assertion about a recorded timestamp."""
 
     def test_a_stale_ingest_shows_the_banner(self) -> None:
-        page = _page(ingest=_ingest(stale=True, hours_ago=10))
+        interval_hours = releases.SOURCE_INTERVAL_SECONDS // 3600
+        page = _page(ingest=_ingest(stale=True, hours_ago=interval_hours + 4))
         body = _plain(client(page=page).get(pages.RELEASES_PATH).text)
         assert 'data-testid="releases-stale-banner"' in body
         assert 'data-release-overdue="4.0 h overdue"' in body
-        assert "every 6 h" in body
+        assert f"every {interval_hours} h" in body
 
     def test_a_fresh_ingest_shows_no_banner(self) -> None:
         page = _page(ingest=_ingest(stale=False, hours_ago=1))
@@ -1669,7 +1671,7 @@ class TestLiveDatabase:
     def test_the_read_agrees_with_the_rule_the_health_table_applies(self) -> None:
         """One rule, two readers: the surface cannot call fresh what G-7 calls late."""
         summary, _, _, _ = _recorded_run()
-        recorded = NOW - timedelta(hours=7)
+        recorded = NOW - timedelta(seconds=releases.SOURCE_INTERVAL_SECONDS + 3600)
         page = _stored_and_read(summary, last_run_at=recorded)
         health = ingest_health.assess(
             releases.SOURCE,

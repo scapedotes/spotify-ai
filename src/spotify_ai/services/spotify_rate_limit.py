@@ -30,17 +30,26 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+# Captured at import time so tests that monkeypatch httpx.Client to a fake
+# never break isinstance checks or get paced.
+_HTTPX_CLIENT_CLS = httpx.Client
+
 # Process-wide rate-limit coordination state
 _blocked_until: float = 0.0
 _quota_blocked_until: float = 0.0
 _last_call_ts: float = 0.0
-_min_spacing_s: float = 0.12  # ~8 req/s hard floor between calls
+_min_spacing_s: float = 0.25  # <= 4 req/s burst ceiling between calls
+
+#: Bounds for a persisted QUOTA_EXCEEDED pause (Spotify says Retry-After can be
+#: much longer for quota errors and the request must NOT be retried automatically).
+_QUOTA_BLOCK_MIN_S: float = 60.0
+_QUOTA_BLOCK_MAX_S: float = 86400.0
 
 
 class _TokenBucket:
     """Thread- and asyncio-friendly token bucket for smoothing Spotify API bursts."""
 
-    def __init__(self, capacity: float = 6.0, refill_per_s: float = 5.5) -> None:
+    def __init__(self, capacity: float = 4.0, refill_per_s: float = 2.5) -> None:
         self._capacity = capacity
         self._refill_per_s = refill_per_s
         self._tokens = capacity
@@ -69,7 +78,10 @@ class _TokenBucket:
             return deficit / self._refill_per_s
 
 
-_BUCKET = _TokenBucket(capacity=6.0, refill_per_s=5.5)
+# 2.5 req/s per process = 75 requests per 30s. Two deployments (local + VPS)
+# share one Spotify developer quota, so staying well below ~180/30s together
+# avoids the burst rate limit AND the developer quota bucket.
+_BUCKET = _TokenBucket(capacity=4.0, refill_per_s=2.5)
 
 # Singleflight map for concurrent identical async GET requests
 _INFLIGHT_GETS: dict[str, asyncio.Future[httpx.Response]] = {}
@@ -111,6 +123,53 @@ def is_quota_blocked() -> float:
     """Return remaining seconds on the QUOTA_EXCEEDED circuit breaker (0 if clear)."""
     remaining = _quota_blocked_until - time.monotonic()
     return remaining if remaining > 0 else 0.0
+
+
+def mark_quota_blocked(seconds: float) -> float:
+    """Trip the QUOTA_EXCEEDED circuit breaker and return the bounded pause.
+
+    Spotify's docs are explicit that ``QUOTA_EXCEEDED`` must not be retried
+    automatically: wait out ``Retry-After`` instead. Clamp to sane bounds so a
+    missing/garbled header cannot cause a zero-second pause or an infinite one.
+    """
+    global _quota_blocked_until
+    try:
+        requested = float(seconds)
+    except TypeError, ValueError:
+        requested = _QUOTA_BLOCK_MIN_S
+    block_s = min(max(requested, _QUOTA_BLOCK_MIN_S), _QUOTA_BLOCK_MAX_S)
+    _quota_blocked_until = max(_quota_blocked_until, time.monotonic() + block_s)
+    return block_s
+
+
+def mark_rate_limited(seconds: float) -> None:
+    """Record a rolling 429 gate so concurrent callers respect Retry-After."""
+    global _blocked_until
+    _blocked_until = max(_blocked_until, time.monotonic() + max(0.0, float(seconds)))
+
+
+def pace_spotify_request(client: httpx.Client | None = None) -> None:
+    """Synchronously pace one Spotify call through the shared token bucket.
+
+    Skips mock/fake clients (and non-httpx clients used by tests) so unit tests
+    never sleep. Used by the background ingest path, which previously bypassed
+    the bucket with a flat 0.2s page sleep (~5 req/s) and could burst past
+    Spotify's rolling limit when both deployments synced at once.
+    """
+    if client is not None:
+        if not isinstance(client, _HTTPX_CLIENT_CLS):
+            return
+        if isinstance(getattr(client, "_transport", None), httpx.MockTransport):
+            return
+    global _last_call_ts
+    delay = _BUCKET.reserve_delay(1.0)
+    if delay > 0:
+        time.sleep(delay)
+    if _min_spacing_s > 0:
+        gap = time.monotonic() - _last_call_ts
+        if gap < _min_spacing_s:
+            time.sleep(_min_spacing_s - gap)
+    _last_call_ts = time.monotonic()
 
 
 def get_cached_me(token: str | None) -> dict[str, Any] | None:
@@ -285,12 +344,10 @@ async def _execute_async_with_retry(
         if is_quota_exceeded(response):
             retry_after = parse_retry_after(response, attempt + 1)
             if not is_mock:
-                _quota_blocked_until = max(
-                    _quota_blocked_until,
-                    time.monotonic() + min(max(retry_after, 60.0), 86400.0),
-                )
+                mark_quota_blocked(retry_after)
             logger.error(
-                "Spotify Developer Mode QUOTA_EXCEEDED on %s %s (Retry-After=%.1fs)",
+                "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s %s "
+                "(Retry-After=%.1fs) — pausing requests, no retry",
                 method,
                 url,
                 retry_after,
@@ -426,11 +483,14 @@ def spotify_request_sync(
         if is_quota_exceeded(response):
             retry_after = parse_retry_after(response, attempt + 1)
             if not is_mock:
-                _quota_blocked_until = max(
-                    _quota_blocked_until,
-                    time.monotonic() + min(max(retry_after, 60.0), 300.0),
-                )
-            logger.error("Spotify Developer Mode QUOTA_EXCEEDED on %s %s", method, url)
+                mark_quota_blocked(retry_after)
+            logger.error(
+                "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s %s "
+                "(Retry-After=%.1fs) — pausing requests, no retry",
+                method,
+                url,
+                retry_after,
+            )
             return response
 
         retry_after = parse_retry_after(response, attempt + 1)
