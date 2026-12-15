@@ -330,7 +330,7 @@ async def _execute_async_with_retry(
     attempt = 0
     while True:
         if not is_mock:
-            quota_remaining = is_quota_blocked()
+            quota_remaining = is_quota_blocked("write" if str(method).upper() != "GET" else "read")
             if quota_remaining > 0:
                 logger.warning(
                     "Spotify QUOTA_EXCEEDED pause active for %.0fs — skipping %s %s",
@@ -488,7 +488,7 @@ def spotify_request_sync(
     attempt = 0
     while True:
         if not is_mock:
-            quota_remaining = is_quota_blocked()
+            quota_remaining = is_quota_blocked("write" if str(method).upper() != "GET" else "read")
             if quota_remaining > 0:
                 logger.warning(
                     "Spotify QUOTA_EXCEEDED pause active for %.0fs — skipping %s %s",

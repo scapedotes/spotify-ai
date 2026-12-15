@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from spotify_ai.ai.client import LLMClient
 from spotify_ai.db.session import get_db, sync_session_factory
 from spotify_ai.services.recommend_service import RecommendService
+from spotify_ai.services.spotify_rate_limit import spotify_request_async
 
 logger = logging.getLogger(__name__)
 
@@ -385,21 +386,25 @@ async def _resolve_spotify_track(
 ) -> dict[str, Any] | None:
     q = f"track:{title} artist:{artist}".strip() if artist else title
     try:
-        resp = await client.get(
+        resp = await spotify_request_async(
+            client,
+            "GET",
             "https://api.spotify.com/v1/search",
             params={"q": q, "type": "track", "limit": 1},
             headers={"Authorization": f"Bearer {token}"},
-            timeout=6.0,
+            max_wait_s=6.0,
         )
         if resp.status_code != 200:
             return None
         items = (resp.json().get("tracks") or {}).get("items") or []
         if not items and artist:
-            resp2 = await client.get(
+            resp2 = await spotify_request_async(
+                client,
+                "GET",
                 "https://api.spotify.com/v1/search",
                 params={"q": f"{title} {artist}", "type": "track", "limit": 1},
                 headers={"Authorization": f"Bearer {token}"},
-                timeout=6.0,
+                max_wait_s=6.0,
             )
             if resp2.status_code == 200:
                 items = (resp2.json().get("tracks") or {}).get("items") or []
@@ -501,12 +506,10 @@ async def similar_reasoning(
     llm_error: str | None = None
 
     try:
-        reply = await llm.generate(
-            prompt=prompt,
-            system_prompt=(
-                "You are a precision music recommendation engine. Always output valid JSON "
-                "with real Spotify-catalog tracks. Never invent fake song titles."
-            ),
+        reply = await llm.invoke(
+            "You are a precision music recommendation engine. Always output valid JSON "
+            "with real Spotify-catalog tracks. Never invent fake song titles.",
+            [{"role": "user", "content": prompt}],
             temperature=0.65,
             max_tokens=2400,
         )

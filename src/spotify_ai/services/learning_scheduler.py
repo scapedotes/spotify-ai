@@ -693,7 +693,14 @@ class LearningScheduler:
                 "items_created": len(results or []),
             }
 
-        return await self._run_tracked("memory-synthesis", _run)
+        result = await _run()
+        state = self._jobs.get("memory-synthesis")
+        if state is not None:
+            state["last_run"] = datetime.now(UTC)
+            state["last_status"] = str(result.get("status", "success"))
+            state["last_error"] = None
+            state["runs"] = int(state.get("runs") or 0) + 1
+        return result
 
     async def _job_cost(self) -> dict[str, Any]:
         """Check the month's spend and fire the 50/80/100 % alerts (roadmap H-8).

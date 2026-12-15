@@ -447,7 +447,7 @@
   }
 
   function loadMemoryDashboardStats() {
-    fetch("/api/memory?limit=250", { headers: { Accept: "application/json" } })
+    fetch("/api/memory?limit=200", { headers: { Accept: "application/json" } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (payload) {
         if (!payload) return;

@@ -561,6 +561,7 @@ _EFFORT_PROMPTS: dict[str, str] = {
     "fast": "Answer as concisely as accuracy allows.",
     "balanced": "",
     "deep": "Think through the evidence carefully before answering; check edge cases and explain the reasoning briefly.",
+    "max": "Use maximum reasoning depth: compare several alternatives, verify every factual claim, and surface the strongest evidence before answering.",
 }
 
 

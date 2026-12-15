@@ -937,7 +937,7 @@
       try {
         let items = itemsOverride;
         if (!Array.isArray(items)) {
-          const resp = await fetch("/api/memory?limit=250", { headers: { Accept: "application/json" } });
+          const resp = await fetch("/api/memory?limit=200", { headers: { Accept: "application/json" } });
           if (!resp.ok) throw new Error("HTTP " + resp.status);
           const payload = await resp.json();
           items = payload.items || payload.memories || [];

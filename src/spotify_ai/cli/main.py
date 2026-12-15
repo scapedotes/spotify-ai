@@ -195,6 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
             "drift-notify",
             "cost",
             "memory-rebuild",
+            "memory-synthesis",
             "archive",
         ],
         help="Which learning job to run once",
