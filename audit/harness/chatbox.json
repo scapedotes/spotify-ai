@@ -2,10 +2,10 @@
   "desktop": {
     "viewport": "desktop",
     "chips_before": [
-      "You told me: User's listening habits recently shifted from late-November e\u2026",
-      "Show the evidence behind that",
-      "Go deeper on: the answer \u2014 with one honest caveat: it depend",
-      "What should I listen to next?"
+      "You told me: User enjoys slowcore and alternative music, including Sparkle\u2026",
+      "Cross-check that with my memories",
+      "Summarise this thread",
+      "Go deeper on: Hey again \u2014 I'm here. What do you want to do?"
     ],
     "focus_button": true,
     "focus_on": true,
@@ -27,25 +27,46 @@
       "composer_visible": true
     },
     "verbose_panel_visible": true,
-    "turn_elapsed": 29.0,
-    "verbose_rows": 18,
-    "answer_tail": " ms\n9 in / 311 out\n$0.00009\nCopy\nRetry\nPin to Memory\n\ud83e\udde0 Hindsight Active (5 memories used)\nThe user's top 5 artists of 2019 were CYN\u2026\nUser's top 5 artists include BROCKHAMPTON\u2026\nThe user's top artists shifted from The S\u2026\nThe user's top artists for December 2026\u2026",
+    "turn_elapsed": 19.9,
+    "verbose_rows": 14,
+    "answer_tail": " ms\n9 in / 264 out\n$0.00008\nCopy\nRetry\nPin to Memory\n\ud83e\udde0 Hindsight Active (5 memories used)\nThe user's top 5 artists of 2019 were CYN\u2026\nUser's top 5 artists include BROCKHAMPTON\u2026\nThe user's top artists shifted from The S\u2026\nThe user's top artists for December 2026\u2026",
     "followups_after": [
-      "You told me: User's listening habits recently shifted from late-November e\u2026",
+      "You told me: User enjoys slowcore and alternative music, including Sparkle\u2026",
+      "Summarise this thread",
+      "Go deeper on: Third check of the same question \u2014 numbers are",
       "Show the evidence behind that",
-      "Go deeper on: Same answer \u2014 I re-pulled both sources to conf"
+      "Cross-check that with my memories",
+      "Keep digging into my history"
     ],
     "followups_changed": true,
+    "density": {
+      "composer": 101,
+      "messages": 456,
+      "input": 46,
+      "overflowX": false
+    },
     "focus_exited_esc": true,
+    "messages_before_reload": 52,
+    "messages_after_reload": 50,
+    "persisted_after_reload": false,
+    "messages_after_clear": 0,
+    "messages_after_clear_reload": 0,
+    "clear_persisted": true,
     "console_errors": []
   },
   "mobile": {
     "viewport": "mobile",
     "chips_before": [
-      "You told me: User listens to Fall Out Boy, Kodak Black, CHVRCHES, Sparkleh\u2026",
-      "Show the evidence behind that",
-      "Go deeper on: Same answer \u2014 I re-pulled both sources to conf",
-      "What should I listen to next?"
+      "Dig into Sparklehorse",
+      "Dig into LD",
+      "Play history for Cow",
+      "Play history for Skeng Man (feat. Asap & Sj)"
+    ],
+    "chips_after_refresh": [
+      "Dig into LD",
+      "Dig into Sparklehorse",
+      "Play history for Skeng Man (feat. Asap & Sj)",
+      "Play history for Cow"
     ],
     "focus_button": true,
     "focus_on": true,
@@ -67,16 +88,29 @@
       "composer_visible": true
     },
     "verbose_panel_visible": true,
-    "turn_elapsed": 13.1,
-    "verbose_rows": 13,
-    "answer_tail": "Saved 3 to Memory\nEdit\nUndo\nCopy\nRetry\nPin to Memory\n\ud83e\udde0 Hindsight Active (5 memories used)\nThe user's top 5 artists of 2019 were CYN\u2026\nUser's top 5 artists include BROCKHAMPTON\u2026\nThe user's top artists shifted from The S\u2026\nThe user's top artists for December 2026\u2026",
+    "turn_elapsed": 10.1,
+    "verbose_rows": 12,
+    "answer_tail": " ms\n9 in / 152 out\n$0.00005\nCopy\nRetry\nPin to Memory\n\ud83e\udde0 Hindsight Active (5 memories used)\nThe user's top 5 artists of 2019 were CYN\u2026\nUser's top 5 artists include BROCKHAMPTON\u2026\nThe user's top artists shifted from The S\u2026\nThe user's top artists for December 2026\u2026",
     "followups_after": [
       "You told me: User enjoys slowcore and alternative music, including Sparkle\u2026",
-      "Go deeper on: Re-pulled both sources just now \u2014 the numbers",
-      "Show the evidence behind that"
+      "Go deeper on: Your top 3 artists so far this month (from you",
+      "Show the evidence behind that",
+      "Keep digging into my history"
     ],
     "followups_changed": true,
+    "density": {
+      "composer": 116,
+      "messages": 375,
+      "input": 48,
+      "overflowX": false
+    },
     "focus_exited_esc": true,
+    "messages_before_reload": 2,
+    "messages_after_reload": 2,
+    "persisted_after_reload": true,
+    "messages_after_clear": 0,
+    "messages_after_clear_reload": 0,
+    "clear_persisted": true,
     "console_errors": []
   }
 }

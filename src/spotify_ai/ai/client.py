@@ -283,9 +283,7 @@ class LLMClient:
             return {
                 "provider": self._active_provider
                 or (
-                    selection.provider
-                    if selection is not None
-                    else "openai_compatible"
+                    selection.provider if selection is not None else "openai_compatible"
                 ),
                 "model": self._active_model or default_model,
             }

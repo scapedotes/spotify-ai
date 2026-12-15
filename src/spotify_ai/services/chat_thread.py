@@ -104,7 +104,7 @@ def belongs_to_owner(session_id: str, owner_id: str) -> bool:
     return session_id == owner_id or session_id.startswith(f"{owner_id}-")
 
 
-async def resolve_thread(settings: Any, *, history_limit: int = 50) -> dict[str, Any]:
+async def resolve_thread(settings: Any, *, history_limit: int = 300) -> dict[str, Any]:
     """The owner's current thread and its messages, read from the store.
 
     "Current" is the most recently updated thread in the owner's keyspace, and

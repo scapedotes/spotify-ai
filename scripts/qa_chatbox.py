@@ -147,8 +147,7 @@ def run_view(browser, base: str, name: str) -> dict:
     out["messages_before_reload"] = count_before_reload
     out["messages_after_reload"] = page.locator(".chat-msg").count()
     out["persisted_after_reload"] = (
-        out["messages_after_reload"] == count_before_reload
-        and count_before_reload > 0
+        out["messages_after_reload"] == count_before_reload and count_before_reload > 0
     )
 
     # Clear -> empty, and still empty after a reload.
@@ -161,8 +160,7 @@ def run_view(browser, base: str, name: str) -> dict:
         page.wait_for_timeout(1500)
         out["messages_after_clear_reload"] = page.locator(".chat-msg").count()
         out["clear_persisted"] = (
-            out["messages_after_clear"] == 0
-            and out["messages_after_clear_reload"] == 0
+            out["messages_after_clear"] == 0 and out["messages_after_clear_reload"] == 0
         )
 
     out["console_errors"] = console[-6:]
@@ -201,7 +199,8 @@ def main() -> int:
             "persisted_after_reload": r.get("persisted_after_reload") is True,
             "clear_persisted": r.get("clear_persisted") is True,
             "no_overflow_x": (r.get("density") or {}).get("overflowX") is False,
-            "composer_compact": ((r.get("density") or {}).get("composer") or 999) <= 130,
+            "composer_compact": ((r.get("density") or {}).get("composer") or 999)
+            <= 130,
         }
         bad = [k for k, v in checks.items() if not v]
         if bad:

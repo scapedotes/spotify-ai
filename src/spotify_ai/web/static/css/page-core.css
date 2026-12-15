@@ -1,1 +1,349 @@
-/* page-core.css — Dashboard, History, Insights. Owner: core-tab pass (2026-12-15). */
+/* page-core.css — Dashboard, History, Insights. Owner: core-tab pass (2026-12-15).
+   Compact large-phone density pass, scoped to body[data-page] so shared chrome
+   and the other tabs keep their rules. Token values only (no literal sizes). */
+
+/* ── Shared compact rhythm ─────────────────────────────────────────────── */
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .page-shell {
+  gap: clamp(var(--space-xs), 1.5vw, var(--space-lg));
+  padding-top: 0;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .page-shell > #ingest-health-banner:empty {
+  display: none;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .page-header {
+  margin: 0;
+  align-items: center;
+  gap: var(--space-xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .page-header-left {
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .page-title {
+  font-size: clamp(var(--font-size-xl), 3.5vw, var(--font-size-2xl));
+  line-height: var(--line-height-tight);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .page-subtitle {
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  margin-block: 0;
+}
+
+/* ── Cards: single compact chrome ─────────────────────────────────────── */
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card,
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ui-card {
+  border-radius: var(--radius-lg);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card-header {
+  padding: var(--space-xs) var(--space-sm) 0;
+  gap: var(--space-xs);
+  flex-direction: row;
+  align-items: center;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card-body {
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card-title {
+  font-size: var(--font-size-sm);
+  gap: var(--space-2xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card-title svg {
+  inline-size: var(--space-md);
+  block-size: var(--space-md);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card-description {
+  font-size: var(--font-size-xs);
+  margin-block: 0 var(--space-xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .card-subtitle {
+  margin: var(--space-3xs) 0 0;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .dashboard-section {
+  margin: 0;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .dashboard-grid-2 {
+  gap: var(--space-xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .chart-provenance {
+  margin-top: var(--space-2xs);
+}
+
+/* ── Ranked rows: keep taps large, stop buttons stacking vertically ───── */
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-list {
+  gap: var(--space-3xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item {
+  min-height: var(--tap-min);
+  padding: var(--space-2xs) var(--space-xs);
+  gap: var(--space-xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-info:has(.ui-track-actions) {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs) var(--space-2xs);
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-info:has(.ui-track-actions) > .ranked-name,
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-info:has(.ui-track-actions) > .ranked-sub,
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-info:has(.ui-track-actions) > .history-meta {
+  flex: 1 1 100%;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item .ui-track-actions {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin-block-start: 0;
+  gap: var(--space-3xs);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item .ui-track-actions::-webkit-scrollbar {
+  display: none;
+}
+body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item .play-card {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  margin-block-start: 0;
+  gap: var(--space-3xs);
+}
+
+/* ── History: remove the nested card padding ───────────────────────────── */
+body[data-page="history"] .ui-card {
+  padding: var(--space-sm);
+}
+body[data-page="history"] .ui-card > .ui-card-header {
+  margin-bottom: var(--space-xs);
+  padding-bottom: var(--space-xs);
+  border-bottom: var(--hairline) solid var(--border-color);
+}
+body[data-page="history"] .ui-card > .card-body {
+  padding: 0;
+}
+body[data-page="history"] .ui-card-title {
+  font-size: var(--font-size-sm);
+}
+body[data-page="history"] .history-meta {
+  margin-top: 0;
+  gap: var(--space-3xs);
+}
+body[data-page="history"] .history-more {
+  padding: var(--space-xs) 0 0;
+}
+
+/* ── Dashboard: compact bento, charts and secondary widgets ───────────── */
+body[data-page="dashboard"] .stats-bar.bento {
+  gap: var(--space-2xs);
+}
+body[data-page="dashboard"] .bento .bento-grid {
+  gap: var(--space-2xs);
+}
+body[data-page="dashboard"] .bento-hero {
+  padding: var(--space-sm);
+  gap: var(--space-sm);
+  border-radius: var(--radius-lg);
+}
+body[data-page="dashboard"] .bento .stat-tile-icon-hero {
+  inline-size: var(--space-xl);
+  block-size: var(--space-xl);
+  border-radius: var(--radius-md);
+}
+body[data-page="dashboard"] .bento .stat-tile {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+}
+body[data-page="dashboard"] .bento .stat-tile-icon {
+  inline-size: var(--space-lg);
+  block-size: var(--space-lg);
+  border-radius: var(--radius-sm);
+}
+body[data-page="dashboard"] .bento .stat-tile-icon svg {
+  inline-size: var(--space-md);
+  block-size: var(--space-md);
+}
+body[data-page="dashboard"] .bento .stat-tile-value {
+  font-size: var(--font-size-lg);
+}
+body[data-page="dashboard"] .bento .bento-hero .stat-tile-value {
+  font-size: clamp(var(--font-size-2xl), 6vw, var(--font-size-3xl));
+  line-height: 1;
+}
+body[data-page="dashboard"] .bento .stat-tile-foot {
+  margin-block-start: 0;
+}
+body[data-page="dashboard"] .bento .stats-refresh {
+  font-size: var(--font-size-2xs);
+  gap: var(--space-2xs);
+}
+body[data-page="dashboard"] .dashboard-now-playing {
+  margin-block-end: 0;
+}
+body[data-page="dashboard"] .now-playing-strip {
+  padding: var(--space-sm);
+  gap: var(--space-xs);
+}
+body[data-page="dashboard"] .streak-content {
+  padding: var(--space-2xs) 0;
+  gap: var(--space-2xs);
+}
+body[data-page="dashboard"] .streak-count {
+  font-size: var(--font-size-3xl);
+}
+body[data-page="dashboard"] .streak-fire-emoji {
+  font-size: var(--font-size-2xl);
+}
+body[data-page="dashboard"] .streak-unit {
+  font-size: var(--font-size-sm);
+  padding-bottom: var(--space-3xs);
+}
+body[data-page="dashboard"] .streak-longest {
+  margin-top: var(--space-3xs);
+  padding-top: var(--space-xs);
+}
+body[data-page="dashboard"] .genre-list {
+  gap: var(--space-2xs);
+}
+body[data-page="dashboard"] .genre-item {
+  gap: var(--space-3xs);
+}
+body[data-page="dashboard"] .genre-name {
+  font-size: var(--font-size-sm);
+}
+body[data-page="dashboard"] .genre-pct {
+  font-size: var(--font-size-xs);
+}
+body[data-page="dashboard"] .platform-list {
+  gap: var(--space-xs);
+}
+body[data-page="dashboard"] .platform-item {
+  gap: var(--space-3xs);
+}
+body[data-page="dashboard"] .platform-name {
+  font-size: var(--font-size-sm);
+}
+body[data-page="dashboard"] .platform-stats {
+  font-size: var(--font-size-xs);
+}
+body[data-page="dashboard"] .trend-summary {
+  gap: var(--space-sm);
+  padding-top: var(--space-2xs);
+}
+body[data-page="dashboard"] .enrich-actions {
+  gap: var(--space-xs);
+}
+
+/* ── Insights: compact metrics, panels, mood map and vibe cards ────────── */
+body[data-page="insights"] .insight-metrics-grid {
+  gap: var(--space-xs);
+  margin-bottom: var(--space-xs);
+}
+body[data-page="insights"] .insight-metric {
+  padding: var(--space-xs) var(--space-2xs);
+}
+body[data-page="insights"] .insight-metric-value {
+  font-size: var(--font-size-lg);
+}
+body[data-page="insights"] .insight-metric-label {
+  font-size: var(--font-size-2xs);
+  white-space: normal;
+  line-height: var(--line-height-tight);
+}
+body[data-page="insights"] .insight-subheading {
+  margin: var(--space-xs) 0 var(--space-2xs);
+  padding-top: var(--space-2xs);
+}
+body[data-page="insights"] .dow-skip-list {
+  gap: var(--space-3xs);
+}
+body[data-page="insights"] .dow-skip-item {
+  gap: var(--space-2xs);
+}
+body[data-page="insights"] .ic-grid {
+  gap: var(--space-xs);
+  margin-bottom: var(--space-xs);
+}
+body[data-page="insights"] .ic-card .card-header {
+  padding-bottom: var(--space-2xs);
+}
+body[data-page="insights"] .ic-drift-head {
+  padding-bottom: var(--space-xs);
+}
+body[data-page="insights"] .stats-home-panel > summary {
+  min-height: var(--tap-min);
+  padding: var(--space-2xs) var(--space-sm);
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+body[data-page="insights"] .stats-home-panel .card-body {
+  padding-top: var(--space-2xs);
+}
+body[data-page="insights"] .stats-home-panel .chart-provenance {
+  margin-top: var(--space-2xs);
+}
+body[data-page="insights"] #mood-map .mood-summary {
+  margin-bottom: var(--space-xs);
+  font-size: var(--font-size-xs);
+}
+body[data-page="insights"] #mood-map .mood-quadrants {
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-xs);
+}
+body[data-page="insights"] #mood-map .mood-grid {
+  gap: var(--space-sm);
+}
+body[data-page="insights"] #mood-map .mood-tile {
+  padding: var(--space-2xs) var(--space-xs);
+  gap: 0;
+}
+body[data-page="insights"] .ij-grid {
+  gap: var(--space-xs);
+}
+body[data-page="insights"] .ij-legend {
+  margin: var(--space-2xs) 0 var(--space-xs);
+}
+body[data-page="insights"] .ij-stat {
+  padding: var(--space-3xs) 0;
+}
+body[data-page="insights"] .ij-session-link {
+  min-height: var(--tap-min);
+  align-items: center;
+  padding: var(--space-3xs) 0;
+}
+body[data-page="insights"] .ij-sessions-heading {
+  margin: var(--space-xs) 0 var(--space-3xs);
+}
+body[data-page="insights"] .ij-vibe-results {
+  margin-top: var(--space-xs);
+  gap: var(--space-2xs);
+}
+body[data-page="insights"] .trend-summary {
+  gap: var(--space-sm);
+  padding-top: var(--space-2xs);
+}
+
+/* ── Insights reuses the compact bento, genre and platform rows ────────── */
+body[data-page="insights"] .stats-bar.bento { gap: var(--space-2xs); }
+body[data-page="insights"] .bento .bento-grid { gap: var(--space-2xs); }
+body[data-page="insights"] .bento-hero { padding: var(--space-sm); gap: var(--space-sm); border-radius: var(--radius-lg); }
+body[data-page="insights"] .bento .stat-tile-icon-hero { inline-size: var(--space-xl); block-size: var(--space-xl); border-radius: var(--radius-md); }
+body[data-page="insights"] .bento .stat-tile { flex-direction: row; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); }
+body[data-page="insights"] .bento .stat-tile-icon { inline-size: var(--space-lg); block-size: var(--space-lg); border-radius: var(--radius-sm); }
+body[data-page="insights"] .bento .stat-tile-icon svg { inline-size: var(--space-md); block-size: var(--space-md); }
+body[data-page="insights"] .bento .stat-tile-value { font-size: var(--font-size-lg); }
+body[data-page="insights"] .bento .bento-hero .stat-tile-value { font-size: clamp(var(--font-size-2xl), 6vw, var(--font-size-3xl)); line-height: 1; }
+body[data-page="insights"] .bento .stat-tile-foot { margin-block-start: 0; }
+body[data-page="insights"] .bento .stats-refresh { font-size: var(--font-size-2xs); gap: var(--space-2xs); }
+body[data-page="insights"] .genre-list { gap: var(--space-2xs); }
+body[data-page="insights"] .genre-item { gap: var(--space-3xs); }
+body[data-page="insights"] .genre-name { font-size: var(--font-size-sm); }
+body[data-page="insights"] .genre-pct { font-size: var(--font-size-xs); }
+body[data-page="insights"] .platform-list { gap: var(--space-xs); }
+body[data-page="insights"] .platform-item { gap: var(--space-3xs); }
+body[data-page="insights"] .platform-name { font-size: var(--font-size-sm); }
+body[data-page="insights"] .platform-stats { font-size: var(--font-size-xs); }

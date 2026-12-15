@@ -48,7 +48,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from starlette.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from spotify_ai.config.validation import ConfigError
 
@@ -417,13 +418,66 @@ def add_correlation_middleware(app: FastAPI) -> None:
     app.add_middleware(CorrelationIdMiddleware)
 
 
+def _error_page(status_code: int, title: str, message: str) -> str:
+    """Standalone HTML for a browser-visible HTTP error (no template context)."""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{status_code} — {title} — SpotRecap</title>"
+        "<style>"
+        "body{margin:0;min-height:100vh;display:grid;place-items:center;"
+        "background:#121212;color:#e8e8e8;font:16px/1.5 system-ui,sans-serif}"
+        ".box{max-width:32rem;padding:2rem;text-align:center}"
+        "h1{font-size:3rem;margin:0 0 .25rem;color:#1db954}"
+        "a{color:#1db954}"
+        '</style></head><body><div class="box">'
+        f"<h1>{status_code}</h1><p><strong>{title}</strong></p>"
+        f'<p>{message}</p><p><a href="/">Back to the dashboard</a></p>'
+        "</div></body></html>"
+    )
+
+
+async def handle_http_exception(request: Request, exc: Exception) -> Response:
+    """Router HTTP errors (404/405): a page for a browser, JSON for the API.
+
+    FastAPI's default answers every HTTPException with ``{"detail": ...}``.
+    That is the right contract for ``/api/*`` and the wrong one for a page:
+    a dead link in a browser showed the raw JSON body.  Browsers advertise
+    ``text/html`` in ``Accept`` (curl and scripts do not), so one handler can
+    render both without changing what API callers see.
+    """
+    if not isinstance(exc, StarletteHTTPException):
+        return await handle_unexpected_error(request, exc)
+    path = request.url.path
+    accept = (request.headers.get("accept") or "").lower()
+    headers = getattr(exc, "headers", None)
+    if (
+        not path.startswith("/api/")
+        and "text/html" in accept
+        and exc.status_code in (404, 405)
+    ):
+        title, message = {
+            404: ("Page not found", "That page does not exist."),
+            405: ("Method not allowed", "That action is not supported here."),
+        }[exc.status_code]
+        return HTMLResponse(
+            _error_page(exc.status_code, title, message),
+            status_code=exc.status_code,
+            headers=headers,
+        )
+    return JSONResponse(
+        {"detail": exc.detail}, status_code=exc.status_code, headers=headers
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
-    """Wire the three typed answers onto *app*.
+    """Wire the typed answers onto *app*.
 
     ``ConfigError`` is registered as the base class so all five subclasses are
     covered; ``RequestValidationError`` and pydantic's ``ValidationError`` both
     answer ``422``; ``Exception`` is the catch-all ``500``.
     """
+    app.add_exception_handler(StarletteHTTPException, handle_http_exception)
     app.add_exception_handler(ConfigError, handle_config_error)
     app.add_exception_handler(RequestValidationError, handle_request_validation_error)
     app.add_exception_handler(ValidationError, handle_pydantic_validation_error)
@@ -445,6 +499,7 @@ __all__ = [
     "ensure_correlation_id",
     "get_correlation_id",
     "handle_config_error",
+    "handle_http_exception",
     "handle_pydantic_validation_error",
     "handle_request_validation_error",
     "handle_unexpected_error",

@@ -362,6 +362,13 @@ class TestBaseTemplateWiring:
             "/static/css/memory.css",
             "/static/css/chat.css",
             "/static/css/settings.css",
+            # 2026-12-15 tab pass: one scoped sheet per bottom-bar tab.  Each is
+            # scoped to its own body[data-page] / page containers, but the files
+            # load in the shell roster so a tab's overrides win over studio.css.
+            "/static/css/page-core.css",
+            "/static/css/page-library.css",
+            "/static/css/page-discover.css",
+            "/static/css/page-you.css",
             # Campaign 2026-11-10: the two root-mounted surfaces (the live mini
             # player and the debug console) are shell chrome, so their sheets
             # belong to the shell roster and must load after every page lane —
