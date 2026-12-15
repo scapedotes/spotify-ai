@@ -13,6 +13,148 @@ contain, image by image — this document cites it as `IMG-n`).
 >
 > **Mobile & Android Pass (2026-12-15)**: **finished** — mobile/Android optimization on `feat/hindsight-runtime-llm`: chat play-bar two-row mobile layout, Time-machine responsive controls/track actions/timestamps, ingest pill compaction so the brand fits at 390 px, 16 px mobile inputs, restored mobile Sign out, and threadpool offloading of Spotify player/token I/O (no more event-loop stalls; `/settings` 5.2 s → 0.3 s). Verified 24 pages at 390×844 and 375×667 with zero horizontal overflow and zero sub-16 px inputs. **Working on / next:** deploy this branch to AWS and re-verify on the live URL, provide local test-DB credentials, run a real-device Android pass, resolve Appwrite broker HTTP 402. Full report in `PROGRESS_REPORT.md`.
 
+---
+
+# Roadmap v4 — Mobile Parity & Conversational Intelligence
+
+Status: **2026-12-15**. Revision **v4** starts from the shipped v0.2.0 (`master` @ `475e670`,
+deployed on spotrecap.com and spotrecap.cloud) and from a fresh 26-route audit. The v3.1 roadmap
+below is retained as history; this section supersedes its UI/chat phases.
+
+## P0 — Audit baseline (done 2026-12-15)
+
+Headless Chromium at **1440×900** and **390×844**, both themes, all 26 user-facing routes:
+
+| Check | Result |
+|---|---|
+| HTTP/console errors | 0 on every route |
+| Horizontal overflow | **0** (`scrollWidth == innerWidth` on all 26) |
+| Inputs below 16 px | **0** |
+| Route coverage | Dashboard, Chat, Playlists, Insights, Year in review, Explore, Visualizer, History, Time machine, Discover (+5 sub-surfaces), Recommend, Cultural, Quiz, Memory, Blend, Status, Digest, Jobs, Settings, Track, Artist |
+| Control parity | Desktop exposes 40–570 visible controls per route; mobile 23–553. Most deltas are the sidebar/nav, closed popovers and desktop-only side panels — but the specific gaps below are real |
+
+The audit is reproducible with `scripts/audit_mobile_parity.py` (screenshots + `parity.json`). It is the
+regression gate for P1 and P6.
+
+## Issue register (from the audit)
+
+| ID | Issue | Evidence | Impact |
+|---|---|---|---|
+| **I-01** | Suggested prompts disappear after the first turn | suggestions render only inside `.chat-welcome`; `clearWelcome()` removes them | no guidance during a session |
+| **I-02** | Suggestions ignore memory, Hindsight and active surface context | `load_suggestion_facts()` reads plays, top artists/tracks, last intent, token only | generic repeats; no “you said you liked…” continuity |
+| **I-03** | Mobile chat controls below the 44 px touch target | `Tune` 65×32, `Refresh prompts` 127×36 | hard to tap; WCAG/native-feel failure |
+| **I-04** | Desktop rail detail hidden on mobile | `.chat-railbar-meta` and several rail chips are hidden at <768 px | mobile can’t see active model/provider detail or switch every rail |
+| **I-05** | Model search/picker detail is desktop-shaped | model search, provider tabs and health tooltip only fully usable on desktop | mobile model switching is shallow |
+| **I-06** | Playlist creation only through chat / `+` menu | no “build playlist from this card/period/selection” action in Library/Track/Artist/Insights | several requested playlist routes missing |
+| **I-07** | Like/save only through the player heart | `player_api` has `/saved` and `/like`; rows/cards expose no save action | can’t save several tracks from a list |
+| **I-08** | No bulk save/like | no multi-select state on Top Tracks, Library, History or Chat track cards | one-at-a-time is impractical |
+| **I-09** | Hindsight is text/cards only | `/memory` shows timeline, insights and raw vault; no graph/timeline/cluster canvas | misses the “Hindsight visual” requirement |
+| **I-10** | LLM tail latency is high | production chat turns measured ~20–30 s (tool → SQL → answer chain) | chat feels slow even when correct |
+| **I-11** | Google/Vertex rail is unauthenticated/unbilled | `/api/system/llm/health` → `unreachable`; LiteLLM returns Vertex billing 403 | one advertised rail cannot answer |
+| **I-12** | Mobile loses desktop navigation shortcuts | command palette button + sidebar collapsed into tabs/“More” only | power actions take more taps |
+| **I-13** | Model/rail health not surfaced during a turn | health chips exist, but a failed/fallback rail is not named in the transcript footer | latency/failure cause unclear |
+| **I-14** | Mobile chat suggestions refresh is only on the welcome screen | same element is removed with the welcome | no way to regenerate prompts mid-thread |
+
+## P1 — Mobile parity (do first)
+
+Goal: every desktop capability has a phone path at 390×844 (and 375×667), with ≥44 px targets.
+
+- **P1-1 Action parity:** Library, Top Tracks/Artists, History, Track, Artist, Time machine and Chat
+  cards expose Play/Queue/Like/Save/Add-to-playlist through a mobile `⋯` sheet. Desktop keeps
+  icon buttons; mobile never truncates a title to fit inline text actions.
+- **P1-2 Touch targets:** Tune, Refresh prompts, tab chips, memory pills, row actions and player
+  controls are ≥44×44; `aria-label`s are present on icon-only buttons.
+- **P1-3 Chat mobile menu:** one `⋯`/sheet exposes model picker, rail detail, temperature/effort/
+  persona, streaming, slash commands and follow-up refresh. No desktop-only rail information.
+- **P1-4 Navigation parity:** command palette reachable on mobile (icon or “More”), section bars keep
+  every route within two taps; preserve skip-link and keyboard behavior.
+- **P1-5 Player parity:** like, queue, volume/device and playlist-add available on mobile without
+  the desktop drawer.
+- **Acceptance:** 26/26 routes at 390×844 and 375×667 → no overflow, no clipped controls, no
+  sub-44 px primary action, all desktop actions discoverable in ≤2 taps.
+
+## P2 — Contextual suggestions, always on
+
+- **P2-1 Signal expansion:** suggestions read recent plays + top artists/tracks **plus** saved/liked
+  tracks, chat threads, active surface context, memory categories and Hindsight insights.
+- **P2-2 Always-on rail:** 2–3 contextual chips above the composer after every turn (and on empty
+  chat), plus 4–6 starter cards. The rail never disappears for the whole session.
+- **P2-3 Refresh:** a persistent Refresh control regenerates only the suggestion rail (no page
+  reload, no lost transcript); rotation is server-side and deduplicated.
+- **P2-4 Memory/context phrasing:** chips name the evidence (“you saved X”, “your Hindsight says Y”,
+  “this Insights chart shows Z”) and deep-link to `/memory` or the relevant chart.
+- **P2-5 Performance:** suggestion response < 300 ms p95 with the 300 s cache and no listening-data
+  scan on every keystroke; degrade gracefully to generic chips.
+- **Acceptance:** suggestions persist after 3+ turns, refresh produces a different valid set,
+  memory/Hindsight-derived chip appears when that data exists, tests cover empty/degraded states.
+
+## P3 — Playlist & saved-track studio
+
+- **P3-1 Playlist sources:** build from a period, top artists, top tracks, an Insights chart, a
+  Library selection or a chat request. Show the preview (name, count, explicit tracks) before write.
+- **P3-2 Several creation ways:** chat intent, `+` menu, card action, Insights “Make playlist”, and
+  multi-select in Library/History.
+- **P3-3 Save/like tracks:** one-tap save on every track row/card/chat card; batch “Save selected”
+  and “Save all shown”; optimistic UI with Undo; sync to Spotify Liked Songs and PostgreSQL.
+- **P3-4 Safety:** confirm before creating a playlist or saving >25 tracks; report partial failures
+  per track; never claim a Spotify write succeeded without the API response.
+- **Acceptance:** all P3 routes work on desktop+mobile; like/save idempotent; tests cover
+  success/partial/offline paths.
+
+## P4 — Hindsight visual intelligence
+
+- **P4-1 Graph model:** nodes = memories/insights, edges = `source_memory_ids`, shared sessions,
+  categories and time adjacency; expose a compact `/api/memory/graph` payload with counts.
+- **P4-2 Graph view:** interactive SVG/canvas in `/memory` (pan/zoom, category colors, pin/retire
+  actions, click → memory sheet); mobile uses a full-width canvas with a list fallback.
+- **P4-3 Timeline & clusters:** timeline by month, cluster cards for recurring themes, confidence/
+  sentiment encodings, provenance links back to source turns.
+- **P4-4 Filters:** category, confidence, retired/pinned and date range; graph updates without a
+  full reload.
+- **Acceptance:** 500+ memories render under 1 s client-side; graph usable at 390×844; keyboard
+  toggles exist; empty/degraded states are explicit.
+
+## P5 — LLM latency & reliability
+
+- **P5-1 Budgets:** simple analytics p50 < 8 s / p95 < 20 s; complex multi-tool p95 < 30 s; surface
+  the measured value in the turn footer.
+- **P5-2 Routing:** OpenCode Go first (session header + validated key), Hermes/AGY local rails when
+  reachable, LiteLLM fallback; skip rails whose health probe failed and record why.
+- **P5-3 First-token streaming:** stream partial text/tool progress early; never block the transcript
+  on memory extraction (already async) or a dead rail.
+- **P5-4 Instrumentation:** per-rail p50/p95, fallback frequency and error class in `/system-status`;
+  alert when a rail is unreachable for >5 min.
+- **Acceptance:** health check covers all 7 rails; failed rail never adds its full timeout to the
+  answer; production p50/p95 recorded in the release notes.
+
+## P6 — QA & deploy
+
+- 26 routes × 2 viewports × 2 themes screenshot gate; zero overflow/console errors; mobile parity
+  assertions from P1.
+- Chat acceptance: model switch, suggestion refresh, memory save/edit/undo, playlist create, save
+  several tracks, graph open.
+- Deploy both domains; record image tag, observed p50/p95 and any unavailable rail in
+  `CHANGELOG.md` / `docs/deployment-status.md`.
+
+## Sequencing & ownership
+
+| Phase | Priority | Depends on | Primary files |
+|---|---|---|---|
+| P1 | P0 | — | `web/templates/*`, `css/*`, `chat.js`, `player.js` |
+| P2 | P1 | P1-3 | `ai/routes.py`, `chat.js`, `chat.html`, suggestion tests |
+| P3 | P1 | P1-1/P1-5 | `player_api.py`, `spotify_service.py`, handlers, cards |
+| P4 | P2 | — | `memory.html`, `memory.css`, `ui_routes.py`, graph JS |
+| P5 | P1 | — | `ai/client.py`, `openai_compat.py`, `llm_routes.py` |
+| P6 | all | all | deploy + QA scripts |
+
+**Definition of done:** each item ships with a failing-first test (or an audited screenshot
+assertion where the defect is visual), stays green on desktop + mobile, and is exercised on the
+deployed URL. Effort vocabulary is unchanged from v3: 1 h / 2 h / 1 session / 1–2 sessions.
+
+## Historical roadmap (v3.1)
+
+The rest of this document is the v3.1 roadmap, preserved for its measured baseline and phase
+history. Where it conflicts with v4, v4 wins for UI, chat, mobile and memory visualization.
 
 ## 0. What changed from v2, and why
 

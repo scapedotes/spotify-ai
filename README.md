@@ -9,28 +9,28 @@ history (every play, track URI, audio feature, date) and grows a model of taste 
 conversation memory, per-track audio-feature vectors, vibe embeddings, and feedback loops from what
 the owner actually listens to next.
 
-> **Status — 2026-12-15.** Mobile/Android pass complete on `feat/hindsight-runtime-llm`:
-> 24 pages verified in real headless Chromium at 390×844 and 375×667 with zero horizontal overflow,
-> zero inputs below 16 px, readable chat play bar, fixed Time machine controls, restored mobile Sign out,
-> and event-loop fixes that cut `/settings` from 5.2 s to 0.3 s. See
-> [`PROGRESS_REPORT.md`](PROGRESS_REPORT.md) for the finished/working roadmap and evidence.
+> **Status — 2026-12-15 (v0.2.0, shipped).** `master` is deployed on both
+> `https://spotrecap.com` (WSL app behind the .com edge) and `https://spotrecap.cloud` (AWS EC2 +
+> RDS). The shell header carries a build pill (`⏱ Last updated · Roadmap 100%`). The 30-day KPI and
+> `get_daily_trend` now agree exactly (987/987 on production), Platform Breakdown is grouped into
+> device families, the Listening Clock toggles Local/UTC, and every chart has a compact
+> `ⓘ Query info` popover. Chat has generation controls, per-turn telemetry, slash commands,
+> Saved-to-Memory edit/undo and 7 model rails: LiteLLM, OpenCode Go, Hermes, AGY, 9Router, Google and
+> DeepSeek. OpenCode Go works again (the missing `x-opencode-session` header was the bug); Hermes and
+> AGY are wired to the installed local gateway/CLI.
 >
-> **Earlier status — 2026-09-27.** The local app is healthy: `GET /health` answers
-> `{"status":"ok","db_available":true,"ai_available":true}` (`ai_available` is what a configured AI
-> rail buys — it reports `false` when no rail is set, and the data pages still work), the pages
-> render, and the specific gates named under [Running the tests](#running-the-tests) were re-measured
-> green. (A whole-suite pass count is not in that statement, for the reason given there.)
+> **Current audit — 26 desktop routes vs mobile (390×844):** every route renders, zero horizontal
+> overflow, zero sub-16 px inputs and zero console errors. Remaining gaps are **feature parity**, not
+> rendering: desktop exposes rail/model detail, pause/volume, model search and command palette that
+> mobile hides; chat suggestions only live on the welcome state; save/like, multi-select playlist
+> creation and Hindsight visualization are thinner than desktop. The v4 roadmap below turns those
+> observations into tracked work.
 >
-> The deployed half is carried from [`docs/deployment-status.md`](docs/deployment-status.md) —
-> **it was not re-checked while writing this document** (no deploy, no `gcloud`: that is a hard
-> constraint of the roadmap item that produced this file). What is recorded there: the service is
-> Ready and its chat answers with real numbers from the same Cloud SQL instance this file measures —
-> "deployed URL (271,712 plays verified)" is the smoke test's assertion that the chat answer carried
-> the database's own play count, not a reading of the live revision taken here. The running revision
-> is `spotify-ai-00010-2ff`, image tag `app:24e3d6e`. What is still missing there: a human access
-> path (no IAP — an anonymous browser still gets 403), alerting, and CI. Those gaps are itemised with
-> evidence in [`docs/known-issues.md`](docs/known-issues.md) and are Phase 0 and Phase I of
-> [`ROADMAP.md`](ROADMAP.md).
+> **Next:** [`ROADMAP.md`](ROADMAP.md) — **v4 Mobile Parity & Conversational Intelligence**
+> (P0 audit → P1 parity → P2 contextual suggestions → P3 playlist/saved-track studio → P4 Hindsight
+> visual graphs → P5 LLM latency/reliability → P6 deploy/QA). Historical evidence remains in
+> [`PROGRESS_REPORT.md`](PROGRESS_REPORT.md), [`HANDOVER_REPORT.md`](HANDOVER_REPORT.md) and
+> [`CRITIC_REPORT.md`](CRITIC_REPORT.md).
 
 ## Quick start
 
