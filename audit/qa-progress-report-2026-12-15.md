@@ -47,3 +47,9 @@ suggestions, Library, mobile 390×844 + desktop 1440×900, plus both remote orig
   (`systemd --user spotify-ai.service`). Both were serving pre-pass code before deployment; this
   pass syncs both and re-verifies Library pagination, chat suggestions/streaming, Discover liked
   rail, and 7/7 LLM rail health on each origin.
+- Side-by-side live comparison (data/theme/topology): `audit/origin-comparison-2026-12-15.md`
+  (reproducible with `scripts/qa_compare_origins.py`). Same code on both; `.cloud` is the faster
+  direct VPS deployment, `.com` retains richer Hindsight/memory data and its own stored theme.
+- Final state: committed to `master` and pushed to `origin/master`; onecom VPS fast-forwarded to
+  the same commit and service restarted, with both domains re-verified (Library 60 cards/page,
+  chat streaming + auto-suggestions, Discover Liked rail, 7/7 rail health).

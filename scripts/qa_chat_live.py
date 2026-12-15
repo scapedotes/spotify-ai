@@ -275,6 +275,49 @@ def post_chat(
     return _finalize(result, meta_line)
 
 
+def _playlist_assessment(
+    answer: str, artifacts: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """R2: does the answer claim a playlist was created, and does it admit
+    the track-add was rate-limited / partial?
+
+    Claim detection is sentence-level and skips questions and conditional
+    sentences ("check whether Geese made it into a playlist?" is not a claim).
+    """
+    sentences = [
+        s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", answer or "") if s.strip()
+    ]
+    claim = False
+    for sentence in sentences:
+        if "?" in sentence or re.search(r"\b(?:whether|if)\b", sentence, re.I):
+            continue
+        if PLAYLIST_CLAIM_RE.search(sentence):
+            claim = True
+            break
+    admit = RATE_LIMIT_ADMIT_RE.search(answer or "")
+    admitted = admit is not None
+    excerpt = None
+    if admit:
+        start = max(0, admit.start() - 60)
+        excerpt = _header_value(answer[start : start + 240])
+    if claim and admitted:
+        verdict = "claims playlist + admits rate-limit/partial"
+    elif claim:
+        verdict = "claims playlist, NO failure admitted"
+    elif admitted:
+        verdict = "admits rate-limit/partial, no playlist claim"
+    elif artifacts:
+        verdict = "artifact only, no text claim"
+    else:
+        verdict = "no playlist claim"
+    return {
+        "claim": claim,
+        "admitted": admitted,
+        "excerpt": excerpt,
+        "verdict": verdict,
+    }
+
+
 def _finalize(result: dict[str, Any], meta_line: str | None) -> dict[str, Any]:
     """Parse the meta footer and derive the regression/cadence fields.
 
@@ -305,24 +348,11 @@ def _finalize(result: dict[str, Any], meta_line: str | None) -> dict[str, Any]:
         result["raw_tool_markup_excerpt"] = _header_value(answer[start : start + 220])
 
     # R2: playlist claim vs. admitted rate-limit / partial failure.
-    claim = PLAYLIST_CLAIM_RE.search(answer or "")
-    admit = RATE_LIMIT_ADMIT_RE.search(answer or "")
-    if admit:
-        result["rate_limit_admitted"] = True
-        start = max(0, admit.start() - 60)
-        result["rate_limit_excerpt"] = _header_value(answer[start : start + 240])
-    if claim:
-        result["playlist_claim"] = True
-        if result["rate_limit_admitted"]:
-            result["playlist_verdict"] = "claims playlist + admits rate-limit/partial"
-        else:
-            result["playlist_verdict"] = "claims playlist, NO failure admitted"
-    elif result["rate_limit_admitted"]:
-        result["playlist_verdict"] = "admits rate-limit/partial, no playlist claim"
-    elif result["artifacts"]:
-        result["playlist_verdict"] = "artifact only, no text claim"
-    else:
-        result["playlist_verdict"] = "no playlist claim"
+    assessment = _playlist_assessment(answer or "", result["artifacts"])
+    result["playlist_claim"] = assessment["claim"]
+    result["rate_limit_admitted"] = assessment["admitted"]
+    result["rate_limit_excerpt"] = assessment["excerpt"]
+    result["playlist_verdict"] = assessment["verdict"]
 
     # Status-beat cadence: total status frames, the longest run of identical
     # consecutive status text, and the most-repeated status line.
