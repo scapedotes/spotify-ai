@@ -31,3 +31,17 @@
 - [~] **T8 Live complex-task suite** — `scripts/qa_chat_live.py` suites (simple/complex/long/memory/errors) exist; simple + memory re-run this pass, complex/playlist still pending
 - [x] **T9 Regression** — targeted pytest 277 passed (chat/SSE/runtime/context/UI/rails), `ruff check` clean, `node --check chat.js` clean; full non-e2e suite still has 160 pre-existing env/data failures
 - [ ] **T10 Deploy & verify** — both domains, update README/ROADMAP/deployment notes with measured numbers
+
+## Baseline capture — `scripts/qa_chat_live.py` (2026-12-15, 07:16–07:46 UTC)
+
+Full tables and evidence: `docs/qa-chat-live-2026-12-15.md`.
+
+- Simple (`How many plays do I have in total?`, 3 runs): local p50 **14.77 s** / p95 **32.34 s**; spotrecap.com p50 **8.82 s** / p95 **15.01 s**; spotrecap.cloud p50 **17.99 s** / p95 **19.89 s**. One `text` frame per turn on local/com (no token streaming at baseline).
+- Complex (`Compare my top 5 artists in 2022 vs 2025 and build a 10-track playlist…`): local **54.6 s**, 11 tool calls; spotrecap.com **46.2 s**, 7 tool calls (answer leaked raw `<｜DSML｜` create_playlist markup); spotrecap.cloud **88.7 s**, 11 tool calls.
+- Long-context (12 turns, one session): local 12/12 coherent (362.4 s total, follow-ups `and what about 2019?` and `repeat the first thing you told me` both answered); spotrecap.com 12/12 coherent; spotrecap.cloud 11/12 (turn 1 dropped with `RemoteProtocolError: incomplete chunked read`, 0 events).
+- Memory question: local **61.6 s** (7 tool calls), spotrecap.com **26.0 s**, spotrecap.cloud **44.5 s**.
+- Error path: `provider=litellm, model=gemini-fast` works on all three bases (4.39 s local; `meta.model=gemini-fast`, `meta.provider=litellm`). `show_sql=true` on the simple analytics question returns **no `sql` frame** on any base (`sql_events=0`; intent routes to the analytics handler, not `QUERY_DB`).
+- **R1 regression (raw tool-call markup in answers)**: FAIL on local (`long t6` leaked `<｜DSML｜ invoke name="query_database_sql">`) and spotrecap.com (complex + `long t5`); cloud clean in 19/19 checked turns.
+- **R2 (playlist partial failure)**: local complex claims playlist and admits `429 QUOTA_EXCEEDED` / `added_count: 0`; cloud complex admits "blocked by Spotify rate limit". No turn claimed success without admitting the failure.
+- **Status-beat cadence**: local worst 28 status frames with **24× identical** `Almost there — composing the answer…` (`long t5`; complex 17×); spotrecap.com worst 27 frames with **23× identical** (`long t4`; complex 13×); cloud emitted 0 status frames.
+- Post-baseline: :8765 re-check at ~07:55 UTC streamed 31 `text` frames for the simple question — a newer build is now live locally, so the numbers above are the pre-change baseline.

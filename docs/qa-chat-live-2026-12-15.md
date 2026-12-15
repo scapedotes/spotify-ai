@@ -62,6 +62,8 @@ Local run #1 was a 34.3 s outlier; runs #2/#3 were 12.3 s / 14.8 s. Every simple
 | complex multi-tool | https://spotrecap.cloud | 200 | 86438 | 86512 | 88687 | 1 | 11 | 0 | 28/598 | 86364 | deepseek-v4.1-flash / opencode_go | ok — 11 tool calls, 1 text frame(s) |
 | long-context thread (12 turns) | https://spotrecap.cloud | 200 | 16042 | 16042 | 333620 | 1349 | 29 | 0 | — | — | — | ok — coherent 12/12, answered 11/12, incoherent=none; followups coherent=yes |
 
+*Long-context row: `first event` / `first text` are medians across the 12 turns; `total ms` is the sum of the 12 turns; `text frames` and `tool calls` are sums. `—` in the meta columns means the row aggregates 12 turns rather than a single `: meta` footer.*
+
 ## Regression assertions (R1 / R2) and status-beat cadence
 
 | Base | turns checked | raw tool-call markup anywhere | status-probe worst (max identical repeats) |
@@ -175,6 +177,7 @@ Local run #1 was a 34.3 s outlier; runs #2/#3 were 12.3 s / 14.8 s. Every simple
 - Memory: **61.6 s**, 7 tool calls, 1 text frame; normal provider/model `deepseek-v4.1-flash / opencode_go`.
 - `provider=litellm, model=gemini-fast`: **4.39 s**, 200, `meta.model=gemini-fast`, `meta.provider=litellm`, text present — override works.
 - `show_sql=true`: **no `sql` frame** (intent took the analytics path; `tool_call` present, `sql_events=0`).
+- *Answer drift within the thread:* local `long t5` opens "**First, a correction:** a fresh query pass this turn gives slightly different numbers than the ones I quoted earlier in this session (I had 2022's Smiths at 495 plays and 1,078.2 hours; 2025's Young Dolph at 240). The figures below are from a clean, re-verified run against `listening_history` and supersede those" — the context is remembered, but the figures quoted at turns 2/4 are revised at turn 5 rather than reused.
 - *Post-baseline note:* a re-check at ~07:55 UTC of the same simple question on :8765 streamed **31 `text` frames** and no status frames, i.e. a newer build is now live on the local server; the numbers above are the pre-change baseline captured by the harness run before that.
 
 **`https://spotrecap.com`** (07:26–07:39 UTC)
