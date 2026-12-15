@@ -1,8 +1,16 @@
 {# v4 · always-on contextual suggestions above the composer.
    The welcome cards own the first impression; this rail survives after the
-   welcome is removed and is refreshed after every assistant turn. #}
+   welcome is removed, refreshes after every assistant turn, and grows deeper
+   (more chips, more specific questions) as the thread gets longer. #}
 <div class="chat-followups" data-chat-role="followups" hidden>
-  <div class="chat-followup-chips" data-chat-role="followup-chips" role="group" aria-label="Suggested follow-ups"></div>
+  <span class="chat-followups-label" data-chat-role="followups-label" aria-hidden="true">Next</span>
+  <div
+    class="chat-followup-chips"
+    data-chat-role="followup-chips"
+    role="group"
+    aria-label="Suggested follow-ups"
+    aria-live="polite"
+  ></div>
   <button type="button"
           class="chat-followups-refresh"
           data-chat-role="followups-refresh"

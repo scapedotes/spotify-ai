@@ -1055,11 +1055,21 @@ async def new_chat_thread(request: Request) -> dict[str, Any]:
     owner's keyspace, and the sheet's own session list is scoped to it.
     """
     from spotify_ai.api.session import get_session_settings
+    from spotify_ai.services.chat_store import ChatStore
     from spotify_ai.services.chat_thread import new_thread_id, owner_thread_id
 
     owner_id = owner_thread_id(get_session_settings(request))
+    thread_id = new_thread_id(owner_id)
+    # Persist the empty thread immediately.  ``resolve_thread`` resumes the
+    # owner's newest session row, so without this a "Clear" followed by a reload
+    # would fall back to the previous conversation.  The row is what makes an
+    # explicit clear survive the page being closed before the first message.
+    try:
+        await ChatStore.ensure_session(thread_id, title="New chat")
+    except Exception:  # noqa: BLE001 — a broken database must not block a new chat
+        logger.warning("Could not persist new chat thread %s", thread_id)
     return {
-        "thread_id": new_thread_id(owner_id),
+        "thread_id": thread_id,
         "owner_thread_id": owner_id,
         "messages": [],
         "turn_count": 0,
@@ -1365,6 +1375,7 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
         "recent_play",
         "rediscover",
         "memory",
+        "conversation",
         "context",
         "intent",
         "action",
@@ -1380,6 +1391,7 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
         "top_artist",
         "intent",
         "memory",
+        "conversation",
         "context",
         "rediscover",
         "feature",
@@ -1390,6 +1402,7 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
     # action in the current surface, then the usual history signals.
     "context": (
         "memory",
+        "conversation",
         "context",
         "intent",
         "now_playing",
@@ -1431,6 +1444,11 @@ class SuggestionFacts:
     last_intent: str | None = None
     #: The newest chat message content — keeps LLM suggestions in context.
     last_message: str | None = None
+    #: How many turns this thread already holds.  A longer thread earns deeper,
+    #: more specific follow-ups instead of the same opening starters.
+    turn_count: int = 0
+    #: The newest turns, oldest first, ``{"role", "content"}`` — bounded.
+    recent_messages: list[dict[str, Any]] = dataclass_field(default_factory=list)
     #: Whether ``spotify_tokens`` holds a row — i.e. whether acting is possible.
     has_token: bool = False
     #: Tracks with no play in the rediscovery window, and the library size.
@@ -1469,6 +1487,32 @@ def _rotate(pool: list[dict[str, Any]], offset: int) -> list[dict[str, Any]]:
         return []
     step = offset % len(pool)
     return pool[step:] + pool[:step]
+
+
+def _answer_excerpt(text: str | None, max_chars: int = 56) -> str:
+    """A short, readable phrase from the last answer for a follow-up chip.
+
+    Markdown scaffolding and leading connectives are stripped first: a chip
+    that starts with ``**`` or "Here are" names nothing clickable.  The excerpt
+    is only ever a *quotation* of the owner's own transcript, never a claim
+    synthesised from it.
+    """
+    value = _clean_name(text)
+    if not value:
+        return ""
+    value = re.sub(r"```.*?```", " ", value, flags=re.DOTALL)
+    value = re.sub(r"[*_`#>\[\]]+", "", value)
+    value = re.sub(
+        r"^\s*(?:here(?:'s| is| are)|sure|certainly|okay)[,:\s]+",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = " ".join(value.split())
+    if len(value) <= max_chars:
+        return value
+    cut = value[:max_chars].rsplit(" ", 1)[0].rstrip(",.;:")
+    return (cut or value[:max_chars]).rstrip() + "…"
 
 
 def _weekday_signal(plays: list[dict[str, Any]]) -> tuple[str, int] | None:
@@ -1601,7 +1645,9 @@ def build_suggestions(
         )
 
     # ── Continuity: what this chat already learned about the owner ──────
-    for memory in facts.memories[:2]:
+    # One continuity chip, not two: the rest of the rail belongs to the data
+    # and to the conversation itself, or every refresh looks like a memory dump.
+    for memory in facts.memories[:1]:
         text = _clean_name(memory.get("text"))
         if len(text) < 8:
             continue
@@ -1616,6 +1662,111 @@ def build_suggestions(
                 "why": f"from your saved {memory.get('type') or 'chat'} memory",
             }
         )
+
+    # ── Depth: the longer the thread, the more specific the next question ──
+    # These chips quote the owner's own last answer, so a long conversation
+    # earns follow-ups about what was actually said instead of another generic
+    # feature tour.  They stay out of a first-turn welcome (turn_count == 0).
+    turns = int(facts.turn_count or 0)
+    if turns >= 1:
+        answer_text = _clean_name(facts.last_message)
+        # Prefer a named artist the last answer already mentioned: it makes a
+        # much sharper follow-up than a truncated sentence.
+        named_artist = next(
+            (
+                _clean_name(row.get("name"))
+                for row in facts.top_artists
+                if _clean_name(row.get("name"))
+                and _clean_name(row.get("name")).lower() in answer_text.lower()
+            ),
+            "",
+        )
+        last_question = next(
+            (
+                _clean_name(str(message.get("content")))
+                for message in reversed(facts.recent_messages)
+                if str(message.get("role")) == "user"
+            ),
+            "",
+        )
+        excerpt = _answer_excerpt(facts.last_message)
+        if named_artist:
+            pool.append(
+                {
+                    "label": f"Go deeper on {named_artist}"[:60],
+                    "query": (
+                        f"Go deeper on {named_artist}: when do I play them most, "
+                        "what else sounds like them, and how do they fit what your "
+                        "last answer said?"
+                    ),
+                    "kind": "conversation",
+                    "why": (
+                        f"turn {turns} — {named_artist} was named in your last answer"
+                    ),
+                }
+            )
+        elif last_question:
+            question = (
+                last_question if len(last_question) <= 60 else last_question[:57] + "…"
+            )
+            pool.append(
+                {
+                    "label": "Go deeper on my last question",
+                    "query": (
+                        f'Go deeper on my last question, "{question}" — show the '
+                        "tracks, dates and numbers behind your answer."
+                    ),
+                    "kind": "conversation",
+                    "why": f"turn {turns} — continues the thread from what you asked",
+                }
+            )
+        elif excerpt:
+            pool.append(
+                {
+                    "label": f"Go deeper on: {excerpt}"[:60],
+                    "query": (
+                        f'Expand on your last answer, especially "{excerpt}" — '
+                        "give me the exact tracks, dates and play counts behind it."
+                    ),
+                    "kind": "conversation",
+                    "why": f"turn {turns} of this thread — asks for the evidence",
+                }
+            )
+        pool.append(
+            {
+                "label": "Show the evidence behind that",
+                "query": (
+                    "Break your last answer down into the tracks, dates and play "
+                    "counts it came from."
+                ),
+                "kind": "conversation",
+                "why": f"turn {turns} — make the answer checkable",
+            }
+        )
+        if turns >= 3:
+            pool.append(
+                {
+                    "label": "Cross-check that with my memories",
+                    "query": (
+                        "Compare your last answer with what you remember about my "
+                        "taste — where do they disagree, and which is right now?"
+                    ),
+                    "kind": "conversation",
+                    "why": f"{turns} turns in — tests continuity against Hindsight",
+                }
+            )
+        if turns >= 6:
+            pool.append(
+                {
+                    "label": "Summarise this thread",
+                    "query": (
+                        "Summarise this conversation so far and list the three "
+                        "most useful next questions for me."
+                    ),
+                    "kind": "conversation",
+                    "why": f"{turns} turns deep — consolidate before moving on",
+                }
+            )
 
     # ── The entity the current page named (surface context) ─────────────
     context_label = _clean_name(facts.active_context_label)
@@ -1746,6 +1897,37 @@ def build_suggestions(
     return [dict(chip) for chip in selected]
 
 
+def _top_up_suggestions(
+    selected: list[dict[str, Any]],
+    facts: SuggestionFacts,
+    *,
+    surface: str,
+    limit: int,
+    offset: int,
+) -> list[dict[str, Any]]:
+    """Keep the LLM's chips first, then fill the rail from the facts.
+
+    A model that returns fewer chips than asked (or one with a slow rail) must
+    not shrink the follow-up rail.  The deterministic builder supplies the
+    missing slots without repeating a query the model already chose.
+    """
+    if len(selected) >= limit:
+        return selected[:limit]
+    seen = {str(chip.get("query") or "") for chip in selected}
+    out = list(selected)
+    for chip in build_suggestions(
+        facts, surface=surface, limit=max(limit, len(selected) + 2), offset=offset
+    ):
+        query = str(chip.get("query") or "")
+        if not query or query in seen:
+            continue
+        seen.add(query)
+        out.append(chip)
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
 def _rotation_key(request: Request, session_id: str | None) -> str:
     """Whose rotation is this — the chat session, or the owner's identity."""
     if session_id:
@@ -1801,17 +1983,35 @@ async def _generate_llm_suggestions(
             f"The owner is looking at {facts.active_context_kind or 'context'}: "
             f"{facts.active_context_label}."
         )
+    transcript = "\n".join(
+        f"{_clean_name(str(message.get('role')) or 'chat')}: "
+        f"{_clean_name(str(message.get('content')))[:320]}"
+        for message in facts.recent_messages[-8:]
+        if isinstance(message, dict)
+    )
+    depth = (
+        "This is an early turn: stay close to the owner's data."
+        if facts.turn_count < 3
+        else (
+            "This is a long thread: reference earlier turns, connect threads of "
+            "thought, and make each question more specific than the last."
+        )
+    )
     system = (
         "You generate short, specific next-question suggestions for a personal "
         "Spotify analytics chat. Return ONLY a JSON array of objects "
         '{"label": short chip text (<= 42 chars), "query": user question (<= 110 chars), '
         '"why": why it fits (<= 80 chars)}. Ground every chip in the owner context; '
-        "vary angles: memory continuity, listening pattern, rediscovery, action."
+        "vary angles: memory continuity, listening pattern, rediscovery, action. "
+        "As the thread grows, make suggestions deeper and more precise — quote an "
+        "entity from an earlier turn when it makes the next question sharper."
     )
     user = (
         f"Surface: {surface}. {context}\n"
+        f"Turn count: {facts.turn_count}. {depth}\n"
         f"Last intent: {facts.last_intent or 'none'}\n"
         f"Last message: {_clean_name(facts.last_message)[:300] or 'none'}\n"
+        f"Conversation so far (oldest first):\n{transcript or 'none'}\n"
         f"Top artists: {artists or 'none'}\n"
         f"Top tracks: {tracks or 'none'}\n"
         f"Saved memories: {memories or 'none'}\n"
@@ -1881,6 +2081,7 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
     from spotify_ai.db.models import (
         Artist,
         ChatMessage,
+        ChatSession,
         ConversationMemory,
         ListeningHistory,
         SpotifyToken,
@@ -1973,13 +2174,37 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
         last_intent = (await db.execute(intent_stmt)).scalar_one_or_none()
         facts.last_intent = last_intent
 
+        # One bounded read for both continuity and depth: the newest turns of
+        # this thread (or of the table when no thread is named).  The LLM pass
+        # gets a transcript; the deterministic builder gets a quoted excerpt.
         message_stmt = (
-            select(ChatMessage.content).order_by(ChatMessage.id.desc()).limit(1)
+            select(ChatMessage.role, ChatMessage.content)
+            .order_by(ChatMessage.id.desc())
+            .limit(10)
         )
         if session_id:
             message_stmt = message_stmt.where(ChatMessage.session_id == session_id)
-        last_message = (await db.execute(message_stmt)).scalar_one_or_none()
-        facts.last_message = str(last_message) if last_message else None
+        recent_rows = (await db.execute(message_stmt)).all()
+        facts.recent_messages = [
+            {"role": row.role, "content": str(row.content or "")}
+            for row in reversed(recent_rows)
+        ]
+        facts.last_message = (
+            facts.recent_messages[-1]["content"] if facts.recent_messages else None
+        )
+        facts.turn_count = sum(
+            1 for row in facts.recent_messages if row.get("role") == "user"
+        )
+        if session_id:
+            stored_turns = (
+                await db.execute(
+                    select(ChatSession.turn_count).where(
+                        ChatSession.session_id == session_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if stored_turns:
+                facts.turn_count = max(facts.turn_count, int(stored_turns))
 
         facts.has_token = (
             await db.execute(select(SpotifyToken.id).limit(1))
@@ -2140,7 +2365,11 @@ async def chat_suggestions(
                     )
                 except Exception:  # noqa: BLE001 — fall back to deterministic
                     selected = None
-        if not selected:
+        if selected:
+            selected = _top_up_suggestions(
+                selected, facts, surface=surface, limit=limit, offset=offset
+            )
+        else:
             selected = build_suggestions(
                 facts, surface=surface, limit=limit, offset=offset
             )

@@ -131,9 +131,7 @@ class TestTheBuilder:
             memories=[{"text": "Loves late-night ambient", "type": "preference"}]
         )
         for offset in range(16):
-            chips = build_suggestions(
-                facts, surface="context", limit=3, offset=offset
-            )
+            chips = build_suggestions(facts, surface="context", limit=3, offset=offset)
             assert chips, offset
             assert chips[0]["kind"] == "memory", (offset, chips[0])
 
@@ -183,6 +181,37 @@ class TestTheBuilder:
         assert len(build_suggestions(_seeded_facts(), limit=2)) == 2
         assert len(build_suggestions(_seeded_facts(), limit=0)) == 1
         assert len(build_suggestions(_seeded_facts(), limit=99)) <= 8
+
+    def test_a_long_thread_earns_conversation_chips(self) -> None:
+        facts = _seeded_facts(
+            turn_count=7,
+            last_message=(
+                "You played Radiohead 12 times in the last 30 days, with the "
+                "heaviest block on Sunday evenings."
+            ),
+            recent_messages=[
+                {"role": "user", "content": "What do I play most?"},
+                {
+                    "role": "assistant",
+                    "content": "You played Radiohead 12 times this month.",
+                },
+            ],
+        )
+        chips = build_suggestions(facts, surface="context", limit=6)
+        kinds = [chip["kind"] for chip in chips]
+        assert "conversation" in kinds
+        conversation = [chip for chip in chips if chip["kind"] == "conversation"]
+        assert len(conversation) >= 3, "a 7-turn thread should ask deeper questions"
+        assert any("Radiohead" in chip["query"] for chip in conversation)
+        assert any("Summarise this thread" in chip["label"] for chip in conversation)
+        for chip in conversation:
+            assert "turn" in chip["why"] or "turns" in chip["why"]
+
+    def test_the_first_turn_does_not_pretend_the_thread_is_deep(self) -> None:
+        chips = build_suggestions(
+            _seeded_facts(turn_count=0), surface="context", limit=6
+        )
+        assert not any(chip["kind"] == "conversation" for chip in chips)
 
     def test_surfaces_lead_with_their_own_kind(self) -> None:
         page = build_suggestions(_seeded_facts(has_token=True), surface="page", limit=1)
@@ -303,6 +332,55 @@ class TestTheEndpoint:
         body = TestClient(_app()).get("/api/chat/suggestions").json()
         assert body["degraded"] is True
         assert "no listening history" in body["explanation"].lower()
+
+    def test_a_short_llm_answer_is_topped_up_to_the_full_rail(
+        self, monkeypatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        async def fake_loader(session_id=None):
+            return _seeded_facts(has_token=True)
+
+        class ShortLLM:
+            async def invoke(self, system, messages, max_tokens=600):
+                return '[{"label": "LLM pick", "query": "What next?", "why": "model"}]'
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        app = _app()
+        app.state.chat_services = SimpleNamespace(llm=ShortLLM())
+        body = (
+            TestClient(app)
+            .get(
+                "/api/chat/suggestions",
+                params={"surface": "context", "limit": 4, "llm": True},
+            )
+            .json()
+        )
+        assert len(body["suggestions"]) == 4
+        assert body["suggestions"][0]["label"] == "LLM pick"
+        assert len({chip["query"] for chip in body["suggestions"]}) == 4
+
+    def test_a_clear_persists_an_empty_thread_before_the_first_message(
+        self, monkeypatch
+    ) -> None:
+        """Clear survives a reload even if the owner sends nothing.
+
+        ``resolve_thread`` resumes the newest session row; an unpersisted
+        thread would let the previous conversation come back.
+        """
+        from spotify_ai.services.chat_store import ChatStore
+
+        persisted: list[str] = []
+
+        async def fake_ensure(session_id, title=None, metadata=None):
+            persisted.append(session_id)
+
+        monkeypatch.setattr(ChatStore, "ensure_session", fake_ensure)
+        body = TestClient(_app()).post("/api/chat/thread/new").json()
+        assert body["thread_id"].startswith(body["owner_thread_id"])
+        assert body["messages"] == []
+        assert body["available"] is True
+        assert persisted == [body["thread_id"]]
 
     def test_the_fallback_names_no_artist(self) -> None:
         for chip in FALLBACK_SUGGESTIONS:

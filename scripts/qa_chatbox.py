@@ -117,9 +117,20 @@ def run_view(browser, base: str, name: str) -> dict:
     out["answer_tail"] = page.locator("#chat-messages").inner_text()[-260:]
     followups = page.locator(".chat-followups .suggestion-chip")
     out["followups_after"] = (
-        followups.all_inner_texts()[:3] if followups.count() else []
+        followups.all_inner_texts()[:6] if followups.count() else []
     )
     out["followups_changed"] = out["followups_after"] != before_followups
+    out["density"] = page.evaluate(
+        """(() => {
+          const r = s => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return Math.round(b.height); };
+          return {
+            composer: r('.chat-composer'),
+            messages: r('.chat-messages'),
+            input: r('#chat-input'),
+            overflowX: document.documentElement.scrollWidth > innerWidth + 1,
+          };
+        })()"""
+    )
 
     # leave focus with Escape (desktop) / button (all)
     if page.evaluate("document.body.classList.contains('chat-focus-mode')"):
@@ -128,6 +139,32 @@ def run_view(browser, base: str, name: str) -> dict:
         out["focus_exited_esc"] = not page.evaluate(
             "document.body.classList.contains('chat-focus-mode')"
         )
+
+    # Leave and return: the same conversation must come back untouched.
+    count_before_reload = page.locator(".chat-msg").count()
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_timeout(1800)
+    out["messages_before_reload"] = count_before_reload
+    out["messages_after_reload"] = page.locator(".chat-msg").count()
+    out["persisted_after_reload"] = (
+        out["messages_after_reload"] == count_before_reload
+        and count_before_reload > 0
+    )
+
+    # Clear -> empty, and still empty after a reload.
+    clear = page.locator('[data-chat-role="clear-thread"]')
+    if clear.count():
+        clear.first.click()
+        page.wait_for_timeout(800)
+        out["messages_after_clear"] = page.locator(".chat-msg").count()
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_timeout(1500)
+        out["messages_after_clear_reload"] = page.locator(".chat-msg").count()
+        out["clear_persisted"] = (
+            out["messages_after_clear"] == 0
+            and out["messages_after_clear_reload"] == 0
+        )
+
     out["console_errors"] = console[-6:]
     ctx.close()
     return out
@@ -160,7 +197,11 @@ def main() -> int:
             "input_visible": geo.get("input_visible") is True,
             "verbose_panel": r.get("verbose_panel_visible") is True,
             "verbose_rows": (r.get("verbose_rows") or 0) > 0,
-            "followups_after": len(r.get("followups_after") or []) > 0,
+            "followups_after": len(r.get("followups_after") or []) >= 3,
+            "persisted_after_reload": r.get("persisted_after_reload") is True,
+            "clear_persisted": r.get("clear_persisted") is True,
+            "no_overflow_x": (r.get("density") or {}).get("overflowX") is False,
+            "composer_compact": ((r.get("density") or {}).get("composer") or 999) <= 130,
         }
         bad = [k for k, v in checks.items() if not v]
         if bad:

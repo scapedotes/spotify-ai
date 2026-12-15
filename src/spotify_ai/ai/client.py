@@ -281,7 +281,12 @@ class LLMClient:
                 selection.model if selection is not None else self.settings.llm_model
             )
             return {
-                "provider": self._active_provider or "openai_compatible",
+                "provider": self._active_provider
+                or (
+                    selection.provider
+                    if selection is not None
+                    else "openai_compatible"
+                ),
                 "model": self._active_model or default_model,
             }
         if self.settings.llm_provider == "proxy":

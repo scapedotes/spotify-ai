@@ -3393,3 +3393,482 @@ body.chat-focus-mode .page-shell {
   animation: none;
   background: var(--color-warning);
 }
+
+/* =========================================================================
+   v6 · 2026-12-15 — the transcript is the page, the dock is a dock
+   =========================================================================
+   The earlier layers each added a row of chrome to the composer until it
+   owned ~290 px of a 900 px screen.  This layer removes the duplicates and
+   keeps ONE compact footer: provider · model · reasoning, right-aligned,
+   under a single-row field.  The transcript gets the rest.  */
+
+/* The column: as wide as the viewport allows, not a 1080 px island. */
+body[data-chat-page="true"] .chat-layout {
+  max-width: min(100%, 1480px);
+  padding-inline: clamp(var(--space-xs), 2.2vw, var(--space-2xl));
+}
+
+body[data-chat-page="true"] .chat-messages {
+  gap: var(--space-md);
+  padding: var(--space-md) clamp(0px, 1.4vw, var(--space-lg)) var(--space-sm);
+}
+
+body[data-chat-page="true"] .chat-msg.assistant {
+  max-width: min(100%, 68rem);
+}
+
+/* ── Rail bar: views on the left, three quiet actions on the right ─────── */
+
+body[data-chat-page="true"] .chat-railbar {
+  gap: 0;
+  padding: var(--space-3xs) 0 var(--space-2xs);
+}
+
+body[data-chat-page="true"] .chat-railbar-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs);
+}
+
+body[data-chat-page="true"] .chat-tabs {
+  align-self: center;
+}
+
+/* Provider chips are a second, larger provider picker.  The compact select in
+   the footer is the one that stays; the chips remain for the sheet/tests. */
+body[data-chat-page="true"] .chat-rails {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-railbar-actions {
+  margin-left: auto;
+  padding-left: 0;
+  gap: var(--space-3xs);
+}
+
+body[data-chat-page="true"] .chat-tool-btn {
+  min-height: var(--tap-min);
+  padding: 0 var(--space-xs);
+  font-size: var(--font-size-2xs);
+}
+
+body[data-chat-page="true"] .chat-tool-btn-icon {
+  min-width: var(--tap-min);
+}
+
+.chat-clear-btn:hover,
+.chat-clear-btn:focus-visible {
+  border-color: color-mix(in srgb, var(--color-danger, #d9534f) 55%, transparent);
+  color: var(--color-danger, #d9534f);
+}
+
+/* The error strip's one developer affordance: open the verbose log that
+   already recorded the failure. */
+.chat-error-debug {
+  min-height: var(--tap-min);
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+}
+
+.chat-error-debug:hover,
+.chat-error-debug:focus-visible {
+  color: var(--color-text);
+  background: var(--surface-tint-strong);
+}
+
+/* ── Suggestions: one swipeable rail, never four stacked cards ─────────── */
+
+body[data-chat-page="true"] .chat-suggestions {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--space-2xs);
+  width: 100%;
+  max-width: min(100%, 62rem);
+  margin-top: var(--space-xs);
+  padding-bottom: var(--space-2xs);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+body[data-chat-page="true"] .chat-suggestions::-webkit-scrollbar {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-suggestions .suggestion-chip {
+  flex: 1 1 15rem;
+  width: auto;
+  max-width: 22rem;
+  min-height: var(--tap-min);
+  flex-direction: row;
+  align-items: center;
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+body[data-chat-page="true"] .chat-suggestions .suggestion-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The evidence line is still there as the chip's title; on a rail it would
+   turn every chip into a paragraph again. */
+body[data-chat-page="true"] .chat-suggestions .suggestion-why {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-suggestions-refresh {
+  margin-top: var(--space-2xs);
+  min-height: 36px;
+  padding: 0 var(--space-sm);
+  font-size: var(--font-size-2xs);
+}
+
+body[data-chat-page="true"] .chat-welcome {
+  margin-block: auto;
+  padding-block: var(--space-sm);
+  gap: var(--space-2xs);
+}
+
+/* Follow-up rail: compact, animated in, horizontally scrollable on phones. */
+body[data-chat-page="true"] .chat-followups {
+  margin: 0 0 var(--space-3xs);
+  padding: 0 var(--space-2xs);
+  gap: var(--space-2xs);
+}
+
+.chat-followups-label {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.chat-followups:not([hidden]) .chat-followup-chip {
+  animation: chat-chip-rise var(--transition) var(--transition-ease-out) both;
+}
+
+.chat-followups:not([hidden]) .chat-followups-label {
+  animation: chat-chip-rise var(--transition) var(--transition-ease-out) both;
+}
+
+@keyframes chat-chip-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-3xs));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+body[data-chat-page="true"] .chat-followup-chip {
+  min-height: var(--tap-min);
+  padding: var(--space-2xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+}
+
+/* ── The dock: one field row + one tiny configuration line ─────────────── */
+
+body[data-chat-page="true"] .chat-composer {
+  padding-block: var(--space-3xs) var(--space-2xs);
+  background: transparent;
+  border-top: 0;
+}
+
+body[data-chat-page="true"] .chat-composer-row {
+  align-items: flex-end;
+  gap: var(--space-3xs);
+}
+
+body[data-chat-page="true"] .chat-composer-field {
+  padding: var(--space-3xs) var(--space-3xs) var(--space-3xs) var(--space-sm);
+  border-radius: var(--radius-2xl);
+}
+
+body[data-chat-page="true"] .chat-input,
+body[data-chat-page="true"] #chat-input,
+body[data-chat-page="true"] .chat-composer textarea {
+  min-height: 46px;
+  min-block-size: 46px;
+  max-height: min(38vh, 170px);
+  padding: var(--space-2xs) 0;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+body[data-chat-page="true"] .chat-plus-btn,
+body[data-chat-page="true"] .chat-composer .chat-send-btn {
+  width: 38px;
+  height: 38px;
+}
+
+body[data-chat-page="true"] .chat-plus-btn {
+  min-width: 38px;
+  min-height: 38px;
+}
+
+/* Rows the dock no longer needs: a second provider rail, telemetry pills,
+   command chips, duplicate model pill, Prompt Playlist, Tune and the kbd
+   hint.  The controls they opened stay reachable from the + menu. */
+body[data-chat-page="true"] .chat-telemetry-strip,
+body[data-chat-page="true"] .chat-command-chips,
+body[data-chat-page="true"] .chat-composer-hint,
+body[data-chat-page="true"] .chat-composer-tools,
+body[data-chat-page="true"] .chat-composer-playlist-btn,
+body[data-chat-page="true"] [data-chat-role="controls-toggle"],
+body[data-chat-page="true"] .chat-composer-model {
+  display: none;
+}
+
+/* Provider, model and reasoning, right-aligned and small — the one place
+   they live now. */
+body[data-chat-page="true"] .chat-config-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3xs);
+  margin-top: var(--space-3xs);
+  padding-top: 0;
+  border-top: 0;
+}
+
+body[data-chat-page="true"] .chat-config-field,
+body[data-chat-page="true"] .chat-config-field--provider,
+body[data-chat-page="true"] .chat-config-field--model,
+body[data-chat-page="true"] .chat-config-field--reasoning,
+body[data-chat-page="true"] .chat-config-field--secondary {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-width: 0;
+  font-size: var(--font-size-2xs);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+body[data-chat-page="true"] .chat-config-field > span {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-config-field--model {
+  flex: 0 1 15rem;
+  min-width: 6rem;
+}
+
+body[data-chat-page="true"] .chat-config-field--secondary {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-config-select {
+  width: auto;
+  max-width: 16rem;
+  min-height: 28px;
+  padding: 2px var(--space-md) 2px var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-full);
+  background-color: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+}
+
+body[data-chat-page="true"] .chat-config-select:hover,
+body[data-chat-page="true"] .chat-config-select:focus {
+  background-color: var(--surface-tint-strong);
+  color: var(--color-text);
+}
+
+body[data-chat-page="true"] .chat-config-bar .ui-chat-model {
+  display: none;
+}
+
+/* ── Thinking: a floating status pill, not a row that pushes the dock ──── */
+
+body[data-chat-page="true"] .chat-composer {
+  position: relative;
+}
+
+body[data-chat-page="true"] .chat-composer .chat-progress {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--space-3xs));
+  z-index: var(--z-raised);
+  width: auto;
+  max-width: calc(100% - var(--space-lg));
+  margin: 0;
+  padding: var(--space-3xs) var(--space-sm);
+  transform: translateX(-50%);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--shadow-float);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-2xs);
+  backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+}
+
+body[data-chat-page="true"] .chat-progress[hidden] {
+  display: none;
+}
+
+body[data-chat-page="true"] .chat-progress-label {
+  max-width: 52vw;
+}
+
+body[data-chat-page="true"] .chat-progress-dot {
+  flex: 0 0 auto;
+  animation:
+    chat-progress-pulse 1.1s ease-in-out infinite,
+    chat-progress-spin 2.4s linear infinite;
+}
+
+@keyframes chat-progress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* A streaming turn gets a quiet tint on the field, nothing more. */
+body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-composer-field {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+/* ── Phones: same hierarchy, no second row anywhere ────────────────────── */
+
+@media (max-width: 767px) {
+  body[data-chat-page="true"] .chat-layout {
+    padding-inline: var(--space-2xs);
+    padding-bottom: calc(
+      var(--tabbar-height, 64px) + var(--space-2xs) + env(safe-area-inset-bottom)
+    );
+  }
+
+  body[data-chat-page="true"] .chat-railbar {
+    padding-block: 0 var(--space-3xs);
+  }
+
+  body[data-chat-page="true"] .chat-railbar-row {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-3xs);
+  }
+
+  body[data-chat-page="true"] .chat-tool-btn {
+    padding-inline: var(--space-2xs);
+    font-size: var(--font-size-2xs);
+  }
+
+  body[data-chat-page="true"] .chat-messages {
+    padding: var(--space-xs) var(--space-3xs) var(--space-2xs);
+    gap: var(--space-sm);
+  }
+
+  body[data-chat-page="true"] .chat-welcome {
+    padding-block: var(--space-2xs);
+    gap: var(--space-2xs);
+  }
+
+  body[data-chat-page="true"] .chat-welcome-mark {
+    display: none;
+  }
+
+  body[data-chat-page="true"] .chat-suggestions {
+    max-width: 100%;
+  }
+
+  body[data-chat-page="true"] .chat-suggestions .suggestion-chip {
+    flex: 0 0 auto;
+    max-width: 82vw;
+  }
+
+  body[data-chat-page="true"] .chat-composer {
+    padding-block: var(--space-3xs);
+    gap: 0;
+  }
+
+  body[data-chat-page="true"] .chat-input,
+  body[data-chat-page="true"] #chat-input,
+  body[data-chat-page="true"] .chat-composer textarea {
+    min-height: 48px;
+    min-block-size: 48px;
+    max-height: min(34vh, 150px);
+  }
+
+  body[data-chat-page="true"] .chat-config-bar {
+    overflow-x: auto;
+    justify-content: flex-start;
+    gap: var(--space-3xs);
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  body[data-chat-page="true"] .chat-config-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  body[data-chat-page="true"] .chat-config-field,
+  body[data-chat-page="true"] .chat-config-field--provider,
+  body[data-chat-page="true"] .chat-config-field--model,
+  body[data-chat-page="true"] .chat-config-field--reasoning {
+    display: flex;
+    flex: 0 0 auto;
+  }
+
+  body[data-chat-page="true"] .chat-config-field--secondary {
+    display: none;
+  }
+
+  body[data-chat-page="true"] .chat-config-field--provider {
+    max-width: 7.5rem;
+  }
+
+  body[data-chat-page="true"] .chat-config-field--model {
+    max-width: 12rem;
+  }
+
+  body[data-chat-page="true"] .chat-config-field--reasoning {
+    max-width: 6rem;
+  }
+
+  body[data-chat-page="true"] .chat-config-select {
+    min-height: 32px;
+    max-width: 100%;
+    font-size: var(--font-size-2xs);
+  }
+
+  body[data-chat-page="true"] .chat-followups {
+    margin-bottom: 0;
+    padding-inline: 0;
+  }
+}
+
+/* Wider than a laptop: the transcript, not the chrome, takes the extra. */
+@media (min-width: 1600px) {
+  body[data-chat-page="true"] .chat-layout {
+    max-width: 1680px;
+  }
+}
+
+@media (min-width: 2200px) {
+  body[data-chat-page="true"] .chat-layout {
+    max-width: 1920px;
+  }
+}

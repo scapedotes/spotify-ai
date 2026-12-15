@@ -131,6 +131,33 @@ class TestTheComposerMarkup:
         assert ".chat-composer-hint" in mobile[1]
 
 
+class TestContinuityAndRecovery:
+    """The 2026-12-15 contract: a thread survives navigation; Clear alone ends it."""
+
+    def test_an_explicit_clear_control_ships_on_the_page(self) -> None:
+        assert 'data-chat-role="clear-thread"' in CHAT_HTML
+        assert "startNewThread" in CHAT_JS
+        # Clearing restores the welcome instead of leaving a blank column.
+        assert "restoreWelcome" in CHAT_JS
+
+    def test_an_empty_thread_keeps_the_welcome_and_starters(self) -> None:
+        block = CHAT_JS.split("function renderStored", 1)[1][:900]
+        assert "if (!list.length)" in block
+        assert "restoreWelcome()" in block
+        assert "loadSuggestions(false)" in block
+
+    def test_the_follow_up_rail_scales_with_thread_depth(self) -> None:
+        assert "depthLimit" in CHAT_JS
+        assert "payload.limit" in CHAT_JS
+        assert "data-depth" in CHAT_JS
+
+    def test_an_error_offers_a_debug_button_and_keeps_the_log(self) -> None:
+        for surface, html in SURFACES.items():
+            assert 'data-chat-role="error-debug"' in html, surface
+        assert 'kind !== "error"' in CHAT_JS
+        assert "setVerbose(true)" in CHAT_JS
+
+
 class TestChatJsRenderPaths:
     """The four paths in C, proven by reference rather than by a browser."""
 

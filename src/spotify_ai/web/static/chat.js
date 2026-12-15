@@ -305,8 +305,10 @@
     var errorText = role(root, "error-text");
     var errorRetry = role(root, "error-retry");
     var errorDismiss = role(root, "error-dismiss");
+    var errorDebug = role(root, "error-debug");
     var threadList = role(root, "thread-list");
     var newThreadBtn = role(root, "new-thread");
+    var clearThreadBtn = role(root, "clear-thread");
     var closeBtn = role(root, "close");
     // F-2 · the entity the page named, and the control that clears it.
     var contextEl = role(root, "context");
@@ -1123,12 +1125,22 @@
         }
       }
       if (errorDismiss) errorDismiss.onclick = hideError;
+      if (errorDebug) {
+        errorDebug.onclick = function () {
+          setVerbose(true);
+          var panel = root.querySelector('[data-chat-role="debug"]');
+          if (panel && panel.scrollIntoView) {
+            panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }
+        };
+      }
     }
 
     function hideError() {
       if (!errorEl) return;
       errorEl.hidden = true;
       if (errorRetry) errorRetry.hidden = true;
+      if (errorDebug) errorDebug.hidden = false;
     }
 
     // ── Tool-progress pills (S3) ─────────────────────────────────────────
@@ -1241,7 +1253,9 @@
     }
 
     function recordVerbose(kind, text) {
-      if (!verboseEnabled) return;
+      // Errors are kept even while the panel is closed: the Debug button on an
+      // error strip must be able to show what happened, not open an empty log.
+      if (!verboseEnabled && kind !== "error" && kind !== "meta") return;
       verboseEntries.push({
         at: verboseStamp(),
         kind: String(kind || "info"),
@@ -3079,7 +3093,10 @@
           chip.action ? "chat-action-chip" : "suggestion-chip";
         button.setAttribute("data-kind", chip.kind || "general");
         button.setAttribute("data-query", chip.query);
-        if (chip.why) button.setAttribute("data-why", chip.why);
+        if (chip.why) {
+          button.setAttribute("data-why", chip.why);
+          button.title = chip.why;
+        }
         if (chip.action) {
           button.setAttribute("data-action", chip.action);
           if (chip.uri) button.setAttribute("data-uri", chip.uri);
@@ -3204,7 +3221,10 @@
         state.lastFollowups = [];
         return payload;
       }
-      chosen.slice(0, 3).forEach(function (chip) {
+      // A longer thread is shown more chips (server limit scales with depth);
+      // each one is still a single tap wide on a phone via horizontal scroll.
+      var followupLimit = Math.max(3, Math.min(6, Number(payload && payload.limit) || 5));
+      chosen.slice(0, followupLimit).forEach(function (chip) {
         var button = document.createElement("button");
         button.type = "button";
         button.className = "suggestion-chip chat-followup-chip";
@@ -3219,6 +3239,7 @@
       });
       followupsEl.hidden = false;
       followupsEl.setAttribute("data-followups-state", payload.degraded ? "degraded" : "live");
+      followupsEl.setAttribute("data-depth", String(chosen.length));
       state.lastFollowups = chosen.map(function (chip) {
         return chip.query;
       });
@@ -3234,9 +3255,14 @@
       if (state.followupLoading) return Promise.resolve(null);
       state.followupLoading = true;
       var surface = root.getAttribute("data-chat-surface") || "page";
+      // Depth-aware rail: the first answer offers four directions, and every
+      // few turns adds one more until the cap.  The chips themselves get more
+      // specific server-side (see ``build_suggestions``).
+      var turns = Math.floor(messagesEl.querySelectorAll(".chat-msg").length / 2);
+      var depthLimit = Math.min(6, 4 + Math.floor(turns / 3));
       var params = [
         "surface=context",
-        "limit=3",
+        "limit=" + depthLimit,
         "session_id=" + encodeURIComponent(state.threadId || ""),
       ];
       if (state.context && state.context.kind) {
@@ -3959,6 +3985,14 @@
 
     /** Render stored turns.  ``messages`` is what ``/api/chat/thread`` returns. */
     function renderStored(messages) {
+      var list = messages || [];
+      // An empty (freshly cleared) thread must keep the welcome and its
+      // starters — otherwise the page would resume into a blank column.
+      if (!list.length) {
+        restoreWelcome();
+        loadSuggestions(false);
+        return;
+      }
       clearWelcome();
       messagesEl
         .querySelectorAll('[data-chat-msg-role], [data-chat-role="loading"]')
@@ -3966,7 +4000,7 @@
           el.remove();
         });
       var question = "";
-      (messages || []).forEach(function (message) {
+      list.forEach(function (message) {
         var roleName = message.role === "user" ? "user" : "assistant";
         if (roleName === "user") question = message.content || "";
         var bubble = createBubble(roleName, message.content || "", question);
@@ -4050,6 +4084,18 @@
     }
 
     function startNewThread() {
+      // Clearing is the ONE action that abandons the current conversation.
+      // Stop any in-flight turn first so its tokens cannot land in the fresh
+      // thread, and reset the progress strip before the transcript empties.
+      if (state.controller) {
+        try {
+          state.controller.abort();
+        } catch (_) {
+          /* already finished */
+        }
+      }
+      setProgress(null);
+      clearStallWatchdog();
       return fetch(urls.newThread, { method: "POST" })
         .then(function (response) {
           return response.ok ? response.json() : null;
@@ -4058,19 +4104,28 @@
           if (!thread) return null;
           state.threadId = thread.thread_id;
           state.ownerThreadId = thread.owner_thread_id || state.ownerThreadId;
+          state.threadLoaded = true;
           root.setAttribute("data-chat-thread-id", state.threadId);
           clearWelcome();
           messagesEl
-            .querySelectorAll('[data-chat-msg-role], [data-chat-role="loading"]')
+            .querySelectorAll(
+              '[data-chat-msg-role], [data-chat-role="loading"], .chat-jump-latest'
+            )
             .forEach(function (el) {
               el.remove();
             });
           hideError();
           hideFollowups();
+          setView("chat");
           restoreWelcome();
           loadSuggestions(false);
           if (threadList) threadList.hidden = true;
-          if (input) input.focus();
+          if (input) {
+            input.value = "";
+            input.style.height = "";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+          }
           return thread;
         })
         .catch(function () {
@@ -4352,6 +4407,14 @@
     if (newThreadBtn) {
       newThreadBtn.addEventListener("click", function () {
         startNewThread();
+      });
+    }
+
+    if (clearThreadBtn) {
+      clearThreadBtn.addEventListener("click", function () {
+        startNewThread().then(function (thread) {
+          if (thread) toast("Conversation cleared — fresh thread ready", "success");
+        });
       });
     }
 

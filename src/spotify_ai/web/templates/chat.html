@@ -36,7 +36,7 @@
 <div
   class="chat-layout"
   data-chat-surface="page"
-  data-chat-restore="false"
+  data-chat-restore="true"
   data-chat-thread-id="{{ chat_thread_id | default('default', true) }}"
   data-chat-query-url="/api/chat/query"
   data-chat-thread-url="/api/chat/thread"
@@ -91,6 +91,13 @@
         <div class="chat-rail-tooltip" id="chat-rail-tooltip" data-chat-role="rail-tooltip" role="tooltip" hidden></div>
       </div>
       <div class="chat-railbar-actions" role="group" aria-label="Chat display">
+        <button
+          type="button"
+          class="chat-tool-btn chat-clear-btn"
+          id="chat-clear-btn"
+          data-chat-role="clear-thread"
+          title="Clear this conversation and start a fresh thread"
+        >Clear</button>
         <button
           type="button"
           class="chat-tool-btn"
@@ -247,6 +254,7 @@
   <div class="chat-error" id="chat-error" data-chat-role="error" role="alert" hidden>
     <span id="chat-error-text" data-chat-role="error-text"></span>
     <button class="chat-error-retry" id="chat-error-retry" data-chat-role="error-retry" hidden>Retry</button>
+    <button class="chat-error-debug" id="chat-error-debug" data-chat-role="error-debug" type="button">Debug</button>
     <button class="chat-error-dismiss" id="chat-error-dismiss" data-chat-role="error-dismiss" aria-label="Dismiss error">&times;</button>
   </div>
 

@@ -292,12 +292,17 @@ class TestTheLayerCarriesItsContract:
             assert "onclick" not in sheet, path
             assert "tabindex=" not in sheet, path
 
-    def test_it_replays_the_thread_and_the_page_does_not(
-        self, client: TestClient
-    ) -> None:
-        """The layer resumes the owner's conversation; the page starts a turn."""
+    def test_both_surfaces_resume_the_owners_thread(self, client: TestClient) -> None:
+        """Leaving and returning keeps the conversation — on the page too.
+
+        The page used to start a fresh turn on every visit; that lost the
+        thread when the owner navigated away and back.  ``Clear`` is now the
+        only control that abandons it (see chat.html's ``clear-thread`` role).
+        """
         assert 'data-chat-restore="true"' in _html(client, "/library")
-        assert 'data-chat-restore="false"' in _html(client, CHAT_PAGE_PATH)
+        page = _html(client, CHAT_PAGE_PATH)
+        assert 'data-chat-restore="true"' in page
+        assert 'data-chat-role="clear-thread"' in page
 
 
 class TestTheEngineAndTheChromeAreWired:
