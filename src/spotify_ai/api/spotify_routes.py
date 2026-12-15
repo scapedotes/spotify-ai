@@ -171,7 +171,31 @@ async def _get_stored_token(db: AsyncSession) -> SpotifyToken | None:
     return result.scalar_one_or_none()
 
 
-async def _exchange_code(code: str, code_verifier: str) -> dict:
+def _callback_uri_for(request: Request) -> str:
+    """Redirect URI matching the host the owner is actually using.
+
+    The Spotify app registers both ``spotrecap.com`` and ``spotrecap.cloud``
+    callbacks (plus local dev), so the OAuth code must return to the same host
+    whose database holds the PKCE state row — otherwise a login started on
+    cloud lands on the local deployment with an unknown state.
+    """
+    settings = _settings_for(request)
+    host = (
+        (request.headers.get("x-forwarded-host") or request.headers.get("host") or "")
+        .split(",")[0]
+        .strip()
+        .lower()
+    )
+    if host in {"spotrecap.com", "spotrecap.cloud", "www.spotrecap.cloud"}:
+        return f"https://{host}/api/spotify/callback"
+    if host in {"127.0.0.1:8765", "localhost:8765"}:
+        return f"http://{host}/api/spotify/callback"
+    return settings.spotify_redirect_uri
+
+
+async def _exchange_code(
+    code: str, code_verifier: str, redirect_uri: str | None = None
+) -> dict:
     """Exchange an authorization code for access/refresh tokens.
 
     POSTs form-encoded data to the Spotify token endpoint with Basic auth.
@@ -184,7 +208,7 @@ async def _exchange_code(code: str, code_verifier: str) -> dict:
     data = {
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": _settings.spotify_redirect_uri,
+        "redirect_uri": redirect_uri or _settings.spotify_redirect_uri,
         "client_id": _settings.spotify_client_id,
         "code_verifier": code_verifier,
     }
@@ -445,17 +469,31 @@ async def _run_scope_probe(
 
 @router.get("/connect", summary="Connect Spotify via the Appwrite broker")
 async def spotify_connect() -> RedirectResponse:
-    """Redirect the browser to the Appwrite broker's Spotify login page.
+    """Redirect to the Appwrite broker, falling back to built-in PKCE.
 
-    The broker (``SPOTIFY_BROKER_URL``) owns the Spotify client credentials and
-    the registered redirect URI, so the Spotify dashboard only ever needs
-    ``<broker>/callback``.  Falls back to the built-in PKCE flow when the broker
-    is not configured.
+    The broker (``SPOTIFY_BROKER_URL``) owns Spotify credentials when it is
+    healthy, but an over-quota broker (Appwrite HTTP 402) must not brick the
+    connect button: this app already has its own client id/secret and a
+    registered callback in the same Spotify app, so probe the broker briefly
+    and fall back to ``/api/spotify/login`` when it is unavailable.
     """
     broker = AppwriteSpotifyBroker(_settings)
     if not broker.configured:
         return RedirectResponse(url="/api/spotify/login", status_code=302)
-    return RedirectResponse(url=broker.login_url, status_code=302)
+    try:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+            probe = await client.get(broker.login_url)
+        if probe.status_code < 400:
+            return RedirectResponse(url=broker.login_url, status_code=302)
+        logger.warning(
+            "Spotify broker login unavailable (HTTP %s); using built-in PKCE",
+            probe.status_code,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "Spotify broker login unreachable (%s); using built-in PKCE", exc
+        )
+    return RedirectResponse(url="/api/spotify/login", status_code=302)
 
 
 @router.get(
@@ -560,6 +598,7 @@ async def spotify_capabilities(db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.get("/login", summary="Redirect to Spotify authorization URL")
 async def spotify_login(
+    request: Request,
     next: str | None = Query(
         None, description="Same-site path to land on after a successful login"
     ),
@@ -591,11 +630,12 @@ async def spotify_login(
     db.add(pkce)
     await db.commit()
 
+    callback_uri = _callback_uri_for(request)
     params = {
         "response_type": "code",
         "client_id": _settings.spotify_client_id,
         "scope": _DEFAULT_SCOPES,
-        "redirect_uri": _settings.spotify_redirect_uri,
+        "redirect_uri": callback_uri,
         "state": state,
         "code_challenge_method": "S256",
         "code_challenge": code_challenge,
@@ -613,7 +653,7 @@ async def spotify_login(
             path="/",
             httponly=True,
             samesite="lax",
-            secure=_settings.spotify_redirect_uri.startswith("https://"),
+            secure=callback_uri.startswith("https://"),
         )
     return response
 
@@ -694,7 +734,9 @@ async def spotify_callback(
     await db.delete(pkce_row)
     await db.commit()
 
-    token_data = await _exchange_code(code, code_verifier)
+    token_data = await _exchange_code(
+        code, code_verifier, redirect_uri=_callback_uri_for(request)
+    )
     access_token = str(token_data.get("access_token") or "")
     if not access_token:
         # A 200 with no token is not a login; never store a row that cannot work.
@@ -1081,7 +1123,9 @@ async def root_spotify_login(
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Root-level login route — delegates to :func:`spotify_login`."""
-    return await spotify_login(next=next, show_dialog=show_dialog, db=db)
+    return await spotify_login(
+        request=request, next=next, show_dialog=show_dialog, db=db
+    )
 
 
 @root_router.get("/callback", summary="Handle Spotify OAuth callback (root)")

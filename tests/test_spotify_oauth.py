@@ -358,10 +358,40 @@ class TestState:
 # ---------------------------------------------------------------------------
 
 
+def test_callback_uri_follows_the_request_host() -> None:
+    from starlette.requests import Request
+
+    def _req(host: str) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/spotify/login",
+                "headers": [(b"host", host.encode())],
+                "scheme": "https",
+            }
+        )
+
+    assert (
+        spotify_routes._callback_uri_for(_req("spotrecap.com"))
+        == "https://spotrecap.com/api/spotify/callback"
+    )
+    assert (
+        spotify_routes._callback_uri_for(_req("spotrecap.cloud"))
+        == "https://spotrecap.cloud/api/spotify/callback"
+    )
+    assert (
+        spotify_routes._callback_uri_for(_req("127.0.0.1:8765"))
+        == "http://127.0.0.1:8765/api/spotify/callback"
+    )
+
+
 def _exchange_ok(monkeypatch):
     """Spotify's token endpoint answering a full grant."""
 
-    async def _exchange(code: str, code_verifier: str) -> dict[str, Any]:
+    async def _exchange(
+        code: str, code_verifier: str, redirect_uri: str | None = None
+    ) -> dict[str, Any]:
         # The code is whatever the callback received; what matters is that the
         # verifier it sent came from the stored PKCE row.
         assert code
@@ -506,7 +536,9 @@ class TestCallback:
         db = FakeSession(pkce_rows={state: _pkce_row(state)})
         client, _app, _db, _settings_ = harness(db)
 
-        async def _boom(code: str, code_verifier: str) -> dict[str, Any]:
+        async def _boom(
+            code: str, code_verifier: str, redirect_uri: str | None = None
+        ) -> dict[str, Any]:
             from fastapi import HTTPException
 
             raise HTTPException(

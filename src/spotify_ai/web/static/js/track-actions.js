@@ -82,7 +82,7 @@
     const wantSaved = btn.getAttribute("aria-pressed") !== "true";
     if (btn.disabled) return;
     btn.disabled = true;
-    fetch("/api/spotify/like", {
+    fetch("/api/spotify/player/like", {
       method: wantSaved ? "PUT" : "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
