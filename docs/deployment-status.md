@@ -34,6 +34,14 @@ complete (`TASK-001`–`TASK-009` implemented and verified locally on `feat/next
 this audit and does not cover it. This branch has not been deployed; the deployed revision above
 remains the last recorded deploy.
 
+**Latency/memory benchmarks (TASK-009, 2026-12-16):** `scripts/benchmark_chat.py` reports
+revision-pinned percentiles for cold start, time to first token, total turn, tool time, memory
+source and provider fallback. The hermetic local baseline is recorded at
+`audit/task-009/benchmark-local.json` (revision `b5bd788`, clean tree); live numbers are opt-in via
+`uv run python scripts/benchmark_chat.py --base-url <deployed-url> --runs 10 --warmup 2
+--expected-provider <primary> --output audit/task-009/benchmark-live.json`. No live deployed
+benchmark has been recorded in this pass, so no latency claim is made for production.
+
 **Repository state (2026-12-16):** `master` has advanced past the deployed `e8b3bd6` through
 `86c21b2`/`ec7ab75`. Those commits are recorded here as repository state only — no deploy or
 verification has been recorded since 2026-12-15, so no target is claimed to run them.
