@@ -151,7 +151,10 @@ verified locally** (11/11). Counters in `PROGRESS.json` are authoritative.
 - **Objective:** Exercise a real browser turn, persisted history, memory recall, and mobile rendering against a configured test deployment.
 - **Scope:** Browser smoke harness and setup documentation.
 - **Non-Goals:** No live Spotify playlist mutations or production data writes.
-- **Acceptance:** Smoke run verifies visible response, persisted turn, memory provenance, and desktop/390px rendering. Run `uv run pytest -v --tb=short`.
+- **Acceptance:**
+  - Document the opt-in test-deployment configuration and run the live smoke as `CHAT_SMOKE_BASE_URL=<configured-test-deployment-url> uv run python scripts/chat_memory_smoke.py --output <run-artifact-path> --screenshots-dir <screenshots-path>`.
+  - Retain the JSON report and screenshots as acceptance evidence. The report records the target URL, tested revision, and pass/fail results for the visible response, error-free SSE, persisted turn, memory provenance, and desktop and 390px mobile rendering.
+  - Run `uv run pytest -v --tb=short` for the offline regression suite.
 
 ### `TASK-011`: Make Taste Learning Explainable and Actionable
 
