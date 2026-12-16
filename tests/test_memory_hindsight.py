@@ -10,6 +10,7 @@ The wrapper's contract is narrow and worth pinning down:
 
 import asyncio
 import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -70,6 +71,24 @@ class TestStoreMemory:
         assert payload["memory_id"] == 42
         assert payload["session_id"] == "s1"
         assert payload["memory_type"] == "preference"
+
+    def test_mirror_failure_keeps_local_write(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500, json={"error": "extraction failed"})
+
+        local = _local_store()
+        store = HindsightMemoryStore(
+            local,
+            url="http://hindsight.test",
+            inline_mirror=True,
+            client=_client(handler),
+        )
+
+        async def run():
+            return await store.store_memory("s1", "preference", "likes jazz")
+
+        assert asyncio.run(run()) == 42
+        local.store_memory.assert_awaited_once()
 
 
 class TestRecall:
@@ -138,6 +157,81 @@ class TestRecall:
         rows = asyncio.run(run())
         assert rows == [{"id": 1, "memory_text": "from postgres"}]
         local.recall_hybrid.assert_awaited_once()
+        assert store.last_recall_source == "postgres_fallback"
+        assert "unmappable" in (store.last_fallback_reason or "")
+
+    def test_recall_hybrid_error_reports_source_and_reason(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500, json={"error": "boom"})
+
+        local = _local_store()
+        store = HindsightMemoryStore(
+            local, url="http://hindsight.test", client=_client(handler)
+        )
+
+        async def run():
+            return await store.recall_hybrid(session_id="s1", query_text="query")
+
+        rows = asyncio.run(run())
+        assert rows == [{"id": 1, "memory_text": "from postgres"}]
+        assert store.last_recall_source == "postgres_fallback"
+        assert "HTTPStatusError" in (store.last_fallback_reason or "")
+
+    def test_local_lane_winning_does_not_leave_stale_reason(self):
+        local = _local_store()
+        store = HindsightMemoryStore(local, url="http://hindsight.test")
+
+        async def slow_hindsight(query_text: str, top_k: int):
+            await asyncio.sleep(2.0)
+            return [{"id": 99, "memory_text": "late hindsight"}]
+
+        setattr(store, "_recall", slow_hindsight)
+        store.last_fallback_reason = "stale reason from a previous turn"
+
+        async def run():
+            return await store.recall_hybrid(session_id="s1", query_text="query")
+
+        rows = asyncio.run(run())
+        assert rows == [{"id": 1, "memory_text": "from postgres"}]
+        assert store.last_recall_source == "postgres_fallback"
+        assert store.last_fallback_reason == "hindsight_lane_slower_than_postgres"
+
+    def test_cache_hit_clears_stale_fallback_reason(self):
+        local = _local_store()
+        store = HindsightMemoryStore(local, url="http://hindsight.test")
+        store._recall_cache[(store._bank, "s1", "query", 5)] = (
+            time.monotonic(),
+            [{"id": 5, "memory_text": "cached"}],
+        )
+        store.last_fallback_reason = "stale"
+
+        async def run():
+            return await store.recall_hybrid(session_id="s1", query_text="query")
+
+        rows = asyncio.run(run())
+        assert rows == [{"id": 5, "memory_text": "cached"}]
+        assert store.last_recall_source == "hindsight_cache"
+        assert store.last_fallback_reason is None
+
+    def test_both_lanes_failing_reports_fallback_not_stale(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500, json={"error": "boom"})
+
+        local = _local_store()
+        local.recall_hybrid = AsyncMock(side_effect=RuntimeError("postgres down"))
+        store = HindsightMemoryStore(
+            local, url="http://hindsight.test", client=_client(handler)
+        )
+        store.last_fallback_reason = "stale"
+
+        async def run():
+            return await store.recall_hybrid(session_id="s1", query_text="query")
+
+        rows = asyncio.run(run())
+        assert rows == []
+        assert store.last_recall_source == "postgres_fallback"
+        assert store.last_fallback_reason
+        assert store.last_fallback_reason != "stale"
 
     def test_recall_all_stays_local(self):
         local = _local_store()
@@ -149,6 +243,33 @@ class TestRecall:
         rows = asyncio.run(run())
         assert rows == [{"id": 3, "memory_text": "all"}]
         local.recall_all.assert_awaited_once_with("s1", 3, None)
+
+
+class TestInjectorTelemetry:
+    def test_recall_telemetry_returns_safe_fields(self):
+        from spotify_ai.ai.memory.injector import MemoryInjector
+
+        store = MagicMock()
+        store.last_recall_source = "postgres_fallback"
+        store.last_fallback_reason = "HTTPStatusError: 500"
+        store._bank = "spotify-ai"
+        injector = MemoryInjector(store)
+        assert injector.recall_telemetry() == {
+            "source": "postgres_fallback",
+            "fallback_reason": "HTTPStatusError: 500",
+            "bank": "spotify-ai",
+        }
+
+    def test_recall_telemetry_hides_mock_objects(self):
+        from spotify_ai.ai.memory.injector import MemoryInjector
+
+        injector = MemoryInjector(MagicMock())
+        telemetry = injector.recall_telemetry()
+        assert telemetry == {
+            "source": "postgres",
+            "fallback_reason": None,
+            "bank": None,
+        }
 
 
 class TestDelegation:

@@ -27,6 +27,8 @@ import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import suppress
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
 import logging
@@ -51,6 +53,19 @@ log = logging.getLogger(__name__)
 
 #: Tags we write are namespaced so other writers can share a bank safely.
 _TAG_PREFIX = "spotify-ai:"
+
+
+@dataclass
+class _RecallTelemetry:
+    """Request-local recall telemetry box (safe with one shared store)."""
+
+    source: str = "none"
+    reason: str | None = None
+
+
+_RECALL_TELEMETRY: ContextVar[_RecallTelemetry | None] = ContextVar(
+    "spotify_ai_recall_telemetry", default=None
+)
 
 
 def _encode_tag(**fields: Any) -> str:
@@ -101,14 +116,54 @@ class HindsightMemoryStore:
         self._inline_mirror = inline_mirror
         self._mirror_tasks: set[asyncio.Task[bool]] = set()
         self._client = client
-        self.last_recall_source: str = "none"
-        self.last_fallback_reason: str | None = None
+        self._last_recall_source: str = "none"
+        self._last_fallback_reason: str | None = None
         self._bank_ready: bool = False
-        self._recall_cache: dict[tuple[str, str, int], tuple[float, list[dict[str, Any]]]] = {}
+        self._recall_cache: dict[
+            tuple[str, str, str, int], tuple[float, list[dict[str, Any]]]
+        ] = {}
 
     def __getattr__(self, name: str) -> Any:
         # Everything not implemented here is a Postgres concern.
         return getattr(self._local, name)
+
+    # -------------------------------------------------------------- telemetry
+
+    @property
+    def last_recall_source(self) -> str:
+        """Recall source for the current request, or the last observed one."""
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            return box.source
+        return self._last_recall_source
+
+    @last_recall_source.setter
+    def last_recall_source(self, value: str) -> None:
+        self._last_recall_source = value
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            box.source = value
+
+    @property
+    def last_fallback_reason(self) -> str | None:
+        """Fallback reason for the current request, or the last observed one."""
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            return box.reason
+        return self._last_fallback_reason
+
+    @last_fallback_reason.setter
+    def last_fallback_reason(self, value: str | None) -> None:
+        self._last_fallback_reason = value
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            box.reason = value
+
+    def _begin_recall_telemetry(self) -> None:
+        """Start a fresh request-local telemetry box and reset instance state."""
+        _RECALL_TELEMETRY.set(_RecallTelemetry())
+        self._last_recall_source = "none"
+        self._last_fallback_reason = None
 
     # ---------------------------------------------------------------- writes
 
@@ -334,14 +389,27 @@ class HindsightMemoryStore:
         threshold: float | None = None,
     ) -> list[dict[str, Any]]:
         # Run Hindsight and Postgres lanes concurrently; whichever answers first wins.
-        cache_key = (self._bank, query_text, int(top_k))
+        # Start a fresh request-local telemetry box at entry so a slow/cancelled
+        # lane or concurrent request can never leave a stale source or reason.
+        self._begin_recall_telemetry()
+        cache_key = (self._bank, session_id, query_text, int(top_k))
         now = time.monotonic()
         cached = self._recall_cache.get(cache_key)
         if cached is not None and now - cached[0] < 60.0:
             self.last_recall_source = "hindsight_cache"
-            return [dict(row) for row in cached[1]]
+            filtered = [
+                dict(row)
+                for row in cached[1]
+                if row.get("session_id") is None
+                or str(row.get("session_id")) == str(session_id)
+            ]
+            if filtered:
+                return filtered
+            self.last_recall_source = "postgres_fallback"
+            self.last_fallback_reason = "cached_hindsight_session_mismatch"
         h_task = asyncio.create_task(self._recall(query_text, top_k))
-        async def _delayed_local():
+
+        async def _delayed_local() -> list[dict[str, Any]]:
             await asyncio.sleep(0.05)
             return await self._local.recall_hybrid(
                 session_id=session_id,
@@ -350,7 +418,33 @@ class HindsightMemoryStore:
                 candidate_k=candidate_k,
                 threshold=threshold,
             )
+
         l_task = asyncio.create_task(_delayed_local())
+
+        def _remember_hindsight(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            filtered = [
+                dict(row)
+                for row in rows
+                if row.get("session_id") is None
+                or str(row.get("session_id")) == str(session_id)
+            ]
+            if not filtered:
+                self.last_recall_source = "postgres_fallback"
+                self.last_fallback_reason = "hindsight_session_mismatch"
+                return []
+            self._recall_cache[cache_key] = (now, filtered)
+            if len(self._recall_cache) > 256:
+                self._recall_cache.clear()
+            self.last_recall_source = "hindsight"
+            self.last_fallback_reason = None
+            return filtered
+
+        def _remember_local(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            self.last_recall_source = "postgres_fallback"
+            if self.last_fallback_reason is None:
+                self.last_fallback_reason = self._default_fallback_reason(h_task.done())
+            return rows
+
         try:
             done, _ = await asyncio.wait(
                 {h_task, l_task}, timeout=1.5, return_when=asyncio.FIRST_COMPLETED
@@ -361,44 +455,50 @@ class HindsightMemoryStore:
                 except Exception:
                     rows = []
                 if rows:
-                    self._recall_cache[cache_key] = (now, rows)
-                    if len(self._recall_cache) > 256:
-                        self._recall_cache.clear()
-                    self.last_recall_source = "hindsight"
-                    self.last_fallback_reason = None
-                    return [dict(row) for row in rows]
+                    return _remember_hindsight(rows)
             if l_task in done:
                 try:
                     local_rows = l_task.result()
                 except Exception:
                     local_rows = []
                 if local_rows:
-                    self.last_recall_source = "postgres_fallback"
-                    return local_rows
+                    return _remember_local(local_rows)
             if not h_task.done():
                 try:
                     rows = await asyncio.wait_for(asyncio.shield(h_task), 0.5)
                 except Exception:
                     rows = []
                 if rows:
-                    self._recall_cache[cache_key] = (now, rows)
-                    self.last_recall_source = "hindsight"
-                    self.last_fallback_reason = None
-                    return [dict(row) for row in rows]
+                    return _remember_hindsight(rows)
             if not l_task.done():
                 try:
-                    return await asyncio.wait_for(asyncio.shield(l_task), 0.5)
-                except Exception:
-                    return []
+                    local_rows = await asyncio.wait_for(asyncio.shield(l_task), 0.5)
+                except Exception as exc:  # noqa: BLE001 — local lane may fail too
+                    self.last_fallback_reason = self.last_fallback_reason or (
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    local_rows = []
+                return _remember_local(local_rows)
             try:
-                return l_task.result()
-            except Exception:
-                return []
+                local_rows = l_task.result()
+            except Exception as exc:  # noqa: BLE001
+                self.last_fallback_reason = self.last_fallback_reason or (
+                    f"{type(exc).__name__}: {exc}"
+                )
+                local_rows = []
+            return _remember_local(local_rows)
         finally:
             for task in (h_task, l_task):
                 if not task.done():
                     task.cancel()
 
+    @staticmethod
+    def _default_fallback_reason(hindsight_done: bool) -> str:
+        return (
+            "hindsight_returned_no_rows"
+            if hindsight_done
+            else "hindsight_lane_slower_than_postgres"
+        )
 
     async def recall_memories(
         self,
@@ -418,6 +518,7 @@ class HindsightMemoryStore:
         self, session_id: str, top_k: int = 5, threshold: float | None = None
     ) -> list[dict[str, Any]]:
         # No query to give Hindsight, so this stays a local concern.
+        self._begin_recall_telemetry()
         self.last_recall_source = "postgres_local"
         self.last_fallback_reason = None
         return await self._local.recall_all(session_id, top_k, threshold)

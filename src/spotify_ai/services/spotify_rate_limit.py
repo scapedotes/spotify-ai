@@ -102,7 +102,11 @@ _MAX_CACHE_ENTRIES = 1024
 
 def reset_rate_limit_state() -> None:
     """Clear pacing state, circuit breakers, and caches (used by unit tests)."""
-    global _blocked_until, _quota_blocked_until, _write_quota_blocked_until, _last_call_ts
+    global \
+        _blocked_until, \
+        _quota_blocked_until, \
+        _write_quota_blocked_until, \
+        _last_call_ts
     _blocked_until = 0.0
     _quota_blocked_until = 0.0
     _write_quota_blocked_until = 0.0
@@ -330,7 +334,9 @@ async def _execute_async_with_retry(
     attempt = 0
     while True:
         if not is_mock:
-            quota_remaining = is_quota_blocked("write" if str(method).upper() != "GET" else "read")
+            quota_remaining = is_quota_blocked(
+                "write" if str(method).upper() != "GET" else "read"
+            )
             if quota_remaining > 0:
                 logger.warning(
                     "Spotify QUOTA_EXCEEDED pause active for %.0fs — skipping %s %s",
@@ -378,7 +384,10 @@ async def _execute_async_with_retry(
         if is_quota_exceeded(response):
             retry_after = parse_retry_after(response, attempt + 1)
             if not is_mock:
-                mark_quota_blocked(retry_after, scope="write" if str(method).upper() != "GET" else "read")
+                mark_quota_blocked(
+                    retry_after,
+                    scope="write" if str(method).upper() != "GET" else "read",
+                )
             logger.error(
                 "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s %s "
                 "(Retry-After=%.1fs) — pausing requests, no retry",
@@ -488,7 +497,9 @@ def spotify_request_sync(
     attempt = 0
     while True:
         if not is_mock:
-            quota_remaining = is_quota_blocked("write" if str(method).upper() != "GET" else "read")
+            quota_remaining = is_quota_blocked(
+                "write" if str(method).upper() != "GET" else "read"
+            )
             if quota_remaining > 0:
                 logger.warning(
                     "Spotify QUOTA_EXCEEDED pause active for %.0fs — skipping %s %s",
@@ -528,7 +539,10 @@ def spotify_request_sync(
         if is_quota_exceeded(response):
             retry_after = parse_retry_after(response, attempt + 1)
             if not is_mock:
-                mark_quota_blocked(retry_after, scope="write" if str(method).upper() != "GET" else "read")
+                mark_quota_blocked(
+                    retry_after,
+                    scope="write" if str(method).upper() != "GET" else "read",
+                )
             logger.error(
                 "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s %s "
                 "(Retry-After=%.1fs) — pausing requests, no retry",

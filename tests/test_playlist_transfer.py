@@ -610,7 +610,9 @@ def copy_tables(live_engine: Any) -> Any:
         # for a reason that is not the store's.  The drop is rolled back with
         # everything else.
         await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{STUDIO_SCHEMA}"'))
-        await conn.execute(text(f'DROP TABLE IF EXISTS "{STUDIO_SCHEMA}".playlist_copies'))
+        await conn.execute(
+            text(f'DROP TABLE IF EXISTS "{STUDIO_SCHEMA}".playlist_copies')
+        )
         await conn.run_sync(PlaylistCopy.__table__.create)
 
         await conn.execute(

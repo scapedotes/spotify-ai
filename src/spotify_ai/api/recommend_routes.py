@@ -152,9 +152,10 @@ async def discover_stats() -> dict[str, Any]:
         week_ago = now - timedelta(days=7)
         month_ago = now - timedelta(days=30)
         with sync_session_factory() as db:
-            counts = db.execute(
-                text(
-                    """
+            counts = (
+                db.execute(
+                    text(
+                        """
                     SELECT
                       (SELECT COUNT(*) FROM tracks) AS total_tracks,
                       (SELECT COUNT(*) FROM artists) AS total_artists,
@@ -164,13 +165,17 @@ async def discover_stats() -> dict[str, Any]:
                       (SELECT COUNT(*) FROM semantic_vibe_vectors) AS vibe_vectors,
                       (SELECT COUNT(*) FROM conversation_memory cm WHERE NOT EXISTS (SELECT 1 FROM sync_state ss WHERE ss.source = 'memory_retired' AND jsonb_exists(ss.details->'retired_at', cm.id::text))) AS active_memories
                     """
-                ),
-                {"day_ago": day_ago, "week_ago": week_ago, "month_ago": month_ago},
-            ).mappings().first()
+                    ),
+                    {"day_ago": day_ago, "week_ago": week_ago, "month_ago": month_ago},
+                )
+                .mappings()
+                .first()
+            )
 
-            top_artist = db.execute(
-                text(
-                    """
+            top_artist = (
+                db.execute(
+                    text(
+                        """
                     SELECT a.name, COUNT(*) AS plays
                     FROM listening_history lh
                     JOIN tracks t ON t.id = lh.track_id
@@ -180,14 +185,19 @@ async def discover_stats() -> dict[str, Any]:
                     ORDER BY plays DESC
                     LIMIT 1
                     """
-                ),
-                {"week_ago": week_ago},
-            ).mappings().first()
+                    ),
+                    {"week_ago": week_ago},
+                )
+                .mappings()
+                .first()
+            )
 
         c = dict(counts or {})
         total_tracks = int(c.get("total_tracks") or 0)
         vibe_vectors = int(c.get("vibe_vectors") or 0)
-        vibe_pct = round((vibe_vectors / total_tracks) * 100, 1) if total_tracks else 0.0
+        vibe_pct = (
+            round((vibe_vectors / total_tracks) * 100, 1) if total_tracks else 0.0
+        )
         return {
             "total_tracks": total_tracks,
             "total_artists": int(c.get("total_artists") or 0),
@@ -211,7 +221,9 @@ async def discover_stats() -> dict[str, Any]:
         return {"error": "unavailable"}
 
 
-@router.get("/listening-seeds", summary="Most-listened tracks or artists by time window")
+@router.get(
+    "/listening-seeds", summary="Most-listened tracks or artists by time window"
+)
 async def listening_seeds(
     window: str = Query("week", pattern="^(today|week|month|all)$"),
     kind: str = Query("tracks", pattern="^(tracks|artists)$"),
@@ -229,16 +241,19 @@ async def listening_seeds(
         elif window == "month":
             since = now - timedelta(days=30)
 
-        where_clause = "WHERE lh.track_id IS NOT NULL" + (" AND lh.ts >= :since" if since else "")
+        where_clause = "WHERE lh.track_id IS NOT NULL" + (
+            " AND lh.ts >= :since" if since else ""
+        )
         params: dict[str, Any] = {"limit": limit}
         if since:
             params["since"] = since
 
         with sync_session_factory() as db:
             if kind == "artists":
-                rows = db.execute(
-                    text(
-                        f"""
+                rows = (
+                    db.execute(
+                        text(
+                            f"""
                         WITH artist_stats AS (
                           SELECT
                             a.id AS artist_id,
@@ -282,9 +297,12 @@ async def listening_seeds(
                         LEFT JOIN top_track tt ON tt.artist_id = s.artist_id
                         ORDER BY s.plays DESC, s.total_ms DESC
                         """
-                    ),
-                    params,
-                ).mappings().all()
+                        ),
+                        params,
+                    )
+                    .mappings()
+                    .all()
+                )
                 items = [
                     {
                         "artist_id": int(r["artist_id"]),
@@ -293,7 +311,9 @@ async def listening_seeds(
                         "plays": int(r["plays"] or 0),
                         "unique_tracks": int(r["unique_tracks"] or 0),
                         "minutes": round(int(r["total_ms"] or 0) / 60000.0, 1),
-                        "top_track_id": int(r["top_track_id"]) if r["top_track_id"] else None,
+                        "top_track_id": int(r["top_track_id"])
+                        if r["top_track_id"]
+                        else None,
                         "top_track_name": str(r["top_track_name"] or ""),
                         "top_track_uri": str(r["top_track_uri"] or ""),
                         "top_track_spotify_id": _extract_spotify_id(r["top_track_uri"]),
@@ -302,9 +322,10 @@ async def listening_seeds(
                 ]
                 return {"window": window, "kind": "artists", "items": items}
 
-            rows = db.execute(
-                text(
-                    f"""
+            rows = (
+                db.execute(
+                    text(
+                        f"""
                     SELECT
                       t.id AS track_id,
                       t.name AS track_name,
@@ -322,9 +343,12 @@ async def listening_seeds(
                     ORDER BY plays DESC, total_ms DESC
                     LIMIT :limit
                     """
-                ),
-                params,
-            ).mappings().all()
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
             items = [
                 {
                     "track_id": int(r["track_id"]),
@@ -335,7 +359,9 @@ async def listening_seeds(
                     "spotify_id": _extract_spotify_id(r["track_uri"]),
                     "plays": int(r["plays"] or 0),
                     "minutes": round(int(r["total_ms"] or 0) / 60000.0, 1),
-                    "last_played": r["last_played"].isoformat() if r["last_played"] else None,
+                    "last_played": r["last_played"].isoformat()
+                    if r["last_played"]
+                    else None,
                 }
                 for r in rows
             ]
@@ -416,9 +442,14 @@ async def _resolve_spotify_track(
             "spotify_id": t.get("id") or "",
             "spotify_uri": t.get("uri") or "",
             "name": t.get("name") or title,
-            "artist": ", ".join(a.get("name", "") for a in (t.get("artists") or []) if a.get("name")) or artist,
+            "artist": ", ".join(
+                a.get("name", "") for a in (t.get("artists") or []) if a.get("name")
+            )
+            or artist,
             "album": (t.get("album") or {}).get("name") or "",
-            "cover_url": images[-1]["url"] if len(images) > 1 else (images[0]["url"] if images else None),
+            "cover_url": images[-1]["url"]
+            if len(images) > 1
+            else (images[0]["url"] if images else None),
             "preview_url": t.get("preview_url"),
             "duration_ms": t.get("duration_ms"),
         }
@@ -426,7 +457,9 @@ async def _resolve_spotify_track(
         return None
 
 
-@router.post("/similar-reasoning", summary="Heavy-reasoning LLM + Hindsight memory similar songs")
+@router.post(
+    "/similar-reasoning", summary="Heavy-reasoning LLM + Hindsight memory similar songs"
+)
 async def similar_reasoning(
     body: SimilarReasoningRequest,
     db: AsyncSession = Depends(get_db),
@@ -435,21 +468,26 @@ async def similar_reasoning(
 
     def _gather_memory_and_library() -> dict[str, Any]:
         with sync_session_factory() as sdb:
-            mems = sdb.execute(
-                text(
-                    """
+            mems = (
+                sdb.execute(
+                    text(
+                        """
                     SELECT id, memory_type AS category, memory_text AS content
                     FROM conversation_memory
                     WHERE NOT EXISTS (SELECT 1 FROM sync_state ss WHERE ss.source = 'memory_retired' AND jsonb_exists(ss.details->'retired_at', conversation_memory.id::text))
                     ORDER BY created_at DESC
                     LIMIT 18
                     """
+                    )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
 
-            top_recent = sdb.execute(
-                text(
-                    """
+            top_recent = (
+                sdb.execute(
+                    text(
+                        """
                     SELECT t.name, COALESCE(a.name, '') AS artist_name, COUNT(*) AS plays
                     FROM listening_history lh
                     JOIN tracks t ON t.id = lh.track_id
@@ -459,9 +497,12 @@ async def similar_reasoning(
                     ORDER BY plays DESC
                     LIMIT 10
                     """
-                ),
-                {"since": datetime.now(UTC) - timedelta(days=30)},
-            ).mappings().all()
+                    ),
+                    {"since": datetime.now(UTC) - timedelta(days=30)},
+                )
+                .mappings()
+                .all()
+            )
 
             return {
                 "memories": [dict(m) for m in mems],
@@ -478,14 +519,13 @@ async def similar_reasoning(
         if m.get("content")
     ]
     recent_lines = [
-        f"- {r['name']} — {r['artist_name']} ({r['plays']} plays)"
-        for r in top_recent
+        f"- {r['name']} — {r['artist_name']} ({r['plays']} plays)" for r in top_recent
     ]
 
     prompt = (
         f"You are an expert music curator with deep knowledge of sonic texture, production, "
         f"harmony, BPM, mood, and listener psychology.\n\n"
-        f"SEED TRACK: \"{body.track_name}\" by {body.artist_name or 'Unknown Artist'}\n"
+        f'SEED TRACK: "{body.track_name}" by {body.artist_name or "Unknown Artist"}\n'
         + (f"MOOD FILTER: {body.mood}\n" if body.mood else "")
         + "\nLISTENER HINDSIGHT MEMORIES:\n"
         + ("\n".join(mem_lines) if mem_lines else "- (No stored memories yet)")
@@ -516,7 +556,11 @@ async def similar_reasoning(
         parsed = _extract_json_payload(reply if isinstance(reply, str) else str(reply))
         if parsed:
             reasoning_summary = str(parsed.get("reasoning_summary") or "").strip()
-            raw_tracks = [t for t in (parsed.get("tracks") or []) if isinstance(t, dict) and t.get("name")]
+            raw_tracks = [
+                t
+                for t in (parsed.get("tracks") or [])
+                if isinstance(t, dict) and t.get("name")
+            ]
     except Exception as exc:  # noqa: BLE001
         llm_error = str(exc)
         logger.warning("similar_reasoning LLM call failed: %s", exc)
@@ -590,7 +634,11 @@ async def similar_reasoning(
             else "Could not generate AI recommendations right now."
         ),
         "memories_used": [
-            {"id": m.get("id"), "category": m.get("category"), "content": m.get("content")}
+            {
+                "id": m.get("id"),
+                "category": m.get("category"),
+                "content": m.get("content"),
+            }
             for m in memories[:6]
         ],
         "tracks": resolved_tracks,

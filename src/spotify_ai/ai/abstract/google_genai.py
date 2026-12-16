@@ -162,6 +162,18 @@ class GoogleGenAIClient(LLMClient):
         return types.GenerateContentConfig(**options)
 
     @staticmethod
+    def _usage_dict(response: Any) -> Dict[str, Any]:
+        """Return normalized provider usage from a GenerateContent response."""
+        metadata = getattr(response, "usage_metadata", None)
+        if metadata is None:
+            return {}
+        return {
+            "prompt_tokens": getattr(metadata, "prompt_token_count", 0) or 0,
+            "completion_tokens": getattr(metadata, "candidates_token_count", 0) or 0,
+            "total_tokens": getattr(metadata, "total_token_count", 0) or 0,
+        }
+
+    @staticmethod
     def _extract_text(response: Any) -> str:
         """Return all text parts of a response, ignoring thinking-only parts."""
         parts: List[str] = []
@@ -189,6 +201,7 @@ class GoogleGenAIClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Send a prompt to Vertex AI and return the concatenated text response."""
+        self.last_usage = None
         system_texts, chat = self._split_context(messages)
         contents = self._to_contents(chat)
         instruction = self._system_instruction(system_prompt, system_texts)
@@ -199,6 +212,9 @@ class GoogleGenAIClient(LLMClient):
                 contents=contents,
                 config=self._build_config(instruction, budget, None, **kwargs),
             )
+            usage = self._usage_dict(response)
+            if usage:
+                self.last_usage = usage
             text = self._extract_text(response)
             if text:
                 return text
@@ -244,15 +260,7 @@ class GoogleGenAIClient(LLMClient):
                 )
             )
 
-        usage: Dict[str, Any] = {}
-        metadata = getattr(response, "usage_metadata", None)
-        if metadata is not None:
-            usage = {
-                "prompt_tokens": getattr(metadata, "prompt_token_count", 0) or 0,
-                "completion_tokens": getattr(metadata, "candidates_token_count", 0)
-                or 0,
-                "total_tokens": getattr(metadata, "total_token_count", 0) or 0,
-            }
+        usage = self._usage_dict(response)
 
         stop_reason = None
         candidates = getattr(response, "candidates", None) or []
@@ -277,6 +285,7 @@ class GoogleGenAIClient(LLMClient):
         **kwargs: Any,
     ) -> AsyncGenerator[str, None]:
         """Stream a Vertex AI response, yielding text chunks incrementally."""
+        self.last_usage = None
         system_texts, chat = self._split_context(messages)
         contents = self._to_contents(chat)
         instruction = self._system_instruction(system_prompt, system_texts)
@@ -286,6 +295,9 @@ class GoogleGenAIClient(LLMClient):
             config=self._build_config(instruction, max_tokens, None, **kwargs),
         )
         async for chunk in stream:
+            usage = self._usage_dict(chunk)
+            if usage:
+                self.last_usage = usage
             text = self._extract_text(chunk)
             if text:
                 yield text

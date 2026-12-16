@@ -4418,3 +4418,119 @@ body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-compo
   .chat-ai-steps { grid-template-columns: 1fr 1fr; }
   .chat-ai-kpi strong { font-size: 22px; }
 }
+
+/* 2026-12-16 TASK-006: mobile chat hierarchy & touch targets.
+   Suggestions read as a calm 2x2 grid instead of a clipped horizontal rail;
+   secondary rail actions recede; every primary tap target meets --tap-min. */
+@media (max-width: 767px) {
+  body[data-chat-page="true"] .chat-railbar-actions {
+    gap: var(--space-3xs);
+  }
+
+  body[data-chat-page="true"] .chat-tool-btn {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-xs);
+  }
+
+  body[data-chat-page="true"] .chat-tool-btn.chat-clear-btn {
+    border-color: transparent;
+  }
+
+  body[data-chat-page="true"] .chat-tool-btn.is-active,
+  body[data-chat-page="true"] .chat-tool-btn[aria-pressed="true"] {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  body[data-chat-page="true"] .chat-tool-btn:hover,
+  body[data-chat-page="true"] .chat-tool-btn:focus-visible {
+    border-color: var(--glass-border);
+    background: var(--surface-tint);
+    color: var(--color-text);
+  }
+
+  body[data-chat-page="true"] .chat-plus-btn,
+  body[data-chat-page="true"] .chat-composer .chat-send-btn {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body[data-chat-page="true"] .chat-welcome {
+    gap: var(--space-xs);
+    padding-block: var(--space-sm);
+  }
+
+  body[data-chat-page="true"] .chat-welcome-title {
+    font-size: var(--font-size-lg);
+  }
+
+  body[data-chat-page="true"] .chat-welcome-copy {
+    max-width: 30ch;
+    font-size: var(--font-size-xs);
+    line-height: var(--line-height-normal);
+  }
+
+  body[data-chat-page="true"] .chat-suggestions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: var(--space-2xs);
+    max-width: 100%;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  body[data-chat-page="true"] .chat-suggestions .suggestion-chip {
+    flex: initial;
+    width: 100%;
+    max-width: none;
+    min-height: var(--tap-min);
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: var(--space-3xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-lg);
+    white-space: normal;
+    text-align: start;
+    line-height: var(--line-height-tight);
+  }
+
+  body[data-chat-page="true"] .chat-suggestions .suggestion-label {
+    display: -webkit-box;
+    overflow: hidden;
+    white-space: normal;
+    text-overflow: clip;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow-wrap: anywhere;
+  }
+
+  body[data-chat-page="true"] .chat-suggestions-refresh {
+    min-height: var(--tap-min);
+    margin-top: 0;
+    padding-inline: var(--space-md);
+    font-size: var(--font-size-xs);
+  }
+
+  body[data-chat-page="true"] .chat-followups {
+    padding-inline: 0;
+  }
+
+  body[data-chat-page="true"] .chat-followup-chip {
+    min-height: var(--tap-min);
+  }
+
+  body[data-chat-page="true"] .chat-error-dismiss {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+}

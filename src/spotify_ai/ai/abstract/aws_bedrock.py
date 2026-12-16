@@ -141,6 +141,9 @@ class AWSBedrockClient(LLMClient):
         )
 
         # Extract text from content blocks
+        usage = result.get("usage")
+        if isinstance(usage, dict) and usage:
+            self.last_usage = dict(usage)
         texts: List[str] = []
         for block in result.get("content", []):
             if block.get("type") == "text":
@@ -263,6 +266,10 @@ class AWSBedrockClient(LLMClient):
                     delta = event["contentBlockDelta"].get("delta", {})
                     if "text" in delta:
                         yield delta["text"]
+                elif "metadata" in event:
+                    usage = event["metadata"].get("usage")
+                    if isinstance(usage, dict) and usage:
+                        self.last_usage = dict(usage)
 
         chunks = await loop.run_in_executor(None, lambda: list(_sync_stream()))
         for chunk in chunks:

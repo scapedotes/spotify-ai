@@ -159,9 +159,7 @@ def test_remote_sends_secret_header_and_identity_token(monkeypatch):
         "test-token",
         id_token_provider=lambda _audience: _jwt(),
     )
-    assert (
-        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz")) == ROWS
-    )
+    assert asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz")) == ROWS
     assert len(seen) == 1
     request = seen[0]
     assert request.url.path == "/recall"
@@ -265,7 +263,8 @@ def test_remote_falls_back_on_service_error(monkeypatch, status):
         id_token_provider=lambda _audience: _jwt(),
     )
     assert (
-        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"] == 9
+        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"]
+        == 9
     )
     assert local.calls == 1
     assert seen[0].headers[SECRET_HEADER] == "test-token"
@@ -286,7 +285,8 @@ def test_remote_falls_back_when_id_token_unavailable(monkeypatch):
         local, "https://memory.example", "test-token", id_token_provider=unavailable
     )
     assert (
-        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"] == 9
+        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"]
+        == 9
     )
     assert local.calls == 1
 
@@ -305,7 +305,8 @@ def test_remote_normalizes_foreign_id_token_failure(monkeypatch):
         local, "https://memory.example", "test-token", id_token_provider=boom
     )
     assert (
-        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"] == 9
+        asyncio.run(store.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"]
+        == 9
     )
     assert local.calls == 1
 
@@ -319,7 +320,8 @@ def test_remote_failure_uses_local_hybrid(monkeypatch):
         Local(), "https://memory.example", "test-token", google_id_token=False
     )
     assert (
-        asyncio.run(remote.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"] == 9
+        asyncio.run(remote.recall_hybrid(session_id="s", query_text="jazz"))[0]["id"]
+        == 9
     )
 
 

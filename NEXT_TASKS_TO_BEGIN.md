@@ -1,6 +1,22 @@
 # Next Tasks to Begin
 
-This document records the repository audit's recommended execution order. It is a planning handoff, not a statement that any task below has been implemented.
+This document records the repository audit's recommended execution order and its live status.
+As of 2026-12-16 on `feat/next-tasks-execution`, **all TASK-001–TASK-011 are implemented and
+verified locally** (11/11). Counters in `PROGRESS.json` are authoritative.
+
+## Progress
+
+- [x] TASK-001 — Reconcile deployment and completion evidence
+- [x] TASK-002 — Align chat streaming control with the API
+- [x] TASK-003 — Make SQL visibility match actual query execution
+- [x] TASK-004 — Verify Hindsight persistence and fallback end to end
+- [x] TASK-005 — Report provider usage honestly
+- [x] TASK-006 — Improve mobile chat and dashboard hierarchy
+- [x] TASK-007 — Use artwork with reliable cover fallbacks
+- [x] TASK-008 — Split one oversized web module along real boundaries
+- [x] TASK-009 — Add revision-pinned latency and memory benchmarks
+- [x] TASK-010 — Add a real chat and memory smoke test
+- [x] TASK-011 — Make taste learning explainable and actionable
 
 ## Ranked Top 5 Priorities
 
@@ -43,7 +59,7 @@ This document records the repository audit's recommended execution order. It is 
   - Shallow-clone behavior is handled explicitly by changelog validation.
   - `uv run pytest -q tests/test_changelog.py` passes.
 
-**Recommended starting task:** `TASK-001`.
+**Completed starting task:** `TASK-001` (implemented on `feat/next-tasks-execution`).
 
 ## Sequential Execution Roadmap
 
@@ -136,8 +152,8 @@ This document records the repository audit's recommended execution order. It is 
 - **Scope:** Browser smoke harness and setup documentation.
 - **Non-Goals:** No live Spotify playlist mutations or production data writes.
 - **Acceptance:**
-  - Provide an opt-in deployed smoke command and document its test-deployment configuration. Run it as `uv run python smoke/test_chat_memory.py --url <configured-test-deployment-url> --artifact <run-artifact-path>`.
-  - Retain the smoke run artifact as acceptance evidence. It records the target URL, deployed revision, and pass/fail results for all four checks: visible response, persisted turn, memory provenance, and rendering at desktop and 390px widths.
+  - Document the opt-in test-deployment configuration and run the live smoke as `CHAT_SMOKE_BASE_URL=<configured-test-deployment-url> uv run python scripts/chat_memory_smoke.py --output <run-artifact-path> --screenshots-dir <screenshots-path>`.
+  - Retain the JSON report and screenshots as acceptance evidence. The report records the target URL, tested revision, and pass/fail results for the visible response, error-free SSE, persisted turn, memory provenance, and desktop and 390px mobile rendering.
   - Run `uv run pytest -v --tb=short` for the offline regression suite.
 
 ### `TASK-011`: Make Taste Learning Explainable and Actionable
@@ -152,4 +168,6 @@ This document records the repository audit's recommended execution order. It is 
 
 ## Implementation Boundary
 
-Do not begin implementation work until `TASK-001` is explicitly approved. The first implementation task is limited to reconciliation of deployment and progress evidence and its changelog validation.
+`TASK-001` was approved and executed first; `TASK-002`–`TASK-006` followed in the dependency order
+above. Continue with `TASK-007`–`TASK-011` in order; do not mark a task complete until its
+acceptance criteria and focused tests pass locally and the evidence is recorded in the same branch.

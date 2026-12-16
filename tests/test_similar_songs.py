@@ -705,7 +705,7 @@ class TestTheHandoff:
         body = client().get(f"{pages.SIMILAR_PATH}?seed=7").text
         assert "data-create-playlist" in body
         assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
-        assert 'data-create-playlist>Create playlist</a>' in body
+        assert "data-create-playlist>Create playlist</a>" in body
         assert D3_NOT_BUILT_REASON not in body
 
     def test_the_published_address_is_a_route_this_app_serves(self) -> None:
@@ -734,7 +734,7 @@ class TestTheHandoff:
         )
         assert "data-create-playlist" in body
         assert f'href="{D3_PREVIEW_PATH}?seed=7&amp;mood=any&amp;tracks=11"' in body
-        assert 'data-create-playlist>Create playlist</a>' in body
+        assert "data-create-playlist>Create playlist</a>" in body
         assert D3_NOT_BUILT_REASON not in body
 
     def test_a_list_with_no_rows_hands_nothing_over(self) -> None:
@@ -898,14 +898,18 @@ class TestLiveDatabase:
                 if not mood.filters:
                     continue
                 values = (
-                    await session.execute(
-                        text(
-                            f"SELECT tf.{mood.column} FROM track_features tf "
-                            "WHERE tf.track_id = ANY(:ids)"
-                        ),
-                        {"ids": sets["any"]},
+                    (
+                        await session.execute(
+                            text(
+                                f"SELECT tf.{mood.column} FROM track_features tf "
+                                "WHERE tf.track_id = ANY(:ids)"
+                            ),
+                            {"ids": sets["any"]},
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 baseline_passes[mood.slug] = bool(values) and all(
                     value is not None
                     and mood.threshold is not None
@@ -1062,8 +1066,13 @@ class TestLiveDatabase:
         body = ""
         try:
             from spotify_ai.db.session import sync_session_factory
+
             with sync_session_factory() as sdb:
-                row = sdb.execute(text("SELECT sv.track_id FROM semantic_vibe_vectors sv JOIN track_features tf ON tf.track_id = sv.track_id WHERE tf.feature_vector_norm IS NOT NULL AND 1 - (tf.feature_vector_norm <=> tf.feature_vector_norm) = 1 AND 1 - (sv.semantic_vibe_vector <=> sv.semantic_vibe_vector) = 1 ORDER BY sv.track_id LIMIT 1")).scalar()
+                row = sdb.execute(
+                    text(
+                        "SELECT sv.track_id FROM semantic_vibe_vectors sv JOIN track_features tf ON tf.track_id = sv.track_id WHERE tf.feature_vector_norm IS NOT NULL AND 1 - (tf.feature_vector_norm <=> tf.feature_vector_norm) = 1 AND 1 - (sv.semantic_vibe_vector <=> sv.semantic_vibe_vector) = 1 ORDER BY sv.track_id LIMIT 1"
+                    )
+                ).scalar()
             live_seed = int(row) if row is not None else SEED_WITH_VIBE
             body = client.get(f"{pages.SIMILAR_PATH}?seed={live_seed}").text
         except (SQLAlchemyError, OSError) as exc:
