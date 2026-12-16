@@ -398,7 +398,15 @@ async def _profile_theme(request: Request, db: AsyncSession = Depends(get_db)) -
 
 
 router = APIRouter(tags=["pages"], dependencies=[Depends(_profile_theme)])
-router.include_router(onboarding_router)
+for _route in onboarding_router.routes:
+    router.add_api_route(
+        _route.path,
+        _route.endpoint,
+        methods=sorted(_route.methods or ()),
+        response_class=_route.response_class,
+        include_in_schema=_route.include_in_schema,
+        name=_route.name,
+    )
 
 
 # ---------------------------------------------------------------------------

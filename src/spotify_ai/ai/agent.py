@@ -826,7 +826,12 @@ class ToolCallingAgent:
                             tail = gate.flush()
                             if tail and on_text is not None:
                                 await on_text(tail)
-                        return _strip_dsml_markup((response.text or "").strip())
+                        raw_text = (response.text or "").strip()
+                        if _has_dsml_markup(raw_text):
+                            # Let the full agent loop recover/redrive leaked
+                            # markup instead of returning a stripped partial.
+                            return ""
+                        return _strip_dsml_markup(raw_text)
                     finally:
                         if token is not None:
                             runtime_llm.reset_override(token)

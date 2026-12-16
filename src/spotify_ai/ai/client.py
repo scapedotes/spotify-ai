@@ -208,7 +208,9 @@ class LLMClient:
         signature = (
             runtime_llm.config_signature(self._runtime_selection) or f"rail:{self.rail}"
         )
-        if self._universal_service is None or signature != self._universal_signature:
+        if self._universal_service is None or (
+            self._universal_signature and signature != self._universal_signature
+        ):
             provider = self._rail_provider
             self._universal_service = UniversalLLMService(provider, self._rail_config)
             self._universal_signature = signature

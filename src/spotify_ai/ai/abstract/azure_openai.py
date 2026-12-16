@@ -145,7 +145,11 @@ class AzureOpenAIClient(LLMClient):
                     )
                 )
 
-        usage = self._usage_dict(response) or {}
+        usage = self._usage_dict(response) or {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
         return LLMResponse(
             text=text_content,
             tool_calls=tool_calls,
