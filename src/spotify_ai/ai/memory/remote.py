@@ -57,7 +57,7 @@ def _token_expiry(token: str) -> float | None:
         claims = json.loads(base64.urlsafe_b64decode(payload))
         exp = claims.get("exp")
         return float(exp) if isinstance(exp, (int, float)) else None
-    except (ValueError, TypeError, KeyError, IndexError, binascii.Error):
+    except ValueError, TypeError, KeyError, IndexError, binascii.Error:
         return None
 
 
@@ -108,7 +108,9 @@ class RemoteMemoryStore:
                     "could not obtain a Google ID token for the memory service"
                 ) from exc
             if not token:
-                raise IdTokenUnavailableError("identity-token provider returned no token")
+                raise IdTokenUnavailableError(
+                    "identity-token provider returned no token"
+                )
             expiry = _token_expiry(token)
             self._id_token = token
             self._id_token_expiry = (
@@ -148,7 +150,7 @@ class RemoteMemoryStore:
                 ):
                     raise ValueError("invalid semantic-memory recall response")
                 return data
-        except (httpx.HTTPError, ValueError, TypeError, IdTokenUnavailableError):
+        except httpx.HTTPError, ValueError, TypeError, IdTokenUnavailableError:
             logger.warning(
                 "Semantic-memory service unavailable; using F-5 Postgres recall",
                 exc_info=True,

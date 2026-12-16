@@ -885,8 +885,14 @@
       var blocks = Array.prototype.slice.call(
         content.querySelectorAll(".chat-sql-block")
       );
+      var sqlNotices = Array.prototype.slice.call(
+        content.querySelectorAll(".chat-sql-notice")
+      );
       content.innerHTML = markdownToHtml(current.assistantText);
       for (var i = 0; i < blocks.length; i++) content.appendChild(blocks[i]);
+      for (var j = 0; j < sqlNotices.length; j++) {
+        content.appendChild(sqlNotices[j]);
+      }
       current.renderCount = (current.renderCount || 0) + 1;
       current.lastRenderAt = stampMs();
       scrollToBottom();
@@ -944,6 +950,20 @@
       updateJumpLatest();
     }
 
+    /** Honest notice when show_sql was requested but the tool produced no SQL. */
+    function insertSqlNotice(text) {
+      if (!current || !text) return;
+      flushContentRender();
+      var holder = document.createElement("div");
+      holder.innerHTML =
+        '<div class="chat-sql-notice" data-chat-role="sql-empty">' +
+        esc(text) +
+        "</div>";
+      current.content.appendChild(holder.firstChild);
+      scrollToBottom();
+      updateJumpLatest();
+    }
+
     function thinkingContainer(bubble) {
       var container = bubble.querySelector(".thinking-steps");
       if (!container) {
@@ -970,15 +990,15 @@
       return container;
     }
 
-    // v0.2 · generation controls (temperature / effort / max tokens / persona /
-    // streaming) persisted per browser and sent on every chat turn.
+    // v0.2 · generation controls (temperature / effort / max tokens / persona)
+    // persisted per browser and sent on every chat turn. Responses are always
+    // SSE from the server, so there is deliberately no streaming toggle here.
     var CONTROLS_KEY = "spotify_chat_controls";
     var CONTROL_DEFAULTS = {
       temperature: 0.7,
       max_tokens: 2048,
       reasoning_effort: "balanced",
       persona: "analyst",
-      streaming: true,
     };
 
     function controlInput(name) {
@@ -1001,7 +1021,6 @@
       var effort = controlInput("effort");
       var maxTokens = controlInput("max-tokens");
       var persona = controlInput("persona");
-      var streaming = controlInput("streaming");
       var secVal = configSecondary ? configSecondary.value : "";
       if (!secVal) {
         try {
@@ -1014,7 +1033,6 @@
         max_tokens: maxTokens ? parseInt(maxTokens.value, 10) : CONTROL_DEFAULTS.max_tokens,
         reasoning_effort: effort ? effort.value : CONTROL_DEFAULTS.reasoning_effort,
         persona: persona ? persona.value : CONTROL_DEFAULTS.persona,
-        streaming: streaming ? Boolean(streaming.checked) : CONTROL_DEFAULTS.streaming,
         fallback_provider: secParts[0] || "",
         fallback_model: secParts[1] || "",
       };
@@ -1026,12 +1044,10 @@
       var effort = controlInput("effort");
       var maxTokens = controlInput("max-tokens");
       var persona = controlInput("persona");
-      var streaming = controlInput("streaming");
       if (temp) temp.value = String(merged.temperature);
       if (effort) effort.value = String(merged.reasoning_effort);
       if (maxTokens) maxTokens.value = String(merged.max_tokens);
       if (persona) persona.value = String(merged.persona);
-      if (streaming) streaming.checked = Boolean(merged.streaming);
       paintControlLabels();
     }
 
@@ -1390,7 +1406,10 @@
         "meta",
         "model=" + (meta.model || "?") +
           " latency=" + (meta.latency_ms != null ? meta.latency_ms : "?") + "ms" +
-          " tokens=" + (meta.tokens_in || 0) + "/" + (meta.tokens_out || 0) +
+          " tokens=" + (meta.usage_source === "estimated" ? "~" : "") +
+          (meta.tokens_in != null ? meta.tokens_in : "?") + "/" +
+          (meta.usage_source === "estimated" ? "~" : "") +
+          (meta.tokens_out != null ? meta.tokens_out : "?") +
           " provider=" + (meta.provider || "?")
       );
       var el = bubble.querySelector('[data-chat-role="turn-telemetry"]');
@@ -1411,9 +1430,21 @@
       if (meta.model) add("chat-telemetry-model", String(meta.model));
       if (meta.latency_ms != null) add("chat-telemetry-chip", Math.round(Number(meta.latency_ms)) + " ms");
       if (meta.tokens_in != null || meta.tokens_out != null) {
-        add("chat-telemetry-chip", (meta.tokens_in || 0) + " in / " + (meta.tokens_out || 0) + " out");
+        var estimated =
+          meta.usage_source === "estimated" || meta.usage_estimated === true;
+        var prefix = estimated ? "~" : "";
+        add(
+          "chat-telemetry-chip",
+          prefix + (meta.tokens_in != null ? meta.tokens_in : "?") +
+            " in / " + prefix + (meta.tokens_out != null ? meta.tokens_out : "?") +
+            " out" + (estimated ? " (estimated)" : "")
+        );
       }
-      if (meta.cost_usd != null) add("chat-telemetry-chip", "$" + Number(meta.cost_usd).toFixed(5));
+      if (meta.cost_usd != null) {
+        add("chat-telemetry-chip", "$" + Number(meta.cost_usd).toFixed(5));
+      } else if (meta.cost_source === "unavailable" || meta.pricing_available === false) {
+        add("chat-telemetry-chip", "cost n/a");
+      }
 
       var saved = Number(meta.memories_saved || 0);
       if (saved > 0) {
@@ -2372,6 +2403,11 @@
           if (!current) break;
           current.sql += content;
           current.sawSql = true;
+          break;
+
+        case "sql_none":
+          if (!current) break;
+          insertSqlNotice(content);
           break;
 
         case "text":
@@ -4501,7 +4537,6 @@
       payload.max_tokens = genControls.max_tokens;
       payload.reasoning_effort = genControls.reasoning_effort;
       payload.persona = genControls.persona;
-      payload.streaming = genControls.streaming;
       if (state.preferences) payload.preferences = state.preferences;
 
       var request = {
@@ -4793,7 +4828,7 @@
 
     // ── v0.2 · generation controls, slash menu, prompt refresh ──────────
     loadGenerationControls();
-    ["temperature", "effort", "max-tokens", "persona", "streaming"].forEach(
+    ["temperature", "effort", "max-tokens", "persona"].forEach(
       function (name) {
         var el = controlInput(name);
         if (!el) return;

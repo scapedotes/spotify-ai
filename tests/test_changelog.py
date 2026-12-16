@@ -17,8 +17,12 @@ KI-007) this roadmap exists to remove.  So these tests assert four things:
 3. Every commit the file cites exists in this repository.
 4. A section claiming a tag is *not in this history* is telling the truth — the
    excuse is checked, not believed.
+5. When commit history itself is not consultable here (a shallow clone, or no git
+   repository at all), the history-dependent checks skip with that reason instead
+   of reporting every cited SHA as missing — a false failure, not drift.
 """
 
+import pytest
 import re
 import subprocess
 from pathlib import Path
@@ -80,6 +84,43 @@ def _git_commit_date(sha: str) -> int:
     return int(out.stdout.strip())
 
 
+def _classify_history_probe(
+    returncode: int, stdout: str, stderr: str
+) -> tuple[bool, str]:
+    """``(usable, reason)`` from a ``git rev-parse --is-shallow-repository`` probe.
+
+    *usable* means commit history is fully consultable and the history-dependent
+    checks must run strict. Otherwise the reason names why they skip instead of
+    failing: a shallow clone holds no full object history, and a failed probe
+    means git cannot answer for the checkout at all — either way the checks
+    would report every cited SHA as missing, which is a false failure, not
+    changelog drift.
+    """
+    if returncode != 0:
+        detail = stderr.strip() or f"exit code {returncode}"
+        return False, (
+            "git commit history is not consultable here "
+            f"(`git rev-parse --is-shallow-repository` failed: {detail})"
+        )
+    if stdout.strip() == "true":
+        return False, (
+            "shallow clone: commit history is incomplete, so commit-existence "
+            "and commit-date checks would report false failures"
+        )
+    return True, ""
+
+
+def _git_history_state() -> tuple[bool, str]:
+    """``(usable, reason)``: is this checkout's commit history fully readable?"""
+    probe = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    return _classify_history_probe(probe.returncode, probe.stdout, probe.stderr)
+
+
 def test_the_changelog_exists_and_has_an_unreleased_section_first() -> None:
     assert CHANGELOG.is_file(), f"missing {CHANGELOG}"
     sections = _sections()
@@ -110,6 +151,9 @@ def test_the_newest_released_entry_matches_the_deployed_image_tag() -> None:
 
 
 def test_every_cited_commit_exists_in_this_repository() -> None:
+    usable, reason = _git_history_state()
+    if not usable:
+        pytest.skip(reason)
     missing: list[str] = []
     for title, body in _sections():
         for cited in SHORT_SHA.findall(body):
@@ -120,6 +164,9 @@ def test_every_cited_commit_exists_in_this_repository() -> None:
 
 def test_a_not_in_history_claim_is_true() -> None:
     """An unresolvable tag may be listed — but only when the file says so."""
+    usable, reason = _git_history_state()
+    if not usable:
+        pytest.skip(reason)
     wrong: list[str] = []
     for title, sha, body in _released(_sections()):
         exists = _git_commit_exists(sha)
@@ -134,6 +181,9 @@ def test_a_not_in_history_claim_is_true() -> None:
 
 
 def test_released_entries_are_newest_first() -> None:
+    usable, reason = _git_history_state()
+    if not usable:
+        pytest.skip(reason)
     resolvable = [
         (sha, _git_commit_date(sha))
         for _, sha, _ in _released(_sections())
@@ -144,3 +194,53 @@ def test_released_entries_are_newest_first() -> None:
         "released entries must be newest first; commit dates are "
         f"{list(zip([sha for sha, _ in resolvable], dates))}"
     )
+
+
+def test_history_probe_classification() -> None:
+    """The probe verdict, not git: the classifier decides skip vs strict."""
+    usable, reason = _classify_history_probe(0, "false\n", "")
+    assert usable, "a full repository must run the history checks strict"
+    assert reason == ""
+
+    usable, reason = _classify_history_probe(0, "true\n", "")
+    assert not usable
+    assert "shallow clone" in reason
+
+    usable, reason = _classify_history_probe(
+        128, "", "fatal: not a git repository (or any of the parent directories)"
+    )
+    assert not usable
+    assert "not consultable" in reason
+
+
+def test_git_history_state_reports_shallow_clone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shallow probe yields the skip reason, whatever git answers elsewhere."""
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        assert cmd == ["git", "rev-parse", "--is-shallow-repository"]
+        return subprocess.CompletedProcess(cmd, 0, "true\n", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    usable, reason = _git_history_state()
+    assert not usable
+    assert "shallow clone" in reason
+
+
+def test_history_dependent_checks_skip_without_a_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No git repository here must skip the three history checks, never fail them."""
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(cmd, 128, "", "fatal: not a git repository")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    for check in (
+        test_every_cited_commit_exists_in_this_repository,
+        test_a_not_in_history_claim_is_true,
+        test_released_entries_are_newest_first,
+    ):
+        with pytest.raises(pytest.skip.Exception):
+            check()

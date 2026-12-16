@@ -388,12 +388,13 @@ class TestRailHealth:
         data = resp.json()
         assert [rail["provider"] for rail in data["rails"]] == list(RAIL_PROVIDERS)
         assert list(RAIL_PROVIDERS) == [
-            "litellm",
             "opencode_go",
-            "9router",
+            "opencode",
             "agy",
-            "hermes",
             "google",
+            "hermes",
+            "litellm",
+            "9router",
             "deepseek",
         ]
         assert all(rail["status"] == "ok" for rail in data["rails"])
@@ -403,7 +404,7 @@ class TestRailHealth:
             if rail["provider"] not in ("google", "agy")
         )
         assert data["cached"] is False
-        assert len(probed) == 6
+        assert len(probed) == 7
 
     def test_second_call_is_served_from_cache(
         self, client: TestClient, probed: list[str]
@@ -413,7 +414,7 @@ class TestRailHealth:
 
         assert resp.status_code == 200
         assert resp.json()["cached"] is True
-        assert len(probed) == 6  # no second fan-out
+        assert len(probed) == 7  # no second fan-out
 
     def test_never_serialises_a_key(
         self, client: TestClient, settings: Settings, probed: list[str]
@@ -531,12 +532,13 @@ class TestModelsEndpointAndProviders:
         assert "current_selection" in data
 
         expected_providers = [
-            "litellm",
             "opencode_go",
-            "9router",
+            "opencode",
             "agy",
-            "hermes",
             "google",
+            "hermes",
+            "litellm",
+            "9router",
             "deepseek",
         ]
         assert data["providers"] == expected_providers

@@ -1657,7 +1657,9 @@ class TestLiveDatabase:
     def test_a_category_with_no_row_reads_as_never_ingested(self) -> None:
         """An absent category reports never synced when the live store has no row."""
         if _row_left_behind():
-            pytest.skip("live releases ingest exists; absence is covered by the offline test")
+            pytest.skip(
+                "live releases ingest exists; absence is covered by the offline test"
+            )
         page = _stored_and_read(
             {"stored": 0, "details": {}}, last_run_at=None, write_row=False
         )

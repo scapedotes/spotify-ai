@@ -3624,6 +3624,6 @@ span.flatpickr-weekday {
 
 /* 2026-12-15 critic fixes: cap ultra-wide canvas without breaking sidebar offset */
 .main-content {
-  max-width: min(1600px, calc(100vw - var(--sidebar-width)));
+  max-width: min(var(--layout-max-width), calc(100vw - var(--sidebar-width)));
   margin-right: auto;
 }

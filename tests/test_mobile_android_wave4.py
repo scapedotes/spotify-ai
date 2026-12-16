@@ -170,7 +170,7 @@ class TestTrack2MotionMobileShellPWA:
 
     def test_service_worker_cache_version_bumped_to_7(self) -> None:
         sw = (STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-        assert "const CACHE_VERSION = '7';" in sw
+        assert "const CACHE_VERSION = '10';" in sw
 
     def test_studio_css_enforces_100dvh_and_overflow_guard(self) -> None:
         studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")

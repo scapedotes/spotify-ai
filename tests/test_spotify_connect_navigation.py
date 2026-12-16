@@ -15,7 +15,9 @@ BASE = Path(__file__).resolve().parents[1] / "src/spotify_ai/web/templates/base.
 def test_connect_link_present_on_desktop_and_mobile() -> None:
     template = BASE.read_text()
     assert 'href="/api/spotify/connect" data-testid="spotify-connect"' in template
-    assert 'href="/api/spotify/connect" data-testid="spotify-connect-mobile"' in template
+    assert (
+        'href="/api/spotify/connect" data-testid="spotify-connect-mobile"' in template
+    )
     assert template.count('href="/api/spotify/connect"') == 2
 
 

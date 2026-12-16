@@ -1,13 +1,22 @@
 import asyncio
 from playwright.async_api import async_playwright
 
+
 async def main():
-    paths = ["/playlist/1", "/playlist/1/insights", "/track/17916", "/library", "/discover/discography", "/discover/discography/3677", "/artist/3677"]
+    paths = [
+        "/playlist/1",
+        "/playlist/1/insights",
+        "/track/17916",
+        "/library",
+        "/discover/discography",
+        "/discover/discography/3677",
+        "/artist/3677",
+    ]
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
         for path in paths:
-            pg = await b.new_page(viewport={"width":412,"height":915})
-            await pg.goto("http://127.0.0.1:8765"+path, wait_until="networkidle")
+            pg = await b.new_page(viewport={"width": 412, "height": 915})
+            await pg.goto("http://127.0.0.1:8765" + path, wait_until="networkidle")
             data = await pg.evaluate("""
 () => {
   const out = [];
@@ -20,7 +29,10 @@ async def main():
   return out;
 }""")
             print("=====", path)
-            for d in data: print("  ", d)
+            for d in data:
+                print("  ", d)
             await pg.close()
         await b.close()
+
+
 asyncio.run(main())

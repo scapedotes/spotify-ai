@@ -104,7 +104,7 @@
           aria-expanded="false"
           aria-controls="chat-settings-panel"
           title="Chat settings: performance, response style, memory and hindsight"
-        >&#9881; Settings</button>
+        >⚙ Settings</button>
         <button
           type="button"
           class="chat-tool-btn chat-clear-btn"
@@ -189,7 +189,7 @@
                 class="chat-suggestions-refresh"
                 data-chat-role="show-all-suggestions"
                 aria-label="Show all suggested prompt variants"
-                title="Open the full screen of suggested prompts, heavy prompts and insights">Show all &#8599;</button>
+                title="Open the full screen of suggested prompts, heavy prompts and insights">Show all ↗</button>
       </div>
       <p class="chat-suggestions-insight" data-chat-role="suggestions-insight" hidden></p>
       <p class="chat-suggestions-note" data-chat-role="suggestions-note" hidden></p>
@@ -372,10 +372,10 @@
           <strong>Raw data, examples &amp; advanced tools</strong>
           <p class="ui-text-muted">Inspect the raw stored rows, retrieval log, synthesis job and API endpoints behind memory and Hindsight.</p>
           <div class="chat-memory-examples-actions">
-            <a class="ui-btn ui-btn-secondary" href="/memory" target="_blank" rel="noopener">Full Memory &amp; Journal &#8599;</a>
-            <a class="ui-btn ui-btn-secondary" href="/api/memory?limit=50&offset=0" target="_blank" rel="noopener">Raw memory JSON &#8599;</a>
-            <a class="ui-btn ui-btn-secondary" href="/api/hindsight/status" target="_blank" rel="noopener">Hindsight status JSON &#8599;</a>
-            <a class="ui-btn ui-btn-secondary" href="/api/chat/settings" target="_blank" rel="noopener">Chat settings JSON &#8599;</a>
+            <a class="ui-btn ui-btn-secondary" href="/memory" target="_blank" rel="noopener">Full Memory &amp; Journal ↗</a>
+            <a class="ui-btn ui-btn-secondary" href="/api/memory?limit=50&offset=0" target="_blank" rel="noopener">Raw memory JSON ↗</a>
+            <a class="ui-btn ui-btn-secondary" href="/api/hindsight/status" target="_blank" rel="noopener">Hindsight status JSON ↗</a>
+            <a class="ui-btn ui-btn-secondary" href="/api/chat/settings" target="_blank" rel="noopener">Chat settings JSON ↗</a>
           </div>
           <ul class="chat-memory-example-list" data-chat-role="memory-examples">
             <li>Open <b>Memory Vault</b> above for live examples, or <b>AI Lab</b> for how memories shape predictions.</li>
@@ -537,10 +537,6 @@
               <option value="curator">Playlist Curator</option>
               <option value="sql">Raw SQL</option>
             </select>
-          </label>
-          <label class="chat-control-row chat-control-check">
-            <span>Streaming</span>
-            <input type="checkbox" checked data-chat-role="streaming" aria-label="Stream responses">
           </label>
         </div>
       </div>
