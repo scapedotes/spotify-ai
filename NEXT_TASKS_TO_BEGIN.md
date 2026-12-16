@@ -135,7 +135,10 @@ This document records the repository audit's recommended execution order. It is 
 - **Objective:** Exercise a real browser turn, persisted history, memory recall, and mobile rendering against a configured test deployment.
 - **Scope:** Browser smoke harness and setup documentation.
 - **Non-Goals:** No live Spotify playlist mutations or production data writes.
-- **Acceptance:** Smoke run verifies visible response, persisted turn, memory provenance, and desktop/390px rendering. Run `uv run pytest -v --tb=short`.
+- **Acceptance:**
+  - Provide an opt-in deployed smoke command and document its test-deployment configuration. Run it as `uv run python smoke/test_chat_memory.py --url <configured-test-deployment-url> --artifact <run-artifact-path>`.
+  - Retain the smoke run artifact as acceptance evidence. It records the target URL, deployed revision, and pass/fail results for all four checks: visible response, persisted turn, memory provenance, and rendering at desktop and 390px widths.
+  - Run `uv run pytest -v --tb=short` for the offline regression suite.
 
 ### `TASK-011`: Make Taste Learning Explainable and Actionable
 
