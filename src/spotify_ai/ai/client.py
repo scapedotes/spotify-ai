@@ -29,6 +29,7 @@ from spotify_ai.ai.abstract.aws_bedrock import AWSBedrockClient
 from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.abstract.openai_compat import OpenAICompatibleClient
 from spotify_ai.ai.abstract.service import UniversalLLMService
+from spotify_ai.ai.chat_usage import clear_usage, record_provider_usage
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.ai import runtime_llm
 from spotify_ai.config.settings import Settings
@@ -82,6 +83,7 @@ class LLMClient:
         self._universal_signature = ""
         self._active_provider: str = ""  # populated during invoke for transparency
         self._active_model: str = ""
+        self._last_usage: dict[str, Any] | None = None
 
     # ── Internal: rail resolution ───────────────────────────────────────────
 
@@ -302,6 +304,35 @@ class LLMClient:
             ),
         }
 
+    # ── Usage capture ───────────────────────────────────────────────────────
+
+    @property
+    def last_usage(self) -> dict[str, Any] | None:
+        """Return a copy of normalized provider usage from the latest call."""
+        if self._last_usage is None:
+            return None
+        return dict(self._last_usage)
+
+    def _begin_call_usage(self) -> None:
+        """Clear last-call usage so a stale or usage-less call reports ``None``."""
+        self._last_usage = None
+        clear_usage(self)
+
+    def _record_usage(
+        self,
+        raw_usage: Any,
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Capture provider-reported usage for this call when it is usable."""
+        return record_provider_usage(
+            raw_usage,
+            provider=provider or self._active_provider or None,
+            model=model or self._active_model or None,
+            client=self,
+        )
+
     # ── High-level public methods ───────────────────────────────────────────
 
     async def invoke(
@@ -353,6 +384,7 @@ class LLMClient:
                 max_tokens = min(int(max_tokens), int(requested_max))
             if gen_options.get("reasoning_effort") == "deep" and max_tokens < 3072:
                 max_tokens = 3072
+        self._begin_call_usage()
         with llm_span(self, operation="invoke") as handle:
             text = await self._invoke_inner(
                 system_prompt, messages, max_tokens, **kwargs
@@ -377,12 +409,25 @@ class LLMClient:
             text = await compat.invoke(system_prompt, messages, max_tokens, **kwargs)
             self._active_provider = compat._active_provider or "openai_compatible"
             self._active_model = compat._active_model or self.settings.llm_model
-            global_telemetry.record_llm_call(
-                prompt_tokens=0,
-                completion_tokens=max(1, len(text) // 4),
-                latency_ms=(time.monotonic() - t0) * 1000,
+            compat_usage = self._record_usage(
+                getattr(compat, "last_usage", None),
+                provider=self._active_provider,
                 model=self._active_model,
             )
+            if compat_usage is not None:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=compat_usage["tokens_in"] or 0,
+                    completion_tokens=compat_usage["tokens_out"] or 0,
+                    latency_ms=(time.monotonic() - t0) * 1000,
+                    model=self._active_model,
+                )
+            else:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=0,
+                    completion_tokens=max(1, len(text) // 4),
+                    latency_ms=(time.monotonic() - t0) * 1000,
+                    model=self._active_model,
+                )
             logger.info(
                 "LLM invoke via openai_compatible rail %s (%s)",
                 self._active_provider,
@@ -450,13 +495,26 @@ class LLMClient:
                 )
             raise
         latency_ms = (time.monotonic() - t0) * 1000
-        estimated_tokens = max(1, len(text_response) // 4)
-        global_telemetry.record_llm_call(
-            prompt_tokens=0,
-            completion_tokens=estimated_tokens,
-            latency_ms=latency_ms,
+        provider_usage = self._record_usage(
+            getattr(getattr(svc, "client", None), "last_usage", None),
+            provider=self._active_provider,
             model=self._active_model,
         )
+        if provider_usage is not None:
+            global_telemetry.record_llm_call(
+                prompt_tokens=provider_usage["tokens_in"] or 0,
+                completion_tokens=provider_usage["tokens_out"] or 0,
+                latency_ms=latency_ms,
+                model=self._active_model,
+            )
+        else:
+            estimated_tokens = max(1, len(text_response) // 4)
+            global_telemetry.record_llm_call(
+                prompt_tokens=0,
+                completion_tokens=estimated_tokens,
+                latency_ms=latency_ms,
+                model=self._active_model,
+            )
         return text_response
 
     async def _invoke_fallback_rail(
@@ -477,6 +535,12 @@ class LLMClient:
         text = await fallback.invoke(system_prompt, messages, max_tokens, **kwargs)
         self._active_provider = fallback._active_provider
         self._active_model = fallback._active_model
+        if fallback._last_usage is not None:
+            self._record_usage(
+                fallback._last_usage,
+                provider=self._active_provider,
+                model=self._active_model,
+            )
         return text
 
     async def _fallback_bedrock_claude(
@@ -505,13 +569,26 @@ class LLMClient:
                 **kwargs,
             )
             latency_ms = (time.monotonic() - t0) * 1000
-            estimated_tokens = max(1, len(text) // 4)
-            global_telemetry.record_llm_call(
-                prompt_tokens=0,
-                completion_tokens=estimated_tokens,
-                latency_ms=latency_ms,
+            bedrock_usage = self._record_usage(
+                getattr(client, "last_usage", None),
+                provider="bedrock",
                 model=self.settings.bedrock_claude_model_id,
             )
+            if bedrock_usage is not None:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=bedrock_usage["tokens_in"] or 0,
+                    completion_tokens=bedrock_usage["tokens_out"] or 0,
+                    latency_ms=latency_ms,
+                    model=self.settings.bedrock_claude_model_id,
+                )
+            else:
+                estimated_tokens = max(1, len(text) // 4)
+                global_telemetry.record_llm_call(
+                    prompt_tokens=0,
+                    completion_tokens=estimated_tokens,
+                    latency_ms=latency_ms,
+                    model=self.settings.bedrock_claude_model_id,
+                )
             return text
         except RuntimeError as exc:
             if not self.settings.bedrock_fallback_model_id:
@@ -532,13 +609,26 @@ class LLMClient:
                 **kwargs,
             )
             latency_ms = (time.monotonic() - t0) * 1000
-            estimated_tokens = max(1, len(text) // 4)
-            global_telemetry.record_llm_call(
-                prompt_tokens=0,
-                completion_tokens=estimated_tokens,
-                latency_ms=latency_ms,
+            bedrock_usage = self._record_usage(
+                getattr(client, "last_usage", None),
+                provider="bedrock",
                 model=self.settings.bedrock_fallback_model_id,
             )
+            if bedrock_usage is not None:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=bedrock_usage["tokens_in"] or 0,
+                    completion_tokens=bedrock_usage["tokens_out"] or 0,
+                    latency_ms=latency_ms,
+                    model=self.settings.bedrock_fallback_model_id,
+                )
+            else:
+                estimated_tokens = max(1, len(text) // 4)
+                global_telemetry.record_llm_call(
+                    prompt_tokens=0,
+                    completion_tokens=estimated_tokens,
+                    latency_ms=latency_ms,
+                    model=self.settings.bedrock_fallback_model_id,
+                )
             return text
 
     async def invoke_with_tools(
@@ -566,6 +656,7 @@ class LLMClient:
             NotImplementedError: When the provider is not ``proxy`` (only the
                 proxy provider supports tool use in this implementation).
         """
+        self._begin_call_usage()
         kwargs.setdefault("thinking", {"type": "disabled"})
         stream = bool(kwargs.pop("stream", False))
         on_text = kwargs.pop("on_text", None)
@@ -584,32 +675,53 @@ class LLMClient:
             )
             self._active_provider = compat._active_provider or "openai_compatible"
             self._active_model = compat._active_model or self.settings.llm_model
-            usage = result.usage or {}
-            global_telemetry.record_llm_call(
-                prompt_tokens=int(usage.get("prompt_tokens") or 0),
-                completion_tokens=int(
-                    usage.get("completion_tokens")
-                    or max(1, len(result.text or "") // 4)
-                ),
-                latency_ms=(time.monotonic() - t0) * 1000,
+            normalized_usage = self._record_usage(
+                result.usage,
+                provider=self._active_provider,
                 model=self._active_model,
             )
+            if normalized_usage is not None:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=normalized_usage["tokens_in"] or 0,
+                    completion_tokens=normalized_usage["tokens_out"] or 0,
+                    latency_ms=(time.monotonic() - t0) * 1000,
+                    model=self._active_model,
+                )
+            else:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=0,
+                    completion_tokens=max(1, len(result.text or "") // 4),
+                    latency_ms=(time.monotonic() - t0) * 1000,
+                    model=self._active_model,
+                )
             return result
 
         if self.rail == "chat" and provider == "proxy":
-            return await self._invoke_proxy_tools(
+            self._active_provider = "proxy"
+            self._active_model = self.settings.proxy_model
+            result = await self._invoke_proxy_tools(
                 system_prompt,
                 messages,
                 tools,
                 max_tokens,
                 **kwargs,
             )
+            self._record_usage(
+                result.usage,
+                provider=self._active_provider,
+                model=self._active_model,
+            )
+            return result
         if self.rail == "chat" and provider == "bedrock":
             raise NotImplementedError(
                 "Tool use is not implemented for Bedrock provider",
             )
         # Universal provider (google_genai, azure_openai, openai_compatible, …)
         self._active_provider = provider
+        rail_config = self._rail_config
+        self._active_model = str(
+            rail_config.get("model_id", rail_config.get("deployment_name", provider))
+        )
         svc = self._ensure_universal_service()
         try:
             response = await svc.invoke_with_tools(
@@ -630,6 +742,11 @@ class LLMClient:
             )
             self._active_provider = self.settings.llm_fallback_provider
             self._active_model = self.settings.llm_fallback_model
+        self._record_usage(
+            response.usage,
+            provider=self._active_provider,
+            model=self._active_model,
+        )
         return LLMResponse(
             text=response.text,
             tool_calls=[
@@ -671,6 +788,7 @@ class LLMClient:
         # I-13: the span closes when the stream ends — or, if the caller stops
         # consuming, with status "cancelled", which is what a client walking away
         # from a chat turn looks like from here (roadmap I-12).
+        self._begin_call_usage()
         with llm_span(self, operation="stream") as handle:
             chunks = 0
             async for chunk in self._stream_inner(
@@ -697,6 +815,11 @@ class LLMClient:
                 yield chunk
             self._active_provider = compat._active_provider or "openai_compatible"
             self._active_model = compat._active_model or self.settings.llm_model
+            self._record_usage(
+                getattr(compat, "last_usage", None),
+                provider=self._active_provider,
+                model=self._active_model,
+            )
             return
 
         if self.rail == "chat" and provider == "bedrock":
@@ -751,16 +874,31 @@ class LLMClient:
                     yield chunk
             latency_ms = (time.monotonic() - t0) * 1000
             full_text = "".join(collected_chunks)
-            estimated_tokens = max(1, len(full_text) // 4)
-            global_telemetry.record_llm_call(
-                prompt_tokens=0,
-                completion_tokens=estimated_tokens,
-                latency_ms=latency_ms,
+            provider_stream_usage = self._record_usage(
+                getattr(getattr(svc, "client", None), "last_usage", None),
+                provider=self._active_provider,
                 model=self._active_model,
             )
+            if provider_stream_usage is not None:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=provider_stream_usage["tokens_in"] or 0,
+                    completion_tokens=provider_stream_usage["tokens_out"] or 0,
+                    latency_ms=latency_ms,
+                    model=self._active_model,
+                )
+            else:
+                estimated_tokens = max(1, len(full_text) // 4)
+                global_telemetry.record_llm_call(
+                    prompt_tokens=0,
+                    completion_tokens=estimated_tokens,
+                    latency_ms=latency_ms,
+                    model=self._active_model,
+                )
             return
 
         kwargs.setdefault("thinking", {"type": "disabled"})
+        self._active_provider = "proxy"
+        self._active_model = self.settings.proxy_model
 
         openai_messages = []
         if system_prompt:
@@ -781,6 +919,7 @@ class LLMClient:
 
         t0 = time.monotonic()
         collected_text_parts: list[str] = []
+        latest_usage: Any = None
         async with client.stream(
             "POST",
             self.settings.proxy_endpoint,
@@ -799,6 +938,11 @@ class LLMClient:
                 except json.JSONDecodeError:
                     logger.warning("SSE parse error: %s", stripped[:200])
                     continue
+                if not isinstance(payload, dict):
+                    continue
+                payload_usage = payload.get("usage")
+                if isinstance(payload_usage, dict) and payload_usage:
+                    latest_usage = payload_usage
 
                 choices = payload.get("choices", [])
                 if choices:
@@ -809,13 +953,26 @@ class LLMClient:
 
         latency_ms = (time.monotonic() - t0) * 1000
         full_text = "".join(collected_text_parts)
-        estimated_tokens = max(1, len(full_text) // 4)
-        global_telemetry.record_llm_call(
-            prompt_tokens=0,
-            completion_tokens=estimated_tokens,
-            latency_ms=latency_ms,
+        provider_stream_usage = self._record_usage(
+            latest_usage,
+            provider="proxy",
             model=self.settings.proxy_model,
         )
+        if provider_stream_usage is not None:
+            global_telemetry.record_llm_call(
+                prompt_tokens=provider_stream_usage["tokens_in"] or 0,
+                completion_tokens=provider_stream_usage["tokens_out"] or 0,
+                latency_ms=latency_ms,
+                model=self.settings.proxy_model,
+            )
+        else:
+            estimated_tokens = max(1, len(full_text) // 4)
+            global_telemetry.record_llm_call(
+                prompt_tokens=0,
+                completion_tokens=estimated_tokens,
+                latency_ms=latency_ms,
+                model=self.settings.proxy_model,
+            )
 
     # ── Proxy transport ────────────────────────────────────────────────────
 
@@ -869,17 +1026,23 @@ class LLMClient:
         data = response.json()
         latency_ms = (time.monotonic() - t0) * 1000
 
-        # Record LLM telemetry from proxy response usage data
-        usage = data.get("usage", {})
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        completion_tokens = usage.get("completion_tokens", 0)
-        if prompt_tokens > 0 or completion_tokens > 0:
-            global_telemetry.record_llm_call(
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                latency_ms=latency_ms,
-                model=self.settings.proxy_model,
-            )
+        # Record LLM telemetry from provider-reported usage data
+        raw_usage = data.get("usage", {}) if isinstance(data, dict) else {}
+        proxy_usage = self._record_usage(
+            raw_usage,
+            provider="proxy",
+            model=self.settings.proxy_model,
+        )
+        if proxy_usage is not None:
+            prompt_tokens = proxy_usage["tokens_in"] or 0
+            completion_tokens = proxy_usage["tokens_out"] or 0
+            if prompt_tokens > 0 or completion_tokens > 0:
+                global_telemetry.record_llm_call(
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    latency_ms=latency_ms,
+                    model=self.settings.proxy_model,
+                )
 
         content_text = (
             data.get("choices", [{}])[0].get("message", {}).get("content", "")

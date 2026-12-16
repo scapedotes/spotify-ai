@@ -5,6 +5,7 @@ text, done, and error event types.  Uses mocked LLM/session dependencies
 so no real network calls are made.
 """
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -194,6 +195,143 @@ class TestSSEStreamIntegration:
         assert "memory" in event_types
         assert "text" in event_types
         assert "done" in event_types
+
+    def _event_payloads(self, resp):
+        payloads = []
+        for line in resp.text.strip().split("\n\n"):
+            for part in line.split("\n"):
+                if part.startswith("data: "):
+                    payloads.append(json.loads(part[6:]))
+        return payloads
+
+    @pytest.mark.parametrize("legacy_streaming", [None, True, False])
+    def test_endpoint_always_streams_sse(self, client, mock_services, legacy_streaming):
+        """The API is always SSE; the removed UI toggle never gated it."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "mocked"},
+                    answer="Streamed answer.",
+                ),
+            )
+        )
+        body = {"question": "hello", "show_sql": False}
+        if legacy_streaming is not None:
+            body["streaming"] = legacy_streaming
+        resp = client.post("/api/chat/query", json=body)
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
+        events = self._event_payloads(resp)
+        assert any(
+            e["type"] == "text" and "Streamed answer." in e["content"] for e in events
+        )
+        assert events[-1]["type"] == "done"
+
+    def test_show_sql_without_sql_emits_explicit_notice(self, client, mock_services):
+        """show_sql=true with no SQL states that clearly instead of staying silent."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("recommend"),
+                HandlerResult(
+                    intent=Intent.RECOMMEND,
+                    context={"tracks": []},
+                    answer="Here are recommendations.",
+                    sql=None,
+                ),
+            )
+        )
+        resp = client.post(
+            "/api/chat/query",
+            json={"question": "recommend something", "show_sql": True},
+        )
+        assert resp.status_code == 200
+        events = self._event_payloads(resp)
+        types = [e["type"] for e in events]
+        assert "sql" not in types
+        notices = [e for e in events if e["type"] == "sql_none"]
+        assert len(notices) == 1
+        assert "did not produce SQL" in notices[0]["content"]
+
+    def test_hidden_sql_is_not_emitted_or_leaked(self, client, mock_services):
+        """show_sql=false emits no SQL event, no notice, and no SQL text."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        secret_sql = "SELECT * FROM tracks WHERE 1=1"
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "mocked"},
+                    sql=secret_sql,
+                    answer="Results.",
+                ),
+            )
+        )
+        resp = client.post(
+            "/api/chat/query",
+            json={"question": "my tracks", "show_sql": False},
+        )
+        assert resp.status_code == 200
+        events = self._event_payloads(resp)
+        types = [e["type"] for e in events]
+        assert "sql" not in types
+        assert "sql_none" not in types
+        assert secret_sql not in resp.text
+
+    def test_agent_propagates_executed_sql_to_handler_result(self, monkeypatch):
+        """The tool-calling path surfaces the SQL that ran to the SSE layer."""
+        from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
+        from spotify_ai.ai.agent import ToolCallingAgent
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        class _LLM:
+            supports_tool_calling = True
+
+            def __init__(self):
+                self._responses = [
+                    LLMResponse(
+                        text="",
+                        tool_calls=[
+                            ToolCall(
+                                id="c1",
+                                name="query_extended_history",
+                                input={"sql_question": "how many plays"},
+                            )
+                        ],
+                    ),
+                    LLMResponse(text="You have 42 plays.", tool_calls=[]),
+                ]
+
+            async def invoke_with_tools(self, *args, **kwargs):
+                return self._responses.pop(0)
+
+            async def invoke(self, *args, **kwargs):
+                return "You have 42 plays."
+
+        fake_handler = MagicMock()
+        fake_handler.execute = AsyncMock(
+            return_value=HandlerResult(
+                intent=Intent.QUERY_DB,
+                context={"rows": [{"total": 42}]},
+                sql="SELECT COUNT(*) AS total FROM tracks",
+                answer="You have 42 plays.",
+            )
+        )
+        monkeypatch.setattr(
+            "spotify_ai.ai.agent.SQLQueryHandler", MagicMock(return_value=fake_handler)
+        )
+        intent, result = asyncio.run(
+            ToolCallingAgent(_LLM()).run("how many plays", session_id="s1")
+        )
+        assert intent == Intent.QUERY_DB
+        assert result.sql == "SELECT COUNT(*) AS total FROM tracks"
 
     def test_stream_without_sql_omits_sql_events(self, client, mock_services):
         """When show_sql=False the sql event is not emitted."""

@@ -39,6 +39,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sse_starlette.sse import EventSourceResponse
 
+from spotify_ai.ai.chat_usage import (
+    build_chat_meta,
+    get_last_usage,
+    pricing_from_settings,
+    reset_usage,
+)
 from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.ai.context import ConversationManager
 from spotify_ai.ai.embedding import EmbeddingService
@@ -294,10 +300,6 @@ class ChatQueryRequest(BaseModel):
         max_length=32,
         description="v0.2 · analyst | critic | curator | sql system persona for this turn.",
     )
-    streaming: bool = Field(
-        True,
-        description="v0.2 · streaming toggle (SSE is always returned; echoed for the UI).",
-    )
     progress: bool = Field(
         False,
         description=(
@@ -397,6 +399,8 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
     - ``{"type": "intent", "content": "query_db"}`` — classified intent
     - ``{"type": "tool_call", "content": "[...]"}`` — tool invocations
     - ``{"type": "sql", "content": "..."}`` — the generated SQL
+    - ``{"type": "sql_none", "content": "..."}`` — show_sql was requested but
+      the selected tool did not produce SQL for this turn
     - ``{"type": "text", "content": "..."}`` — a chunk of the answer
     - ``{"type": "memory", "content": "..."}`` — memory stored/recalled
     - ``{"type": "done"}`` — stream complete
@@ -467,6 +471,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             )
         )
         turn_started = time.monotonic()
+        reset_usage(svc.llm)
         answer = ""
         answer_latency_ms: float | None = None
         lifecycle.open_connection()
@@ -703,11 +708,19 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     global_telemetry.track_sse_message()
                     yield _sse_event("tool_call", json.dumps(handler_result.tool_calls))
 
-                # Emit SQL if present and requested
-                if body.show_sql and handler_result.sql:
+                # Emit SQL if requested. A turn whose selected tool did not
+                # produce SQL gets an explicit notice rather than silence or a
+                # fake/empty SQL block.
+                if body.show_sql:
                     lifecycle.record_message()
                     global_telemetry.track_sse_message()
-                    yield _sse_event("sql", handler_result.sql)
+                    if handler_result.sql:
+                        yield _sse_event("sql", handler_result.sql)
+                    else:
+                        yield _sse_event(
+                            "sql_none",
+                            "The selected tool did not produce SQL for this turn.",
+                        )
 
                 # Emit memory events
                 if handler_result.memory_entries:
@@ -749,6 +762,9 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 else:
                     answer = await router_inst.generate_response(handler_result)
                 answer_latency_ms = round((time.monotonic() - turn_started) * 1000, 1)
+                # Capture the answer turn's provider usage before background
+                # memory extraction can make another LLM call on the same client.
+                provider_usage = get_last_usage(svc.llm)
                 # Incremental `text` frames were already sent while the agent
                 # streamed; emit only what the client has not seen yet, so the
                 # bubble is never rendered twice.
@@ -869,39 +885,26 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # draw a compact footer (model · latency · tokens · cost) without
                 # changing the typed event contract other clients/tests drive.
                 global_telemetry.record_chat_turn(saved_memories)
-                tokens_in = max(1, len(body.question) // 4)
-                tokens_out = max(1, len(answer) // 4)
-
-                def _meta_text(candidate: Any, fallback: Any) -> str:
-                    if isinstance(candidate, str) and candidate:
-                        return candidate
-                    if isinstance(fallback, str) and fallback:
-                        return fallback
-                    return "unknown"
-
-                meta = {
-                    "model": _meta_text(
-                        active_model,
-                        body.model or getattr(svc.llm.settings, "llm_model", ""),
-                    ),
-                    "provider": _meta_text(
-                        active_provider,
-                        body.provider or getattr(svc.llm.settings, "llm_provider", ""),
-                    ),
-                    "latency_ms": (
+                meta = build_chat_meta(
+                    question=body.question,
+                    answer=answer,
+                    model=active_model
+                    or body.model
+                    or getattr(svc.llm.settings, "llm_model", ""),
+                    provider=active_provider
+                    or body.provider
+                    or getattr(svc.llm.settings, "llm_provider", ""),
+                    latency_ms=(
                         answer_latency_ms
                         if answer_latency_ms is not None
                         else round((time.monotonic() - turn_started) * 1000, 1)
                     ),
-                    "tokens_in": tokens_in,
-                    "tokens_out": tokens_out,
-                    "cost_usd": round(
-                        tokens_in * 0.000000075 + tokens_out * 0.00000030, 6
-                    ),
-                    "memories_saved": saved_memories,
-                    "memory_ids": saved_memory_ids,
-                    "context_usage": ctx_usage,
-                }
+                    memories_saved=saved_memories,
+                    memory_ids=saved_memory_ids,
+                    context_usage=ctx_usage,
+                    provider_usage=provider_usage,
+                    pricing=pricing_from_settings(getattr(svc.llm, "settings", None)),
+                )
                 yield {"comment": f"meta {json.dumps(meta)}"}
 
             # Normal completion: terminal event, then a clean end-of-response.
@@ -2333,10 +2336,13 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
         facts.memories = memories
         try:
             from spotify_ai.db.models import TasteProfile
+
             taste_row = (
                 await db.execute(
                     select(TasteProfile.narrative)
-                    .order_by(TasteProfile.version.desc(), TasteProfile.computed_at.desc())
+                    .order_by(
+                        TasteProfile.version.desc(), TasteProfile.computed_at.desc()
+                    )
                     .limit(1)
                 )
             ).scalar_one_or_none()
@@ -2402,8 +2408,14 @@ async def chat_suggestions(
         try:
             facts = await load_suggestion_facts(session_id)
             cs_ctx = getattr(request.app.state, "chat_services", None)
-            store_ctx = getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
-            recall_ctx = getattr(store_ctx, "recall_hybrid", None) if store_ctx is not None else None
+            store_ctx = (
+                getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
+            )
+            recall_ctx = (
+                getattr(store_ctx, "recall_hybrid", None)
+                if store_ctx is not None
+                else None
+            )
             if callable(recall_ctx):
                 try:
                     recall_query = (
@@ -2430,7 +2442,10 @@ async def chat_suggestions(
                         if h_text and h_text not in seen_h:
                             seen_h.add(h_text)
                             facts.memories.append(
-                                {"text": h_text, "type": h_row.get("memory_type") or "hindsight"}
+                                {
+                                    "text": h_text,
+                                    "type": h_row.get("memory_type") or "hindsight",
+                                }
                             )
                 except Exception:  # noqa: BLE001
                     pass

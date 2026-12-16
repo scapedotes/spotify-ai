@@ -14,11 +14,52 @@ below must exist in this repository.
 
 Newest first. Work that has landed on the branch but has not been deployed stays in *Unreleased* —
 the deployed half of every roadmap item is open until the owner deploys, and moving an entry up into
-a released section is what marks that it shipped.
+a released section is what marks that it shipped. Since 2026-12-15 production is not a container
+image: `https://spotrecap.cloud` runs a VPS git checkout of `master` restarted by systemd, so a
+released section names the deployed **commit** — `app:<sha>` is the deploy identity, not a tag an
+image registry holds (`docs/deployment-status.md` is the authority).
 
 ## Unreleased — no image tag yet
 
-Nothing has landed on `master` since `app:c7e4f35`; the running revision is `spotify-ai-00013-q27`.
+`master` has moved past the deployed `app:e8b3bd6` through `86c21b2` and `ec7ab75` (2026-12-16), and
+the P0 execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-005` of
+`NEXT_TASKS_TO_BEGIN.md`:
+
+- **TASK-001** — reconciled deployment/completion evidence across progress, deployment and
+  changelog docs; changelog validation explicitly skips history-dependent checks in shallow/no-git
+  checkouts while staying strict on full clones.
+- **TASK-002** — removed the misleading Streaming UI toggle/client payload while keeping the
+  always-SSE server contract for existing clients.
+- **TASK-003** — agent propagates executed SQL; `show_sql=true` emits real `sql` or an explicit
+  `sql_none` notice; `show_sql=false` never emits/leaks SQL; client renders the notice without a
+  fake SQL block.
+- **TASK-004** — deterministic Hindsight recall source/fallback reporting, local-write survival on
+  mirror failure, injector telemetry safety, and an opt-in isolated live verification script
+  (`scripts/verify_hindsight_recall.py`, `docs/hindsight-verification.md`).
+- **TASK-005** — provider-reported usage capture in `LLMClient`, honest `chat_usage.build_chat_meta`
+  with labelled estimates, nullable missing fields, and `cost_usd` only for provider usage with
+  explicitly configured pricing; chat footer shows `~` estimates and `cost n/a`.
+
+None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, no
+verification has been recorded since, and `TASK-006`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
+open. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
+`master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it.
+
+## app:e8b3bd6 — 2026-12-15 · **currently deployed** (spotrecap.cloud VPS checkout)
+
+The 2026-12-15 release: `master` @ `e8b3bd6`, fast-forwarded from `51b36b9` onto the onecom VPS
+(`164.37.124.101`, Traefik → `127.0.0.1:8770`, systemd user unit `spotify-ai.service`) and verified
+the same day — both public `/health` endpoints answered
+`{"status":"ok","db_available":true,"ai_available":true}`, `/chat` on both origins carried the new
+focus/verbose controls, and `/discover/liked` answered 200 (`docs/deployment-status.md` § Live
+topology; `audit/origin-comparison-2026-12-15.md`). `https://spotrecap.com` is served from the WSL
+checkout over the EC2 relay tunnel; the origin comparison recorded both origins on app version 0.2.0
+with identical code, but no commit SHA is pinned for that surface in the deploy record. The release
+carries everything `master` held at `e8b3bd6` — the two waves below had accumulated on the branch
+and are listed here because this is the deploy that brought the checkout live; the record does not
+decompose which earlier VPS pull first shipped which commit. Still broken after this release: the
+Appwrite broker answers HTTP 402 `team_read_only`, so the fixed `spotify-oauth` function could not
+be redeployed and the app cannot persist refreshed Spotify tokens through the broker.
 
 ### v0.2.0 — Enterprise UI overhaul, shared date windows & chat telemetry (2026-12-15)
 
@@ -81,7 +122,10 @@ Spotify write path is gated and states the reason it cannot act rather than pret
   the E-11 endpoint disposition record were reconciled with the new shell; `/sw.js` answers HEAD.
 
 
-## app:c7e4f35 — 2026-09-30 · **currently deployed** (revision `spotify-ai-00013-q27`)
+## app:c7e4f35 — 2026-09-30 · GCP Cloud Run, retired (final revision `spotify-ai-00013-q27`)
+
+This was the deployed truth of the GCP Cloud Run deployment until the 2026-12-15 release above
+replaced it; that deployment is retired (`docs/deployment-status.md`).
 
 The `master` merge commit (roadmap **I-2**). It carries everything that had accumulated on
 `feat/personalization-learning-loop` since `app:24e3d6e`, plus this session's work on the deploy

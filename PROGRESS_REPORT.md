@@ -1,3 +1,96 @@
+# Progress Report — P0 Roadmap Execution (TASK-001..TASK-005) (2026-12-16)
+
+Branch: `feat/next-tasks-execution` · Status: P0 tasks implemented and verified locally; not yet deployed.
+
+## Completed in this pass (5/11 audit tasks, 6 open)
+
+- **TASK-001 — Deployment/completion evidence:** one dated, revision-pinned deployment record
+  (`spotrecap.cloud`: VPS `master` @ `e8b3bd6`, verified 2026-12-15; `spotrecap.com`: WSL,
+  no commit pinned; GCP retired; repo ahead through `86c21b2`/`ec7ab75` not deployed), honest
+  audit backlog accounting, and shallow/no-git-safe changelog validation.
+- **TASK-002 — Chat streaming control:** removed the misleading Streaming checkbox and client
+  streaming payload/persistence; the endpoint keeps returning SSE for existing clients that still
+  send `streaming`; regression tests cover the contract.
+- **TASK-003 — SQL visibility:** tool-calling agent propagates actually executed SQL to
+  `HandlerResult.sql`; `show_sql=true` emits `sql` when present or an explicit `sql_none` notice
+  when the selected tool produced no SQL; `show_sql=false` emits/leaks no SQL; chat UI renders
+  `sql_none` as a plain notice rather than a SQL block.
+- **TASK-004 — Hindsight persistence/fallback:** local Postgres write survives mirror failure;
+  `recall_hybrid` resets and reports `last_recall_source`/`last_fallback_reason` deterministically
+  across success, cache, error, empty/unmappable, race-win, and total-failure paths; injector
+  telemetry exposes only safe fields; opt-in isolated live check added at
+  `scripts/verify_hindsight_recall.py` with `docs/hindsight-verification.md`.
+- **TASK-005 — Honest provider usage telemetry:** `LLMClient` captures provider-reported usage
+  across proxy/compat/universal paths; `chat_usage.build_chat_meta` labels provider vs estimated
+  usage, keeps missing token fields null, and emits `cost_usd` only from provider usage plus
+  explicitly configured pricing (otherwise null / `cost n/a`); route meta is captured before
+  background memory extraction; chat footer marks estimates with `~` and `(estimated)`.
+
+Verification: `169 passed, 2 skipped` across changelog, chat telemetry, SSE/UI streaming, memory
+Hindsight, live-skip, agent router, and hindsight pill suites; `tests/test_client.py` 5 passed in a
+clean runtime env; changed Python files pass `ruff format --check` and `ruff check`; `chat.js`
+passes `node --check`; `git diff --check` clean. `tests/test_chat_token_streaming.py::TestDsmlLeakage::test_unparseable_dsml_is_redriven_once_and_stripped`
+still fails as a pre-existing baseline issue unrelated to these changes.
+
+Remaining: TASK-006..TASK-011 (mobile hierarchy/artwork, web module split, benchmarks, real chat
+smoke, explainable taste learning). Deployment of this branch has not been recorded; the last
+recorded deploy remains `app:e8b3bd6` (2026-12-15).
+
+---
+
+# Progress Report — Deployment & Completion Evidence Reconciliation (2026-12-16)
+
+Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.md`, `CHANGELOG.md`, `docs/deployment-status.md`, `tests/test_changelog.py`
+
+## Deployment state (recorded evidence, not re-verified in this pass)
+
+- **`https://spotrecap.cloud`** — onecom VPS (`164.37.124.101`), running `master` @ `e8b3bd6`
+  (fast-forwarded from `51b36b9`), verified 2026-12-15: both `/health` endpoints returned
+  `{"status":"ok","db_available":true,"ai_available":true}`, `/chat` carried the focus/verbose
+  controls, `/discover/liked` answered 200 (`docs/deployment-status.md` § Live topology).
+- **`https://spotrecap.com`** — WSL app on `127.0.0.1:8765` via the EC2 relay tunnel, verified
+  2026-12-15 by live API checks and the origin comparison (app version 0.2.0, same code as
+  `spotrecap.cloud`); **no commit SHA is pinned in the deploy record for this surface** — pinning
+  it is open work.
+- **Repository state (2026-12-16):** `master` has advanced past the deployed `e8b3bd6` through
+  `86c21b2`/`ec7ab75`. Recorded as repository state only — nothing has been deployed or
+  re-verified since 2026-12-15, so no target is claimed to run those commits.
+- **Blocked:** the Appwrite broker still answers HTTP 402 `team_read_only`, so the fixed
+  `spotify-oauth` function is not live and refreshed Spotify tokens cannot persist through it.
+
+## Completion accounting (agrees with PROGRESS.json)
+
+- Overhaul campaign (R1–R7 + Wave 4 mobile pass): **20/20 tasks, 100 % — as recorded 2026-12-15**,
+  critic score 9.0/10. This is a dated campaign record, not the current backlog.
+- 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 5 complete
+  (`TASK-001`–`TASK-005`) / 6 open (`TASK-006`–`TASK-011`) → 45 % of the audit backlog** as of
+  this P0 execution pass. (This reconciliation section was originally written when the audit
+  backlog stood at 0/11 before P0 implementation.)
+
+## Corrections made this pass
+
+- `CHANGELOG.md` *Unreleased* claimed "Nothing has landed on `master` since `app:c7e4f35`" —
+  false: `master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it
+  (`86c21b2`/`ec7ab75`, 2026-12-16). Rewritten; the 2026-12-15 release is now the newest released
+  changelog entry, matching `docs/deployment-status.md`.
+- `PROGRESS.json` reported 20/20/100 % as the live state — that was the overhaul campaign's
+  record, not the current backlog; the counters now track the audit backlog (0/11, 0 %) with the
+  campaign preserved as a dated record.
+- `docs/deployment-status.md` now separates the **retired** GCP Cloud Run record from the
+  **current** deployment table, names target + revision + verification date for each live surface,
+  and states the repository-vs-deployed distinction explicitly.
+- `tests/test_changelog.py` now detects when commit history is not consultable (shallow clone, or
+  no git repository for the checkout) and skips the history-dependent checks with that reason
+  instead of reporting every cited SHA as missing; a full non-shallow repository keeps them strict.
+
+---
+
+> Editor's note (2026-12-16): the two 2026-12-15 sections below are dated campaign records, kept
+> as written. Their AWS EC2 VPS references (`13.61.87.11`) are superseded — `https://spotrecap.cloud`
+> runs on the onecom VPS (`164.37.124.101`) per `docs/deployment-status.md` and
+> `audit/local-vs-vps-comparison.md` ("AWS VPS (Outdated)") — and their "Next" items were
+> superseded by the 2026-12-15 deploy of `master` @ `e8b3bd6` and the 2026-12-16 audit.
+
 # Progress Report — Focused Chatbox, Hindsight Migrations & Full Spotify Control (2026-12-15)
 
 Branch: `feat/chatbox-hindsight-spotify-control` · Live Local App: `https://spotrecap.com` (`127.0.0.1:8765`) · AWS VPS: `13.61.87.11` (`https://13-61-87-11.sslip.io` / `spotrecap.cloud`)

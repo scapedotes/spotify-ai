@@ -906,6 +906,7 @@ class ToolCallingAgent:
             "verified_tracks_by_uri": {},
             "verified_tracks_by_key": {},
             "sql_cache": {},
+            "executed_sql": [],
             "on_status": on_status,
             "on_curation": on_curation,
         }
@@ -1074,12 +1075,14 @@ class ToolCallingAgent:
         primary_artifact = self._pick_primary_artifact(state["artifacts"], ordered)
         extras = [art for art in ordered if art is not primary_artifact]
 
+        executed_sql = "\n\n".join(state.get("executed_sql") or []) or None
         result = HandlerResult(
             intent=intent,
             context={
                 "agent": True,
                 "tools_used": [t["tool"] for t in state["tool_calls"]],
             },
+            sql=executed_sql,
             answer=final_text.strip(),
             tool_calls=state["tool_calls"] or None,
             memory_entries=state["memory_entries"] or None,
@@ -1333,16 +1336,16 @@ class ToolCallingAgent:
             )
             return cached
         limit = min(max(int(args.get("limit") or 100), 1), 200)
+        executed_sql = f"SELECT * FROM ({stripped}) AS dev_query LIMIT {limit}"
         try:
             async with async_session_factory() as session:
                 await session.execute(text("SET TRANSACTION READ ONLY"))
                 await session.execute(text("SET LOCAL statement_timeout = '5000'"))
-                result = await session.execute(
-                    text(f"SELECT * FROM ({stripped}) AS dev_query LIMIT {limit}")
-                )
+                result = await session.execute(text(executed_sql))
                 rows = [dict(row) for row in result.mappings().all()]
         except Exception as exc:  # noqa: BLE001 — surfaced to the model verbatim
             return {"error": f"{type(exc).__name__}: {exc}"}
+        state.setdefault("executed_sql", []).append(executed_sql)
         payload = {"count": len(rows), "limit": limit, "rows": rows}
         cache[cache_key] = payload
         return payload
@@ -1470,6 +1473,8 @@ class ToolCallingAgent:
             res = await handler.execute(
                 {"question": sql_question, "session_id": state["session_id"]}
             )
+            if res.sql:
+                state.setdefault("executed_sql", []).append(res.sql.strip())
             return {
                 "answer": res.answer,
                 "sql": res.sql,
@@ -1532,6 +1537,7 @@ class ToolCallingAgent:
             """
         async with async_session_factory() as session:
             rows = (await session.execute(text(sql), bind)).mappings().all()
+        state.setdefault("executed_sql", []).append(sql.strip())
         liked = await _local_liked_ids()
         results: list[dict[str, Any]] = []
         for row in rows:
