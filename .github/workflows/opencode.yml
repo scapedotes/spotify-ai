@@ -30,7 +30,7 @@ jobs:
       actions: read
     uses: dceoy/opencode-action/.github/workflows/opencode-review.yml@f974a051a098c79dac786518b485909f1a524126
     with:
-      model: opencode-go/deepseek-v4.1-flash
+      model: opencode/deepseek-v4.1-flash-free
       prompt: /pr-review
       use-github-token: true
     secrets:
@@ -50,7 +50,7 @@ jobs:
       actions: read
     uses: dceoy/opencode-action/.github/workflows/opencode-bot.yml@f974a051a098c79dac786518b485909f1a524126
     with:
-      model: opencode-go/deepseek-v4.1-flash
+      model: opencode/deepseek-v4.1-flash-free
       use-github-token: true
       mentions: /opencode,/oc
     secrets:
