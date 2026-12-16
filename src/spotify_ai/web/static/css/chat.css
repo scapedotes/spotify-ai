@@ -4526,4 +4526,11 @@ body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-compo
   body[data-chat-page="true"] .chat-followup-chip {
     min-height: var(--tap-min);
   }
+
+  body[data-chat-page="true"] .chat-error-dismiss {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
 }
