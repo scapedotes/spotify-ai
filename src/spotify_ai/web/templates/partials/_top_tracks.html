@@ -39,6 +39,7 @@
     </button>
   </div>
   <ol class="ranked-list"
+      id="top-tracks-list"
       data-ranked-list="tracks"
       {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}
       {% if _window_label %}data-period-label="{{ _window_label }}"{% endif %}>
@@ -72,6 +73,15 @@
     </li>
     {% endfor %}
   </ol>
+  {% if _seen.rows|length > 5 %}
+  <button type="button"
+          class="ranked-more-btn"
+          data-ranked-toggle="top-tracks-list"
+          data-more-label="Show all {{ _seen.rows|length }} tracks"
+          data-less-label="Show top 5 tracks"
+          aria-expanded="false"
+          aria-controls="top-tracks-list">Show all {{ _seen.rows|length }} tracks</button>
+  {% endif %}
   {# C-13 · the chart states its own query, window, row count and coverage. #}
   {{ chart_provenance("get_top_tracks",
                       rows=_seen.rows|length,

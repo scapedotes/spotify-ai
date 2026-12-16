@@ -1,0 +1,272 @@
+{
+  "chat_380": {
+    "sw": 380,
+    "iw": 380,
+    "sh": 844,
+    "overflow": [],
+    "small": [],
+    "suggestions": {
+      "display": "grid",
+      "cols": "160px 160px",
+      "chips": 4,
+      "chipRects": [
+        {
+          "w": 160,
+          "h": 44,
+          "label": "Dig into Fall Out Boy"
+        },
+        {
+          "w": 160,
+          "h": 44,
+          "label": "Dig into LD"
+        },
+        {
+          "w": 160,
+          "h": 47,
+          "label": "Play history for Skeng Man (feat. Asap & Sj)"
+        },
+        {
+          "w": 160,
+          "h": 47,
+          "label": "Play history for Cow"
+        }
+      ]
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "No supported keysystem was found."
+    ]
+  },
+  "dashboard_380": {
+    "sw": 380,
+    "iw": 380,
+    "sh": 3709,
+    "overflow": [
+      {
+        "tag": "A",
+        "cls": "ui-btn ui-btn-secondary ui-track-action-context",
+        "right": 427
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "ui-btn ui-btn-ghost ui-track-ask",
+        "right": 473
+      },
+      {
+        "tag": "svg",
+        "cls": "[object SVGAnimatedString]",
+        "right": 459
+      },
+      {
+        "tag": "path",
+        "cls": "[object SVGAnimatedString]",
+        "right": 457
+      },
+      {
+        "tag": "A",
+        "cls": "ui-btn ui-btn-secondary ui-track-action-context",
+        "right": 427
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "ui-btn ui-btn-ghost ui-track-ask",
+        "right": 473
+      },
+      {
+        "tag": "svg",
+        "cls": "[object SVGAnimatedString]",
+        "right": 459
+      },
+      {
+        "tag": "path",
+        "cls": "[object SVGAnimatedString]",
+        "right": 457
+      },
+      {
+        "tag": "A",
+        "cls": "ui-btn ui-btn-secondary ui-track-action-context",
+        "right": 427
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "ui-btn ui-btn-ghost ui-track-ask",
+        "right": 473
+      }
+    ],
+    "small": [],
+    "visible": {
+      "artists": 5,
+      "tracks": 5,
+      "genres": 5,
+      "toggleLabels": [
+        {
+          "id": "top-artists-list",
+          "label": "Show all 10 artists",
+          "h": 44,
+          "w": 131,
+          "visible": true
+        },
+        {
+          "id": "top-tracks-list",
+          "label": "Show all 10 tracks",
+          "h": 44,
+          "w": 130,
+          "visible": true
+        },
+        {
+          "id": "genre-list",
+          "label": "Show all 20 genres",
+          "h": 44,
+          "w": 136,
+          "visible": true
+        }
+      ]
+    },
+    "after_expand": {
+      "artists": 10,
+      "label": "Show top 5 artists",
+      "expanded": "true"
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "No supported keysystem was found."
+    ]
+  },
+  "chat_390": {
+    "sw": 390,
+    "iw": 390,
+    "sh": 844,
+    "overflow": [],
+    "small": [],
+    "suggestions": {
+      "display": "grid",
+      "cols": "165px 165px",
+      "chips": 4,
+      "chipRects": [
+        {
+          "w": 165,
+          "h": 44,
+          "label": "Dig into LD"
+        },
+        {
+          "w": 165,
+          "h": 44,
+          "label": "Dig into Fall Out Boy"
+        },
+        {
+          "w": 165,
+          "h": 47,
+          "label": "Play history for Cow"
+        },
+        {
+          "w": 165,
+          "h": 47,
+          "label": "Play history for Skeng Man (feat. Asap & Sj)"
+        }
+      ]
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "No supported keysystem was found."
+    ]
+  },
+  "dashboard_390": {
+    "sw": 390,
+    "iw": 390,
+    "sh": 3696,
+    "overflow": [
+      {
+        "tag": "A",
+        "cls": "ui-btn ui-btn-secondary ui-track-action-context",
+        "right": 427
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "ui-btn ui-btn-ghost ui-track-ask",
+        "right": 473
+      },
+      {
+        "tag": "svg",
+        "cls": "[object SVGAnimatedString]",
+        "right": 459
+      },
+      {
+        "tag": "path",
+        "cls": "[object SVGAnimatedString]",
+        "right": 457
+      },
+      {
+        "tag": "A",
+        "cls": "ui-btn ui-btn-secondary ui-track-action-context",
+        "right": 427
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "ui-btn ui-btn-ghost ui-track-ask",
+        "right": 473
+      },
+      {
+        "tag": "svg",
+        "cls": "[object SVGAnimatedString]",
+        "right": 459
+      },
+      {
+        "tag": "path",
+        "cls": "[object SVGAnimatedString]",
+        "right": 457
+      },
+      {
+        "tag": "A",
+        "cls": "ui-btn ui-btn-secondary ui-track-action-context",
+        "right": 427
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "ui-btn ui-btn-ghost ui-track-ask",
+        "right": 473
+      }
+    ],
+    "small": [],
+    "visible": {
+      "artists": 5,
+      "tracks": 5,
+      "genres": 5,
+      "toggleLabels": [
+        {
+          "id": "top-artists-list",
+          "label": "Show all 10 artists",
+          "h": 44,
+          "w": 131,
+          "visible": true
+        },
+        {
+          "id": "top-tracks-list",
+          "label": "Show all 10 tracks",
+          "h": 44,
+          "w": 130,
+          "visible": true
+        },
+        {
+          "id": "genre-list",
+          "label": "Show all 20 genres",
+          "h": 44,
+          "w": 136,
+          "visible": true
+        }
+      ]
+    },
+    "after_expand": {
+      "artists": 10,
+      "label": "Show top 5 artists",
+      "expanded": "true"
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "No supported keysystem was found."
+    ]
+  }
+}

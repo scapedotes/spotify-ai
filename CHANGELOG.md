@@ -22,7 +22,7 @@ image registry holds (`docs/deployment-status.md` is the authority).
 ## Unreleased — no image tag yet
 
 `master` has moved past the deployed `app:e8b3bd6` through `86c21b2` and `ec7ab75` (2026-12-16), and
-the P0 execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-005` of
+the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-006` of
 `NEXT_TASKS_TO_BEGIN.md`:
 
 - **TASK-001** — reconciled deployment/completion evidence across progress, deployment and
@@ -39,9 +39,13 @@ the P0 execution pass on branch `feat/next-tasks-execution` implements `TASK-001
 - **TASK-005** — provider-reported usage capture in `LLMClient`, honest `chat_usage.build_chat_meta`
   with labelled estimates, nullable missing fields, and `cost_usd` only for provider usage with
   explicitly configured pricing; chat footer shows `~` estimates and `cost n/a`.
+- **TASK-006** — mobile chat suggestions become a 2×2 grid with 44px targets and quieter rail
+  actions; dashboard mobile shows top 5 artists/tracks/genres with 44px `Show all` expanders
+  (all rows preserved in DOM, desktop unchanged; audited at 380/390 with no page overflow or
+  sub-44px targets; `audit/task-006/`).
 
 None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, no
-verification has been recorded since, and `TASK-006`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
+verification has been recorded since, and `TASK-007`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
 open. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
 `master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it.
 

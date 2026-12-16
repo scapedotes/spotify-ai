@@ -1,8 +1,8 @@
-# Progress Report — P0 Roadmap Execution (TASK-001..TASK-005) (2026-12-16)
+# Progress Report — P0 Roadmap Execution (TASK-001..TASK-005) & TASK-006 (2026-12-16)
 
-Branch: `feat/next-tasks-execution` · Status: P0 tasks implemented and verified locally; not yet deployed.
+Branch: `feat/next-tasks-execution` · Status: TASK-001..TASK-006 implemented and verified locally; not yet deployed.
 
-## Completed in this pass (5/11 audit tasks, 6 open)
+## Completed in this pass (6/11 audit tasks, 5 open)
 
 - **TASK-001 — Deployment/completion evidence:** one dated, revision-pinned deployment record
   (`spotrecap.cloud`: VPS `master` @ `e8b3bd6`, verified 2026-12-15; `spotrecap.com`: WSL,
@@ -25,16 +25,23 @@ Branch: `feat/next-tasks-execution` · Status: P0 tasks implemented and verified
   usage, keeps missing token fields null, and emits `cost_usd` only from provider usage plus
   explicitly configured pricing (otherwise null / `cost n/a`); route meta is captured before
   background memory extraction; chat footer marks estimates with `~` and `(estimated)`.
+- **TASK-006 — Mobile chat & dashboard hierarchy:** mobile chat suggestions are a 2×2 grid with
+  wrapping labels, 44px primary touch targets and quieter secondary rail actions; dashboard mobile
+  shows top 5 artists/tracks/genres with 44px `Show all` expanders (all rows stay in DOM, desktop
+  unchanged), reducing 380px page height 4906px → 3709px; audited at 380×844 and 390×844 with
+  0 small targets and `scrollWidth == innerWidth` (see `audit/task-006/`).
 
 Verification: `169 passed, 2 skipped` across changelog, chat telemetry, SSE/UI streaming, memory
-Hindsight, live-skip, agent router, and hindsight pill suites; `tests/test_client.py` 5 passed in a
-clean runtime env; changed Python files pass `ruff format --check` and `ruff check`; `chat.js`
-passes `node --check`; `git diff --check` clean. `tests/test_chat_token_streaming.py::TestDsmlLeakage::test_unparseable_dsml_is_redriven_once_and_stripped`
-still fails as a pre-existing baseline issue unrelated to these changes.
+Hindsight, live-skip, agent router, and hindsight pill suites; TASK-006 suites `295 passed,
+1 skipped`; `tests/test_client.py` 5 passed in a clean runtime env; changed Python files pass
+`ruff format --check` and `ruff check`; `chat.js` passes `node --check`; `git diff --check` clean.
+Known pre-existing baseline failures unrelated to these changes remain:
+`tests/test_chat_token_streaming.py::TestDsmlLeakage::test_unparseable_dsml_is_redriven_once_and_stripped`,
+`tests/test_design_tokens.py` ratchet ceilings and `tests/test_tab_nav.py` `style.css` 1600px literal.
 
-Remaining: TASK-006..TASK-011 (mobile hierarchy/artwork, web module split, benchmarks, real chat
-smoke, explainable taste learning). Deployment of this branch has not been recorded; the last
-recorded deploy remains `app:e8b3bd6` (2026-12-15).
+Remaining: TASK-007..TASK-011 (artwork, web module split, benchmarks, real chat smoke, explainable
+taste learning). Deployment of this branch has not been recorded; the last recorded deploy remains
+`app:e8b3bd6` (2026-12-15).
 
 ---
 
@@ -62,10 +69,10 @@ Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.
 
 - Overhaul campaign (R1–R7 + Wave 4 mobile pass): **20/20 tasks, 100 % — as recorded 2026-12-15**,
   critic score 9.0/10. This is a dated campaign record, not the current backlog.
-- 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 5 complete
-  (`TASK-001`–`TASK-005`) / 6 open (`TASK-006`–`TASK-011`) → 45 % of the audit backlog** as of
-  this P0 execution pass. (This reconciliation section was originally written when the audit
-  backlog stood at 0/11 before P0 implementation.)
+- 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 6 complete
+  (`TASK-001`–`TASK-006`) / 5 open (`TASK-007`–`TASK-011`) → 55 % of the audit backlog** as of
+  this execution pass. (This reconciliation section was originally written when the audit
+  backlog stood at 0/11 before implementation.)
 
 ## Corrections made this pass
 

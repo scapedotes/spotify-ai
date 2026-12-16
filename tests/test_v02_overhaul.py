@@ -115,12 +115,25 @@ class TestPlatformNormalization:
 
 class TestBuildInfo:
     def test_progress_ledger_is_reported(self) -> None:
+        import json
+        from pathlib import Path
+
         from spotify_ai.web.build_info import build_info
 
+        raw = json.loads(
+            (Path(__file__).resolve().parents[1] / "PROGRESS.json").read_text(
+                encoding="utf-8"
+            )
+        )
         info = build_info()
         assert info["version"] == "0.2.0"
-        assert info["percent"] == 100
-        assert info["roadmap_finished"] is True
+        # The live audit ledger (not the dated 20/20/100% campaign record) is
+        # what the shell reports.
+        assert info["percent"] == raw["percent_complete"]
+        assert info["completed_tasks"] == raw["completed_tasks"]
+        assert info["total_tasks"] == raw["total_tasks"]
+        assert info["remaining_tasks"] == raw["remaining_tasks"]
+        assert info["roadmap_finished"] is (raw["percent_complete"] >= 100)
         assert info["updated_label"]
         assert info["completed_tasks"] and info["total_tasks"]
 
@@ -142,7 +155,7 @@ class TestBuildInfo:
             build_info=pages.build_info,
         )
         assert 'data-testid="build-info"' in html
-        assert "100%" in html
+        assert f"{pages.build_info()['percent']}%" in html
 
 
 class TestHermesAndLiteLLMModels:

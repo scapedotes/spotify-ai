@@ -205,6 +205,19 @@
 
 {% block scripts %}
 <script>
+  /* ---- Mobile ranked-list expand/collapse (TASK-006) ---- */
+  document.addEventListener('click', function (evt) {
+    var btn = evt.target && evt.target.closest ? evt.target.closest('[data-ranked-toggle]') : null;
+    if (!btn) return;
+    var list = document.getElementById(btn.getAttribute('data-ranked-toggle'));
+    if (!list) return;
+    var expanded = list.classList.toggle('is-expanded');
+    btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    var more = btn.getAttribute('data-more-label');
+    var less = btn.getAttribute('data-less-label');
+    if (more && less) btn.textContent = expanded ? less : more;
+  });
+
   /* ---- Count-up animation for stat values ---- */
 
   function animateCountUp(el, target, isFloat) {
