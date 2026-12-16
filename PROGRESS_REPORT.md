@@ -34,7 +34,7 @@ Branch: `feat/next-tasks-execution` · Status: all 11 audit tasks implemented an
   URLs and exposes `cover_source`/`spotify_artwork_url`; library cards and the playlist header
   prefer available artwork with square `object-fit: cover` frames and an `onerror` fallback to
   the deterministic monogram SVG route; missing/invalid artwork renders the monogram directly
-  (`tests/test_artwork_fallbacks.py`, 9 passed).
+  (`tests/test_artwork_fallbacks.py`, 8 passed).
 - **TASK-008 — Web module split:** extracted the first-run onboarding page group into
   `web/onboarding_routes.py` and shared rendering primitives into `web/rendering.py`; `pages.py`
   shrank from 5,575 to 5,288 lines while keeping URLs, legacy attributes and router dependencies
@@ -55,7 +55,7 @@ Branch: `feat/next-tasks-execution` · Status: all 11 audit tasks implemented an
   and explanation stack with `tests/test_taste_learning_explainability.py` — explicit feedback
   flips candidate ranking, `explain_candidate` cites `app_feedback` / `taste_profiles.*`/…
   evidence sources, and the recommend page exposes `fy-why` reasons plus `/api/recommend/feedback`
-  controls; evidence under `audit/task-011/` (7 new + 51 existing recommend tests passed).
+  controls; evidence under `audit/task-011/` (6 new + 51 existing recommend tests passed).
 
 Verification: `169 passed, 2 skipped` across changelog, chat telemetry, SSE/UI streaming, memory
 Hindsight, live-skip, agent router, and hindsight pill suites; TASK-006 suites `295 passed,

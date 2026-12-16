@@ -35,4 +35,4 @@ verified them with a focused acceptance module and recorded the evidence.
   wired to the API.
 
 Existing suites remain green: `tests/test_recommend_service.py` +
-`tests/test_recommend_v2.py` (51 passed) and the new module (7 passed).
+`tests/test_recommend_v2.py` (51 passed) and the new module (6 passed).
