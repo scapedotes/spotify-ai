@@ -1,0 +1,59 @@
+trigger:
+  branches:
+    include:
+      - '*'
+
+pr:
+  branches:
+    include:
+      - '*'
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  CI: 'true'
+
+steps:
+  - checkout: self
+    clean: true
+    fetchDepth: 0
+    persistCredentials: false
+
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.14'
+      architecture: x64
+
+  - bash: |
+      set -euo pipefail
+
+      python -m pip install --disable-pip-version-check uv
+      uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+
+      docker run --detach --name spotify-ai-postgres \
+        --publish 5432:5432 \
+        --env POSTGRES_USER=spotify_admin \
+        --env POSTGRES_PASSWORD=test_password \
+        --env POSTGRES_DB=spotify \
+        'pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f'
+
+      ready=false
+      for attempt in {1..30}; do
+        if docker exec spotify-ai-postgres pg_isready -U spotify_admin -d spotify; then
+          ready=true
+          break
+        fi
+        sleep 2
+      done
+      if [ "$ready" != true ]; then
+        docker logs spotify-ai-postgres
+        exit 1
+      fi
+
+      CI_TEST_DB_HOST=localhost source scripts/ci_test_env.sh
+      uv run ruff format --check
+      uv run ruff check
+      uv run python scripts/offline_suite_budget.py --budget 300 --cov-target 65
+    displayName: Install dependencies and run CI checks
+    timeoutInMinutes: 45
