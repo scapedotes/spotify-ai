@@ -1,7 +1,9 @@
 """v0.2 enterprise overhaul — shared date window, platform families, chat telemetry."""
 
 import asyncio
+import json
 from datetime import date
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +22,8 @@ from spotify_ai.analytics.schemas import PlatformFamilyItem, PlatformUsageItem
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.analytics.telemetry import SystemTelemetryTracker
 from spotify_ai.db import queries
+from spotify_ai.web import pages
+from spotify_ai.web.build_info import build_info
 
 
 class TestSharedDateWindow:
@@ -115,11 +119,6 @@ class TestPlatformNormalization:
 
 class TestBuildInfo:
     def test_progress_ledger_is_reported(self) -> None:
-        import json
-        from pathlib import Path
-
-        from spotify_ai.web.build_info import build_info
-
         raw = json.loads(
             (Path(__file__).resolve().parents[1] / "PROGRESS.json").read_text(
                 encoding="utf-8"
@@ -129,17 +128,19 @@ class TestBuildInfo:
         assert info["version"] == "0.2.0"
         # The live audit ledger (not the dated 20/20/100% campaign record) is
         # what the shell reports.
+        assert 0 <= info["percent"] <= 100
         assert info["percent"] == raw["percent_complete"]
+        assert info["percent"] == round(
+            raw["completed_tasks"] / raw["total_tasks"] * 100
+        )
         assert info["completed_tasks"] == raw["completed_tasks"]
         assert info["total_tasks"] == raw["total_tasks"]
         assert info["remaining_tasks"] == raw["remaining_tasks"]
+        assert info["completed_tasks"] + info["remaining_tasks"] == info["total_tasks"]
         assert info["roadmap_finished"] is (raw["percent_complete"] >= 100)
         assert info["updated_label"]
-        assert info["completed_tasks"] and info["total_tasks"]
 
     def test_template_renders_the_updated_pill(self) -> None:
-        from spotify_ai.web import pages
-
         template = pages.templates.get_template("base.html")
         html = template.render(
             request=type(

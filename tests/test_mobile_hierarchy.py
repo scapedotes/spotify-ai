@@ -5,10 +5,10 @@ Static checks for the mobile density pass plus rendered partial checks for the
 without dropping rows from the DOM or changing desktop behaviour.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from types import SimpleNamespace
+
+from spotify_ai.web.pages import _jinja_env
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "spotify_ai" / "web"
 CHAT_CSS = (WEB / "static" / "css" / "chat.css").read_text(encoding="utf-8")
@@ -108,8 +108,6 @@ class TestRenderedExpanders:
         ]
 
     def test_rendered_lists_keep_rows_and_add_expander(self) -> None:
-        from spotify_ai.web.pages import _jinja_env
-
         artists = self._rows(7, "artists")
         tracks = self._rows(6, "tracks")
         genres = self._rows(8, "genres")
