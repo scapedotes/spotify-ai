@@ -255,7 +255,9 @@ from spotify_ai.web.covers import (
     cover_etag,
     cover_etag_for,
     cover_path,
+    cover_source,
     cover_svg,
+    spotify_artwork_url,
 )
 from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
 from spotify_ai.web.year_review_export import (
@@ -927,6 +929,8 @@ _jinja_env.globals["build_info"] = build_info
 _jinja_env.globals["library_href"] = library_href
 # ...and every card's cover through the one path builder (``web/covers.py``).
 _jinja_env.globals["cover_path"] = cover_path
+_jinja_env.globals["cover_source"] = cover_source
+_jinja_env.globals["spotify_artwork_url"] = spotify_artwork_url
 _jinja_env.filters["library_duration"] = library_duration
 _jinja_env.filters["track_duration"] = track_duration
 _jinja_env.filters["platform_label"] = platform_label
