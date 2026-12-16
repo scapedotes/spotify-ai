@@ -171,7 +171,7 @@ Everything the branch had accumulated and this deploy ships:
   live database is untouched; a faithful rebuild of *chat* memories needs the extractor's model
   reachable (the fixture's extraction is recorded, and that is stated in
   `docs/memory-strategy.md`).
-- **`D-7` — bulk like / follow sync: IMG-7's six syncing tools, preview-first** (`535929c`).
+- **`D-7` — bulk like / follow sync: IMG-7's six syncing tools, preview-first** (commit 535929c).
   `GET /playlist/<id>/sync` renders all six — *Like all songs*, *Unlike all songs*,
   *Remove liked songs*, *Remove unliked songs*, *Follow all artists*, *Unfollow all artists* —
   each with **the exact number of items it would affect** before anything happens, a sample of
@@ -205,7 +205,7 @@ Everything the branch had accumulated and this deploy ships:
   pipeline now executes the suite for real (`36 failed, 3626 passed, 93 skipped, 3 errors`) and every
   remaining failure is a live-data assertion or an uninstalled tool — itemised in `docs/ci.md`.
 
-- **`E-2` — similar songs: one seed track, five moods, a reason on every row** (`3ee4643`).
+- **`E-2` — similar songs: one seed track, five moods, a reason on every row** (commit 3ee4643).
   `GET /discover/similar` is the surface `E-1`'s first card opens (`IMG-11`/`IMG-12`). With no seed
   it offers the owner's most-played tracks (`most_played_seed_tracks`) and `E-9`'s name lookup; with
   a seed it ranks the library by two cosines — 1 − cosine on
@@ -223,7 +223,7 @@ Everything the branch had accumulated and this deploy ships:
   497 of the 84,207 tracks carry a vibe vector, so most rows are ranked on features alone and
   disclose it. The deployed half of this item stays open until the owner deploys.
 - **`C-12` — the year in review: any year on demand, exportable as an image or a PDF**
-  (`fa8bbbb`, `aa9b311`). `GET /year-in-review` answers *what did calendar year N sound like?* for
+  (commits fa8bbbb, aa9b311). `GET /year-in-review` answers *what did calendar year N sound like?* for
   every year the app holds listening: a month chart, the year's top artists, tracks and genres with
   real names and links, and a year picker built from the database's own per-year index — so the year
   it opens on is the newest year with listening, not the newest year on a calendar. A year is asked
@@ -258,7 +258,7 @@ Everything the branch had accumulated and this deploy ships:
   rendered series to a fixture query in both directions, counts the runs and the gap markers, holds
   the template's percentage format to `coverage_phrase` to the character, and re-checks the
   series-equals-the-query invariant against the live database.
-- **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
+- **`E-1` — the discovery hub: five named entry points on one screen** (commit 8a0a36b).
   `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
   discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says
   what it opens, and each card is a single link over its whole surface — so every entry point is one
@@ -269,7 +269,7 @@ Everything the branch had accumulated and this deploy ships:
   place in the tab's section switcher. The ranked results behind each entry point are `E-2`–`E-6`'s
   work — a surface's entry screen names the item that fills it rather than inventing a list.
 - **`H-8` — cost guardrails: alerts at 50/80/100 %, a monthly cost line and a spend brake**
-  (`a99a5ac`). `spotify_ai.services.cost_guardrails` prices the month (the deployment doc's list
+  (commit a99a5ac). `spotify_ai.services.cost_guardrails` prices the month (the deployment doc's list
   prices plus the measured `learning_runs.details->>'cost_usd'`), fires each threshold **once per
   month** as a `learning_runs` row (`kind='cost.alert'`) and a `COST_ALERT` log line, and at 100 %
   stops the scheduled LLM jobs (`enrich`, `vibe-backfill`) with `status="skipped"` instead of a

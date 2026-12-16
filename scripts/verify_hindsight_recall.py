@@ -9,6 +9,10 @@ Skipped unless BOTH are set:
 The check uses an isolated, uniquely named bank so it never writes to the
 owner's real memory bank. It records the tested git revision and the recall
 source actually observed. No secrets or credentials are printed.
+
+This is a Hindsight-only integration check: the local store is a fixture, so
+passing it does not prove real PostgreSQL persistence or a Postgres-to-Hindsight
+round trip. Use a real isolated database-backed store for that guarantee.
 """
 
 import asyncio

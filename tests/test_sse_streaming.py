@@ -664,6 +664,46 @@ class TestSSEStreamIntegration:
 
         assert "sql" not in event_types
 
+    def test_hidden_sql_redacts_tool_call_parameters(self, client, mock_services):
+        """show_sql=false must not serialize SQL-bearing tool parameters."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "mocked"},
+                    sql="SELECT secret_column FROM private_table",
+                    answer="Results.",
+                    tool_calls=[
+                        {
+                            "tool": "query_database_sql",
+                            "params": {
+                                "sql": "SELECT secret_column FROM private_table"
+                            },
+                        }
+                    ],
+                ),
+            )
+        )
+
+        resp = client.post(
+            "/api/chat/query",
+            json={"question": "my tracks", "show_sql": False},
+        )
+        assert resp.status_code == 200
+
+        tool_payload = None
+        for line in resp.text.strip().split("\n\n"):
+            for part in line.split("\n"):
+                if part.startswith("data: "):
+                    payload = json.loads(part[6:])
+                    if payload["type"] == "tool_call":
+                        tool_payload = json.loads(payload["content"])
+
+        assert tool_payload == [{"tool": "query_database_sql"}]
+
     def test_stream_preserves_answer_from_handler(self, client, mock_services):
         """When handler_result.answer is set, it's used directly without LLM call."""
         from spotify_ai.ai.handlers import HandlerResult, Intent

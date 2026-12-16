@@ -199,7 +199,7 @@ class TestRecall:
     def test_cache_hit_clears_stale_fallback_reason(self):
         local = _local_store()
         store = HindsightMemoryStore(local, url="http://hindsight.test")
-        store._recall_cache[(store._bank, "query", 5)] = (
+        store._recall_cache[(store._bank, "s1", "query", 5)] = (
             time.monotonic(),
             [{"id": 5, "memory_text": "cached"}],
         )
