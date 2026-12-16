@@ -702,7 +702,9 @@ class TestSSEStreamIntegration:
                     if payload["type"] == "tool_call":
                         tool_payload = json.loads(payload["content"])
 
-        assert tool_payload == [{"tool": "query_database_sql"}]
+        assert tool_payload == [
+            {"tool": "query_database_sql", "params": {"sql": "[redacted]"}}
+        ]
 
     def test_stream_preserves_answer_from_handler(self, client, mock_services):
         """When handler_result.answer is set, it's used directly without LLM call."""

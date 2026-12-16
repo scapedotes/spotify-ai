@@ -120,7 +120,7 @@ class HindsightMemoryStore:
         self._last_fallback_reason: str | None = None
         self._bank_ready: bool = False
         self._recall_cache: dict[
-            tuple[str, str, int], tuple[float, list[dict[str, Any]]]
+            tuple[str, str, str, int], tuple[float, list[dict[str, Any]]]
         ] = {}
 
     def __getattr__(self, name: str) -> Any:
@@ -392,12 +392,21 @@ class HindsightMemoryStore:
         # Start a fresh request-local telemetry box at entry so a slow/cancelled
         # lane or concurrent request can never leave a stale source or reason.
         self._begin_recall_telemetry()
-        cache_key = (self._bank, query_text, int(top_k))
+        cache_key = (self._bank, session_id, query_text, int(top_k))
         now = time.monotonic()
         cached = self._recall_cache.get(cache_key)
         if cached is not None and now - cached[0] < 60.0:
             self.last_recall_source = "hindsight_cache"
-            return [dict(row) for row in cached[1]]
+            filtered = [
+                dict(row)
+                for row in cached[1]
+                if row.get("session_id") is None
+                or str(row.get("session_id")) == str(session_id)
+            ]
+            if filtered:
+                return filtered
+            self.last_recall_source = "postgres_fallback"
+            self.last_fallback_reason = "cached_hindsight_session_mismatch"
         h_task = asyncio.create_task(self._recall(query_text, top_k))
 
         async def _delayed_local() -> list[dict[str, Any]]:
@@ -413,12 +422,22 @@ class HindsightMemoryStore:
         l_task = asyncio.create_task(_delayed_local())
 
         def _remember_hindsight(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            self._recall_cache[cache_key] = (now, rows)
+            filtered = [
+                dict(row)
+                for row in rows
+                if row.get("session_id") is None
+                or str(row.get("session_id")) == str(session_id)
+            ]
+            if not filtered:
+                self.last_recall_source = "postgres_fallback"
+                self.last_fallback_reason = "hindsight_session_mismatch"
+                return []
+            self._recall_cache[cache_key] = (now, filtered)
             if len(self._recall_cache) > 256:
                 self._recall_cache.clear()
             self.last_recall_source = "hindsight"
             self.last_fallback_reason = None
-            return [dict(row) for row in rows]
+            return filtered
 
         def _remember_local(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             self.last_recall_source = "postgres_fallback"
