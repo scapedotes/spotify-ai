@@ -379,7 +379,7 @@ def build_chat_meta(
 
     try:
         saved_count = max(0, int(memories_saved))
-    except TypeError, ValueError:
+except (TypeError, ValueError):
         saved_count = 0
     ids = [str(item) for item in (memory_ids or []) if item is not None]
 
