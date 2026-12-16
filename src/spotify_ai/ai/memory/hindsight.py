@@ -27,6 +27,8 @@ import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import suppress
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
 import logging
@@ -51,6 +53,19 @@ log = logging.getLogger(__name__)
 
 #: Tags we write are namespaced so other writers can share a bank safely.
 _TAG_PREFIX = "spotify-ai:"
+
+
+@dataclass
+class _RecallTelemetry:
+    """Request-local recall telemetry box (safe with one shared store)."""
+
+    source: str = "none"
+    reason: str | None = None
+
+
+_RECALL_TELEMETRY: ContextVar[_RecallTelemetry | None] = ContextVar(
+    "spotify_ai_recall_telemetry", default=None
+)
 
 
 def _encode_tag(**fields: Any) -> str:
@@ -101,8 +116,8 @@ class HindsightMemoryStore:
         self._inline_mirror = inline_mirror
         self._mirror_tasks: set[asyncio.Task[bool]] = set()
         self._client = client
-        self.last_recall_source: str = "none"
-        self.last_fallback_reason: str | None = None
+        self._last_recall_source: str = "none"
+        self._last_fallback_reason: str | None = None
         self._bank_ready: bool = False
         self._recall_cache: dict[
             tuple[str, str, int], tuple[float, list[dict[str, Any]]]
@@ -111,6 +126,44 @@ class HindsightMemoryStore:
     def __getattr__(self, name: str) -> Any:
         # Everything not implemented here is a Postgres concern.
         return getattr(self._local, name)
+
+    # -------------------------------------------------------------- telemetry
+
+    @property
+    def last_recall_source(self) -> str:
+        """Recall source for the current request, or the last observed one."""
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            return box.source
+        return self._last_recall_source
+
+    @last_recall_source.setter
+    def last_recall_source(self, value: str) -> None:
+        self._last_recall_source = value
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            box.source = value
+
+    @property
+    def last_fallback_reason(self) -> str | None:
+        """Fallback reason for the current request, or the last observed one."""
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            return box.reason
+        return self._last_fallback_reason
+
+    @last_fallback_reason.setter
+    def last_fallback_reason(self, value: str | None) -> None:
+        self._last_fallback_reason = value
+        box = _RECALL_TELEMETRY.get()
+        if box is not None:
+            box.reason = value
+
+    def _begin_recall_telemetry(self) -> None:
+        """Start a fresh request-local telemetry box and reset instance state."""
+        _RECALL_TELEMETRY.set(_RecallTelemetry())
+        self._last_recall_source = "none"
+        self._last_fallback_reason = None
 
     # ---------------------------------------------------------------- writes
 
@@ -336,10 +389,9 @@ class HindsightMemoryStore:
         threshold: float | None = None,
     ) -> list[dict[str, Any]]:
         # Run Hindsight and Postgres lanes concurrently; whichever answers first wins.
-        # Reset telemetry at entry so a slow/cancelled lane from an earlier turn
-        # can never leave a stale source or fallback reason on this one.
-        self.last_recall_source = "none"
-        self.last_fallback_reason = None
+        # Start a fresh request-local telemetry box at entry so a slow/cancelled
+        # lane or concurrent request can never leave a stale source or reason.
+        self._begin_recall_telemetry()
         cache_key = (self._bank, query_text, int(top_k))
         now = time.monotonic()
         cached = self._recall_cache.get(cache_key)
@@ -447,6 +499,7 @@ class HindsightMemoryStore:
         self, session_id: str, top_k: int = 5, threshold: float | None = None
     ) -> list[dict[str, Any]]:
         # No query to give Hindsight, so this stays a local concern.
+        self._begin_recall_telemetry()
         self.last_recall_source = "postgres_local"
         self.last_fallback_reason = None
         return await self._local.recall_all(session_id, top_k, threshold)

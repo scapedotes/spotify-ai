@@ -174,7 +174,18 @@ jobs:
         run: uv run playwright install --with-deps chromium
       # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a
       # reason) when no browser can be found, so this job is honest either way.
-      - run: uv run pytest -q --tb=short tests/e2e
+      # Each module runs in its own process: Playwright's sync API cannot share
+      # a process with an asyncio loop, and conftest enforces one module per
+      # process (KI-028).
+      - name: Run e2e tests (one module per process)
+        run: |
+          status=0
+          for module in tests/e2e/test_*.py; do
+            echo "::group::$module"
+            uv run pytest -q --tb=short "$module" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
 
   image-hygiene:
     runs-on: ubuntu-latest

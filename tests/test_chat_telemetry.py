@@ -326,6 +326,19 @@ def test_usage_capture_resets_between_turns() -> None:
     assert get_last_usage(client) is None
 
 
+def test_usage_box_without_usage_does_not_read_shared_client_cache() -> None:
+    """An empty per-turn box must not inherit a concurrent request's usage."""
+
+    class _ClientLike:
+        _last_usage: dict[str, Any] | None = None
+
+    client = _ClientLike()
+    reset_usage(client)
+    # Simulate another concurrent request overwriting the shared attribute.
+    client._last_usage = {"prompt_tokens": 999, "completion_tokens": 999}
+    assert get_last_usage(client) is None
+
+
 def test_provider_usage_alias_normalization_preserves_real_total() -> None:
     """Anthropic- and Bedrock-style keys normalize while total stays real."""
     anthropic = normalize_provider_usage({"input_tokens": 10, "output_tokens": 5})

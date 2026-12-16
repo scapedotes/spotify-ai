@@ -289,10 +289,15 @@ def record_provider_usage(
 
 
 def get_last_usage(client: Any = None) -> dict[str, Any] | None:
-    """Return the latest provider-reported usage for this turn/client."""
+    """Return the latest provider-reported usage for this turn/client.
+
+    When a per-turn capture box exists, its value is authoritative — including
+    ``None``.  Falling back to the shared client attribute while a box exists
+    would let a concurrent request's usage leak into a usage-less turn.
+    """
     box = _LAST_USAGE.get()
-    if box is not None and box.usage is not None:
-        return dict(box.usage)
+    if box is not None:
+        return dict(box.usage) if box.usage is not None else None
     if client is not None:
         cached = getattr(client, "_last_usage", None)
         if isinstance(cached, Mapping):

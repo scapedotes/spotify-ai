@@ -4266,7 +4266,9 @@ async def page_playlist(
         try:
             with sync_session_factory() as sdb:
                 row = sdb.execute(
-                    text("SELECT id FROM user_playlists WHERE spotify_id = :sid LIMIT 1"),
+                    text(
+                        "SELECT id FROM user_playlists WHERE spotify_id = :sid LIMIT 1"
+                    ),
                     {"sid": playlist_id},
                 ).first()
         except Exception:  # noqa: BLE001

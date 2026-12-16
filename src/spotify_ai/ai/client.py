@@ -838,6 +838,7 @@ class LLMClient:
 
         if not (self.rail == "chat" and provider == "proxy"):
             svc = self._ensure_universal_service()
+            usage_client: Any = getattr(svc, "client", None)
             rail_config = self._rail_config
             self._active_provider = provider
             self._active_model = rail_config.get(
@@ -867,6 +868,7 @@ class LLMClient:
                 fallback = type(self)(self.settings, rail="fallback")
                 self._active_provider = self.settings.llm_fallback_provider
                 self._active_model = self.settings.llm_fallback_model
+                usage_client = fallback
                 async for chunk in fallback.stream(
                     system_prompt, messages, max_tokens, **kwargs
                 ):
@@ -875,7 +877,7 @@ class LLMClient:
             latency_ms = (time.monotonic() - t0) * 1000
             full_text = "".join(collected_chunks)
             provider_stream_usage = self._record_usage(
-                getattr(getattr(svc, "client", None), "last_usage", None),
+                getattr(usage_client, "last_usage", None),
                 provider=self._active_provider,
                 model=self._active_model,
             )

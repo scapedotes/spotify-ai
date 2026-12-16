@@ -285,6 +285,47 @@ class TestSSEStreamIntegration:
         assert "sql_none" not in types
         assert secret_sql not in resp.text
 
+    def test_hidden_sql_is_redacted_from_tool_call_params(self, client, mock_services):
+        """show_sql=false redacts SQL-bearing tool_call params too."""
+        from spotify_ai.ai.handlers import HandlerResult, Intent
+
+        secret_sql = "SELECT secret FROM tracks WHERE 1=1"
+        mock_services.router.route = AsyncMock(
+            return_value=(
+                self._make_intent_result("query_db"),
+                HandlerResult(
+                    intent=Intent.QUERY_DB,
+                    context={"result": "mocked"},
+                    sql=secret_sql,
+                    answer="Results.",
+                    tool_calls=[
+                        {
+                            "tool": "query_database_sql",
+                            "params": {"sql": secret_sql},
+                        }
+                    ],
+                ),
+            )
+        )
+        hidden = client.post(
+            "/api/chat/query",
+            json={"question": "my tracks", "show_sql": False},
+        )
+        assert hidden.status_code == 200
+        hidden_events = self._event_payloads(hidden)
+        tool_call = next(e for e in hidden_events if e["type"] == "tool_call")
+        assert secret_sql not in tool_call["content"]
+        assert "[redacted]" in tool_call["content"]
+
+        shown = client.post(
+            "/api/chat/query",
+            json={"question": "my tracks", "show_sql": True},
+        )
+        assert shown.status_code == 200
+        shown_events = self._event_payloads(shown)
+        shown_tool_call = next(e for e in shown_events if e["type"] == "tool_call")
+        assert secret_sql in shown_tool_call["content"]
+
     def test_agent_propagates_executed_sql_to_handler_result(self, monkeypatch):
         """The tool-calling path surfaces the SQL that ran to the SSE layer."""
         from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall

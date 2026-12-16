@@ -5,9 +5,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright  # noqa: E402
 
-from tests.e2e.conftest import chromium_executable
+from tests.e2e.conftest import chromium_executable  # noqa: E402
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=chromium_executable())

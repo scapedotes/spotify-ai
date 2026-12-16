@@ -90,6 +90,7 @@ class AzureOpenAIClient(LLMClient):
             top_p=kwargs.get("top_p", 1.0),
         )
 
+        self.last_usage = self._usage_dict(response)
         # Extract the response text
         if response.choices and response.choices[0].message.content:
             return response.choices[0].message.content
@@ -144,18 +145,24 @@ class AzureOpenAIClient(LLMClient):
                     )
                 )
 
+        usage = self._usage_dict(response) or {}
         return LLMResponse(
             text=text_content,
             tool_calls=tool_calls,
             stop_reason=choice.finish_reason,
-            usage={
-                "prompt_tokens": response.usage.prompt_tokens if response.usage else 0,
-                "completion_tokens": response.usage.completion_tokens
-                if response.usage
-                else 0,
-                "total_tokens": response.usage.total_tokens if response.usage else 0,
-            },
+            usage=usage,
         )
+
+    @staticmethod
+    def _usage_dict(response: Any) -> Dict[str, Any] | None:
+        usage = getattr(response, "usage", None)
+        if usage is None:
+            return None
+        return {
+            "prompt_tokens": getattr(usage, "prompt_tokens", 0) or 0,
+            "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
+            "total_tokens": getattr(usage, "total_tokens", 0) or 0,
+        }
 
     async def stream(
         self,
@@ -187,6 +194,9 @@ class AzureOpenAIClient(LLMClient):
 
         # Yield text chunks as they arrive
         async for chunk in stream:
+            usage = self._usage_dict(chunk)
+            if usage is not None:
+                self.last_usage = usage
             if chunk.choices and chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content
 

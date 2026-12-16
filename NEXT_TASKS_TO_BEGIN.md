@@ -1,6 +1,22 @@
 # Next Tasks to Begin
 
-This document records the repository audit's recommended execution order. It is a planning handoff, not a statement that any task below has been implemented.
+This document records the repository audit's recommended execution order and its live status.
+As of 2026-12-16 on `feat/next-tasks-execution`, **TASK-001–TASK-006 are implemented and verified
+locally**; **TASK-007–TASK-011 remain open**. Counters in `PROGRESS.json` are authoritative.
+
+## Progress
+
+- [x] TASK-001 — Reconcile deployment and completion evidence
+- [x] TASK-002 — Align chat streaming control with the API
+- [x] TASK-003 — Make SQL visibility match actual query execution
+- [x] TASK-004 — Verify Hindsight persistence and fallback end to end
+- [x] TASK-005 — Report provider usage honestly
+- [x] TASK-006 — Improve mobile chat and dashboard hierarchy
+- [ ] TASK-007 — Use artwork with reliable cover fallbacks
+- [ ] TASK-008 — Split one oversized web module along real boundaries
+- [ ] TASK-009 — Add revision-pinned latency and memory benchmarks
+- [ ] TASK-010 — Add a real chat and memory smoke test
+- [ ] TASK-011 — Make taste learning explainable and actionable
 
 ## Ranked Top 5 Priorities
 
@@ -43,7 +59,7 @@ This document records the repository audit's recommended execution order. It is 
   - Shallow-clone behavior is handled explicitly by changelog validation.
   - `uv run pytest -q tests/test_changelog.py` passes.
 
-**Recommended starting task:** `TASK-001`.
+**Completed starting task:** `TASK-001` (implemented on `feat/next-tasks-execution`).
 
 ## Sequential Execution Roadmap
 
@@ -149,4 +165,6 @@ This document records the repository audit's recommended execution order. It is 
 
 ## Implementation Boundary
 
-Do not begin implementation work until `TASK-001` is explicitly approved. The first implementation task is limited to reconciliation of deployment and progress evidence and its changelog validation.
+`TASK-001` was approved and executed first; `TASK-002`–`TASK-006` followed in the dependency order
+above. Continue with `TASK-007`–`TASK-011` in order; do not mark a task complete until its
+acceptance criteria and focused tests pass locally and the evidence is recorded in the same branch.

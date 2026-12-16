@@ -523,7 +523,9 @@ def _load_local_owner_token(*, force_refresh: bool = False) -> OwnerToken:
             refreshed = False
             persisted: bool | None = None
             scope_before = row.scope
-            if force_refresh or SpotifySyncService._is_token_expiring(row.expires_at, buffer_seconds=60):
+            if force_refresh or SpotifySyncService._is_token_expiring(
+                row.expires_at, buffer_seconds=60
+            ):
                 stale = row.access_token
                 new_token = SpotifySyncService._refresh_access_token(db, row)
                 if not new_token:
@@ -562,6 +564,7 @@ def load_owner_token(
 ) -> OwnerToken:
     # Read the owner token from the local Postgres spotify_tokens table.
     return _load_local_owner_token(force_refresh=force_refresh)
+
 
 def token_report(
     owner: OwnerToken,

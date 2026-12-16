@@ -702,11 +702,16 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 global_telemetry.track_sse_message()
                 yield _sse_event("intent", intent_result.intent.value)
 
-                # Emit tool_call if present
+                # Emit tool_call if present. When SQL visibility is off, any
+                # SQL-bearing tool parameters are redacted too — the separate
+                # `sql` event is not the only place a query can leak.
                 if handler_result.tool_calls:
                     lifecycle.record_message()
                     global_telemetry.track_sse_message()
-                    yield _sse_event("tool_call", json.dumps(handler_result.tool_calls))
+                    safe_calls = _redact_tool_call_sql(
+                        handler_result.tool_calls, show_sql=body.show_sql
+                    )
+                    yield _sse_event("tool_call", json.dumps(safe_calls))
 
                 # Emit SQL if requested. A turn whose selected tool did not
                 # produce SQL gets an explicit notice rather than silence or a
@@ -1269,6 +1274,26 @@ def _sse_event(event_type: str, content: str = "") -> dict[str, str]:
     if content:
         payload["content"] = content
     return {"data": json.dumps(payload)}
+
+
+def _redact_tool_call_sql(tool_calls: list[Any], *, show_sql: bool) -> list[Any]:
+    """Hide SQL-bearing tool parameters when ``show_sql`` is disabled."""
+    if show_sql:
+        return tool_calls
+    safe: list[Any] = []
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            safe.append(call)
+            continue
+        entry = dict(call)
+        params = entry.get("params")
+        if isinstance(params, dict):
+            entry["params"] = {
+                key: ("[redacted]" if "sql" in str(key).lower() else value)
+                for key, value in params.items()
+            }
+        safe.append(entry)
+    return safe
 
 
 # ---------------------------------------------------------------------------

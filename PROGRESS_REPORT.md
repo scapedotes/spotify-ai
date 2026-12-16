@@ -71,8 +71,7 @@ Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.
   critic score 9.0/10. This is a dated campaign record, not the current backlog.
 - 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 6 complete
   (`TASK-001`–`TASK-006`) / 5 open (`TASK-007`–`TASK-011`) → 55 % of the audit backlog** as of
-  this execution pass. (This reconciliation section was originally written when the audit
-  backlog stood at 0/11 before implementation.)
+  this execution pass (the audit backlog started at 0/11 before implementation).
 
 ## Corrections made this pass
 
@@ -81,8 +80,8 @@ Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.
   (`86c21b2`/`ec7ab75`, 2026-12-16). Rewritten; the 2026-12-15 release is now the newest released
   changelog entry, matching `docs/deployment-status.md`.
 - `PROGRESS.json` reported 20/20/100 % as the live state — that was the overhaul campaign's
-  record, not the current backlog; the counters now track the audit backlog (0/11, 0 %) with the
-  campaign preserved as a dated record.
+  record, not the current backlog; the counters now track the audit backlog (currently 6/11 = 55 %,
+  from 0/11 at audit start) with the campaign preserved as a dated record.
 - `docs/deployment-status.md` now separates the **retired** GCP Cloud Run record from the
   **current** deployment table, names target + revision + verification date for each live surface,
   and states the repository-vs-deployed distinction explicitly.
