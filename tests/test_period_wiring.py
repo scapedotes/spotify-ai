@@ -236,7 +236,10 @@ class TestTheOneControl:
 
     def test_exactly_one_value_is_current(self) -> None:
         html = self.page("/dashboard?period=1y")
-        assert html.count('aria-selected="true"') == 1
+        assert html.count('data-period="1y"') == 1
+        assert (
+            len(re.findall(r'data-period="[^"]+"[^>]*aria-selected="true"', html)) == 1
+        )
         assert re.search(r'data-period="1y"[^>]*aria-selected="true"', html)
 
     def test_the_control_is_a_link_so_the_choice_is_in_the_url(self) -> None:

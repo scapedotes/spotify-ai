@@ -548,7 +548,9 @@ class TestTheObjectGuard:
         self, live_engine: Any, tmp_path: Path
     ) -> None:
         absent = tmp_path / "999_a_table_that_does_not_exist.sql"
-        absent.write_text("CREATE TABLE IF NOT EXISTS public.no_such_table_j2 (id int);")
+        absent.write_text(
+            "CREATE TABLE IF NOT EXISTS public.no_such_table_j2 (id int);"
+        )
         with live_engine.connect() as conn:
             missing, _foreign = apply_migrations.missing_objects(conn, [absent])
         assert missing == [

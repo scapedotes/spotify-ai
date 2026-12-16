@@ -54,6 +54,21 @@ COMPOSER_ROLES = (
 )
 
 
+class TestStreamingContract:
+    def test_no_streaming_toggle_or_payload_in_chat_ui(self) -> None:
+        """Responses are always SSE; the composer must not pretend otherwise."""
+        assert 'data-chat-role="streaming"' not in CHAT_HTML
+        assert 'controlInput("streaming")' not in CHAT_JS
+        assert "payload.streaming" not in CHAT_JS
+        assert "genControls.streaming" not in CHAT_JS
+
+    def test_sql_none_renders_a_notice_not_a_sql_block(self) -> None:
+        assert 'case "sql_none":' in CHAT_JS
+        assert "insertSqlNotice(content);" in CHAT_JS
+        assert 'data-chat-role="sql-empty"' in CHAT_JS
+        assert "chat-sql-notice" in CHAT_JS
+
+
 @pytest.mark.parametrize("surface", sorted(SURFACES))
 class TestTheComposerMarkup:
     def test_every_composer_role_is_present(self, surface: str) -> None:

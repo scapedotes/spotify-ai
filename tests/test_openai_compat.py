@@ -197,3 +197,43 @@ def test_no_rail_configured_is_a_clear_error():
     llm = OpenAICompatibleClient({"base_url": "", "model": ""})
     with pytest.raises(RuntimeError, match="no usable rail"):
         llm._rails()
+
+
+@pytest.mark.asyncio
+async def test_invoke_captures_provider_usage():
+    usage = {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": usage,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        llm = _mk(client)
+        await llm.invoke("s", [{"role": "user", "content": "x"}], max_tokens=8)
+        assert llm.last_usage == usage
+
+
+@pytest.mark.asyncio
+async def test_stream_captures_provider_usage():
+    usage = {"prompt_tokens": 21, "completion_tokens": 7, "total_tokens": 28}
+    sse = (
+        'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
+        f'data: {{"choices":[],"usage":{json.dumps(usage)}}}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=sse.encode(), headers={"content-type": "text/event-stream"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        llm = _mk(client)
+        chunks = [c async for c in llm.stream("s", [{"role": "user", "content": "x"}])]
+        assert chunks == ["Hi"]
+        assert llm.last_usage == usage

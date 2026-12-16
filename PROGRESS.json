@@ -1,17 +1,31 @@
 {
   "campaign": "spotrecap.cloud Overhaul & Mobile PWA Transformation",
-  "phase": "Phase 1 Complete \u2014 6-Track Full-Stack Overhaul Deployed & Verified",
-  "wave": "overhaul-r1-r7 + wave4-mobile-android + mobile-parity-pass",
-  "updated_at": "2026-12-15T01:40:00Z",
+  "phase": "Overhaul campaign complete (20/20, recorded 2026-12-15) — 2026-12-16 repository audit TASK-001..TASK-011 all implemented and verified locally on feat/next-tasks-execution (11/11)",
+  "wave": "next-tasks-execution (TASK-001..TASK-011 implementation; not yet deployed)",
+  "updated_at": "2026-12-16T06:45:00Z",
   "critic_score": "9.0/10",
   "critic_target": 8.5,
-  "total_tasks": 20,
-  "completed_tasks": 20,
+  "total_tasks": 11,
+  "completed_tasks": 11,
   "remaining_tasks": 0,
   "percent_complete": 100,
   "narrative": {
     "done": [
-      "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1\u2013R7) at 5% progress and verified Telegram heartbeat daemon",
+      "[AUDIT-2026-12-16] Repository audit produced NEXT_TASKS_TO_BEGIN.md ranking 11 audit tasks TASK-001..TASK-011; the audit backlog is the current accounting (all 11 tasks TASK-001..011 implemented and verified locally; 0 open)",
+      "[CORRECTION-2026-12-16] The 20/20/100% overhaul campaign record below predates the 2026-12-16 audit; current counters track the audit backlog (11/11 = 100%, 0 open) and the campaign is preserved as a dated record",
+      "[TASK-001] Reconciled deployment and completion evidence across PROGRESS.json, PROGRESS_REPORT.md, CHANGELOG.md, docs/deployment-status.md; dated/revision-pinned deploy table (spotrecap.cloud app:e8b3bd6 2026-12-15; spotrecap.com WSL no SHA pinned; GCP retired; repo ahead through 86c21b2/ec7ab75 not deployed); changelog validation now explicitly skips history checks in shallow/no-git checkouts while staying strict on full clones (tests/test_changelog.py 8 passed)",
+      "[TASK-002] Aligned chat UI/API streaming contract: removed the misleading always-on Streaming checkbox and client persistence/payload while preserving the always-SSE server contract for existing clients that still send streaming (tests/test_sse_streaming.py, tests/test_chat_ui.py)",
+      "[TASK-003] Made SQL visibility truthful: tool-calling agent now propagates executed SQL to HandlerResult.sql; show_sql=true emits sql when present or an explicit sql_none notice when the tool produced no SQL; show_sql=false neither emits nor leaks SQL; client renders sql_none as a plain notice, not a fake SQL block",
+      "[TASK-004] Verified Hindsight persistence/fallback: store writes local first even when mirror fails; recall_hybrid resets per-call source/fallback_reason and reports it deterministically on success/cache/error/empty/unmappable/race/total-failure paths; injector telemetry safe; added env-gated isolated live check scripts/verify_hindsight_recall.py + docs/hindsight-verification.md (tests/test_memory_hindsight.py 22 passed, live test skipped by default)",
+      "[TASK-005] Replaced fixed-rate estimated chat telemetry with honest usage: client captures provider-reported usage across proxy/compat/universal paths; build_chat_meta labels provider vs estimated usage, keeps missing fields null, emits cost only from provider usage + configured pricing (cost_usd null otherwise); routes/UI show ~estimated and cost n/a honestly; routes meta captured before background memory extraction (tests/test_chat_telemetry.py 11 passed)",
+      "[TASK-006] Mobile chat/dashboard hierarchy: mobile suggestions become a 2x2 grid with wrapping labels and 44px targets; rail secondary actions recede; dashboard shows top 5 artists/tracks/genres with 44px Show all expanders (same DOM rows) cutting mobile height 4906px -> 3709px; verified 380/390 screenshots, 0 small targets, scrollWidth == innerWidth (audit/task-006, tests/test_mobile_hierarchy.py 7 passed)",
+      "[TASK-007] Artwork with reliable cover fallbacks: covers.py accepts only safe Spotify CDN artwork URLs (https scdn.co/spotifycdn.com) and falls back to the deterministic monogram cover; LibraryPlaylist/PlaylistDetail expose optional image_url; library cards and playlist header render square object-fit covers with onerror fallback to the monogram route; invalid/missing/load-failure states tested on library and playlist templates (tests/test_artwork_fallbacks.py 8 passed)",
+      "[TASK-008] Split oversized web module: extracted the cohesive first-run onboarding route group into web/onboarding_routes.py and shared rendering primitives (Jinja env, templates, get_service, _render, _safe, degraded-db helpers) into web/rendering.py; pages.py re-exports legacy names and includes the onboarding router with unchanged URLs/behavior (pages.py 5575 -> 5288 lines; tests/test_web_module_split.py 4 passed, existing onboarding/theme/web page tests unchanged)",
+      "[TASK-009] Revision-pinned latency/memory benchmarks: added spotify_ai/services/chat_benchmark.py + scripts/benchmark_chat.py measuring cold start, time_to_first_token, total turn, tool time, memory source and provider fallback with p50/p95/p99 summaries and git revision pinning; hermetic in-process mode and opt-in --base-url live mode; baseline artifact audit/task-009/benchmark-local.json and usage doc (tests/test_benchmark_harness.py 6 passed)",
+      "[TASK-010] Real browser chat/memory smoke test: added scripts/chat_memory_smoke.py (Playwright Chromium) verifying visible answer, persisted turn via /api/chat/history, memory provenance (memory_status source), and desktop 1440x900 / mobile 390x844 no-overflow rendering; opt-in configured-deployment mode plus hermetic --local-fixture mode; evidence audit/task-010/ and docs/chat-memory-smoke.md; pytest wrapper smoke/test_chat_memory_smoke.py skipped unless CHAT_SMOKE_BASE_URL is set; focused tests tests/test_chat_memory_smoke.py 7 passed",
+      "[TASK-011] Explainable/actionable taste learning: verified existing feedback ranking and evidence-citation stack; TestFeedbackChangesRanking proves like/dislike flips candidate ordering; TestExplanationsCiteSignals proves why+evidence cite app_feedback/taste_profiles sources; TestActionableSurface proves recommend page renders why and feedback controls (tests/test_taste_learning_explainability.py 6 passed, existing recommend suites 51 passed); evidence audit/task-011/",
+      "[CORRECTION-2026-12-16] spotrecap.cloud runs on the onecom VPS (164.37.124.101) since the 2026-12-15 master @ e8b3bd6 release; the earlier AWS EC2 (13.61.87.11) target is outdated per audit/local-vs-vps-comparison.md and docs/deployment-status.md",
+      "[R7-Bootstrap] Initialized TODO.md ledger and PROGRESS.json with 6-track overhaul plan (R1–R7) at 5% progress and verified Telegram heartbeat daemon",
       "[R2-1] Verified PWA manifest (standalone, shortcuts, maskable icons) and bumped Service Worker CACHE_VERSION='7' with offline app-shell caching",
       "[R2-2] Enforced mobile viewport ergonomics: 100dvh min-height, safe-area-inset-bottom, overflow-x hidden on html & body, >=44px tap targets, >=16px mobile inputs (no iOS zoom)",
       "[R2-3] Implemented 60fps spring transitions (translate3d, cubic-bezier(0.34, 1.56, 0.64, 1)), animated pill segmented control layoutId sliding indicator, and staggered list entrances",
@@ -38,13 +52,13 @@
       "[M6-5] Fixed deterministic test-sync gaps (migration 023 list, /api/ingest/sync-now disposition, image-hygiene false positive) and documented PROGRESS_REPORT.md"
     ],
     "working": [
-      "Deploy feat/hindsight-runtime-llm to AWS EC2 and re-verify on https://spotrecap.cloud/",
-      "Provide local Postgres test-fixture credentials so DB-backed test modules run green"
+      "Deploy feat/next-tasks-execution (TASK-001..TASK-006) and re-verify spotrecap.cloud/spotrecap.com; current recorded deploy remains 2026-12-15 master @ e8b3bd6",
+      "Provide local Postgres test-fixture credentials so DB-backed test modules run green",
+      "Resolve Appwrite broker HTTP 402 (team_read_only) so live token refresh uses the broker and the fixed spotify-oauth function can be redeployed"
     ],
     "next": [
-      "Production maintenance and live monitoring on https://spotrecap.cloud/",
-      "Real-device Android chrome pass (install prompt, media session, share target)",
-      "Resolve Appwrite broker HTTP 402 so live token refresh uses the broker"
+      "Deploy feat/next-tasks-execution and re-verify spotrecap.cloud/spotrecap.com",
+      "Record an opt-in live TASK-009 benchmark and TASK-010 smoke run against the deployed test surface"
     ]
   },
   "roles": {
@@ -57,8 +71,8 @@
     "worker-bootstrap-r7": "R7 Bootstrap & 10-Minute Telegram Heartbeat Daemon"
   },
   "notes": {
-    "environment": "Live Spotify account connected; local server at http://127.0.0.1:8767 and production domain at https://spotrecap.cloud/",
+    "environment": "Live Spotify account connected; local server at http://127.0.0.1:8765 and production domain at https://spotrecap.cloud/",
     "heartbeat": "scripts/heartbeat_progress.sh --loop (600s interval, OpenCode Telegram Bot)",
-    "deployment": "AWS EC2 13.61.87.11 running spotify-ai Docker container with unbuffered HTTPS reverse proxy"
+    "deployment": "Recorded 2026-12-15: spotrecap.cloud = onecom VPS 164.37.124.101 running master @ e8b3bd6 (systemd --user spotify-ai.service, checkout /home/ubuntu/repos/my-repo); spotrecap.com = WSL 127.0.0.1:8765 via EC2 relay tunnel (no commit pinned); GCP Cloud Run retired; repository ahead through 86c21b2/ec7ab75 (2026-12-16), not deployed"
   }
 }

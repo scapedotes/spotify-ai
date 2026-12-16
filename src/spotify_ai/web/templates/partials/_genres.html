@@ -14,6 +14,7 @@
   {% if _state == "ready" %}
   {% set peak = genres | map(attribute="plays") | max %}
   <div class="genre-list"
+       id="genre-list"
        data-ranked-list="genres"
        {% if _window_days %}data-period-days="{{ _window_days }}"{% endif %}
       {% if _window_label %}data-period-label="{{ _window_label }}"{% endif %}>
@@ -30,6 +31,15 @@
     </div>
     {% endfor %}
   </div>
+  {% if genres|length > 5 %}
+  <button type="button"
+          class="ranked-more-btn"
+          data-ranked-toggle="genre-list"
+          data-more-label="Show all {{ genres|length }} genres"
+          data-less-label="Show top 5 genres"
+          aria-expanded="false"
+          aria-controls="genre-list">Show all {{ genres|length }} genres</button>
+  {% endif %}
   {# C-13 · the chart states its own query, window, row count and coverage. #}
   {{ chart_provenance("get_genre_distribution",
                       rows=genres|length,

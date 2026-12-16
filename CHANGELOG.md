@@ -14,11 +14,77 @@ below must exist in this repository.
 
 Newest first. Work that has landed on the branch but has not been deployed stays in *Unreleased* —
 the deployed half of every roadmap item is open until the owner deploys, and moving an entry up into
-a released section is what marks that it shipped.
+a released section is what marks that it shipped. Since 2026-12-15 production is not a container
+image: `https://spotrecap.cloud` runs a VPS git checkout of `master` restarted by systemd, so a
+released section names the deployed **commit** — `app:<sha>` is the deploy identity, not a tag an
+image registry holds (`docs/deployment-status.md` is the authority).
 
 ## Unreleased — no image tag yet
 
-Nothing has landed on `master` since `app:c7e4f35`; the running revision is `spotify-ai-00013-q27`.
+`master` has moved past the deployed `app:e8b3bd6` through `86c21b2` and `ec7ab75` (2026-12-16), and
+the execution pass on branch `feat/next-tasks-execution` implements all `TASK-001`–`TASK-011` of
+`NEXT_TASKS_TO_BEGIN.md`:
+
+- **TASK-001** — reconciled deployment/completion evidence across progress, deployment and
+  changelog docs; changelog validation explicitly skips history-dependent checks in shallow/no-git
+  checkouts while staying strict on full clones.
+- **TASK-002** — removed the misleading Streaming UI toggle/client payload while keeping the
+  always-SSE server contract for existing clients.
+- **TASK-003** — agent propagates executed SQL; `show_sql=true` emits real `sql` or an explicit
+  `sql_none` notice; `show_sql=false` never emits/leaks SQL; client renders the notice without a
+  fake SQL block.
+- **TASK-004** — deterministic Hindsight recall source/fallback reporting, local-write survival on
+  mirror failure, injector telemetry safety, and an opt-in isolated live verification script
+  (`scripts/verify_hindsight_recall.py`, `docs/hindsight-verification.md`).
+- **TASK-005** — provider-reported usage capture in `LLMClient`, honest `chat_usage.build_chat_meta`
+  with labelled estimates, nullable missing fields, and `cost_usd` only for provider usage with
+  explicitly configured pricing; chat footer shows `~` estimates and `cost n/a`.
+- **TASK-006** — mobile chat suggestions become a 2×2 grid with 44px targets and quieter rail
+  actions; dashboard mobile shows top 5 artists/tracks/genres with 44px `Show all` expanders
+  (all rows preserved in DOM, desktop unchanged; audited at 380/390 with no page overflow or
+  sub-44px targets; `audit/task-006/`).
+- **TASK-007** — artwork preference with reliable fallbacks: only safe Spotify CDN artwork URLs
+  are accepted, library cards and the playlist header use square object-fit covers with an
+  `onerror` fallback to the deterministic monogram route, and artwork/missing/load-failure states
+  are covered by `tests/test_artwork_fallbacks.py`.
+- **TASK-008** — extracted the first-run onboarding page group to
+  `src/spotify_ai/web/onboarding_routes.py` and the shared rendering primitives to
+  `src/spotify_ai/web/rendering.py`, removing ~287 lines from `web/pages.py` while preserving
+  URLs, legacy module attributes, and route dependencies.
+- **TASK-009** — revision-pinned chat latency/memory benchmark harness
+  (`spotify_ai/services/chat_benchmark.py`, `scripts/benchmark_chat.py`): reports cold start,
+  time-to-first-token, total turn, tool time, memory source and provider fallback with
+  p50/p95/p99 summaries against the current git revision; supports hermetic local mode and
+  opt-in `--base-url` deployed runs; baseline artifact under `audit/task-009/`.
+- **TASK-010** — real-browser chat and memory smoke harness (`scripts/chat_memory_smoke.py`,
+  `smoke/test_chat_memory_smoke.py`, `docs/chat-memory-smoke.md`): verifies visible response,
+  persisted history turn, memory provenance and desktop 1440×900 / mobile 390×844 rendering,
+  with both configured-deployment and hermetic local-fixture modes; evidence under
+  `audit/task-010/`.
+- **TASK-011** — explainable, actionable taste learning verified end to end
+  (`tests/test_taste_learning_explainability.py`): explicit feedback flips candidate ranking,
+  explanations cite structured supporting signals from the named evidence vocabulary, and the
+  recommend page shows the reason plus feedback controls; evidence under `audit/task-011/`.
+
+None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, and no
+verification has been recorded since. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
+`master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it.
+
+## app:e8b3bd6 — 2026-12-15 · **currently deployed** (spotrecap.cloud VPS checkout)
+
+The 2026-12-15 release: `master` @ `e8b3bd6`, fast-forwarded from `51b36b9` onto the onecom VPS
+(`164.37.124.101`, Traefik → `127.0.0.1:8770`, systemd user unit `spotify-ai.service`) and verified
+the same day — both public `/health` endpoints answered
+`{"status":"ok","db_available":true,"ai_available":true}`, `/chat` on both origins carried the new
+focus/verbose controls, and `/discover/liked` answered 200 (`docs/deployment-status.md` § Live
+topology; `audit/origin-comparison-2026-12-15.md`). `https://spotrecap.com` is served from the WSL
+checkout over the EC2 relay tunnel; the origin comparison recorded both origins on app version 0.2.0
+with identical code, but no commit SHA is pinned for that surface in the deploy record. The release
+carries everything `master` held at `e8b3bd6` — the two waves below had accumulated on the branch
+and are listed here because this is the deploy that brought the checkout live; the record does not
+decompose which earlier VPS pull first shipped which commit. Still broken after this release: the
+Appwrite broker answers HTTP 402 `team_read_only`, so the fixed `spotify-oauth` function could not
+be redeployed and the app cannot persist refreshed Spotify tokens through the broker.
 
 ### v0.2.0 — Enterprise UI overhaul, shared date windows & chat telemetry (2026-12-15)
 
@@ -81,7 +147,10 @@ Spotify write path is gated and states the reason it cannot act rather than pret
   the E-11 endpoint disposition record were reconciled with the new shell; `/sw.js` answers HEAD.
 
 
-## app:c7e4f35 — 2026-09-30 · **currently deployed** (revision `spotify-ai-00013-q27`)
+## app:c7e4f35 — 2026-09-30 · GCP Cloud Run, retired (final revision `spotify-ai-00013-q27`)
+
+This was the deployed truth of the GCP Cloud Run deployment until the 2026-12-15 release above
+replaced it; that deployment is retired (`docs/deployment-status.md`).
 
 The `master` merge commit (roadmap **I-2**). It carries everything that had accumulated on
 `feat/personalization-learning-loop` since `app:24e3d6e`, plus this session's work on the deploy
@@ -115,7 +184,7 @@ Everything the branch had accumulated and this deploy ships:
   live database is untouched; a faithful rebuild of *chat* memories needs the extractor's model
   reachable (the fixture's extraction is recorded, and that is stated in
   `docs/memory-strategy.md`).
-- **`D-7` — bulk like / follow sync: IMG-7's six syncing tools, preview-first** (`535929c`).
+- **`D-7` — bulk like / follow sync: IMG-7's six syncing tools, preview-first** (commit 535929c).
   `GET /playlist/<id>/sync` renders all six — *Like all songs*, *Unlike all songs*,
   *Remove liked songs*, *Remove unliked songs*, *Follow all artists*, *Unfollow all artists* —
   each with **the exact number of items it would affect** before anything happens, a sample of
@@ -149,7 +218,7 @@ Everything the branch had accumulated and this deploy ships:
   pipeline now executes the suite for real (`36 failed, 3626 passed, 93 skipped, 3 errors`) and every
   remaining failure is a live-data assertion or an uninstalled tool — itemised in `docs/ci.md`.
 
-- **`E-2` — similar songs: one seed track, five moods, a reason on every row** (`3ee4643`).
+- **`E-2` — similar songs: one seed track, five moods, a reason on every row** (commit 3ee4643).
   `GET /discover/similar` is the surface `E-1`'s first card opens (`IMG-11`/`IMG-12`). With no seed
   it offers the owner's most-played tracks (`most_played_seed_tracks`) and `E-9`'s name lookup; with
   a seed it ranks the library by two cosines — 1 − cosine on
@@ -167,7 +236,7 @@ Everything the branch had accumulated and this deploy ships:
   497 of the 84,207 tracks carry a vibe vector, so most rows are ranked on features alone and
   disclose it. The deployed half of this item stays open until the owner deploys.
 - **`C-12` — the year in review: any year on demand, exportable as an image or a PDF**
-  (`fa8bbbb`, `aa9b311`). `GET /year-in-review` answers *what did calendar year N sound like?* for
+  (commits fa8bbbb, aa9b311). `GET /year-in-review` answers *what did calendar year N sound like?* for
   every year the app holds listening: a month chart, the year's top artists, tracks and genres with
   real names and links, and a year picker built from the database's own per-year index — so the year
   it opens on is the newest year with listening, not the newest year on a calendar. A year is asked
@@ -202,7 +271,7 @@ Everything the branch had accumulated and this deploy ships:
   rendered series to a fixture query in both directions, counts the runs and the gap markers, holds
   the template's percentage format to `coverage_phrase` to the character, and re-checks the
   series-equals-the-query invariant against the live database.
-- **`E-1` — the discovery hub: five named entry points on one screen** (`8a0a36b`).
+- **`E-1` — the discovery hub: five named entry points on one screen** (commit 8a0a36b).
   `GET /discover` is the images' discovery home (`IMG-3`/`IMG-4`): *Similar songs · Artist
   discography · Explore genres · Discover unknown · Releases*, each a card whose one sentence says
   what it opens, and each card is a single link over its whole surface — so every entry point is one
@@ -213,7 +282,7 @@ Everything the branch had accumulated and this deploy ships:
   place in the tab's section switcher. The ranked results behind each entry point are `E-2`–`E-6`'s
   work — a surface's entry screen names the item that fills it rather than inventing a list.
 - **`H-8` — cost guardrails: alerts at 50/80/100 %, a monthly cost line and a spend brake**
-  (`a99a5ac`). `spotify_ai.services.cost_guardrails` prices the month (the deployment doc's list
+  (commit a99a5ac). `spotify_ai.services.cost_guardrails` prices the month (the deployment doc's list
   prices plus the measured `learning_runs.details->>'cost_usd'`), fires each threshold **once per
   month** as a `learning_runs` row (`kind='cost.alert'`) and a `COST_ALERT` log line, and at 100 %
   stops the scheduled LLM jobs (`enrich`, `vibe-backfill`) with `status="skipped"` instead of a

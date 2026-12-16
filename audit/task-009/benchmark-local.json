@@ -1,0 +1,162 @@
+{
+  "generated_at": "2026-12-16T04:38:21+00:00",
+  "input": {
+    "base_url": "in-process",
+    "expected_provider": null,
+    "question": "What are my top tracks this month?",
+    "simulated_tool_ms": 20.0
+  },
+  "memory_sources": {
+    "postgres_local": 5
+  },
+  "metrics": {
+    "cold_start_ms": 1.0,
+    "time_to_first_token_ms": {
+      "count": 5,
+      "max": 22.19,
+      "mean": 22.15,
+      "min": 22.07,
+      "p50": 22.19,
+      "p95": 22.19,
+      "p99": 22.19
+    },
+    "tool_time_ms": {
+      "count": 5,
+      "max": 22.18,
+      "mean": 22.14,
+      "min": 22.06,
+      "p50": 22.18,
+      "p95": 22.18,
+      "p99": 22.18
+    },
+    "total_turn_ms": {
+      "count": 5,
+      "max": 22.21,
+      "mean": 22.18,
+      "min": 22.11,
+      "p50": 22.2,
+      "p95": 22.21,
+      "p99": 22.21
+    }
+  },
+  "mode": "hermetic",
+  "provider_fallbacks": {
+    "fallback_used": 0,
+    "turns": 5
+  },
+  "revision": {
+    "branch": "feat/next-tasks-execution",
+    "commit": "b5bd788fcbb52a84bc80fb04036fe8253dbd0ac8",
+    "dirty": false,
+    "short": "b5bd788"
+  },
+  "runs": 5,
+  "turns": [
+    {
+      "error": null,
+      "events": [
+        "intent",
+        "tool_call",
+        "text",
+        "memory_status",
+        "done"
+      ],
+      "memory_source": "postgres_local",
+      "model": "benchmark-stub",
+      "provider": "hermetic",
+      "provider_fallback": false,
+      "status_code": 200,
+      "time_to_first_token_ms": 22.07,
+      "tokens_in": 9,
+      "tokens_out": 5,
+      "tool_time_ms": 22.06,
+      "total_turn_ms": 22.11,
+      "usage_source": "estimated"
+    },
+    {
+      "error": null,
+      "events": [
+        "intent",
+        "tool_call",
+        "text",
+        "memory_status",
+        "done"
+      ],
+      "memory_source": "postgres_local",
+      "model": "benchmark-stub",
+      "provider": "hermetic",
+      "provider_fallback": false,
+      "status_code": 200,
+      "time_to_first_token_ms": 22.19,
+      "tokens_in": 9,
+      "tokens_out": 5,
+      "tool_time_ms": 22.18,
+      "total_turn_ms": 22.21,
+      "usage_source": "estimated"
+    },
+    {
+      "error": null,
+      "events": [
+        "intent",
+        "tool_call",
+        "text",
+        "memory_status",
+        "done"
+      ],
+      "memory_source": "postgres_local",
+      "model": "benchmark-stub",
+      "provider": "hermetic",
+      "provider_fallback": false,
+      "status_code": 200,
+      "time_to_first_token_ms": 22.19,
+      "tokens_in": 9,
+      "tokens_out": 5,
+      "tool_time_ms": 22.18,
+      "total_turn_ms": 22.21,
+      "usage_source": "estimated"
+    },
+    {
+      "error": null,
+      "events": [
+        "intent",
+        "tool_call",
+        "text",
+        "memory_status",
+        "done"
+      ],
+      "memory_source": "postgres_local",
+      "model": "benchmark-stub",
+      "provider": "hermetic",
+      "provider_fallback": false,
+      "status_code": 200,
+      "time_to_first_token_ms": 22.13,
+      "tokens_in": 9,
+      "tokens_out": 5,
+      "tool_time_ms": 22.11,
+      "total_turn_ms": 22.15,
+      "usage_source": "estimated"
+    },
+    {
+      "error": null,
+      "events": [
+        "intent",
+        "tool_call",
+        "text",
+        "memory_status",
+        "done"
+      ],
+      "memory_source": "postgres_local",
+      "model": "benchmark-stub",
+      "provider": "hermetic",
+      "provider_fallback": false,
+      "status_code": 200,
+      "time_to_first_token_ms": 22.19,
+      "tokens_in": 9,
+      "tokens_out": 5,
+      "tool_time_ms": 22.18,
+      "total_turn_ms": 22.2,
+      "usage_source": "estimated"
+    }
+  ],
+  "warmup": 1
+}

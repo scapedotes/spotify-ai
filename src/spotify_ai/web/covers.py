@@ -26,6 +26,7 @@ import hashlib
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
 __all__ = [
@@ -42,10 +43,12 @@ __all__ = [
     "cover_palette",
     "cover_path",
     "cover_seed",
+    "cover_source",
     "cover_stops",
     "cover_svg",
     "gradient_stops",
     "gradient_svg",
+    "spotify_artwork_url",
     "token_value",
 ]
 
@@ -214,6 +217,37 @@ def cover_path(playlist_id: int) -> str:
     ``library_cover`` in :mod:`spotify_ai.web.pages`.
     """
     return f"/library/cover/{playlist_id}"
+
+
+def spotify_artwork_url(image_url: str | None) -> str | None:
+    """Return a safe Spotify CDN artwork URL, or ``None`` when absent/invalid.
+
+    Only HTTPS URLs on Spotify's image hosts are accepted; anything else
+    (missing, blank, ``javascript:``, a foreign host) is treated as missing
+    artwork so the template falls back to the deterministic monogram cover.
+    """
+    if not isinstance(image_url, str):
+        return None
+    cleaned = image_url.strip()
+    if not cleaned or len(cleaned) > 2048 or any(ch.isspace() for ch in cleaned):
+        return None
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme != "https":
+        return None
+    host = (parsed.hostname or "").lower()
+    if host == "i.scdn.co" or host.endswith(".scdn.co"):
+        return cleaned
+    if host == "spotifycdn.com" or host.endswith(".spotifycdn.com"):
+        return cleaned
+    return None
+
+
+def cover_source(image_url: str | None, playlist_id: int) -> str:
+    """Prefer available Spotify artwork, else the monogram cover route."""
+    return spotify_artwork_url(image_url) or cover_path(playlist_id)
 
 
 def cover_etag_for(*parts: object) -> str:

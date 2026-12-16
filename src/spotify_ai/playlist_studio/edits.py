@@ -110,7 +110,14 @@ UNCLASSIFIED = "Unknown"
 SPLIT_MODES: tuple[str, ...] = ("n", "mood", "decade")
 
 #: The operations the editing block exposes.
-EDIT_OPS: tuple[str, ...] = ("merge", "split", "order", "shuffle", "dedupe", "normalize")
+EDIT_OPS: tuple[str, ...] = (
+    "merge",
+    "split",
+    "order",
+    "shuffle",
+    "dedupe",
+    "normalize",
+)
 
 #: What each operation answers, as the sentence the surface renders.
 OP_TEXT: Mapping[str, str] = {

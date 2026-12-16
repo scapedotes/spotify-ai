@@ -144,6 +144,30 @@ class MemoryInjector:
 
     def recall_telemetry(self) -> dict[str, Any]:
         """Return safe Hindsight/Postgres recall telemetry without MagicMock leaks."""
+        scoped = getattr(self._store, "get_recall_telemetry", None)
+        if callable(scoped):
+            try:
+                telemetry = scoped()
+                if isinstance(telemetry, dict):
+                    raw_source = telemetry.get("source")
+                    raw_reason = telemetry.get("fallback_reason")
+                    source = (
+                        raw_source
+                        if isinstance(raw_source, str) and raw_source
+                        else "postgres"
+                    )
+                    reason = (
+                        raw_reason
+                        if isinstance(raw_reason, str) and raw_reason
+                        else None
+                    )
+                    return {
+                        "source": source,
+                        "fallback_reason": reason,
+                        "bank": getattr(self._store, "_bank", None),
+                    }
+            except Exception:  # noqa: BLE001
+                pass
         raw_source = getattr(self._store, "last_recall_source", None)
         source = (
             raw_source if isinstance(raw_source, str) and raw_source else "postgres"

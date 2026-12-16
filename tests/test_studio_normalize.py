@@ -150,9 +150,7 @@ class TestTheRenderedView:
 
     def test_the_gain_sample_obeys_the_sample_limit(self) -> None:
         rows = tuple(row(i, -30.0 + i) for i in range(1, 21))
-        preview = assemble(
-            request(op="normalize", sample=5), (source(rows),)
-        )
+        preview = assemble(request(op="normalize", sample=5), (source(rows),))
         assert preview.normalize is not None
         assert len(preview.normalize.gains) == 5
         assert preview.normalize.measured_count == 20
