@@ -1,8 +1,8 @@
 # Next Tasks to Begin
 
 This document records the repository audit's recommended execution order and its live status.
-As of 2026-12-16 on `feat/next-tasks-execution`, **TASK-001–TASK-007 are implemented and verified
-locally**; **TASK-008–TASK-011 remain open**. Counters in `PROGRESS.json` are authoritative.
+As of 2026-12-16 on `feat/next-tasks-execution`, **TASK-001–TASK-008 are implemented and verified
+locally**; **TASK-009–TASK-011 remain open**. Counters in `PROGRESS.json` are authoritative.
 
 ## Progress
 
@@ -13,7 +13,7 @@ locally**; **TASK-008–TASK-011 remain open**. Counters in `PROGRESS.json` are 
 - [x] TASK-005 — Report provider usage honestly
 - [x] TASK-006 — Improve mobile chat and dashboard hierarchy
 - [x] TASK-007 — Use artwork with reliable cover fallbacks
-- [ ] TASK-008 — Split one oversized web module along real boundaries
+- [x] TASK-008 — Split one oversized web module along real boundaries
 - [ ] TASK-009 — Add revision-pinned latency and memory benchmarks
 - [ ] TASK-010 — Add a real chat and memory smoke test
 - [ ] TASK-011 — Make taste learning explainable and actionable

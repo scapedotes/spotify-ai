@@ -22,7 +22,7 @@ image registry holds (`docs/deployment-status.md` is the authority).
 ## Unreleased — no image tag yet
 
 `master` has moved past the deployed `app:e8b3bd6` through `86c21b2` and `ec7ab75` (2026-12-16), and
-the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-007` of
+the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-008` of
 `NEXT_TASKS_TO_BEGIN.md`:
 
 - **TASK-001** — reconciled deployment/completion evidence across progress, deployment and
@@ -47,9 +47,13 @@ the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`�
   are accepted, library cards and the playlist header use square object-fit covers with an
   `onerror` fallback to the deterministic monogram route, and artwork/missing/load-failure states
   are covered by `tests/test_artwork_fallbacks.py`.
+- **TASK-008** — extracted the first-run onboarding page group to
+  `src/spotify_ai/web/onboarding_routes.py` and the shared rendering primitives to
+  `src/spotify_ai/web/rendering.py`, removing ~287 lines from `web/pages.py` while preserving
+  URLs, legacy module attributes, and route dependencies.
 
 None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, no
-verification has been recorded since, and `TASK-008`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
+verification has been recorded since, and `TASK-009`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
 open. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
 `master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it.
 
