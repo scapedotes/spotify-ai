@@ -1,8 +1,8 @@
-# Progress Report — P0 Roadmap Execution (TASK-001..TASK-005), TASK-006..TASK-009 (2026-12-16)
+# Progress Report — P0 Roadmap Execution (TASK-001..TASK-011) (2026-12-16)
 
-Branch: `feat/next-tasks-execution` · Status: TASK-001..TASK-009 implemented and verified locally; not yet deployed.
+Branch: `feat/next-tasks-execution` · Status: all 11 audit tasks implemented and verified locally; not yet deployed.
 
-## Completed in this pass (9/11 audit tasks, 2 open)
+## Completed in this pass (11/11 audit tasks, 0 open)
 
 - **TASK-001 — Deployment/completion evidence:** one dated, revision-pinned deployment record
   (`spotrecap.cloud`: VPS `master` @ `e8b3bd6`, verified 2026-12-15; `spotrecap.com`: WSL,
@@ -44,6 +44,18 @@ Branch: `feat/next-tasks-execution` · Status: TASK-001..TASK-009 implemented an
   provider fallback, p50/p95/p99 summaries and the tested git revision; hermetic local baseline is
   stored at `audit/task-009/benchmark-local.json` and live mode runs with `--base-url`
   (`tests/test_benchmark_harness.py`, 6 passed).
+- **TASK-010 — Real chat and memory smoke test:** added `scripts/chat_memory_smoke.py` with
+  Playwright Chromium checks for visible response, persisted turn via `/api/chat/history`, memory
+  provenance from `memory_status`, and desktop 1440×900 / mobile 390×844 no-overflow rendering;
+  supports a configured deployment or hermetic `--local-fixture` mode, plus
+  `smoke/test_chat_memory_smoke.py` (skips unless `CHAT_SMOKE_BASE_URL` is set) and
+  `docs/chat-memory-smoke.md`; evidence under `audit/task-010/`
+  (`tests/test_chat_memory_smoke.py`, 7 passed).
+- **TASK-011 — Explainable, actionable taste learning:** verified the existing feedback/ranking
+  and explanation stack with `tests/test_taste_learning_explainability.py` — explicit feedback
+  flips candidate ranking, `explain_candidate` cites `app_feedback` / `taste_profiles.*`/…
+  evidence sources, and the recommend page exposes `fy-why` reasons plus `/api/recommend/feedback`
+  controls; evidence under `audit/task-011/` (7 new + 51 existing recommend tests passed).
 
 Verification: `169 passed, 2 skipped` across changelog, chat telemetry, SSE/UI streaming, memory
 Hindsight, live-skip, agent router, and hindsight pill suites; TASK-006 suites `295 passed,
@@ -53,7 +65,8 @@ Known pre-existing baseline failures unrelated to these changes remain:
 `tests/test_chat_token_streaming.py::TestDsmlLeakage::test_unparseable_dsml_is_redriven_once_and_stripped`,
 `tests/test_design_tokens.py` ratchet ceilings and `tests/test_tab_nav.py` `style.css` 1600px literal.
 
-Remaining: TASK-010..TASK-011 (real chat smoke, explainable taste learning). Deployment of this branch has not been recorded; the last recorded deploy remains
+Remaining: none of the audit backlog; deployment of this branch and opt-in live TASK-009
+benchmark + TASK-010 smoke runs remain. Deployment of this branch has not been recorded; the last recorded deploy remains
 `app:e8b3bd6` (2026-12-15).
 
 ---
@@ -82,9 +95,9 @@ Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.
 
 - Overhaul campaign (R1–R7 + Wave 4 mobile pass): **20/20 tasks, 100 % — as recorded 2026-12-15**,
   critic score 9.0/10. This is a dated campaign record, not the current backlog.
-- 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 9 complete
-  (`TASK-001`–`TASK-009`) / 2 open (`TASK-010`–`TASK-011`) → 82 % of the audit backlog** as of
-  this execution pass (the audit backlog started at 0/11 before implementation).
+- 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 11 complete
+  (`TASK-001`–`TASK-011`) / 0 open → 100 % of the audit backlog** as of this execution pass (the
+  audit backlog started at 0/11 before implementation).
 
 ## Corrections made this pass
 
@@ -93,8 +106,8 @@ Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.
   (`86c21b2`/`ec7ab75`, 2026-12-16). Rewritten; the 2026-12-15 release is now the newest released
   changelog entry, matching `docs/deployment-status.md`.
 - `PROGRESS.json` reported 20/20/100 % as the live state — that was the overhaul campaign's
-  record, not the current backlog; the counters now track the audit backlog (currently 9/11 = 82 %,
-  from 0/11 at audit start) with the campaign preserved as a dated record.
+  record, not the current backlog; the counters now track the audit backlog (currently 11/11 =
+  100 %, from 0/11 at audit start) with the campaign preserved as a dated record.
 - `docs/deployment-status.md` now separates the **retired** GCP Cloud Run record from the
   **current** deployment table, names target + revision + verification date for each live surface,
   and states the repository-vs-deployed distinction explicitly.

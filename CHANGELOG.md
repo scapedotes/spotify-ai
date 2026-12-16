@@ -22,7 +22,7 @@ image registry holds (`docs/deployment-status.md` is the authority).
 ## Unreleased — no image tag yet
 
 `master` has moved past the deployed `app:e8b3bd6` through `86c21b2` and `ec7ab75` (2026-12-16), and
-the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-009` of
+the execution pass on branch `feat/next-tasks-execution` implements all `TASK-001`–`TASK-011` of
 `NEXT_TASKS_TO_BEGIN.md`:
 
 - **TASK-001** — reconciled deployment/completion evidence across progress, deployment and
@@ -56,10 +56,18 @@ the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`�
   time-to-first-token, total turn, tool time, memory source and provider fallback with
   p50/p95/p99 summaries against the current git revision; supports hermetic local mode and
   opt-in `--base-url` deployed runs; baseline artifact under `audit/task-009/`.
+- **TASK-010** — real-browser chat and memory smoke harness (`scripts/chat_memory_smoke.py`,
+  `smoke/test_chat_memory_smoke.py`, `docs/chat-memory-smoke.md`): verifies visible response,
+  persisted history turn, memory provenance and desktop 1440×900 / mobile 390×844 rendering,
+  with both configured-deployment and hermetic local-fixture modes; evidence under
+  `audit/task-010/`.
+- **TASK-011** — explainable, actionable taste learning verified end to end
+  (`tests/test_taste_learning_explainability.py`): explicit feedback flips candidate ranking,
+  explanations cite structured supporting signals from the named evidence vocabulary, and the
+  recommend page shows the reason plus feedback controls; evidence under `audit/task-011/`.
 
-None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, no
-verification has been recorded since, and `TASK-010`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
-open. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
+None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, and no
+verification has been recorded since. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
 `master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it.
 
 ## app:e8b3bd6 — 2026-12-15 · **currently deployed** (spotrecap.cloud VPS checkout)

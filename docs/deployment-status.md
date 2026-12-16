@@ -28,9 +28,8 @@ Pinning the WSL checkout's commit is open work: the update procedure ("restart t
 after a pull") does not record which commit it serves, so `spotrecap.com` is the one deployment
 claim without a recorded SHA.
 
-**Open work (2026-12-16 audit):** `TASK-001`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` — 9 of 11
-complete (`TASK-001`–`TASK-009` implemented and verified locally on `feat/next-tasks-execution`),
-2 open (`TASK-010`–`TASK-011`). The 20/20 / 100 % overhaul-campaign record of 2026-12-15 predates
+**Open work (2026-12-16 audit):** `TASK-001`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` — all 11
+complete and verified locally on `feat/next-tasks-execution`; 0 open. The 20/20 / 100 % overhaul-campaign record of 2026-12-15 predates
 this audit and does not cover it. This branch has not been deployed; the deployed revision above
 remains the last recorded deploy.
 
