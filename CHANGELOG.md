@@ -22,7 +22,7 @@ image registry holds (`docs/deployment-status.md` is the authority).
 ## Unreleased — no image tag yet
 
 `master` has moved past the deployed `app:e8b3bd6` through `86c21b2` and `ec7ab75` (2026-12-16), and
-the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-008` of
+the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`–`TASK-009` of
 `NEXT_TASKS_TO_BEGIN.md`:
 
 - **TASK-001** — reconciled deployment/completion evidence across progress, deployment and
@@ -51,9 +51,14 @@ the execution pass on branch `feat/next-tasks-execution` implements `TASK-001`�
   `src/spotify_ai/web/onboarding_routes.py` and the shared rendering primitives to
   `src/spotify_ai/web/rendering.py`, removing ~287 lines from `web/pages.py` while preserving
   URLs, legacy module attributes, and route dependencies.
+- **TASK-009** — revision-pinned chat latency/memory benchmark harness
+  (`spotify_ai/services/chat_benchmark.py`, `scripts/benchmark_chat.py`): reports cold start,
+  time-to-first-token, total turn, tool time, memory source and provider fallback with
+  p50/p95/p99 summaries against the current git revision; supports hermetic local mode and
+  opt-in `--base-url` deployed runs; baseline artifact under `audit/task-009/`.
 
 None of it is deployed: the last recorded deploy remains the 2026-12-15 release below, no
-verification has been recorded since, and `TASK-009`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
+verification has been recorded since, and `TASK-010`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` are
 open. The previous wording here — "nothing has landed on `master` since `app:c7e4f35`" — was wrong:
 `master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it.
 
