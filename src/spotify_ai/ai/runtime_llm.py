@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from spotify_ai.ai.chat_preferences import preference_prompt
 from spotify_ai.config.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -571,6 +572,7 @@ def generation_from_request(
     max_tokens: int | None = None,
     reasoning_effort: str = "",
     persona: str = "",
+    preferences: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Build the ContextVar payload from a chat request's generation controls."""
     effort = (reasoning_effort or "").strip().lower()
@@ -579,7 +581,13 @@ def generation_from_request(
     persona_key = (persona or "").strip().lower()
     persona_prompt = PERSONA_PROMPTS.get(persona_key, "")
     effort_prompt = _EFFORT_PROMPTS.get(effort, "")
-    extra = "\n".join(part for part in (persona_prompt, effort_prompt) if part) or None
+    pref_prompt = (
+        preference_prompt(preferences) if isinstance(preferences, dict) else ""
+    )
+    extra = (
+        "\n".join(part for part in (persona_prompt, effort_prompt, pref_prompt) if part)
+        or None
+    )
     if temperature is None and max_tokens is None and extra is None:
         return None
     return {

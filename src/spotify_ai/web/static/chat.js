@@ -45,8 +45,9 @@
   // L2 · the welcome's chips are derived on the server from real listening
   // data; this is the one endpoint the composer's starter block talks to.
   var SUGGESTIONS_URL = "/api/chat/suggestions";
-  //: How many chips a welcome shows, both surfaces.
-  var SUGGESTION_LIMIT = 4;
+  var SETTINGS_URL = "/api/chat/settings";
+  //: How many chips a welcome shows by default, both surfaces.
+  var SUGGESTION_LIMIT = 6;
 
   // LLM-1 · the chat's model is a runtime choice, not a deploy.  The server is
   // authoritative (``llm.json`` under the runtime dir, mode 0600); this module
@@ -167,38 +168,190 @@
     return div.innerHTML;
   }
 
-  /** Minimal markdown-to-HTML for chat output.  Escapes first, always. */
+  /** Inline markdown (already HTML-escaped upstream). */
+  function inlineMarkdown(text) {
+    return String(text || "")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(
+        /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+      );
+  }
+
+  /** Readable, safe markdown-to-HTML for chat output (no raw HTML passes). */
   function markdownToHtml(text) {
     if (!text) return "";
-    var html = esc(text);
-
     var codeBlocks = [];
-    html = html.replace(/```(\w*)\s*([\s\S]*?)```/g, function (_, lang, code) {
+    var source = String(text).replace(/\r\n?/g, "\n");
+    source = source.replace(/```(\w*)\s*\n?([\s\S]*?)```/g, function (_, lang, code) {
       var idx = codeBlocks.length;
-      codeBlocks.push({
-        lang: lang || "",
-        code: code.replace(/&amp;quot;/g, "&quot;"),
-      });
-      return "%%CODEBLOCK_" + idx + "%%";
+      codeBlocks.push({ lang: lang || "", code: code || "" });
+      return "\n\n%%CODEBLOCK_" + idx + "%%\n\n";
     });
 
-    html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-    html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    html = html.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    html = html.replace(/\n\n/g, "</p><p>");
-    html = html.replace(/\n/g, "<br>");
-    if (html.charAt(0) !== "<") html = "<p>" + html + "</p>";
+    var lines = esc(source).split("\n");
+    var out = [];
+    var para = [];
+    var listItems = [];
+    var listType = "";
 
+    function flushPara() {
+      if (!para.length) return;
+      out.push("<p>" + para.map(inlineMarkdown).join("<br>") + "</p>");
+      para = [];
+    }
+    function flushList() {
+      if (!listItems.length) return;
+      var tag = listType === "ol" ? "ol" : "ul";
+      out.push(
+        "<" + tag + ">" +
+          listItems.map(function (item) {
+            return "<li>" + inlineMarkdown(item) + "</li>";
+          }).join("") +
+          "</" + tag + ">"
+      );
+      listItems = [];
+      listType = "";
+    }
+    function flushAll() {
+      flushPara();
+      flushList();
+    }
+    function tableCells(line) {
+      var trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+      return trimmed.split("|").map(function (cell) {
+        return cell.trim();
+      });
+    }
+    function isTableSeparator(line) {
+      var trimmed = line.trim();
+      if (!trimmed || trimmed.indexOf("-") === -1) return false;
+      if (trimmed.indexOf("|") === -1) return false;
+      return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(trimmed);
+    }
+    function isBlockStart(line, next) {
+      var trimmed = line.trim();
+      if (!trimmed) return true;
+      if (/^%%CODEBLOCK_\d+%%$/.test(trimmed)) return true;
+      if (/^#{1,4}\s+/.test(trimmed)) return true;
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) return true;
+      if (/^&gt;\s?/.test(trimmed)) return true;
+      if (/^[-*•]\s+/.test(trimmed)) return true;
+      if (/^\d+[.)]\s+/.test(trimmed)) return true;
+      if (trimmed.indexOf("|") !== -1 && next !== undefined && isTableSeparator(next))
+        return true;
+      return false;
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (!trimmed) {
+        flushAll();
+        continue;
+      }
+      var codeMatch = trimmed.match(/^%%CODEBLOCK_(\d+)%%$/);
+      if (codeMatch) {
+        flushAll();
+        out.push(trimmed);
+        continue;
+      }
+      var heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (heading) {
+        flushAll();
+        var level = Math.min(4, heading[1].length);
+        out.push("<h" + level + ">" + inlineMarkdown(heading[2]) + "</h" + level + ">");
+        continue;
+      }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        flushAll();
+        out.push("<hr>");
+        continue;
+      }
+      var quoteMatch = trimmed.match(/^&gt;\s?(.*)$/);
+      if (quoteMatch) {
+        flushAll();
+        var quoteLines = [quoteMatch[1]];
+        while (i + 1 < lines.length && /^&gt;\s?/.test(lines[i + 1].trim())) {
+          i++;
+          quoteLines.push(lines[i].trim().replace(/^&gt;\s?/, ""));
+        }
+        out.push(
+          "<blockquote><p>" +
+            quoteLines.map(inlineMarkdown).join("<br>") +
+            "</p></blockquote>"
+        );
+        continue;
+      }
+      var unordered = trimmed.match(/^[-*•]\s+(.+)$/);
+      var ordered = trimmed.match(/^\d+[.)]\s+(.+)$/);
+      if (unordered || ordered) {
+        flushPara();
+        var wantType = ordered ? "ol" : "ul";
+        if (listItems.length && listType !== wantType) flushList();
+        listType = wantType;
+        listItems.push((ordered || unordered)[1]);
+        continue;
+      }
+      if (
+        trimmed.indexOf("|") !== -1 &&
+        i + 1 < lines.length &&
+        isTableSeparator(lines[i + 1])
+      ) {
+        flushAll();
+        var headers = tableCells(trimmed);
+        i += 2;
+        var rows = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          lines[i].trim().indexOf("|") !== -1 &&
+          !isTableSeparator(lines[i])
+        ) {
+          rows.push(tableCells(lines[i]));
+          i++;
+        }
+        i--;
+        var tableHtml =
+          '<div class="chat-table-wrap"><table><thead><tr>' +
+          headers.map(function (h) { return "<th>" + inlineMarkdown(h) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" +
+          rows.map(function (cells) {
+            return (
+              "<tr>" +
+              headers.map(function (_, ci) {
+                return "<td>" + inlineMarkdown(cells[ci] || "") + "</td>";
+              }).join("") +
+              "</tr>"
+            );
+          }).join("") +
+          "</tbody></table></div>";
+        out.push(tableHtml);
+        continue;
+      }
+      para.push(trimmed);
+    }
+    flushAll();
+
+    var html = out.join("\n");
     html = html.replace(/%%CODEBLOCK_(\d+)%%/g, function (_, idx) {
       var block = codeBlocks[parseInt(idx, 10)];
+      if (!block) return "";
       var lang = block.lang.toLowerCase();
-      var code = esc(block.code);
+      var code = esc(block.code.replace(/\n$/, ""));
       if (lang === "sql" || lang === "") {
         return sqlBlockMarkup(code);
       }
-      return '<pre><code class="language-' + esc(lang) + '">' + code + "</code></pre>";
+      return (
+        '<pre><code class="language-' +
+        esc(lang) +
+        '">' +
+        code +
+        "</code></pre>"
+      );
     });
-
     return html;
   }
 
@@ -343,10 +496,29 @@
     // the + menu, the command chips that light up, and the model pill.
     var suggestionsEl = role(root, "suggestions");
     var suggestionsNote = role(root, "suggestions-note");
+    var suggestionsInsight = role(root, "suggestions-insight");
+    // v5 · in-chat settings panel, fullscreen suggestion variants and insights.
+    var settingsToggle = role(root, "settings-toggle");
+    var settingsPanel = role(root, "settings-panel");
+    var settingsClose = role(root, "settings-close");
+    var settingsSave = role(root, "settings-save");
+    var settingsReset = role(root, "settings-reset");
+    var settingsStatus = role(root, "settings-status");
+    var showAllButtons = root.querySelectorAll(
+      '[data-chat-role="show-all-suggestions"]'
+    );
+    var suggestionsModal = role(root, "suggestions-modal");
+    var suggestionsModalClose = role(root, "suggestions-modal-close");
+    var suggestionsModalChips = role(root, "suggestions-modal-chips");
+    var suggestionsModalHeavy = role(root, "suggestions-modal-heavy");
+    var suggestionsModalHeavyChips = role(root, "suggestions-modal-heavy-chips");
+    var suggestionsModalInsights = role(root, "suggestions-modal-insights");
+    var suggestionsModalNote = role(root, "suggestions-modal-note");
     // v4 · always-on follow-up rail above the composer.
     var followupsEl = role(root, "followups");
     var followupChips = role(root, "followup-chips");
     var followupsRefresh = role(root, "followups-refresh");
+    var followupInsight = role(root, "followup-insight");
     var progressEl = role(root, "progress");
     var progressLabel = role(root, "progress-label");
     var plusToggle = role(root, "plus-toggle");
@@ -413,6 +585,13 @@
       // v4 · the always-on rail above the composer.
       followupLoading: false,
       lastFollowups: [],
+      // v5 · persisted chatbox preferences + the payload behind "Show all".
+      preferences: null,
+      preferencesLoaded: false,
+      preferencesDirty: false,
+      preferencesPromise: null,
+      settingsSaving: false,
+      lastSuggestionPayload: null,
     };
     // The surface states its own context, so a test (or the console) can read
     // it off the element instead of guessing at the chip's attributes.
@@ -888,6 +1067,335 @@
       } catch (err) {
         /* storage may be disabled */
       }
+    }
+
+    // ── v5 · chatbox preferences: performance, visibility, memory/learning ──
+    var PREF_DEFAULTS = {
+      response_style: "balanced",
+      show_thinking: true,
+      show_insights: true,
+      show_suggestions: true,
+      suggestion_count: 6,
+      verbose: false,
+      parallel_tools: true,
+      max_parallel_calls: 4,
+      multi_model_mode: "auto",
+      memory_enabled: true,
+      hindsight_enabled: true,
+      memory_top_k: 5,
+      learning_enabled: true,
+      learning_depth: "balanced",
+      memory_auto_save: true,
+    };
+
+    function setSettingsStatus(message) {
+      if (settingsStatus) settingsStatus.textContent = message || "";
+    }
+
+    function applyPreferencesToSurface(prefs) {
+      var merged = Object.assign({}, PREF_DEFAULTS, prefs || {});
+      state.preferences = merged;
+      root.setAttribute("data-show-thinking", merged.show_thinking ? "true" : "false");
+      root.setAttribute("data-show-suggestions", merged.show_suggestions ? "true" : "false");
+      root.setAttribute("data-show-insights", merged.show_insights ? "true" : "false");
+      // Paint every matching control (panel + memory settings pane).
+      Array.prototype.forEach.call(root.querySelectorAll("[data-setting]"), function (el) {
+        var key = el.getAttribute("data-setting");
+        if (!(key in merged)) return;
+        if (el.type === "checkbox") el.checked = Boolean(merged[key]);
+        else el.value = String(merged[key]);
+      });
+      Array.prototype.forEach.call(root.querySelectorAll("[data-memory-setting]"), function (el) {
+        var key = el.getAttribute("data-memory-setting");
+        if (!(key in merged)) return;
+        if (el.type === "checkbox") el.checked = Boolean(merged[key]);
+        else el.value = String(merged[key]);
+      });
+      if (!merged.show_insights) {
+        if (followupInsight) followupInsight.hidden = true;
+        if (suggestionsInsight) suggestionsInsight.hidden = true;
+      }
+      if (typeof setVerbose === "function") setVerbose(Boolean(merged.verbose));
+      return merged;
+    }
+
+    function readPreferencesFromUI() {
+      var prefs = Object.assign({}, PREF_DEFAULTS, state.preferences || {});
+      Array.prototype.forEach.call(root.querySelectorAll("[data-setting]"), function (el) {
+        var key = el.getAttribute("data-setting");
+        if (!key) return;
+        if (el.type === "checkbox") prefs[key] = Boolean(el.checked);
+        else if (el.type === "range" || el.type === "number") prefs[key] = Number(el.value);
+        else prefs[key] = el.value;
+      });
+      return prefs;
+    }
+
+    function persistPreferences(prefs, done) {
+      state.settingsSaving = true;
+      setSettingsStatus("Saving…");
+      return fetch(SETTINGS_URL, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ settings: prefs }),
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (body) {
+          state.settingsSaving = false;
+          var saved = applyPreferencesToSurface(
+            (body && body.settings) || prefs
+          );
+          setSettingsStatus("Saved");
+          if (typeof done === "function") done(saved);
+          window.setTimeout(function () {
+            if (state.settingsSaving) return;
+            setSettingsStatus("");
+          }, 1800);
+          return saved;
+        })
+        .catch(function () {
+          state.settingsSaving = false;
+          // Keep the local choice for this session even if the save failed.
+          applyPreferencesToSurface(prefs);
+          setSettingsStatus("Saved locally — server unreachable");
+          if (typeof done === "function") done(state.preferences);
+          return state.preferences;
+        });
+    }
+
+    function loadPreferences() {
+      if (state.preferencesLoaded) return Promise.resolve(state.preferences);
+      if (state.preferencesPromise) return state.preferencesPromise;
+      state.preferencesPromise = fetch(SETTINGS_URL, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (body) {
+          state.preferencesLoaded = true;
+          state.preferencesPromise = null;
+          // A response landing after the owner already edited a control must
+          // not clobber their unsaved choice.
+          if (state.preferencesDirty) return state.preferences || PREF_DEFAULTS;
+          var prefs = (body && body.settings) || {};
+          try {
+            if (!body || !body.settings) {
+              var local = JSON.parse(localStorage.getItem("spotify_chat_prefs") || "null");
+              if (local) prefs = local;
+            }
+          } catch (_) {}
+          var applied = applyPreferencesToSurface(prefs);
+          try {
+            localStorage.setItem("spotify_chat_prefs", JSON.stringify(applied));
+          } catch (_) {}
+          return applied;
+        })
+        .catch(function () {
+          state.preferencesLoaded = true;
+          state.preferencesPromise = null;
+          if (state.preferencesDirty) return state.preferences || PREF_DEFAULTS;
+          var local = null;
+          try {
+            local = JSON.parse(localStorage.getItem("spotify_chat_prefs") || "null");
+          } catch (_) {}
+          return applyPreferencesToSurface(local || PREF_DEFAULTS);
+        });
+      return state.preferencesPromise;
+    }
+
+    function resetPreferencesToDefaults() {
+      state.preferencesDirty = false;
+      return fetch(SETTINGS_URL, { method: "DELETE", headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (body) {
+          var applied = applyPreferencesToSurface(
+            (body && body.settings) || PREF_DEFAULTS
+          );
+          setSettingsStatus("Defaults restored");
+          return applied;
+        })
+        .catch(function () {
+          applyPreferencesToSurface(PREF_DEFAULTS);
+          setSettingsStatus("Defaults restored locally");
+          return state.preferences;
+        });
+    }
+
+    function openSettingsPanel() {
+      if (!settingsPanel) return;
+      settingsPanel.hidden = false;
+      root.classList.add("is-settings-open");
+      if (settingsToggle) settingsToggle.setAttribute("aria-expanded", "true");
+      loadPreferences();
+      var first = settingsPanel.querySelector("input, select, button");
+      if (first) {
+        try {
+          first.focus();
+        } catch (_) {}
+      }
+    }
+
+    function closeSettingsPanel() {
+      if (!settingsPanel) return;
+      settingsPanel.hidden = true;
+      root.classList.remove("is-settings-open");
+      if (settingsToggle) settingsToggle.setAttribute("aria-expanded", "false");
+    }
+
+    // ── v5 · "Show all": fullscreen variants of suggested prompts ──────────
+    function closeSuggestionsModal() {
+      if (!suggestionsModal) return;
+      suggestionsModal.hidden = true;
+    }
+
+    function makeVariantChip(chip) {
+      if (!chip || !chip.query) return null;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "chat-variant-chip" + (chip.heavy ? " is-heavy" : "");
+      button.setAttribute("data-query", chip.query);
+      button.setAttribute("data-kind", chip.kind || "general");
+      button.setAttribute("data-heavy", chip.heavy ? "true" : "false");
+      if (chip.why) {
+        button.setAttribute("data-why", chip.why);
+        button.title = chip.why;
+      }
+      var label = document.createElement("span");
+      label.className = "suggestion-label";
+      label.textContent = chip.label || chip.query;
+      button.appendChild(label);
+      if (chip.why) {
+        var why = document.createElement("span");
+        why.className = "suggestion-why";
+        why.textContent = chip.why;
+        button.appendChild(why);
+      }
+      return button;
+    }
+
+    function renderSuggestionVariants(payloads) {
+      if (!suggestionsModalChips) return;
+      var merged = [];
+      var seen = {};
+      var insights = [];
+      var insightSeen = {};
+      (payloads || []).forEach(function (payload) {
+        if (!payload || typeof payload !== "object") return;
+        (payload.suggestions || []).forEach(function (chip) {
+          if (!chip || !chip.query || seen[chip.query]) return;
+          seen[chip.query] = true;
+          merged.push(chip);
+        });
+        (payload.insights || []).forEach(function (item) {
+          if (!item || !item.text) return;
+          var key = (item.label || "") + "|" + item.text;
+          if (insightSeen[key]) return;
+          insightSeen[key] = true;
+          insights.push(item);
+        });
+      });
+      var heavy = merged.filter(function (c) { return c.heavy; });
+      var regular = merged.filter(function (c) { return !c.heavy; });
+      suggestionsModalChips.innerHTML = "";
+      (regular.length ? regular : []).forEach(function (chip) {
+        var button = makeVariantChip(chip);
+        if (button) suggestionsModalChips.appendChild(button);
+      });
+      if (!regular.length && !heavy.length) {
+        fallbackFollowups().forEach(function (chip) {
+          var button = makeVariantChip(Object.assign({ heavy: false }, chip));
+          if (button) suggestionsModalChips.appendChild(button);
+        });
+      }
+      if (suggestionsModalHeavy && suggestionsModalHeavyChips) {
+        suggestionsModalHeavyChips.innerHTML = "";
+        heavy.forEach(function (chip) {
+          var button = makeVariantChip(chip);
+          if (button) suggestionsModalHeavyChips.appendChild(button);
+        });
+        suggestionsModalHeavy.hidden = heavy.length === 0;
+      }
+      if (suggestionsModalInsights) {
+        suggestionsModalInsights.innerHTML = "";
+        insights.slice(0, 6).forEach(function (item) {
+          var card = document.createElement("div");
+          card.className = "chat-variant-insight";
+          var label = document.createElement("strong");
+          label.textContent = item.label || "Insight";
+          var text = document.createElement("span");
+          text.textContent = item.text;
+          card.appendChild(label);
+          card.appendChild(text);
+          suggestionsModalInsights.appendChild(card);
+        });
+        suggestionsModalInsights.hidden = insights.length === 0;
+      }
+      if (suggestionsModalNote) {
+        suggestionsModalNote.textContent =
+          merged.length + " prompts · " + heavy.length + " heavy · " + insights.length +
+          " insights — tailored from your listening, memories and this thread.";
+      }
+    }
+
+    function loadSuggestionVariants() {
+      if (suggestionsModalNote) {
+        suggestionsModalNote.textContent =
+          "Building prompt variants from your listening, memories and current thread…";
+      }
+      var sid = state.threadId || "";
+      var base = root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL;
+      var surfaces = ["context", "page", "sheet", "context"];
+      var requests = surfaces.map(function (surface) {
+        var params = [
+          "surface=" + encodeURIComponent(surface),
+          "limit=8",
+          "session_id=" + encodeURIComponent(sid),
+        ];
+        return fetch(base + "?" + params.join("&"), {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        })
+          .then(function (response) {
+            return response.ok ? response.json() : null;
+          })
+          .catch(function () {
+            return null;
+          });
+      });
+      var seed = state.lastSuggestionPayload ? [state.lastSuggestionPayload] : [];
+      return Promise.all(requests).then(function (payloads) {
+        var merged = seed.concat(payloads || []);
+        renderSuggestionVariants(merged);
+        return merged;
+      });
+    }
+
+    function openSuggestionsModal() {
+      if (!suggestionsModal) {
+        // The sheet on other pages has no modal: open the full chatbox page.
+        window.location.assign("/chat");
+        return;
+      }
+      suggestionsModal.hidden = false;
+      root.classList.add("is-suggestions-open");
+      if (state.lastSuggestionPayload) {
+        renderSuggestionVariants([state.lastSuggestionPayload]);
+      }
+      if (suggestionsModalClose) {
+        try {
+          suggestionsModalClose.focus();
+        } catch (_) {}
+      }
+      loadSuggestionVariants();
     }
 
     // v0.2 · per-turn telemetry footer: model · latency · tokens · cost, plus a
@@ -3200,8 +3708,10 @@
         var button = document.createElement("button");
         button.type = "button";
         button.className =
-          chip.action ? "chat-action-chip" : "suggestion-chip";
+          (chip.action ? "chat-action-chip" : "suggestion-chip") +
+          (chip.heavy ? " is-heavy" : "");
         button.setAttribute("data-kind", chip.kind || "general");
+        button.setAttribute("data-heavy", chip.heavy ? "true" : "false");
         button.setAttribute("data-query", chip.query);
         if (chip.why) {
           button.setAttribute("data-why", chip.why);
@@ -3223,8 +3733,27 @@
         }
         suggestionsEl.appendChild(button);
       });
+      state.lastSuggestionPayload = payload;
       suggestionsEl.setAttribute("data-suggestions-state", "live");
       suggestionsEl.setAttribute("data-suggestions-degraded", payload.degraded ? "true" : "false");
+      if (suggestionsInsight) {
+        var welcomeInsight =
+          payload && Array.isArray(payload.insights) && payload.insights[0];
+        if (
+          welcomeInsight &&
+          welcomeInsight.text &&
+          (!state.preferences || state.preferences.show_insights !== false)
+        ) {
+          suggestionsInsight.textContent =
+            (welcomeInsight.label ? welcomeInsight.label + ": " : "") +
+            welcomeInsight.text;
+          suggestionsInsight.hidden = false;
+        } else {
+          suggestionsInsight.hidden = true;
+          suggestionsInsight.textContent = "";
+        }
+      }
+      paintDynamicPlaceholder(payload.suggestions);
       if (suggestionsNote) {
         if (payload.explanation) {
           suggestionsNote.textContent = payload.explanation;
@@ -3235,6 +3764,23 @@
         }
       }
       return payload;
+    }
+
+    /** Echo the current top suggestion into the composer placeholder. */
+    function paintDynamicPlaceholder(chips) {
+      if (!input) return;
+      var top = Array.isArray(chips) && chips.length ? chips[0] : null;
+      var query = top && top.query ? String(top.query).trim() : "";
+      if (query) {
+        var text = "Ask: " + query;
+        var maxLen = window.innerWidth < 768 ? 27 : 96;
+        input.placeholder =
+          text.length > maxLen
+            ? text.slice(0, maxLen - 1).trimEnd() + "…"
+            : text;
+      } else {
+        input.placeholder = "Ask about your music…";
+      }
     }
 
     /**
@@ -3274,9 +3820,12 @@
       if (state.suggestionsLoading) return Promise.resolve(null);
       state.suggestionsLoading = true;
       var surface = root.getAttribute("data-chat-surface") || "page";
+      var prefsCount =
+        (state.preferences && Number(state.preferences.suggestion_count)) ||
+        SUGGESTION_LIMIT;
       var params = [
         "surface=" + encodeURIComponent(surface),
-        "limit=" + SUGGESTION_LIMIT,
+        "limit=" + Math.max(1, Math.min(8, prefsCount)),
         "session_id=" + encodeURIComponent(state.threadId || ""),
       ];
       appendLivePlayerParams(params);
@@ -3339,13 +3888,15 @@
       }
       // A longer thread is shown more chips (server limit scales with depth);
       // each one is still a single tap wide on a phone via horizontal scroll.
-      var followupLimit = Math.max(3, Math.min(6, Number(payload && payload.limit) || 5));
+      var followupLimit = Math.max(3, Math.min(8, Number(payload && payload.limit) || 6));
       chosen.slice(0, followupLimit).forEach(function (chip) {
         var button = document.createElement("button");
         button.type = "button";
-        button.className = "suggestion-chip chat-followup-chip";
+        button.className =
+          "suggestion-chip chat-followup-chip" + (chip.heavy ? " is-heavy" : "");
         button.setAttribute("data-query", chip.query);
         button.setAttribute("data-kind", chip.kind || "followup");
+        button.setAttribute("data-heavy", chip.heavy ? "true" : "false");
         if (chip.why) button.title = chip.why;
         var label = document.createElement("span");
         label.className = "suggestion-label";
@@ -3353,12 +3904,28 @@
         button.appendChild(label);
         followupChips.appendChild(button);
       });
+      if (followupInsight) {
+        var insight =
+          payload && Array.isArray(payload.insights) && payload.insights[0];
+        var showInsight =
+          insight && insight.text && (!state.preferences || state.preferences.show_insights !== false);
+        if (showInsight) {
+          followupInsight.textContent =
+            (insight.label ? insight.label + ": " : "") + insight.text;
+          followupInsight.hidden = false;
+        } else {
+          followupInsight.hidden = true;
+          followupInsight.textContent = "";
+        }
+      }
+      state.lastSuggestionPayload = payload;
       followupsEl.hidden = false;
       followupsEl.setAttribute("data-followups-state", payload.degraded ? "degraded" : "live");
       followupsEl.setAttribute("data-depth", String(chosen.length));
       state.lastFollowups = chosen.map(function (chip) {
         return chip.query;
       });
+      paintDynamicPlaceholder(chosen);
       return payload;
     }
 
@@ -3375,7 +3942,7 @@
       // few turns adds one more until the cap.  The chips themselves get more
       // specific server-side (see ``build_suggestions``).
       var turns = Math.floor(messagesEl.querySelectorAll(".chat-msg").length / 2);
-      var depthLimit = Math.min(6, 4 + Math.floor(turns / 3));
+      var depthLimit = Math.min(8, 6 + Math.floor(turns / 4));
       var params = [
         "surface=context",
         "limit=" + depthLimit,
@@ -3433,6 +4000,7 @@
       if (followupsEl) followupsEl.hidden = true;
       if (followupChips) followupChips.innerHTML = "";
       state.lastFollowups = [];
+      paintDynamicPlaceholder([]);
     }
 
     /**
@@ -3969,6 +4537,7 @@
       payload.max_tokens = genControls.max_tokens;
       payload.reasoning_effort = genControls.reasoning_effort;
       payload.persona = genControls.persona;
+      if (state.preferences) payload.preferences = state.preferences;
 
       var request = {
         method: "POST",
@@ -4358,7 +4927,7 @@
       }
     }
 
-    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 16000);
+    var suggestionRotationTimer = window.setInterval(rotateSuggestionsOnce, 12000);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) rotateSuggestionsOnce();
     });
@@ -4415,6 +4984,124 @@
     } catch (_) {
       /* storage can be denied; the defaults stay */
     }
+
+    // v5 · chatbox settings panel, memory settings pane and "Show all" variants.
+    if (settingsToggle) {
+      settingsToggle.addEventListener("click", function () {
+        if (settingsPanel && settingsPanel.hidden) openSettingsPanel();
+        else closeSettingsPanel();
+      });
+    }
+    if (settingsClose) settingsClose.addEventListener("click", closeSettingsPanel);
+    if (settingsSave) {
+      settingsSave.addEventListener("click", function () {
+        var prefs = readPreferencesFromUI();
+        state.preferencesDirty = false;
+        try {
+          localStorage.setItem("spotify_chat_prefs", JSON.stringify(prefs));
+        } catch (_) {}
+        persistPreferences(prefs);
+      });
+    }
+    if (settingsReset) {
+      settingsReset.addEventListener("click", function () {
+        resetPreferencesToDefaults();
+      });
+    }
+    Array.prototype.forEach.call(
+      root.querySelectorAll('[data-chat-role="settings-panel"] [data-setting]'),
+      function (el) {
+        el.addEventListener("change", function () {
+          state.preferencesDirty = true;
+          setSettingsStatus("Unsaved changes");
+          if (el.getAttribute("data-setting") === "verbose") {
+            setVerbose(el.type === "checkbox" ? el.checked : el.value === "true");
+          }
+        });
+      }
+    );
+    // Memory/Hindsight settings pane (the second set of controls lives in the
+    // Memory tab; its Save button mirrors the panel's PUT).
+    function readMemorySettingsFromUI() {
+      var prefs = Object.assign({}, PREF_DEFAULTS, state.preferences || {});
+      Array.prototype.forEach.call(
+        root.querySelectorAll("[data-memory-setting]"),
+        function (el) {
+          var key = el.getAttribute("data-memory-setting");
+          if (!key) return;
+          if (el.type === "checkbox") prefs[key] = Boolean(el.checked);
+          else if (el.type === "range" || el.type === "number")
+            prefs[key] = Number(el.value);
+          else prefs[key] = el.value;
+        }
+      );
+      return prefs;
+    }
+    var memorySettingsSave = role(root, "memory-settings-save");
+    var memorySettingsStatus = role(root, "memory-settings-status");
+    var memorySettingsRefresh = role(root, "memory-settings-refresh");
+    if (memorySettingsRefresh) {
+      memorySettingsRefresh.addEventListener("click", function () {
+        state.preferencesLoaded = false;
+        loadPreferences();
+      });
+    }
+    if (memorySettingsSave) {
+      memorySettingsSave.addEventListener("click", function () {
+        var prefs = readMemorySettingsFromUI();
+        if (memorySettingsStatus) memorySettingsStatus.textContent = "Saving…";
+        persistPreferences(prefs).then(function () {
+          if (memorySettingsStatus)
+            memorySettingsStatus.textContent =
+              (settingsStatus && settingsStatus.textContent) || "Saved";
+        });
+      });
+    }
+    Array.prototype.forEach.call(showAllButtons, function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        openSuggestionsModal();
+      });
+    });
+    if (suggestionsModalClose) {
+      suggestionsModalClose.addEventListener("click", closeSuggestionsModal);
+    }
+    if (suggestionsModal) {
+      suggestionsModal.addEventListener("click", function (event) {
+        if (event.target === suggestionsModal) {
+          closeSuggestionsModal();
+          return;
+        }
+        var chip = event.target.closest
+          ? event.target.closest(".chat-variant-chip")
+          : null;
+        if (!chip) return;
+        event.preventDefault();
+        var query = chip.getAttribute("data-query") || "";
+        closeSuggestionsModal();
+        if (query) {
+          if (input) {
+            input.value = query;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          ask(query);
+        }
+      });
+    }
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (suggestionsModal && !suggestionsModal.hidden) {
+        event.preventDefault();
+        closeSuggestionsModal();
+        return;
+      }
+      if (settingsPanel && !settingsPanel.hidden) {
+        event.preventDefault();
+        closeSettingsPanel();
+      }
+    });
+    loadPreferences();
 
     // ── Composer wiring ──────────────────────────────────────────────────
 

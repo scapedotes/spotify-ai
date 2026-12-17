@@ -39,6 +39,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sse_starlette.sse import EventSourceResponse
 
+from spotify_ai.ai.chat_preferences import (
+    DEFAULT_PREFERENCES,
+    effective_preferences,
+    load_preferences,
+    normalize_preferences,
+    reset_preferences,
+    save_preferences,
+)
 from spotify_ai.ai.chat_usage import (
     build_chat_meta,
     get_last_usage,
@@ -55,7 +63,11 @@ from spotify_ai.ai.memory import (
     build_memory_store,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
-from spotify_ai.ai.memory.hindsight import HindsightMemoryStore
+from spotify_ai.ai.memory.hindsight import (
+    HindsightMemoryStore,
+    reset_hindsight_mirroring_enabled,
+    set_hindsight_mirroring_enabled,
+)
 from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
 from spotify_ai.ai.sql_engine import (
@@ -308,6 +320,10 @@ class ChatQueryRequest(BaseModel):
             "exactly intent/tool_call/sql/text/done."
         ),
     )
+    preferences: dict[str, Any] | None = Field(
+        default=None,
+        description="Chatbox preference overrides for this turn (see /api/chat/settings).",
+    )
 
 
 class ChatQueryResponse(BaseModel):
@@ -382,6 +398,60 @@ class ThreadResponse(BaseModel):
     messages: list[StoredTurn] = Field(default_factory=list)
     turn_count: int = 0
     available: bool = True
+
+
+# ---------------------------------------------------------------------------
+# Chatbox preferences  (GET/PUT/DELETE /api/chat/settings)
+# ---------------------------------------------------------------------------
+
+
+def _prefs_settings(request: Request) -> Settings:
+    """Settings for the preference store, even before chat services boot."""
+    cs = getattr(request.app.state, "chat_services", None)
+    settings = getattr(getattr(cs, "llm", None), "settings", None)
+    return settings if settings is not None else Settings()
+
+
+def _settings_payload(settings: Settings) -> dict[str, Any]:
+    return {
+        "settings": load_preferences(settings),
+        "defaults": dict(DEFAULT_PREFERENCES),
+    }
+
+
+@router.get("/settings", summary="Read persisted chatbox preferences")
+async def get_chat_settings(request: Request) -> JSONResponse:
+    payload = _settings_payload(_prefs_settings(request))
+    payload["settings"] = normalize_preferences(payload["settings"])
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/settings", summary="Update persisted chatbox preferences")
+async def put_chat_settings(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except Exception as exc:  # noqa: BLE001 — malformed JSON is a client error
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(
+            status_code=400, detail="Preferences body must be an object"
+        )
+    updates = body.get("settings") if isinstance(body.get("settings"), dict) else body
+    settings = _prefs_settings(request)
+    saved = save_preferences(settings, updates)
+    return JSONResponse(
+        content={"settings": saved, "defaults": dict(DEFAULT_PREFERENCES)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/settings", summary="Reset chatbox preferences to defaults")
+async def delete_chat_settings(request: Request) -> JSONResponse:
+    saved = reset_preferences(_prefs_settings(request))
+    return JSONResponse(
+        content={"settings": saved, "defaults": dict(DEFAULT_PREFERENCES)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -462,12 +532,14 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 model=body.model or None,
             )
         )
+        prefs = effective_preferences(svc.llm.settings, body.preferences)
         generation_token = runtime_llm.set_generation_options(
             runtime_llm.generation_from_request(
                 temperature=body.temperature,
                 max_tokens=body.max_tokens,
                 reasoning_effort=body.reasoning_effort,
                 persona=body.persona,
+                preferences=prefs,
             )
         )
         turn_started = time.monotonic()
@@ -517,16 +589,28 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     conversation.get_context_async(body.session_id, n_last=60)
                 )
                 injector = svc.memory_injector
-                try:
-                    memory_prefix = await asyncio.wait_for(
-                        injector.inject(body.session_id, asking, []),
-                        timeout=2.0,
-                    )
-                except TimeoutError:
-                    logger.warning(
-                        "Memory recall exceeded 2.0s budget for session=%s; continuing without prefix",
-                        body.session_id,
-                    )
+                use_local_memory = bool(prefs.get("memory_enabled", True))
+                use_hindsight_memory = bool(prefs.get("hindsight_enabled", True))
+                if use_local_memory or use_hindsight_memory:
+                    try:
+                        memory_prefix = await asyncio.wait_for(
+                            injector.inject(
+                                body.session_id,
+                                asking,
+                                [],
+                                top_k=prefs.get("memory_top_k"),
+                                use_local=use_local_memory,
+                                use_hindsight=use_hindsight_memory,
+                            ),
+                            timeout=2.0,
+                        )
+                    except TimeoutError:
+                        logger.warning(
+                            "Memory recall exceeded 2.0s budget for session=%s; continuing without prefix",
+                            body.session_id,
+                        )
+                        memory_prefix = []
+                else:
                     memory_prefix = []
                 context = await history_task
                 ctx_usage: dict[str, Any] = {
@@ -605,6 +689,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                             "secondary_provider" in route_sig
                             and body.fallback_provider
                             and body.fallback_model
+                            and prefs.get("multi_model_mode") != "single"
                         ):
                             route_kwargs["secondary_provider"] = body.fallback_provider
                             route_kwargs["secondary_model"] = body.fallback_model
@@ -673,6 +758,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                             attempt == 1
                             and body.fallback_provider
                             and body.fallback_model
+                            and prefs.get("multi_model_mode") != "single"
                         ):
                             logger.warning(
                                 "Primary model failed (%s); retrying with 2nd model %s/%s",
@@ -840,44 +926,58 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 saved_memory_ids: list[str] = []
                 extractor = svc.memory_extractor
                 stored: list[Any] = []
-                extract_task = asyncio.create_task(
-                    extractor.extract(body.session_id, body.question, answer)
+                memory_write_enabled = bool(
+                    prefs.get("learning_enabled", True)
+                    and prefs.get("memory_enabled", True)
+                    and prefs.get("memory_auto_save", True)
                 )
-                # Don't hold the completed answer hostage to the memory
-                # extractor's LLM round-trip: give it a short grace window so
-                # fast/local extractors still surface the "Saved N to Memory"
-                # pill, then let the rest finish in the background.
-                try:
-                    stored = await asyncio.wait_for(
-                        asyncio.shield(extract_task), timeout=1.5
+                if memory_write_enabled:
+                    # Hindsight off must suppress Hindsight mirroring even while
+                    # the local Postgres memory store keeps learning.
+                    mirror_token = set_hindsight_mirroring_enabled(
+                        bool(prefs.get("hindsight_enabled", True))
                     )
-                except TimeoutError:
-                    stored = []
-                    logger.info(
-                        "Memory extraction still running for %s; continuing in background",
-                        body.session_id,
-                    )
+                    try:
+                        extract_task = asyncio.create_task(
+                            extractor.extract(body.session_id, body.question, answer)
+                        )
+                    finally:
+                        reset_hindsight_mirroring_enabled(mirror_token)
+                    # Don't hold the completed answer hostage to the memory
+                    # extractor's LLM round-trip: give it a short grace window so
+                    # fast/local extractors still surface the "Saved N to Memory"
+                    # pill, then let the rest finish in the background.
+                    try:
+                        stored = await asyncio.wait_for(
+                            asyncio.shield(extract_task), timeout=1.5
+                        )
+                    except TimeoutError:
+                        stored = []
+                        logger.info(
+                            "Memory extraction still running for %s; continuing in background",
+                            body.session_id,
+                        )
 
-                    def _finish_extraction(task: asyncio.Task[Any]) -> None:
-                        try:
-                            result = task.result()
-                            logger.info(
-                                "Background memory extraction saved %s for %s",
-                                len(result) if isinstance(result, list) else 0,
-                                body.session_id,
-                            )
-                        except Exception:  # noqa: BLE001 — background best-effort
-                            logger.warning(
-                                "Background memory extraction failed for %s",
-                                body.session_id,
-                            )
+                        def _finish_extraction(task: asyncio.Task[Any]) -> None:
+                            try:
+                                result = task.result()
+                                logger.info(
+                                    "Background memory extraction saved %s for %s",
+                                    len(result) if isinstance(result, list) else 0,
+                                    body.session_id,
+                                )
+                            except Exception:  # noqa: BLE001 — background best-effort
+                                logger.warning(
+                                    "Background memory extraction failed for %s",
+                                    body.session_id,
+                                )
 
-                    extract_task.add_done_callback(_finish_extraction)
-                except Exception:  # noqa: BLE001 — remembering is decoration
-                    logger.warning(
-                        "Memory write-back failed for %s; the reply stands",
-                        body.session_id,
-                    )
+                        extract_task.add_done_callback(_finish_extraction)
+                    except Exception:  # noqa: BLE001 — remembering is decoration
+                        logger.warning(
+                            "Memory write-back failed for %s; the reply stands",
+                            body.session_id,
+                        )
                 if isinstance(stored, list):
                     saved_memories = len(stored)
                     saved_memory_ids = [
@@ -1456,51 +1556,73 @@ INTENT_PROMPTS: dict[str, tuple[str, str]] = {
 #: Which kinds lead on which surface.  The page is a reading surface, so the
 #: analytics chips lead; the sheet is a layer over whatever the owner was
 #: doing, so the one-tap actions do.
+#: Per-surface slot order.  Repeated kinds widen that kind's share of the
+#: rail, and the builder walks the sequence picking one chip per slot from
+#: each kind group (rotated by ``offset``), so the first slots stay on the
+#: surface's own topics while the rest mix memory, conversation and context
+#: instead of filling the whole rail with one kind.
 SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
     "page": (
         "top_artist",
+        "top_artist",
+        "memory",
         "top_track",
         "recent_play",
-        "rediscover",
-        "memory",
-        "conversation",
-        "context",
-        "intent",
+        "action",
         "action",
         "read_only",
+        "conversation",
+        "context",
+        "rediscover",
+        "taste",
+        "intent",
         "feature",
         "general",
     ),
     "sheet": (
         "action",
+        "action",
+        "now_playing",
         "now_playing",
         "recent_play",
         "top_track",
         "top_artist",
-        "intent",
+        "top_artist",
+        "memory",
         "memory",
         "conversation",
+        "conversation",
+        "conversation",
         "context",
+        "intent",
         "rediscover",
         "feature",
         "read_only",
+        "taste",
         "general",
     ),
     # The always-on rail above the composer: continuity first, then the next
     # action in the current surface, then the usual history signals.
     "context": (
         "memory",
+        "memory",
+        "conversation",
+        "conversation",
+        "conversation",
         "conversation",
         "context",
         "intent",
         "now_playing",
+        "now_playing",
         "recent_play",
         "top_track",
         "top_artist",
-        "rediscover",
+        "top_artist",
         "action",
-        "feature",
         "read_only",
+        "taste",
+        "rediscover",
+        "feature",
         "general",
     ),
 }
@@ -1746,19 +1868,35 @@ def build_suggestions(
                 "why": preview or "from your latest computed taste profile",
             }
         )
-    for memory in facts.memories[:1]:
+    memory_templates: tuple[tuple[str, str], ...] = (
+        (
+            "More like what you remember",
+            'Based on what you remember — "{snippet}" — recommend 5 tracks I would love next and say why each fits.',
+        ),
+        (
+            "Turn that into a playlist",
+            "Build a 12-track playlist from this memory of my taste: {snippet}",
+        ),
+        (
+            "Test that memory against my history",
+            "You remember that {snippet} — check that against my recent listening and tell me what still fits.",
+        ),
+    )
+    for idx, memory in enumerate(facts.memories[:3]):
         text = _clean_name(memory.get("text"))
         if len(text) < 8:
             continue
         snippet = text if len(text) <= 64 else text[:61].rstrip() + "…"
+        label, template = memory_templates[idx % len(memory_templates)]
         pool.append(
             {
-                "label": f"You told me: {snippet}",
-                "query": (
-                    f'Given that I told you "{snippet}", what should I listen to next?'
-                ),
+                "label": label,
+                "query": template.format(snippet=snippet),
                 "kind": "memory",
-                "why": f"from your saved {memory.get('type') or 'chat'} memory",
+                "why": (
+                    f"from your saved {memory.get('type') or 'chat'} memory: "
+                    f"{snippet[:48]}"
+                ),
             }
         )
 
@@ -1775,6 +1913,15 @@ def build_suggestions(
             (
                 _clean_name(row.get("name"))
                 for row in facts.top_artists
+                if _clean_name(row.get("name"))
+                and _clean_name(row.get("name")).lower() in answer_text.lower()
+            ),
+            "",
+        )
+        named_track = next(
+            (
+                _clean_name(row.get("name"))
+                for row in facts.top_tracks
                 if _clean_name(row.get("name"))
                 and _clean_name(row.get("name")).lower() in answer_text.lower()
             ),
@@ -1864,6 +2011,46 @@ def build_suggestions(
                     ),
                     "kind": "conversation",
                     "why": f"{turns} turns deep — consolidate before moving on",
+                }
+            )
+        if named_track:
+            pool.append(
+                {
+                    "label": f"Build a set around {named_track}"[:60],
+                    "query": (
+                        f'Build a 10-track set around "{named_track}" from your last '
+                        "answer — keep the vibe, add discoveries I have not played."
+                    ),
+                    "kind": "conversation",
+                    "why": f"turn {turns} — {named_track} came up in your last answer",
+                }
+            )
+        if last_question:
+            question = (
+                last_question if len(last_question) <= 48 else last_question[:45] + "…"
+            )
+            pool.append(
+                {
+                    "label": "Next step on this thread"[:60],
+                    "query": (
+                        f'Take "{question}" one step further with specific tracks, '
+                        "numbers and a concrete next action."
+                    ),
+                    "kind": "conversation",
+                    "why": f"turn {turns} — continues the conversation topic",
+                }
+            )
+        if turns >= 2:
+            pool.append(
+                {
+                    "label": "Build a playlist from this thread",
+                    "query": (
+                        "Turn this conversation into a cohesive playlist: use the "
+                        "artists, moods and constraints we discussed, and explain "
+                        "each pick."
+                    ),
+                    "kind": "conversation",
+                    "why": f"{turns} turns in — turn the thread into music",
                 }
             )
 
@@ -1974,16 +2161,41 @@ def build_suggestions(
     groups: dict[str, list[dict[str, Any]]] = {}
     for chip in other_chips:
         groups.setdefault(str(chip.get("kind") or ""), []).append(chip)
-    ordered_kinds = [k for k in priority if k in groups] + [
-        k for k in groups if k not in priority
-    ]
-    rotated: list[dict[str, Any]] = []
-    for kind in ordered_kinds:
-        rotated.extend(_rotate(groups[kind], offset))
+    queues = {kind: _rotate(chips, offset) for kind, chips in groups.items()}
 
     pinned = now_playing_chips[: min(2, limit)]
-    remaining = max(0, limit - len(pinned))
-    selected = pinned + rotated[:remaining]
+    selected: list[dict[str, Any]] = [dict(chip) for chip in pinned]
+    used_queries = {str(chip.get("query") or "") for chip in selected}
+
+    # Walk the surface slot order, taking the next chip from that kind's
+    # rotated queue.  The same kind can appear more than once in the order so
+    # e.g. the page leads with two artists and a memory before tracks/actions.
+    for kind in priority:
+        if len(selected) >= limit:
+            break
+        bucket = queues.get(kind)
+        if not bucket:
+            continue
+        chip = bucket.pop(0)
+        query = str(chip.get("query") or "")
+        if not query or query in used_queries:
+            continue
+        used_queries.add(query)
+        selected.append(dict(chip))
+
+    # Any slots left over (a surface whose groups were sparse, or a kind not
+    # named in the order) are filled from the remaining rotated chips.
+    for kind in list(priority) + [k for k in queues if k not in priority]:
+        if len(selected) >= limit:
+            break
+        bucket = queues.get(kind)
+        while bucket and len(selected) < limit:
+            chip = bucket.pop(0)
+            query = str(chip.get("query") or "")
+            if not query or query in used_queries:
+                continue
+            used_queries.add(query)
+            selected.append(dict(chip))
 
     # Top the list up — with honest general prompts, never with invented data.
     if len(selected) < limit:
@@ -1993,7 +2205,7 @@ def build_suggestions(
             if any(chip["query"] == general["query"] for chip in selected):
                 continue
             selected.append(dict(general))
-    return [dict(chip) for chip in selected]
+    return selected[:limit]
 
 
 def _top_up_suggestions(
@@ -2100,10 +2312,14 @@ async def _generate_llm_suggestions(
         "You generate short, specific next-question suggestions for a personal "
         "Spotify analytics chat. Return ONLY a JSON array of objects "
         '{"label": short chip text (<= 42 chars), "query": user question (<= 110 chars), '
-        '"why": why it fits (<= 80 chars)}. Ground every chip in the owner context; '
-        "vary angles: memory continuity, listening pattern, rediscovery, action. "
-        "As the thread grows, make suggestions deeper and more precise — quote an "
-        "entity from an earlier turn when it makes the next question sharper."
+        '"why": why it fits (<= 80 chars)}. Make every set feel personal and '
+        "fresh: ground each chip in THIS conversation (quote or reference the "
+        "owner's last question or your last answer), their saved memories, and "
+        "their real listening context. Mix at least: one memory-grounded chip, "
+        "one follow-up that goes deeper into the conversation, one listening/"
+        "recommendation action, and one discovery/playlist idea. As the thread "
+        "grows, make suggestions deeper and more precise; never repeat the same "
+        "generic feature tour across turns."
     )
     user = (
         f"Surface: {surface}. {context}\n"
@@ -2114,7 +2330,8 @@ async def _generate_llm_suggestions(
         f"Top artists: {artists or 'none'}\n"
         f"Top tracks: {tracks or 'none'}\n"
         f"Saved memories: {memories or 'none'}\n"
-        f"Return exactly {max(1, min(limit, 6))} suggestions."
+        f"Return exactly {max(1, min(limit, 8))} suggestions, each different from "
+        "the last set and clearly tied to the conversation or memory."
     )
     options = runtime_llm.generation_from_request(
         temperature=0.6,
@@ -2378,6 +2595,99 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
     return facts
 
 
+_HEAVY_CHIP_KINDS = {"conversation", "playlist", "deep_analysis"}
+_HEAVY_QUERY_TERMS = (
+    "playlist",
+    "compare",
+    "summar",
+    "why ",
+    "trend",
+    "over time",
+    "deep",
+    "discover",
+    "recommend",
+    "build",
+    "plan",
+)
+
+
+def _mark_chip_weight(chips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach a ``heavy`` flag without disturbing the existing chip shape."""
+    marked: list[dict[str, Any]] = []
+    for chip in chips:
+        item = dict(chip)
+        kind = str(item.get("kind") or "")
+        haystack = f"{item.get('label') or ''} {item.get('query') or ''}".lower()
+        item["heavy"] = bool(
+            item.get("heavy")
+            or kind in _HEAVY_CHIP_KINDS
+            or any(term in haystack for term in _HEAVY_QUERY_TERMS)
+        )
+        marked.append(item)
+    return marked
+
+
+def _suggestion_insights(facts: SuggestionFacts) -> list[dict[str, str]]:
+    """Compact, honest insight lines derived only from loaded facts."""
+    insights: list[dict[str, str]] = []
+    if facts.memories:
+        text = _clean_name(facts.memories[0].get("text"))
+        if text:
+            insights.append(
+                {
+                    "label": "Memory",
+                    "text": text[:180],
+                    "kind": str(facts.memories[0].get("type") or "memory"),
+                }
+            )
+    narrative = _clean_name(facts.taste_narrative)
+    if narrative:
+        insights.append(
+            {"label": "Taste profile", "text": narrative[:200], "kind": "taste"}
+        )
+    if facts.top_artists:
+        artist = _clean_name(facts.top_artists[0].get("name"))
+        plays = _int_or_zero(facts.top_artists[0].get("plays"))
+        if artist:
+            text = f"{artist} — {plays} plays in the last 30 days" if plays else artist
+            insights.append({"label": "Top artist", "text": text, "kind": "listening"})
+    elif facts.top_tracks:
+        track = facts.top_tracks[0]
+        name = _clean_name(track.get("name"))
+        artist = _clean_name(track.get("artist"))
+        if name:
+            insights.append(
+                {
+                    "label": "Top track",
+                    "text": f"{name}{' — ' + artist if artist else ''}",
+                    "kind": "listening",
+                }
+            )
+    if facts.turn_count >= 3:
+        insights.append(
+            {
+                "label": "Learning",
+                "text": (
+                    f"{facts.turn_count} turns in this thread — prompts now build on "
+                    "earlier context and get more specific."
+                ),
+                "kind": "learning",
+            }
+        )
+    if facts.active_track_name:
+        track_text = _clean_name(facts.active_track_name)
+        artist_text = _clean_name(facts.active_track_artist)
+        if track_text:
+            insights.append(
+                {
+                    "label": "Now playing",
+                    "text": f"{track_text}{' — ' + artist_text if artist_text else ''}",
+                    "kind": "live",
+                }
+            )
+    return insights
+
+
 @router.get("/suggestions", summary="Welcome chips built from real listening data")
 async def chat_suggestions(
     request: Request,
@@ -2541,6 +2851,7 @@ async def chat_suggestions(
         )
         fingerprint = tuple(chip["query"] for chip in selected)
     _ROTATION_LAST[key] = fingerprint
+    selected = _mark_chip_weight(selected)
 
     return JSONResponse(
         content={
@@ -2549,6 +2860,8 @@ async def chat_suggestions(
             "degraded": degraded,
             "explanation": explanation,
             "suggestions": selected,
+            "insights": _suggestion_insights(facts),
+            "depth": facts.turn_count,
         },
         headers={
             "Cache-Control": "no-store, no-cache, must-revalidate",

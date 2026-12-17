@@ -53,8 +53,9 @@
     The tooltip is a sibling of the chips so a hover on any chip can fill it
     without the text moving under the pointer.
   #}
-  <header class="chat-railbar" data-chat-role="railbar">
+  <div class="chat-railbar" data-chat-role="railbar">
     <div class="chat-railbar-row">
+      <a class="chat-home-link" href="/" aria-label="Back to dashboard" title="Back to dashboard">←</a>
       <div class="chat-tabs" role="group" aria-label="Chat views">
         <button type="button" class="chat-tab is-active" data-chat-role="tab-chat" aria-pressed="true">Chat</button>
         <button type="button" class="chat-tab" data-chat-role="tab-memory" aria-pressed="false">Memory</button>
@@ -97,6 +98,15 @@
       <div class="chat-railbar-actions" role="group" aria-label="Chat display">
         <button
           type="button"
+          class="chat-tool-btn"
+          id="chat-settings-btn"
+          data-chat-role="settings-toggle"
+          aria-expanded="false"
+          aria-controls="chat-settings-panel"
+          title="Chat settings: performance, response style, memory and hindsight"
+        >⚙ Settings</button>
+        <button
+          type="button"
           class="chat-tool-btn chat-clear-btn"
           id="chat-clear-btn"
           data-chat-role="clear-thread"
@@ -118,7 +128,7 @@
           aria-pressed="false"
           title="Focus mode: chat fills the screen (Esc to exit)"
           aria-label="Focus mode"
-        >&#10530;</button>
+        >&#x26F6;</button>
       </div>
     </div>
     {#
@@ -132,7 +142,7 @@
          card script clones it per playlist the chat creates. #}
       {% include "partials/_playlist_card.html" %}
     </div>
-  </header>
+  </div>
 
   {# Verbose diagnostics: local, opt-in, and never part of the answer. #}
   <section class="chat-debug" data-chat-role="debug" aria-label="Verbose diagnostics" hidden>
@@ -169,11 +179,19 @@
         <button type="button" class="suggestion-chip" data-kind="fallback" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
         <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
       </div>
-      <button type="button"
-              class="chat-suggestions-refresh"
-              data-chat-role="suggestions-refresh"
-              aria-label="Refresh suggested prompts"
-              title="Regenerate suggested prompts from your listening, memories and insights">&#8635; Refresh prompts</button>
+      <div class="chat-suggestions-actions">
+        <button type="button"
+                class="chat-suggestions-refresh"
+                data-chat-role="suggestions-refresh"
+                aria-label="Refresh suggested prompts"
+                title="Regenerate suggested prompts from your listening, memories and insights">&#8635; Refresh prompts</button>
+        <button type="button"
+                class="chat-suggestions-refresh"
+                data-chat-role="show-all-suggestions"
+                aria-label="Show all suggested prompt variants"
+                title="Open the full screen of suggested prompts, heavy prompts and insights">Show all ↗</button>
+      </div>
+      <p class="chat-suggestions-insight" data-chat-role="suggestions-insight" hidden></p>
       <p class="chat-suggestions-note" data-chat-role="suggestions-note" hidden></p>
     </div>
   </div>
@@ -192,6 +210,7 @@
         <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="graph">Hindsight Graph</button>
         <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="log">Live Log <span class="chat-subtab-badge" id="hindsight-log-count">0</span></button>
         <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="insights">AI Lab</button>
+        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="settings">Settings</button>
       </div>
       <div class="chat-memory-header-actions">
         <span class="mem-engine-pill" id="chat-hindsight-engine-pill" title="Hindsight memory engine status">Hindsight: checking…</span>
@@ -312,6 +331,57 @@
 
     <div class="chat-hindsight-pane" data-hindsight-pane="graph" hidden>
       <div id="chat-hindsight-graph-mount" data-testid="chat-hindsight-graph"></div>
+    </div>
+
+    <div class="chat-hindsight-pane" data-hindsight-pane="settings" hidden>
+      <div class="chat-memory-settings" data-chat-role="memory-settings">
+        <div class="chat-memory-settings-head">
+          <div>
+            <strong>Memory, Hindsight &amp; learning configuration</strong>
+            <p class="ui-text-muted">Control what the assistant remembers, how deeply it recalls, and how it learns from conversations.</p>
+          </div>
+          <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="memory-settings-refresh">Reload</button>
+        </div>
+        <div class="chat-memory-settings-grid">
+          <label class="chat-setting-check"><input type="checkbox" data-memory-setting="memory_enabled" checked> <span><b>Memory recall &amp; save</b><small>Read saved memories and write new ones from chat turns</small></span></label>
+          <label class="chat-setting-check"><input type="checkbox" data-memory-setting="hindsight_enabled" checked> <span><b>Hindsight engine</b><small>Use Hindsight continuous memory recall alongside Postgres</small></span></label>
+          <label class="chat-setting-check"><input type="checkbox" data-memory-setting="learning_enabled" checked> <span><b>Integrated learning</b><small>Learn durable taste, mood and artist preferences from chat</small></span></label>
+          <label class="chat-setting-check"><input type="checkbox" data-memory-setting="memory_auto_save" checked> <span><b>Automatic memory save</b><small>Save learned memories automatically at the end of a turn</small></span></label>
+          <label class="chat-setting-row"><span>Recall depth (top K)</span>
+            <select class="ui-select" data-memory-setting="memory_top_k" aria-label="Memory recall top K">
+              <option value="3">3 memories</option>
+              <option value="5" selected>5 memories</option>
+              <option value="8">8 memories</option>
+              <option value="12">12 memories</option>
+              <option value="15">15 memories</option>
+            </select>
+          </label>
+          <label class="chat-setting-row"><span>Learning depth</span>
+            <select class="ui-select" data-memory-setting="learning_depth" aria-label="Learning depth">
+              <option value="light">Light — explicit preferences only</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="deep">Deep — patterns across turns</option>
+            </select>
+          </label>
+        </div>
+        <div class="chat-memory-settings-foot">
+          <button type="button" class="ui-btn ui-btn-primary" data-chat-role="memory-settings-save">Save memory settings</button>
+          <span class="chat-setting-status" data-chat-role="memory-settings-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="chat-memory-examples">
+          <strong>Raw data, examples &amp; advanced tools</strong>
+          <p class="ui-text-muted">Inspect the raw stored rows, retrieval log, synthesis job and API endpoints behind memory and Hindsight.</p>
+          <div class="chat-memory-examples-actions">
+            <a class="ui-btn ui-btn-secondary" href="/memory" target="_blank" rel="noopener">Full Memory &amp; Journal ↗</a>
+            <a class="ui-btn ui-btn-secondary" href="/api/memory?limit=50&offset=0" target="_blank" rel="noopener">Raw memory JSON ↗</a>
+            <a class="ui-btn ui-btn-secondary" href="/api/hindsight/status" target="_blank" rel="noopener">Hindsight status JSON ↗</a>
+            <a class="ui-btn ui-btn-secondary" href="/api/chat/settings" target="_blank" rel="noopener">Chat settings JSON ↗</a>
+          </div>
+          <ul class="chat-memory-example-list" data-chat-role="memory-examples">
+            <li>Open <b>Memory Vault</b> above for live examples, or <b>AI Lab</b> for how memories shape predictions.</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -503,6 +573,124 @@
       </div>
       <p class="chat-composer-hint" data-chat-role="kbd-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends too</p>
     </form>
+  </div>
+
+  {# Small in-chatbox settings panel: performance, response visibility, memory/hindsight/learning. #}
+  <div
+    class="chat-settings-panel"
+    id="chat-settings-panel"
+    data-chat-role="settings-panel"
+    role="dialog"
+    aria-label="Chat settings"
+    hidden
+  >
+    <div class="chat-settings-head">
+      <strong>Chat settings</strong>
+      <span class="chat-setting-status" data-chat-role="settings-status" role="status" aria-live="polite"></span>
+      <button type="button" class="chat-settings-close" data-chat-role="settings-close" aria-label="Close chat settings">&times;</button>
+    </div>
+    <div class="chat-settings-body">
+      <section class="chat-settings-section">
+        <h3>Performance</h3>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="parallel_tools" checked> <span><b>Parallel tool calls</b><small>Batch independent lookups so answers arrive faster</small></span></label>
+        <label class="chat-setting-row"><span>Max parallel work</span>
+          <select class="ui-select" data-setting="max_parallel_calls" aria-label="Maximum parallel tool calls">
+            <option value="1">1 at a time</option>
+            <option value="2">2 at once</option>
+            <option value="4" selected>4 at once</option>
+            <option value="6">6 at once</option>
+            <option value="8">8 at once</option>
+          </select>
+        </label>
+        <label class="chat-setting-row"><span>Multi-model usage</span>
+          <select class="ui-select" data-setting="multi_model_mode" aria-label="Multi-model usage">
+            <option value="single">Single model only</option>
+            <option value="auto" selected>Auto fallback when slow or failing</option>
+            <option value="parallel">Multi-model + background synthesis</option>
+          </select>
+        </label>
+        <label class="chat-setting-row"><span>Response style</span>
+          <select class="ui-select" data-setting="response_style" aria-label="Response style">
+            <option value="concise">Concise — fast, direct</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="detailed">Detailed — deep evidence</option>
+          </select>
+        </label>
+      </section>
+      <section class="chat-settings-section">
+        <h3>What the chat shows</h3>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="verbose" checked> <span><b>Verbose diagnostics</b><small>Show provider, model, timing and error log per turn</small></span></label>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="show_thinking" checked> <span><b>Compact thinking steps</b><small>Show short reasoning and tool progress in answers</small></span></label>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="show_insights" checked> <span><b>Insights above input</b><small>Show personal insights with suggested prompts</small></span></label>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="show_suggestions" checked> <span><b>Suggested prompts</b><small>Dynamic suggested and heavy prompts above the input</small></span></label>
+        <label class="chat-setting-row"><span>Suggested prompt count</span>
+          <select class="ui-select" data-setting="suggestion_count" aria-label="Suggested prompt count">
+            <option value="3">3 prompts</option>
+            <option value="4">4 prompts</option>
+            <option value="5">5 prompts</option>
+            <option value="6" selected>6 prompts</option>
+            <option value="8">8 prompts</option>
+          </select>
+        </label>
+      </section>
+      <section class="chat-settings-section">
+        <h3>Memory, Hindsight &amp; learning</h3>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="memory_enabled" checked> <span><b>Memory recall &amp; save</b><small>Recall saved memories and learn new ones from chat</small></span></label>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="hindsight_enabled" checked> <span><b>Hindsight engine</b><small>Use Hindsight continuous memory recall</small></span></label>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="learning_enabled" checked> <span><b>Integrated learning</b><small>Learn taste, mood and artist patterns deeper in conversation</small></span></label>
+        <label class="chat-setting-check"><input type="checkbox" data-setting="memory_auto_save" checked> <span><b>Auto-save learned memories</b><small>Write durable memories after each turn</small></span></label>
+        <label class="chat-setting-row"><span>Recall depth</span>
+          <select class="ui-select" data-setting="memory_top_k" aria-label="Memory recall depth">
+            <option value="3">3 memories</option>
+            <option value="5" selected>5 memories</option>
+            <option value="8">8 memories</option>
+            <option value="12">12 memories</option>
+            <option value="15">15 memories</option>
+          </select>
+        </label>
+        <label class="chat-setting-row"><span>Learning depth</span>
+          <select class="ui-select" data-setting="learning_depth" aria-label="Learning depth">
+            <option value="light">Light</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="deep">Deep — pattern learning</option>
+          </select>
+        </label>
+      </section>
+    </div>
+    <div class="chat-settings-foot">
+      <button type="button" class="ui-btn ui-btn-ghost" data-chat-role="settings-reset">Reset defaults</button>
+      <button type="button" class="ui-btn ui-btn-primary" data-chat-role="settings-save">Save settings</button>
+    </div>
+  </div>
+
+  {# Fullscreen suggestion variants: suggested prompts, heavy prompts and insights. #}
+  <div
+    class="chat-suggestions-modal"
+    id="chat-suggestions-modal"
+    data-chat-role="suggestions-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-label="All suggested prompts"
+    hidden
+  >
+    <div class="chat-suggestions-modal-panel">
+      <div class="chat-suggestions-modal-head">
+        <div>
+          <h2>Suggested prompts</h2>
+          <p class="ui-text-muted" data-chat-role="suggestions-modal-note">Freshly derived from your listening, memories and current thread.</p>
+        </div>
+        <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="suggestions-modal-close">Close</button>
+      </div>
+      <div class="chat-suggestions-modal-insights" data-chat-role="suggestions-modal-insights"></div>
+      <div class="chat-suggestions-modal-section" data-chat-role="suggestions-modal-heavy">
+        <h3>Heavy prompts</h3>
+        <div class="chat-suggestions-modal-chips" data-chat-role="suggestions-modal-heavy-chips"></div>
+      </div>
+      <div class="chat-suggestions-modal-section">
+        <h3>Suggested replies &amp; prompts</h3>
+        <div class="chat-suggestions-modal-chips" data-chat-role="suggestions-modal-chips"></div>
+      </div>
+    </div>
   </div>
 </div>
 {% endblock %}

@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 121 paths · 130 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 122 paths · 133 operations
 """
 
 from dataclasses import dataclass
@@ -69,6 +69,7 @@ class ChatQueryRequest(TypedDict):
     max_tokens: NotRequired[int | None]
     model: NotRequired[str]
     persona: NotRequired[str]
+    preferences: NotRequired[dict[str, Any] | None]
     progress: NotRequired[bool]
     provider: NotRequired[str]
     question: Required[str]
@@ -955,6 +956,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "chat",
         "Delete a chat session",
         "delete_chat_session_api_chat_sessions__session_id__delete",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/chat/settings",
+        "delete_api_chat_settings",
+        "chat",
+        "Reset chatbox preferences to defaults",
+        "delete_chat_settings_api_chat_settings_delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/settings",
+        "get_api_chat_settings",
+        "chat",
+        "Read persisted chatbox preferences",
+        "get_chat_settings_api_chat_settings_get",
+    ),
+    ApiOperation(
+        "PUT",
+        "/api/chat/settings",
+        "put_api_chat_settings",
+        "chat",
+        "Update persisted chatbox preferences",
+        "put_chat_settings_api_chat_settings_put",
     ),
     ApiOperation(
         "GET",
@@ -1951,6 +1976,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/chat/sessions": ("get",),
     "/api/chat/sessions/stats": ("get",),
     "/api/chat/sessions/{session_id}": ("delete",),
+    "/api/chat/settings": ("delete", "get", "put"),
     "/api/chat/stream": ("get", "post"),
     "/api/chat/suggestions": ("get",),
     "/api/chat/thread": ("get",),
@@ -2178,6 +2204,18 @@ class Client:
             "/api/chat/sessions/{session_id}",
             path_params={"session_id": session_id},
         )
+
+    def delete_api_chat_settings(self) -> httpx.Response:
+        """``DELETE /api/chat/settings`` — Reset chatbox preferences to defaults"""
+        return self.request("DELETE", "/api/chat/settings")
+
+    def get_api_chat_settings(self) -> httpx.Response:
+        """``GET /api/chat/settings`` — Read persisted chatbox preferences"""
+        return self.request("GET", "/api/chat/settings")
+
+    def put_api_chat_settings(self) -> httpx.Response:
+        """``PUT /api/chat/settings`` — Update persisted chatbox preferences"""
+        return self.request("PUT", "/api/chat/settings")
 
     def get_api_chat_stream(self, *, params: GetApiChatStreamQuery) -> httpx.Response:
         """``GET /api/chat/stream`` — Chat Stream Get"""
