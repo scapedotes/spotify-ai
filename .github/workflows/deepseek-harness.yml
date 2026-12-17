@@ -1,0 +1,91 @@
+name: DeepSeek Harness (Marketplace -> OpenCode Go v4.1)
+
+# GitHub Marketplace Action: DeepSeek Harness for GitHub (Lixiaoyiao/DSH-action pinned SHA)
+# API replaced with OpenCode Go deepseek-v4.1-flash via local x-opencode-session proxy.
+# PR-targeted runs check out only the trusted base SHA and never execute PR code.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "DSH operation (task, review, diagnose)"
+        required: true
+        default: task
+        type: choice
+        options:
+          - task
+          - review
+          - diagnose
+      prompt:
+        description: "Prompt for DeepSeek Harness task"
+        required: false
+        default: "Analyze this repository structure and summarize the top 3 concrete engineering improvements with exact file paths."
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: deepseek-harness-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  dsh:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request_target' && !github.event.pull_request.draft)
+      || (github.event_name == 'issue_comment'
+          && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && contains(github.event.comment.body, '@dsh'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted base or default branch only
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Start OpenCode Go API proxy (replaces api.deepseek.com)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_MODEL: "deepseek-v4.1-flash"
+          OPENCODE_SESSION_ID: "ses_dsh_${{ github.run_id }}"
+          OPENCODE_PROXY_HOST: "127.0.0.1"
+          OPENCODE_PROXY_PORT: "4141"
+        run: |
+          nohup python3 .github/scripts/opencode_go_proxy.py > /tmp/opencode-go-proxy.log 2>&1 < /dev/null &
+          for _ in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:4141/health > /dev/null 2>&1; then
+              echo "OpenCode Go proxy is ready for DeepSeek Harness"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/opencode-go-proxy.log || true
+          exit 1
+
+      - name: Run DeepSeek Harness for GitHub (via OpenCode Go deepseek-v4.1-flash)
+        # v0.13.0 resolved to this immutable commit.
+        uses: Lixiaoyiao/DSH-action@497af93119203ca22af4f96f8fe89b3345ad665c
+        with:
+          deepseek-api-key: ${{ secrets.OPENCODE_API_KEY }}
+          base-url: http://127.0.0.1:4141
+          # Keep web-search/web-fetch traffic on the local proxy too; otherwise
+          # the OpenCode key would be sent to api.deepseek.com by default.
+          web-search-base-url: http://127.0.0.1:4141/anthropic/v1
+          model: deepseek-v4.1-flash
+          dsh-version: 0.2.1-rc.2
+          isolation: docker
+          permission-profile: strict
+          allow-write: "false"
+          natural-language-write: "false"
+          command: ${{ github.event_name == 'workflow_dispatch' && inputs.command || 'auto' }}
+          prompt: ${{ github.event_name == 'workflow_dispatch' && inputs.prompt || '' }}
+          diagnostics: basic
