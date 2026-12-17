@@ -22,7 +22,7 @@ API_KEY = os.environ.get("OPENCODE_API_KEY", "")
 DEFAULT_MODEL = os.environ.get("OPENCODE_GO_MODEL", "deepseek-v4.1-flash")
 SESSION_ID = os.environ.get("OPENCODE_SESSION_ID", f"ses_{uuid.uuid4().hex}")
 PORT = int(os.environ.get("OPENCODE_PROXY_PORT", "4141"))
-HOST = os.environ.get("OPENCODE_PROXY_HOST", "0.0.0.0")
+HOST = os.environ.get("OPENCODE_PROXY_HOST", "127.0.0.1")
 
 MODEL_ALIASES = {
     "deepseek-chat": DEFAULT_MODEL,

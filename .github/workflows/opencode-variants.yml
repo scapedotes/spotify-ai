@@ -1,10 +1,10 @@
 name: OpenCode DeepSeek v4.1 Variants
 
 # Multi-variant native OpenCode CLI workflow powered by opencode-go/deepseek-v4.1-flash:
-#   - review: automatic PR review (or manual dispatch) using .github/agents/code-reviewer.agent.md
+#   - review: manual PR review using .github/agents/code-reviewer.agent.md
 #   - analysis: repository & issue analysis using .github/agents/repo-analyst.agent.md
 #   - coding: scoped autonomous coding & draft PR creation using .github/agents/auto-coder.agent.md
-#   - respond: PR review / issue comment replies triggered by /oc or /opencode
+# Comment replies triggered by /oc or /opencode are handled by opencode.yml.
 on:
   # Manual/dispatch-only for review: the pre-existing opencode.yml already
   # reviews every PR and answers /oc and /opencode review-comment mentions.
@@ -55,7 +55,10 @@ jobs:
           node-version: "22"
 
       - name: Install @opencode/cli
-        run: npm install -g @opencode/cli@2.5.1 && opencode --version
+        run: |
+          set -euo pipefail
+          npm install -g @opencode/cli@2.5.1
+          opencode --version
 
       - name: Run OpenCode Review (opencode-go/deepseek-v4.1-flash)
         env:
@@ -66,6 +69,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
           EXTRA_PROMPT: ${{ inputs.prompt || '' }}
         run: |
+          set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
             DIFF_CONTEXT="$(git diff --stat "$BASE_SHA"...HEAD)"
             TASK="Review PR #${PR_NUMBER} in ${GITHUB_REPOSITORY}. Changed files:
@@ -122,7 +126,10 @@ jobs:
           node-version: "22"
 
       - name: Install @opencode/cli
-        run: npm install -g @opencode/cli@2.5.1 && opencode --version
+        run: |
+          set -euo pipefail
+          npm install -g @opencode/cli@2.5.1
+          opencode --version
 
       - name: Run OpenCode Analysis (opencode-go/deepseek-v4.1-flash)
         env:
@@ -132,6 +139,7 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
           USER_PROMPT: ${{ inputs.prompt || github.event.comment.body || 'General repository health' }}
         run: |
+          set -euo pipefail
           AGENT_INSTRUCTIONS="$(cat .github/agents/repo-analyst.agent.md)"
           opencode run --standalone --auto --archived --model opencode-go/deepseek-v4.1-flash -- "${AGENT_INSTRUCTIONS}
 
@@ -182,7 +190,10 @@ jobs:
           node-version: "22"
 
       - name: Install @opencode/cli
-        run: npm install -g @opencode/cli@2.5.1 && opencode --version
+        run: |
+          set -euo pipefail
+          npm install -g @opencode/cli@2.5.1
+          opencode --version
 
       - name: Run OpenCode Coding (opencode-go/deepseek-v4.1-flash)
         env:
@@ -191,6 +202,7 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
           USER_TASK: ${{ inputs.prompt || github.event.comment.body }}
         run: |
+          set -euo pipefail
           BRANCH="opencode/auto-${GITHUB_RUN_ID}"
           git config user.name "opencode-bot[bot]"
           git config user.email "opencode-bot[bot]@users.noreply.github.com"
