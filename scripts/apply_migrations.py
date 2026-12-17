@@ -975,7 +975,7 @@ def created_objects(path: Path) -> list[tuple[str, str, str]]:
         found.append((kind, schema, name.strip('"')))
     for table, column in ADD_COLUMN_OBJECT.findall(sql):
         schema, table_name = _schema_object(table)
-        found.append(("column", schema, f"{table_name}.{column.strip('\"')}"))
+        found.append(("column", schema, f"{table_name}.{column.strip('"')}"))
     return found
 
 
@@ -1138,9 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
         with sync_engine.connect() as conn:
             missing, foreign = missing_objects(conn, plan)
         if foreign:
-            print(
-                "not checked (belong to another database): " + ", ".join(foreign)
-            )
+            print("not checked (belong to another database): " + ", ".join(foreign))
         if missing:
             print("MISSING OBJECTS — the live database does not hold:")
             for line in missing:

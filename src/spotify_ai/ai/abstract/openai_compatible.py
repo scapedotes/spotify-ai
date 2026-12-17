@@ -59,6 +59,7 @@ class OpenAICompatibleClient(LLMClient):
         self._model_id = config.get("model_id", "")
         self._extra_headers = config.get("headers") or {}
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(_DEFAULT_TIMEOUT))
+        self.last_usage: Dict[str, Any] | None = None
 
     # ── Internal helpers ────────────────────────────────────────────────────
 
@@ -137,6 +138,7 @@ class OpenAICompatibleClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Send a prompt and return the assistant's text response."""
+        self.last_usage = None
         response = await self._client.post(
             self._endpoint,
             headers=self._headers(),
@@ -144,6 +146,9 @@ class OpenAICompatibleClient(LLMClient):
         )
         await self._raise_for_status(response)
         data = response.json()
+        usage = data.get("usage")
+        if isinstance(usage, dict) and usage:
+            self.last_usage = dict(usage)
         choices = data.get("choices") or []
         if not choices:
             return ""
@@ -215,6 +220,7 @@ class OpenAICompatibleClient(LLMClient):
         **kwargs: Any,
     ) -> AsyncGenerator[str, None]:
         """Stream a response as Server-Sent Events, yielding text chunks."""
+        self.last_usage = None
         body = self._body(system_prompt, messages, max_tokens, None, **kwargs)
         body["stream"] = True
 
@@ -238,6 +244,10 @@ class OpenAICompatibleClient(LLMClient):
                     chunk = json.loads(payload)
                 except json.JSONDecodeError:
                     continue
+                if isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict):
+                    usage = chunk["usage"]
+                    if usage:
+                        self.last_usage = dict(usage)
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
                     text = delta.get("content")

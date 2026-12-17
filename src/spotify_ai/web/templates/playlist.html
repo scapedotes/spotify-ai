@@ -28,6 +28,21 @@
   .playlist-row-duration { font-variant-numeric: tabular-nums; }
   .playlist-more { display: flex; justify-content: center; padding: var(--space-sm) 0; }
   .playlist-end { font-size: var(--font-size-xs); text-align: center; }
+  .playlist-header { align-items: flex-start; gap: var(--space-md); }
+  .playlist-cover-wrap {
+    flex: 0 0 auto;
+    width: 96px;
+    height: 96px;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-input);
+    box-shadow: var(--shadow-sm);
+  }
+  .playlist-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
+  @media (max-width: 767px) {
+    .playlist-cover-wrap { width: 72px; height: 72px; }
+  }
 </style>
 
 {% if playlist_read_failed %}
@@ -46,7 +61,16 @@
   </div>
 </div>
 {% else %}
-<header class="page-header">
+<header class="page-header playlist-header">
+  {% set playlist_artwork = spotify_artwork_url(playlist.image_url) %}
+  {% set playlist_fallback = cover_path(playlist.id) %}
+  <div class="playlist-cover-wrap" aria-hidden="true">
+    <img class="playlist-cover" src="{{ playlist_artwork or playlist_fallback }}" alt=""
+         data-testid="playlist-cover"
+         data-cover-kind="{{ 'spotify' if playlist_artwork else 'monogram' }}"
+         {% if playlist_artwork %}data-fallback-src="{{ playlist_fallback }}" onerror="this.onerror=null;this.src=this.dataset.fallbackSrc"{% endif %}
+         width="96" height="96" decoding="async">
+  </div>
   <div class="page-header-left">
     <h1 class="page-title" data-testid="playlist-name">{{ playlist.name }}</h1>
     <p class="page-subtitle">

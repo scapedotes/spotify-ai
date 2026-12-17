@@ -1,0 +1,21 @@
+name: OpenCode bot
+
+on:
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  opencode:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+      actions: read
+    uses: dceoy/opencode-action/.github/workflows/opencode-bot.yml@f974a051a098c79dac786518b485909f1a524126
+    with:
+      model: opencode-go/kimi-k3
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}

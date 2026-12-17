@@ -248,6 +248,18 @@ class GoogleVertexAIClient(LLMClient):
             return None
         return data if isinstance(data, dict) else None
 
+    @staticmethod
+    def _usage_dict(response: Any) -> Dict[str, Any]:
+        """Return normalized provider usage from a Vertex response when present."""
+        metadata = getattr(response, "usage_metadata", None)
+        if metadata is None:
+            return {}
+        return {
+            "prompt_tokens": getattr(metadata, "prompt_token_count", 0) or 0,
+            "completion_tokens": getattr(metadata, "candidates_token_count", 0) or 0,
+            "total_tokens": getattr(metadata, "total_token_count", 0) or 0,
+        }
+
     # ── Public API ──────────────────────────────────────────────────────────
 
     async def invoke(
@@ -258,6 +270,7 @@ class GoogleVertexAIClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Send a prompt to Google Vertex AI and return the concatenated text response."""
+        self.last_usage = None
         system_texts, chat = self._split_context(messages)
         contents = self._to_contents(chat)
         model = self._model_with(self._system_instruction(system_prompt, system_texts))
@@ -274,6 +287,9 @@ class GoogleVertexAIClient(LLMClient):
                     contents=contents, generation_config=generation_config
                 ),
             )
+            usage = self._usage_dict(response)
+            if usage:
+                self.last_usage = usage
             text = self._response_text(response)
             if text:
                 return text
@@ -391,6 +407,9 @@ class GoogleVertexAIClient(LLMClient):
                 contents=contents, generation_config=generation_config, stream=True
             )
             for response in responses:
+                usage = self._usage_dict(response)
+                if usage:
+                    self.last_usage = usage
                 text = self._response_text(response)
                 if text:
                     yield text

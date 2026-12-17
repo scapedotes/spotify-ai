@@ -1925,6 +1925,7 @@ class AnalyticsService:
                     total_duration_ms=self._coerce_int(r["total_duration_ms"]),
                     last_modified=r["last_modified"],
                     ownership=r["ownership"],
+                    image_url=r["image_url"] if "image_url" in r.keys() else None,
                 )
                 for r in rows
             ],
@@ -2117,6 +2118,7 @@ class AnalyticsService:
             next_cursor=next_cursor,
             limit=page_size,
             filtered_count=filtered_count,
+            image_url=header["image_url"] if "image_url" in header.keys() else None,
         )
 
     async def playlist_insights(

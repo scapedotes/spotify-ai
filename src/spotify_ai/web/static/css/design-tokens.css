@@ -375,6 +375,7 @@ html[data-theme="light"] {
   --header-height: 58px;
   --tabbar-height: 62px;
   --content-max: 1180px;
+  --layout-max-width: 1600px;
   --nav-float-inset: var(--space-sm);
 
   /* Glass — a raised surface, thinned so the page tint reads through it. */

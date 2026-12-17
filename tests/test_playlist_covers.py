@@ -255,7 +255,9 @@ def covers_table(live_engine: Any) -> Any:
         # scratch schema instead of binding to ``public.user_playlists``; the drop
         # is rolled back with everything else.
         await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{COVERS_SCHEMA}"'))
-        await conn.execute(text(f'DROP TABLE IF EXISTS "{COVERS_SCHEMA}".playlist_covers'))
+        await conn.execute(
+            text(f'DROP TABLE IF EXISTS "{COVERS_SCHEMA}".playlist_covers')
+        )
         await conn.run_sync(PlaylistCover.__table__.create)
         for statement, params in _SEED:
             await conn.execute(text(statement), params)

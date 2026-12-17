@@ -103,7 +103,9 @@ class TestTheFirstTickWaitsOutTheGrace:
                 await asyncio.sleep(0.1)
                 assert ran == [], "a job ran before the app had a chance to serve"
                 await asyncio.sleep(0.5)
-                assert ran, "the jobs must still run — the grace delays, it does not cancel"
+                assert ran, (
+                    "the jobs must still run — the grace delays, it does not cancel"
+                )
                 assert min(ran) - started >= 0.3
             finally:
                 await scheduler.stop()

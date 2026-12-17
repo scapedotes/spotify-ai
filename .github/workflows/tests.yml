@@ -172,9 +172,23 @@ jobs:
       - run: uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
       - name: Install Chromium for Playwright
         run: uv run playwright install --with-deps chromium
+      - name: Bootstrap and migrate the service database
+        run: CI_TEST_DB_HOST=localhost source scripts/ci_test_env.sh
       # tests/e2e/conftest.py starts the app on :8765 itself and skips (with a
       # reason) when no browser can be found, so this job is honest either way.
-      - run: uv run pytest -q --tb=short tests/e2e
+      # Each module runs in its own process: Playwright's sync API cannot share
+      # a process with an asyncio loop, and conftest enforces one module per
+      # process (KI-028).
+      - name: Run e2e tests (one module per process)
+        run: |
+          # pytest tests/e2e must run one module per process (Playwright sync API)
+          status=0
+          for module in tests/e2e/test_*.py; do
+            echo "::group::$module"
+            uv run pytest -q --tb=short "tests/e2e/$(basename "$module")" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
 
   image-hygiene:
     runs-on: ubuntu-latest
