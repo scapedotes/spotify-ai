@@ -27,7 +27,7 @@ import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import suppress
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
@@ -66,6 +66,27 @@ class _RecallTelemetry:
 _RECALL_TELEMETRY: ContextVar[_RecallTelemetry | None] = ContextVar(
     "spotify_ai_recall_telemetry", default=None
 )
+
+#: Request-scoped switch for Hindsight mirroring on writes.  Chat preferences
+#: can disable Hindsight while still allowing the local Postgres memory store.
+_HINDSIGHT_MIRROR_ENABLED: ContextVar[bool] = ContextVar(
+    "spotify_ai_hindsight_mirror_enabled", default=True
+)
+
+
+def set_hindsight_mirroring_enabled(enabled: bool) -> Token[bool]:
+    """Enable/disable Hindsight mirroring for the current task/context."""
+    return _HINDSIGHT_MIRROR_ENABLED.set(bool(enabled))
+
+
+def reset_hindsight_mirroring_enabled(token: Token[bool]) -> None:
+    """Undo :func:`set_hindsight_mirroring_enabled`."""
+    _HINDSIGHT_MIRROR_ENABLED.reset(token)
+
+
+def hindsight_mirroring_enabled() -> bool:
+    """Whether writes in the current context should be mirrored to Hindsight."""
+    return _HINDSIGHT_MIRROR_ENABLED.get()
 
 
 def _encode_tag(**fields: Any) -> str:
@@ -185,6 +206,10 @@ class HindsightMemoryStore:
             sentiment_score=sentiment_score,
             mood_tag=mood_tag,
         )
+        if not hindsight_mirroring_enabled():
+            # Per-turn Hindsight switch is off: keep the local Postgres write
+            # but do not mirror/retain it in Hindsight.
+            return memory_id
         # Mirroring is best-effort: Postgres already holds the memory, so a
         # Hindsight hiccup must not fail the write — and it must not make the
         # owner wait for an extraction LLM either, so it runs as a background
@@ -513,6 +538,29 @@ class HindsightMemoryStore:
         return await self._local.recall_memories(
             session_id, query_text, top_k, threshold
         )
+
+    async def recall_hindsight_only(
+        self,
+        *,
+        session_id: str,
+        query_text: str,
+        top_k: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Recall from Hindsight alone — never falling back to Postgres."""
+        self._begin_recall_telemetry()
+        rows = await self._recall(query_text, top_k)
+        if not rows:
+            return []
+        filtered = [
+            dict(row)
+            for row in rows
+            if row.get("session_id") is None
+            or str(row.get("session_id")) == str(session_id)
+        ]
+        if not filtered:
+            self.last_recall_source = "postgres_fallback"
+            self.last_fallback_reason = "hindsight_session_mismatch"
+        return filtered
 
     async def recall_all(
         self, session_id: str, top_k: int = 5, threshold: float | None = None

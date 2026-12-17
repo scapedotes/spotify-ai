@@ -219,8 +219,47 @@ class MemoryInjector:
             )
         return kept
 
+    def _local_store(self) -> Any:
+        """Unwrap wrappers (Hindsight / remote) to the Postgres-backed store."""
+        store = self._store
+        seen: set[int] = set()
+        while id(store) not in seen:
+            seen.add(id(store))
+            attrs = getattr(store, "__dict__", {})
+            nxt = attrs.get("_local") or attrs.get("local")
+            if nxt is None or nxt is store:
+                break
+            store = nxt
+        return store
+
+    async def _recall_hindsight_only(
+        self, session_id: str, question: str, top_k: int
+    ) -> list[dict[str, Any]]:
+        """Recall from Hindsight alone, never falling back to Postgres."""
+        store = self._store
+        seen: set[int] = set()
+        while id(store) not in seen:
+            seen.add(id(store))
+            method = getattr(type(store), "recall_hindsight_only", None)
+            if callable(method):
+                return await getattr(store, "recall_hindsight_only")(
+                    session_id=session_id,
+                    query_text=question,
+                    top_k=top_k,
+                )
+            attrs = getattr(store, "__dict__", {})
+            nxt = attrs.get("local") or attrs.get("_local")
+            if nxt is None or nxt is store:
+                break
+            store = nxt
+        return []
+
     async def _recall_for_question(
-        self, session_id: str, question: str
+        self,
+        session_id: str,
+        question: str,
+        top_k: int = 5,
+        store: Any | None = None,
     ) -> list[dict[str, Any]]:
         """Recall memories for a real question — hybrid by default (F-5).
 
@@ -231,8 +270,9 @@ class MemoryInjector:
         another implementation) must keep working rather than lose the turn's
         memories.
         """
+        target = store if store is not None else self._store
         recall_hybrid: Any = (
-            getattr(self._store, "recall_hybrid", None)
+            getattr(target, "recall_hybrid", None)
             if self._retrieval == "hybrid"
             else None
         )
@@ -240,12 +280,12 @@ class MemoryInjector:
             return await recall_hybrid(
                 session_id=session_id,
                 query_text=question,
-                top_k=5,
+                top_k=top_k,
             )
-        return await self._store.recall_memories(
+        return await target.recall_memories(
             session_id=session_id,
             query_text=question,
-            top_k=5,
+            top_k=top_k,
             threshold=VECTOR_FLOOR,
         )
 
@@ -258,6 +298,9 @@ class MemoryInjector:
         mood_filter: list[str] | None = None,
         sentimental_only: bool = False,
         polarity_threshold: float | None = None,
+        top_k: int | None = None,
+        use_hindsight: bool = True,
+        use_local: bool = True,
     ) -> list[dict[str, Any]]:
         """Recall memories and prepend them to *context*.
 
@@ -280,6 +323,9 @@ class MemoryInjector:
                 retrieve only emotionally strong memories.
             polarity_threshold: Deviation from 0.5 neutral for
                 sentimental_only mode (default 0.3).
+            top_k: Maximum memories to recall (default 5; freshness fallback 3).
+            use_hindsight: When False, recall only from the local Postgres store.
+            use_local: When False, recall only from Hindsight (never Postgres).
 
         Returns:
             A new context list with a ``system`` message prepended
@@ -288,34 +334,64 @@ class MemoryInjector:
         # A fresh turn starts with no memories used: a previous turn's list must
         # never be read as this answer's provenance (A11).
         reset_used()
+        if not use_hindsight and not use_local:
+            return context
+        limit = max(1, int(top_k)) if top_k is not None else 5
+        fallback_limit = limit if top_k is not None else 3
+        local_store = self._local_store()
+        effective_store = local_store if not use_hindsight else self._store
+        hindsight_only = use_hindsight and not use_local
         try:
             if mood_filter:
-                memories = await self._store.recall_by_mood(
-                    session_id=session_id,
-                    mood_tags=mood_filter,
-                    top_k=5,
-                )
+                if hindsight_only:
+                    memories = await self._recall_hindsight_only(
+                        session_id,
+                        " ".join(str(tag) for tag in mood_filter),
+                        limit,
+                    )
+                else:
+                    memories = await effective_store.recall_by_mood(
+                        session_id=session_id,
+                        mood_tags=mood_filter,
+                        top_k=limit,
+                    )
             elif sentimental_only:
-                memories = await self._store.recall_sentimental(
-                    session_id=session_id,
-                    top_k=5,
-                    polarity_threshold=polarity_threshold or 0.3,
-                )
+                if hindsight_only:
+                    memories = await self._recall_hindsight_only(
+                        session_id, question, limit
+                    )
+                else:
+                    memories = await effective_store.recall_sentimental(
+                        session_id=session_id,
+                        top_k=limit,
+                        polarity_threshold=polarity_threshold or 0.3,
+                    )
             elif (question.strip() and not self._is_trivial(question)) or always_inject:
-                memories = await self._recall_for_question(session_id, question)
-                if not memories:
+                if hindsight_only:
+                    memories = await self._recall_hindsight_only(
+                        session_id, question, limit
+                    )
+                else:
+                    memories = await self._recall_for_question(
+                        session_id, question, top_k=limit, store=effective_store
+                    )
+                if not memories and use_local:
                     logger.debug(
                         "No matching memories for session %s, trying freshness",
                         session_id,
                     )
-                    memories = await self._store.recall_all(
+                    memories = await local_store.recall_all(
                         session_id=session_id,
-                        top_k=3,
+                        top_k=fallback_limit,
                     )
             else:
-                memories = await self._store.recall_all(
-                    session_id=session_id,
-                    top_k=3,
+                memories = (
+                    await local_store.recall_all(
+                        session_id=session_id,
+                        top_k=fallback_limit,
+                    )
+                    if use_local
+                    else []
                 )
         except Exception:
             logger.exception("Memory recall failed for session %s", session_id)

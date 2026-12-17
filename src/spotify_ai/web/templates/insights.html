@@ -551,7 +551,7 @@
 <!-- =================================================================== -->
 <style>
   .ij-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
-  .ij-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; font-size: .78rem; }
+  .ij-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; font-size: var(--font-size-xs); }
   .ij-month { color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .ij-stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--bg-input); }
   .ij-stack > span { display: block; height: 100%; }
@@ -559,7 +559,7 @@
   .ij-mood-calm { background: #4aa3df; }
   .ij-mood-intense { background: #e0562f; }
   .ij-mood-melancholy { background: #6c5ce7; }
-  .ij-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: .72rem; color: var(--text-secondary); margin: 10px 0 14px; }
+  .ij-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--font-size-xs); color: var(--text-secondary); margin: 10px 0 14px; }
   .ij-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
   .ij-legend .happy::before { background: #f6c445; }
   .ij-legend .calm::before { background: #4aa3df; }
@@ -568,7 +568,7 @@
   .ij-stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; }
   .ij-stat:last-child { border-bottom: none; }
   .ij-stat b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
-  .ij-sessions-heading { margin: 12px 0 6px; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .ij-sessions-heading { margin: 12px 0 6px; font-size: var(--font-size-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
   .ij-session-link { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: .84rem; color: var(--text-secondary); text-decoration: none; }
   .ij-session-link:last-child { border-bottom: none; }
   .ij-session-link:hover { color: var(--accent); }
