@@ -34,6 +34,12 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+@media (pointer: coarse) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
 ::selection {
   background: var(--color-accent-dim);
   color: var(--color-text);
@@ -79,10 +85,14 @@ body {
 
 /* ── Shell layout ─────────────────────────────────────────────────────── */
 
-/* Prevent horizontal layout wobble: enforce overflow-x: hidden and width: 100% */
-html,
+/* Prevent horizontal layout wobble without breaking position: sticky */
+html {
+  overflow-x: clip;
+  scroll-padding-top: calc(var(--header-height) + var(--space-md));
+}
+
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
@@ -164,8 +174,7 @@ body.has-mini-player .main-content {
 }
 
 .main-content > * {
-  animation: studio-rise var(--transition-spring, 360ms cubic-bezier(0.34, 1.56, 0.64, 1)) both;
-  will-change: transform, opacity;
+  animation: studio-rise var(--transition-spring, 360ms cubic-bezier(0.34, 1.56, 0.64, 1)) backwards;
 }
 
 /* Staggered list entrances using CSS custom property --i */
@@ -184,9 +193,8 @@ body.has-mini-player .main-content {
 [data-stagger] > *,
 .bento-grid > *,
 .ranked-list > li {
-  animation: studio-stagger-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: studio-stagger-in 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
-  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1100,7 +1108,7 @@ body.has-mini-player .main-content {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   letter-spacing: -0.01em;
-  line-height: var(--line-height-tight);
+  line-height: var(--line-height-normal);
   white-space: normal;
   overflow-wrap: break-word;
   hyphens: none;
@@ -1272,7 +1280,7 @@ body.has-mini-player .main-content {
   .main-content {
     margin-left: 0;
     padding: 0 var(--space-md)
-      calc(var(--tabbar-height) + var(--space-2xl) + env(safe-area-inset-bottom, 0));
+      calc(var(--tabbar-height) + var(--space-3xl) + env(safe-area-inset-bottom, 0));
   }
 
   /* Anti-clipping on mobile when mini-player is active */
@@ -1629,6 +1637,8 @@ body.is-chat-sheet-open .app-header-ask {
   background: var(--glass-bg-strong);
   border-right: var(--hairline) solid var(--glass-border);
   backdrop-filter: blur(var(--glass-blur));
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .sidebar-logo {
@@ -3705,4 +3715,130 @@ body:not([data-dev-mode="true"]) .dev-only-control {
   margin: 0 0 var(--space-sm);
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
+}
+
+/* ── Typography & scroll polish pass (2026-12-17) ────────────────────────── */
+
+h1,
+h2,
+h3,
+.page-title,
+.card-title {
+  text-wrap: balance;
+}
+
+p,
+.page-subtitle,
+.card-description,
+.mood-summary {
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}
+
+.page-subtitle,
+.card-description,
+.mood-summary,
+.page-shell > p,
+.card-body > p,
+.card > p,
+.ui-card p,
+.ui-stack > p,
+p.ui-text-muted {
+  max-width: 68ch;
+}
+
+/* Crisp separation when content scrolls underneath the sticky glass header. */
+.app-header {
+  transition:
+    box-shadow var(--transition),
+    border-color var(--transition),
+    background-color var(--transition);
+}
+
+.app-header.is-scrolled {
+  background: var(--glass-bg-strong);
+  border-bottom-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* Contain scroll chaining inside secondary scroll regions. */
+#events-log,
+.events-log,
+.table-scroll {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* Floating Back-to-Top affordance on long scrollable pages (never on /chat). */
+.scroll-top-btn {
+  position: fixed;
+  left: var(--space-md);
+  bottom: calc(var(--tabbar-height) + var(--space-md) + env(safe-area-inset-bottom, 0));
+  z-index: var(--z-sticky);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2xs);
+  min-inline-size: var(--tap-min);
+  min-block-size: var(--tap-min);
+  padding: 0 var(--space-sm);
+  border: var(--hairline) solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg-strong);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  cursor: pointer;
+  opacity: 0;
+  transform: translate3d(0, var(--space-xs), 0);
+  pointer-events: none;
+  transition:
+    opacity var(--transition),
+    transform var(--transition-ease-out),
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.scroll-top-btn.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.scroll-top-btn:hover,
+.scroll-top-btn:focus-visible {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+body:has(#mini-player:not([hidden])) .scroll-top-btn,
+body.has-active-player .scroll-top-btn,
+body.has-mini-player .scroll-top-btn {
+  bottom: calc(
+    var(--tabbar-height) + var(--mini-player-clearance) + var(--space-md) + env(safe-area-inset-bottom, 0)
+  );
+}
+
+@media (min-width: 768px) {
+  .scroll-top-btn {
+    left: auto;
+    right: var(--space-xl);
+    bottom: var(--space-xl);
+  }
+
+  body:has(#mini-player:not([hidden])) .scroll-top-btn,
+  body.has-active-player .scroll-top-btn,
+  body.has-mini-player .scroll-top-btn {
+    bottom: calc(var(--mini-player-clearance) + var(--space-xl));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-top-btn {
+    transition: opacity var(--transition);
+    transform: none;
+  }
 }

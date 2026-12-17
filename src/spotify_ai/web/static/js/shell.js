@@ -18,11 +18,50 @@
 
   const body = document.body;
   const SCROLL_DELTA = 12;
+  const SCROLL_HEADER_THRESHOLD = 8;
+  const SCROLL_TOP_THRESHOLD = 600;
   const IDLE_MS = 260;
   let lastY = window.scrollY;
   let ticking = false;
   let idleTimer = 0;
   let typing = false;
+  let scrollTopBtn = null;
+
+  const syncHeaderScrolled = (y) => {
+    const header = document.querySelector(".app-header");
+    if (header) {
+      header.classList.toggle("is-scrolled", y > SCROLL_HEADER_THRESHOLD);
+    }
+    if (scrollTopBtn) {
+      const show = y > SCROLL_TOP_THRESHOLD;
+      scrollTopBtn.classList.toggle("is-visible", show);
+      scrollTopBtn.tabIndex = show ? 0 : -1;
+      scrollTopBtn.setAttribute("aria-hidden", show ? "false" : "true");
+    }
+  };
+
+  const ensureScrollTopButton = () => {
+    if (document.body.getAttribute("data-chat-page") === "true" || document.querySelector(".chat-layout")) {
+      return;
+    }
+    if (scrollTopBtn && document.body.contains(scrollTopBtn)) {
+      return;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "scroll-top-btn";
+    btn.setAttribute("aria-label", "Back to top");
+    btn.setAttribute("aria-hidden", "true");
+    btn.tabIndex = -1;
+    btn.innerHTML = '<span aria-hidden="true">&#8593;</span><span>Top</span>';
+    btn.addEventListener("click", () => {
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+    });
+    document.body.appendChild(btn);
+    scrollTopBtn = btn;
+    syncHeaderScrolled(window.scrollY);
+  };
 
   const settle = () => {
     if (!typing) {
@@ -42,6 +81,7 @@
     const y = window.scrollY;
     const moved = y - lastY;
     ticking = false;
+    syncHeaderScrolled(y);
     if (Math.abs(moved) < SCROLL_DELTA) {
       return;
     }
@@ -427,6 +467,8 @@
     initDevMode();
     initSidebarCollapse();
     initQueryInfoHover();
+    ensureScrollTopButton();
+    syncHeaderScrolled(window.scrollY);
     markAll();
     scrollActiveSectionIntoView();
     attachPageAwareChatContext();

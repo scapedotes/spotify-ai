@@ -31,13 +31,13 @@
   .fy-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .fy-track { font-weight: 600; color: var(--text-primary); line-height: 1.25; }
   .fy-artist { color: var(--text-secondary); font-size: .85rem; }
-  .fy-lane { font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+  .fy-lane { font-size: var(--font-size-xs); text-transform: uppercase; letter-spacing: .04em; padding: var(--space-3xs) var(--space-xs); border-radius: var(--radius-full); white-space: nowrap; }
   .fy-lane-familiar { background: var(--accent-dim); color: var(--accent); border: 1px solid rgba(29, 185, 84, .35); }
   .fy-lane-fresh { background: rgba(243, 156, 18, .14); color: var(--warning); border: 1px solid rgba(243, 156, 18, .35); }
-  .fy-why { color: var(--text-secondary); font-size: .84rem; line-height: 1.4; margin: 0; }
+  .fy-why { color: var(--text-secondary); font-size: .84rem; line-height: 1.45; margin: 0; }
   .fy-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .fy-chip { font-size: .7rem; color: var(--text-secondary); background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 999px; padding: 2px 8px; }
-  .fy-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: .72rem; color: var(--text-muted); }
+  .fy-chip { font-size: var(--font-size-xs); color: var(--text-secondary); background: var(--bg-input); border: 1px solid var(--border-color); border-radius: var(--radius-full); padding: var(--space-3xs) var(--space-xs); }
+  .fy-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: var(--font-size-xs); color: var(--text-muted); }
   #for-you-controls.fy-meta {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -71,7 +71,7 @@
   .fy-bar { height: 4px; background: var(--bg-input); border-radius: 999px; overflow: hidden; }
   .fy-bar > span { display: block; height: 100%; background: var(--accent); }
   .fy-actions { display: flex; gap: 8px; margin-top: auto; flex-wrap: wrap; }
-  .fy-actions .btn { font-size: .78rem; padding: 5px 10px; }
+  .fy-actions .btn { font-size: var(--font-size-xs); padding: var(--space-2xs) var(--space-sm); }
 </style>
 <section class="dashboard-section">
   <div class="card">

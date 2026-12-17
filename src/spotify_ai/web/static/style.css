@@ -3008,7 +3008,7 @@ button {
 }
 
 .explore-filters-title {
-  font-size: 0.78rem;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   color: var(--text-secondary);
   text-transform: uppercase;
