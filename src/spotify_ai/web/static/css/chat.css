@@ -5730,6 +5730,14 @@ body[data-chat-page="true"] .chat-composer {
     padding: 0;
   }
 
+  body[data-chat-page="true"] .chat-debug-clear {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   body[data-chat-page="true"] .chat-messages {
     padding: 14px 2px 8px;
     gap: 16px;
