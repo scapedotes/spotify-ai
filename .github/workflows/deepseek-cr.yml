@@ -38,7 +38,8 @@ jobs:
 
       - name: Verify transitive setup-nu tag has not moved
         run: |
-          # v3.30 is an annotated tag: compare the peeled commit, not the tag object.
+          # v3.30 is an annotated tag: dereference to its commit SHA, which is
+          # the same value `actions/checkout` resolves when it fetches the tag.
           actual="$(git ls-remote https://github.com/hustcer/setup-nu 'refs/tags/v3.30^{}' | cut -f1)"
           expected="1b8faed9a8ff673c8ce0beae243e0b72d0787241"
           if [ "$actual" != "$expected" ]; then

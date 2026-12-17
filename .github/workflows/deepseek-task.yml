@@ -1,0 +1,193 @@
+name: DeepSeek Configured Task
+
+# Executes named DeepSeek tasks from .github/deepseek-tasks.yml via the local
+# OpenCode Go proxy (127.0.0.1:4141 -> deepseek-v4.1-flash).
+# Supports manual dispatch, /deepseek-task or @deepseek-task comments by repo
+# maintainers, and a weekly read-only health audit.
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Configured task profile from .github/deepseek-tasks.yml"
+        required: true
+        default: spotify-health-audit
+        type: choice
+        options:
+          - spotify-health-audit
+          - analytics-query-review
+          - ui-chat-review
+          - ci-test-triage
+          - docs-consistency
+          - custom
+      prompt:
+        description: "Optional extra focus (required when task=custom)"
+        required: false
+        default: ""
+        type: string
+      paths:
+        description: "Optional comma-separated extra file paths or globs"
+        required: false
+        default: ""
+        type: string
+      create_issue:
+        description: "Open a GitHub issue with the task report"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "Validate config and context assembly without calling the model"
+        required: false
+        default: false
+        type: boolean
+  issue_comment:
+    types: [created]
+  schedule:
+    # Weekly read-only Spotify AI backend health audit (Tuesdays 06:00 UTC)
+    - cron: "0 6 * * 2"
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: deepseek-task-${{ github.event_name }}-${{ github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  run-deepseek-task:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule'
+      || (github.event_name == 'issue_comment'
+          && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && (contains(github.event.comment.body, '/deepseek-task')
+              || contains(github.event.comment.body, '@deepseek-task')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository (trusted ref)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML for task registry parsing
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pyyaml
+
+      - name: Start OpenCode Go local proxy (127.0.0.1:4141)
+        if: ${{ !inputs.dry_run }}
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_MODEL: "deepseek-v4.1-flash"
+          OPENCODE_SESSION_ID: "ses_dstask_${{ github.run_id }}"
+          OPENCODE_PROXY_HOST: "127.0.0.1"
+          OPENCODE_PROXY_PORT: "4141"
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENCODE_API_KEY:-}" ]; then
+            echo "::error::OPENCODE_API_KEY secret is not configured"
+            exit 1
+          fi
+          nohup python3 .github/scripts/opencode_go_proxy.py > /tmp/opencode-go-proxy.log 2>&1 < /dev/null &
+          for _ in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:4141/health > /dev/null 2>&1; then
+              echo "OpenCode Go proxy is ready on 127.0.0.1:4141"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/opencode-go-proxy.log || true
+          exit 1
+
+      - name: Execute configured DeepSeek task
+        env:
+          DEEPSEEK_TASK_BASE_URL: "http://127.0.0.1:4141/v1"
+          DEEPSEEK_TASK_API_KEY: "local-proxy"
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TASK: ${{ inputs.task || 'spotify-health-audit' }}
+          INPUT_PROMPT: ${{ inputs.prompt || '' }}
+          INPUT_PATHS: ${{ inputs.paths || '' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+        run: |
+          set -euo pipefail
+          TASK_NAME="$INPUT_TASK"
+          EXTRA_PROMPT="$INPUT_PROMPT"
+
+          if [ "$EVENT_NAME" = "issue_comment" ]; then
+            # Parse optional task name after /deepseek-task or @deepseek-task
+            PARSED="$(python3 - <<'PY'
+          import os, re
+          body = os.environ.get("COMMENT_BODY", "").strip()
+          m = re.search(r'(?:/deepseek-task|@deepseek-task)\s*([a-z0-9-]+)?\s*(.*)', body, re.S)
+          valid = {"spotify-health-audit", "analytics-query-review", "ui-chat-review", "ci-test-triage", "docs-consistency", "custom"}
+          if not m:
+              print("spotify-health-audit\n")
+          else:
+              first = (m.group(1) or "").strip()
+              rest = (m.group(2) or "").strip()
+              if first in valid:
+                  print(f"{first}\n{rest}")
+              else:
+                  combined = f"{first} {rest}".strip()
+                  print(f"custom\n{combined or 'Audit the repository health and recent changes.'}")
+          PY
+          )"
+            TASK_NAME="$(printf '%s' "$PARSED" | head -n 1)"
+            EXTRA_PROMPT="$(printf '%s' "$PARSED" | tail -n +2)"
+          fi
+
+          CMD=(python3 .github/scripts/run_deepseek_task.py --task "$TASK_NAME" --output /tmp/deepseek-task-report.md)
+          if [ -n "$EXTRA_PROMPT" ]; then
+            CMD+=(--prompt "$EXTRA_PROMPT")
+          fi
+          if [ -n "$INPUT_PATHS" ]; then
+            CMD+=(--paths "$INPUT_PATHS")
+          fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            CMD+=(--dry-run)
+          fi
+
+          "${CMD[@]}"
+          if [ -f /tmp/deepseek-task-report.md ]; then
+            cat /tmp/deepseek-task-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Post report to issue or PR comment
+        if: github.event_name == 'issue_comment' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          {
+            cat /tmp/deepseek-task-report.md
+            echo ""
+            echo "> Powered by OpenCode Go \`deepseek-v4.1-flash\` · [Run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } > /tmp/comment-body.md
+          gh issue comment "$ISSUE_NUMBER" --body-file /tmp/comment-body.md
+
+      - name: Open report issue (optional)
+        if: github.event_name == 'workflow_dispatch' && inputs.create_issue && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TASK_NAME: ${{ inputs.task }}
+        run: |
+          set -euo pipefail
+          {
+            cat /tmp/deepseek-task-report.md
+            echo ""
+            echo "> Powered by OpenCode Go \`deepseek-v4.1-flash\` · [Run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } > /tmp/issue-body.md
+          gh issue create \
+            --title "[DeepSeek Task] ${TASK_NAME} (Run ${GITHUB_RUN_ID})" \
+            --body-file /tmp/issue-body.md

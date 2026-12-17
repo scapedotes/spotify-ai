@@ -1,0 +1,93 @@
+# Declarative DeepSeek Task Registry for Spotify AI Analytics
+# Executed by .github/scripts/run_deepseek_task.py via:
+#   - GitHub Actions: .github/workflows/deepseek-task.yml (local proxy 127.0.0.1:4141)
+#   - VS Code Tasks:  .vscode/tasks.json (local bridge 127.0.0.1:4097/opencode/v1)
+#   - Copilot Chat:   /deepseek-task (.github/prompts/deepseek-task.prompt.md)
+
+version: 1
+default_model: deepseek-v4.1-flash
+default_base_url: http://127.0.0.1:4141/v1
+default_max_tokens: 2400
+default_temperature: 0.2
+max_context_chars: 24000
+
+system_prompt: >
+  You are a senior staff engineer executing a configured DeepSeek task on the
+  Spotify AI Analytics repository (Python 3.14, FastAPI, PostgreSQL/pgvector,
+  SQLAlchemy 2.0, HTMX, uv). Ground every claim strictly in the provided
+  repository files. Cite exact file paths, group findings by severity
+  (Critical, Warning, Suggestion), and end with 3 concrete, minimal next steps.
+
+tasks:
+  spotify-health-audit:
+    description: Audit FastAPI app factory, health endpoints, DB session boundaries, and LLM client failover wiring.
+    model: deepseek-v4.1-flash
+    max_tokens: 1800
+    paths:
+      - src/spotify_ai/api/main.py
+      - src/spotify_ai/api/llm_routes.py
+      - src/spotify_ai/ai/client.py
+      - src/spotify_ai/db/session.py
+      - src/spotify_ai/config/settings.py
+    prompt: >
+      Audit the Spotify AI backend health, LLM client failover chain, DB session
+      lifecycle, and settings validation. Identify concrete reliability risks,
+      misconfigurations, or silent failure paths and propose minimal fixes.
+
+  analytics-query-review:
+    description: Review SQL queries, analytics service layer, schemas, and Hypothesis property test coverage.
+    model: deepseek-v4.1-flash
+    max_tokens: 1800
+    paths:
+      - src/spotify_ai/db/queries.py
+      - src/spotify_ai/analytics/service.py
+      - src/spotify_ai/analytics/schemas.py
+      - tests/test_queries_property.py
+    prompt: >
+      Review the Spotify AI analytics SQL queries, bind parameters, Pydantic
+      schemas, and property-based tests. Flag SQL injection risks, parameter
+      mismatches, vector dimension drift, or missing edge-case coverage.
+
+  ui-chat-review:
+    description: Audit chat routes, SSE streaming, and web dashboard/chat templates for UX and error-handling gaps.
+    model: deepseek-v4.1-flash
+    max_tokens: 1800
+    paths:
+      - src/spotify_ai/api/chat_routes.py
+      - src/spotify_ai/ai/router.py
+      - src/spotify_ai/web/templates/chat.html
+      - src/spotify_ai/web/templates/base.html
+    prompt: >
+      Review the chat API, intent router, SSE streaming path, and web templates
+      for error handling, responsiveness, XSS/escaping hygiene, and streaming
+      resilience.
+
+  ci-test-triage:
+    description: Audit GitHub Actions workflows, pinned actions, concurrency guards, and test configuration.
+    model: deepseek-v4.1-flash
+    max_tokens: 1800
+    paths:
+      - .github/workflows/tests.yml
+      - .github/workflows/opencode.yml
+      - .github/workflows/deepseek-cr.yml
+      - .github/workflows/deepseek-harness.yml
+      - .github/workflows/deepseek-task.yml
+      - pyproject.toml
+    prompt: >
+      Audit the CI workflows and project test configuration. Check action pins,
+      concurrency groups, secret isolation, pipefail usage, and likely causes of
+      flaky or failing checks.
+
+  docs-consistency:
+    description: Verify AGENTS.md/CLAUDE.md/GEMINI.md parity and env/architecture documentation against settings.py.
+    model: deepseek-v4.1-flash
+    max_tokens: 1600
+    paths:
+      - AGENTS.md
+      - README.md
+      - .env.example
+      - src/spotify_ai/config/settings.py
+    prompt: >
+      Compare documented environment variables, CLI commands, and architecture
+      claims against settings.py and .env.example. List any drift or outdated
+      references with exact line-level fixes.
