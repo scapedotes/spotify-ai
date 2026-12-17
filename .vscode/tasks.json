@@ -1,0 +1,107 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "DeepSeek: List Configured Tasks",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --list",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek: Spotify Health Audit",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task spotify-health-audit",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek: Analytics Query Review",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task analytics-query-review",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek: UI & Chat Review",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task ui-chat-review",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek: CI & Test Triage",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task ci-test-triage",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek: Custom Task Prompt",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task custom --prompt \"${input:deepseekTaskPrompt}\"",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek: Dry-Run Validate Config",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task spotify-health-audit --dry-run",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "deepseekTaskPrompt",
+      "type": "promptString",
+      "description": "Custom DeepSeek task prompt to execute against the Spotify AI repo"
+    }
+  ]
+}
