@@ -2,8 +2,9 @@
 name: "AW: DeepSeek v4.1 PR Review"
 description: "GitHub Agentic Workflow (Copilot BYOK -> OpenCode Go DeepSeek v4.1 Flash) using code-reviewer custom agent."
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  # Manual until this workflow lands on the default branch: gh-aw's activation
+  # job checks out the base SHA, where a newly added aw-review.md does not exist
+  # yet. Re-add pull_request after merge.
   workflow_dispatch:
     inputs:
       pr_number:
@@ -65,7 +66,6 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
-  threat-detection: false
   add-comment:
     target: "*"
     hide-older-comments: true

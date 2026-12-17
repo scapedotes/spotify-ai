@@ -1,9 +1,11 @@
 name: DeepSeek CR (Marketplace -> OpenCode Go v4.1)
 
-# GitHub Marketplace Action: DeepSeek CR (hustcer/deepseek-review@v1)
+# GitHub Marketplace Action: DeepSeek CR (hustcer/deepseek-review pinned SHA)
 # API replaced with OpenCode Go deepseek-v4.1-flash via local x-opencode-session proxy.
+# pull_request_target + trusted base checkout: a PR branch must never run its
+# own proxy script with the secret in scope.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created]
@@ -20,17 +22,28 @@ concurrency:
 jobs:
   deepseek-cr:
     if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft)
       || (github.event_name == 'issue_comment'
           && github.event.issue.pull_request
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
           && contains(github.event.comment.body, '@deepseek'))
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted base or default branch only
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 1
           persist-credentials: false
+
+      - name: Verify transitive setup-nu tag has not moved
+        run: |
+          actual="$(git ls-remote https://github.com/hustcer/setup-nu refs/tags/v3.30 | cut -f1)"
+          expected="1b8faed9a8ff673c8ce0beae243e0b72d0787241"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::hustcer/setup-nu@v3.30 moved from $expected to $actual"
+            exit 1
+          fi
 
       - name: Start OpenCode Go API proxy (replaces api.deepseek.com)
         env:
@@ -52,7 +65,9 @@ jobs:
           exit 1
 
       - name: DeepSeek CR (via OpenCode Go deepseek-v4.1-flash)
-        uses: hustcer/deepseek-review@v1
+        # v1 tag resolved to this immutable commit; transitive hustcer/setup-nu@v3.30
+        # is checked by the preflight step above.
+        uses: hustcer/deepseek-review@15a228bf15e01ef1f4d195eab4febbd7809dd2ed
         with:
           chat-token: ${{ secrets.OPENCODE_API_KEY }}
           base-url: http://127.0.0.1:4141/v1

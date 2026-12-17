@@ -6,10 +6,9 @@ name: OpenCode DeepSeek v4.1 Variants
 #   - coding: scoped autonomous coding & draft PR creation using .github/agents/auto-coder.agent.md
 #   - respond: PR review / issue comment replies triggered by /oc or /opencode
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review_comment:
-    types: [created]
+  # Manual/dispatch-only for review: the pre-existing opencode.yml already
+  # reviews every PR and answers /oc and /opencode review-comment mentions.
+  # Analysis and coding stay on explicit /oc issue comments and dispatch.
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -37,11 +36,7 @@ concurrency:
 
 jobs:
   review:
-    if: >-
-      (github.event_name == 'pull_request'
-        && !github.event.pull_request.draft
-        && github.event.pull_request.user.type != 'Bot')
-      || (github.event_name == 'workflow_dispatch' && inputs.variant == 'review')
+    if: github.event_name == 'workflow_dispatch' && inputs.variant == 'review'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -225,41 +220,3 @@ jobs:
           else
             echo "No file modifications produced by coding run." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  respond:
-    if: >-
-      github.event_name == 'pull_request_review_comment'
-      && github.event.comment.user.type != 'Bot'
-      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-      && (contains(github.event.comment.body, '/oc') || contains(github.event.comment.body, '/opencode'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-
-      - name: Install @opencode/cli
-        run: npm install -g @opencode/cli@2.5.1 && opencode --version
-
-      - name: Reply to PR review comment (opencode-go/deepseek-v4.1-flash)
-        env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          COMMENT_BODY: ${{ github.event.comment.body }}
-          FILE_PATH: ${{ github.event.comment.path || '' }}
-        run: |
-          opencode run --standalone --auto --archived --model opencode-go/deepseek-v4.1-flash -- "Respond concisely to this PR review comment on file '${FILE_PATH}' in ${GITHUB_REPOSITORY}:
-          ${COMMENT_BODY}" | tee /tmp/opencode-reply.md
-          gh pr comment "$PR_NUMBER" --body-file /tmp/opencode-reply.md

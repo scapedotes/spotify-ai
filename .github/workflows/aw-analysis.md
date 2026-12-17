@@ -63,7 +63,6 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
-  threat-detection: false
   create-issue:
     title-prefix: "[AW Analysis] "
     labels: [automation, analysis]

@@ -1,9 +1,10 @@
 name: DeepSeek Harness (Marketplace -> OpenCode Go v4.1)
 
-# GitHub Marketplace Action: DeepSeek Harness for GitHub (Lixiaoyiao/DSH-action@v0.13.0)
+# GitHub Marketplace Action: DeepSeek Harness for GitHub (Lixiaoyiao/DSH-action pinned SHA)
 # API replaced with OpenCode Go deepseek-v4.1-flash via local x-opencode-session proxy.
+# PR-targeted runs check out only the trusted base SHA and never execute PR code.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created]
@@ -37,15 +38,17 @@ jobs:
   dsh:
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || (github.event_name == 'pull_request_target' && !github.event.pull_request.draft)
       || (github.event_name == 'issue_comment'
           && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
           && contains(github.event.comment.body, '@dsh'))
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted base or default branch only
         uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -69,11 +72,20 @@ jobs:
           exit 1
 
       - name: Run DeepSeek Harness for GitHub (via OpenCode Go deepseek-v4.1-flash)
-        uses: Lixiaoyiao/DSH-action@v0.13.0
+        # v0.13.0 resolved to this immutable commit.
+        uses: Lixiaoyiao/DSH-action@497af93119203ca22af4f96f8fe89b3345ad665c
         with:
           deepseek-api-key: ${{ secrets.OPENCODE_API_KEY }}
           base-url: http://127.0.0.1:4141
+          # Keep web-search/web-fetch traffic on the local proxy too; otherwise
+          # the OpenCode key would be sent to api.deepseek.com by default.
+          web-search-base-url: http://127.0.0.1:4141/anthropic/v1
           model: deepseek-v4.1-flash
+          dsh-version: 0.2.1-rc.2
+          isolation: docker
+          permission-profile: strict
+          allow-write: "false"
+          natural-language-write: "false"
           command: ${{ github.event_name == 'workflow_dispatch' && inputs.command || 'auto' }}
           prompt: ${{ github.event_name == 'workflow_dispatch' && inputs.prompt || '' }}
           diagnostics: basic

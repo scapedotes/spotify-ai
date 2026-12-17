@@ -10,6 +10,7 @@ on:
         type: string
   issues:
     types: [labeled]
+if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'aw-code'
 concurrency:
   job-discriminator: "${{ github.run_id }}"
 permissions:
@@ -61,7 +62,6 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
-  threat-detection: false
   create-pull-request:
     title-prefix: "[AW Coding] "
     labels: [automation, coding]
