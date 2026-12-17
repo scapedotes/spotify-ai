@@ -175,7 +175,10 @@ class TestTrack2MotionMobileShellPWA:
     def test_studio_css_enforces_100dvh_and_overflow_guard(self) -> None:
         studio = (STATIC_DIR / "css" / "studio.css").read_text(encoding="utf-8")
         assert "min-height: 100dvh;" in studio
-        assert "overflow-x: hidden;" in studio
+        # overflow-x: clip keeps position: sticky working (hidden would create a
+        # scroll container and break the sticky header).
+        assert "overflow-x: clip;" in studio
+        assert "overflow-x: hidden;" not in studio
         assert "width: 100%;" in studio
 
     def test_studio_css_enforces_input_font_size_at_least_16px(self) -> None:

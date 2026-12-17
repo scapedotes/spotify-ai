@@ -469,17 +469,17 @@
 .discover-personal-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 14px; }
 .discover-personal-copy { margin: 6px 0 8px; color: var(--color-text-secondary); font-size: 13px; line-height: 1.55; max-width: 85ch; }
 .discover-taste-meta { display: flex; flex-wrap: wrap; gap: 6px; }
-.discover-taste-chip { font-size: 11px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--color-text-secondary); background: color-mix(in srgb, var(--color-bg) 66%, transparent); }
+.discover-taste-chip { font-size: var(--font-size-xs); padding: var(--space-2xs) var(--space-xs); border-radius: var(--radius-full); border: var(--hairline) solid var(--border-subtle); color: var(--color-text-secondary); background: color-mix(in srgb, var(--color-bg) 66%, transparent); }
 .discover-pick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .discover-pick-card { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 16px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--color-bg) 74%, transparent); color: inherit; text-decoration: none; min-height: 148px; transition: transform .16s ease, border-color .16s ease; }
 .discover-pick-card:hover { transform: translateY(-2px); border-color: var(--color-accent); }
-.discover-pick-top { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.discover-pick-top { display: flex; justify-content: space-between; gap: var(--space-xs); font-size: var(--font-size-xs); text-transform: uppercase; letter-spacing: .06em; }
 .discover-pick-lane { color: var(--color-accent); }
 .discover-pick-lane--familiar { color: var(--color-info); }
-.discover-pick-match { color: var(--color-text-secondary); }
-.discover-pick-track { font-size: 15px; line-height: 1.25; margin-top: 4px; }
+.discover-pick-match { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.discover-pick-track { font-size: 15px; line-height: 1.35; margin-top: 4px; }
 .discover-pick-artist { font-size: 13px; color: var(--color-text-secondary); }
-.discover-pick-reason { margin: 6px 0 0; font-size: 11px; line-height: 1.45; color: var(--color-text-secondary); }
+.discover-pick-reason { margin: 6px 0 0; font-size: var(--font-size-xs); line-height: 1.45; color: var(--color-text-secondary); }
 .discover-personal-empty { color: var(--color-text-secondary); font-size: var(--font-size-sm); margin: 0; }
 @media (min-width: 1280px) {
   .discover-pick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -497,7 +497,7 @@
 /* 2026-12-15 critic fixes: actions on picks, desktop graph height, wide screen cap */
 .discover-pick-link { display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; flex: 1 1 auto; min-width: 0; }
 .discover-pick-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.discover-pick-action { min-height: 36px; font-size: 12px; padding: 6px 10px; }
+.discover-pick-action { min-height: var(--tap-min); font-size: var(--font-size-xs); padding: var(--space-2xs) var(--space-sm); }
 @media (min-width: 901px) {
   .discover-pick-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 }

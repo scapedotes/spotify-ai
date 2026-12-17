@@ -1927,6 +1927,7 @@ body[data-chat-page="true"] .chat-messages {
   padding: var(--space-lg) var(--space-2xs) var(--space-md);
   gap: var(--space-lg);
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 .chat-msg {
@@ -1934,18 +1935,21 @@ body[data-chat-page="true"] .chat-messages {
 }
 
 .chat-msg.assistant {
-  max-width: min(100%, 64rem);
+  max-width: min(100%, 48rem);
 }
 
 .chat-msg-content {
   line-height: 1.68;
   font-size: 15px;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .chat-msg-content p,
 .chat-msg-content li {
   overflow-wrap: anywhere;
+  max-width: 68ch;
+  text-wrap: pretty;
 }
 
 .chat-messages::-webkit-scrollbar {
@@ -4022,13 +4026,13 @@ body[data-chat-page="true"] .chat-composer textarea {
 
 body[data-chat-page="true"] .chat-plus-btn,
 body[data-chat-page="true"] .chat-composer .chat-send-btn {
-  width: 38px;
-  height: 38px;
+  width: var(--tap-min);
+  height: var(--tap-min);
 }
 
 body[data-chat-page="true"] .chat-plus-btn {
-  min-width: 38px;
-  min-height: 38px;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
 }
 
 /* Rows the dock no longer needs: a second provider rail, telemetry pills,
@@ -4370,8 +4374,8 @@ body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-compo
   }
 
   body[data-chat-page="true"] .chat-followup-chip {
-    font-size: 13px;
-    min-height: 40px;
+    font-size: var(--font-size-xs);
+    min-height: var(--tap-min);
   }
 }
 /* 2026-12-15 AI Lab: memory / learning / prediction / pipeline cards */
