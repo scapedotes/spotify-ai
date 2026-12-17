@@ -254,6 +254,7 @@ def test_request_models_carry_required_and_optional_fields() -> None:
             "progress",
             "fallback_provider",
             "fallback_model",
+            "preferences",
         }
     )
 

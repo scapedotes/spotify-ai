@@ -5638,14 +5638,14 @@ body[data-chat-page="true"] .chat-composer {
   }
 
   body[data-chat-page="true"] .chat-home-link {
-    width: 26px;
-    height: 26px;
-    font-size: 14px;
+    width: var(--tap-min);
+    height: var(--tap-min);
+    font-size: 16px;
   }
 
   body[data-chat-page="true"] .chat-tab {
-    min-height: 28px;
-    padding: 4px 10px;
+    min-height: var(--tap-min);
+    padding: 4px 12px;
     font-size: 11.5px;
   }
 
@@ -5654,14 +5654,15 @@ body[data-chat-page="true"] .chat-composer {
   }
 
   body[data-chat-page="true"] .chat-tool-btn {
-    height: 28px;
-    min-height: 28px;
-    padding: 0 6px;
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+    padding: 0 8px;
     font-size: 10.5px;
   }
 
   body[data-chat-page="true"] .chat-tool-btn-icon {
-    width: 28px;
+    min-width: var(--tap-min);
+    width: var(--tap-min);
     padding: 0;
   }
 
@@ -5716,7 +5717,7 @@ body[data-chat-page="true"] .chat-composer {
 
   body[data-chat-page="true"] .chat-composer textarea,
   body[data-chat-page="true"] #chat-input {
-    min-height: 40px;
+    min-height: var(--tap-min);
     padding: 8px 0;
     font-size: 16px;
   }
@@ -5756,7 +5757,7 @@ body[data-chat-page="true"] .chat-composer {
   body[data-chat-page="true"] .chat-config-select {
     width: auto;
     max-width: 14rem;
-    min-height: 30px;
+    min-height: var(--tap-min);
     font-size: 11.5px;
   }
 

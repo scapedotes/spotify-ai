@@ -63,7 +63,11 @@ from spotify_ai.ai.memory import (
     build_memory_store,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
-from spotify_ai.ai.memory.hindsight import HindsightMemoryStore
+from spotify_ai.ai.memory.hindsight import (
+    HindsightMemoryStore,
+    reset_hindsight_mirroring_enabled,
+    set_hindsight_mirroring_enabled,
+)
 from spotify_ai.ai.recommender import HybridRecommender
 from spotify_ai.ai.router import Router
 from spotify_ai.ai.sql_engine import (
@@ -585,12 +589,19 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     conversation.get_context_async(body.session_id, n_last=60)
                 )
                 injector = svc.memory_injector
-                if prefs.get("memory_enabled", True) or prefs.get(
-                    "hindsight_enabled", True
-                ):
+                use_local_memory = bool(prefs.get("memory_enabled", True))
+                use_hindsight_memory = bool(prefs.get("hindsight_enabled", True))
+                if use_local_memory or use_hindsight_memory:
                     try:
                         memory_prefix = await asyncio.wait_for(
-                            injector.inject(body.session_id, asking, []),
+                            injector.inject(
+                                body.session_id,
+                                asking,
+                                [],
+                                top_k=prefs.get("memory_top_k"),
+                                use_local=use_local_memory,
+                                use_hindsight=use_hindsight_memory,
+                            ),
                             timeout=2.0,
                         )
                     except TimeoutError:
@@ -921,9 +932,17 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     and prefs.get("memory_auto_save", True)
                 )
                 if memory_write_enabled:
-                    extract_task = asyncio.create_task(
-                        extractor.extract(body.session_id, body.question, answer)
+                    # Hindsight off must suppress Hindsight mirroring even while
+                    # the local Postgres memory store keeps learning.
+                    mirror_token = set_hindsight_mirroring_enabled(
+                        bool(prefs.get("hindsight_enabled", True))
                     )
+                    try:
+                        extract_task = asyncio.create_task(
+                            extractor.extract(body.session_id, body.question, answer)
+                        )
+                    finally:
+                        reset_hindsight_mirroring_enabled(mirror_token)
                     # Don't hold the completed answer hostage to the memory
                     # extractor's LLM round-trip: give it a short grace window so
                     # fast/local extractors still surface the "Saved N to Memory"

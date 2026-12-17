@@ -53,7 +53,7 @@
     The tooltip is a sibling of the chips so a hover on any chip can fill it
     without the text moving under the pointer.
   #}
-  <header class="chat-railbar" data-chat-role="railbar">
+  <div class="chat-railbar" data-chat-role="railbar">
     <div class="chat-railbar-row">
       <a class="chat-home-link" href="/" aria-label="Back to dashboard" title="Back to dashboard">←</a>
       <div class="chat-tabs" role="group" aria-label="Chat views">
@@ -142,7 +142,7 @@
          card script clones it per playlist the chat creates. #}
       {% include "partials/_playlist_card.html" %}
     </div>
-  </header>
+  </div>
 
   {# Verbose diagnostics: local, opt-in, and never part of the answer. #}
   <section class="chat-debug" data-chat-role="debug" aria-label="Verbose diagnostics" hidden>
@@ -674,13 +674,13 @@
     hidden
   >
     <div class="chat-suggestions-modal-panel">
-      <header class="chat-suggestions-modal-head">
+      <div class="chat-suggestions-modal-head">
         <div>
           <h2>Suggested prompts</h2>
           <p class="ui-text-muted" data-chat-role="suggestions-modal-note">Freshly derived from your listening, memories and current thread.</p>
         </div>
         <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="suggestions-modal-close">Close</button>
-      </header>
+      </div>
       <div class="chat-suggestions-modal-insights" data-chat-role="suggestions-modal-insights"></div>
       <div class="chat-suggestions-modal-section" data-chat-role="suggestions-modal-heavy">
         <h3>Heavy prompts</h3>
