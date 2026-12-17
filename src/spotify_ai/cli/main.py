@@ -192,8 +192,10 @@ def build_parser() -> argparse.ArgumentParser:
             "vibe-backfill",
             "digest",
             "discover",
+            "drift-notify",
             "cost",
             "memory-rebuild",
+            "memory-synthesis",
             "archive",
         ],
         help="Which learning job to run once",
@@ -290,6 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Say what would be retired without retiring it",
     )
+
+    mute = sub.add_parser("drift-mute", help="Mute or unmute drift notifications")
+    mute.add_argument("state", choices=("on", "off", "status"))
 
     return parser
 
@@ -597,6 +602,25 @@ def _handle_recommend(args: argparse.Namespace) -> None:
         if reason:
             print(f"     {reason}")
         print()
+
+
+def _handle_drift_mute(args: argparse.Namespace) -> int:
+    from spotify_ai.db.session import async_session_factory
+    from spotify_ai.services.insight_alerts import read_muted, set_muted
+
+    async def _run() -> bool:
+        async with async_session_factory() as session:
+            if args.state != "status":
+                await set_muted(session, args.state == "on")
+                await session.commit()
+            return await read_muted(session)
+
+    try:
+        print("Drift notifications: " + ("muted" if asyncio.run(_run()) else "on"))
+        return 0
+    except Exception as exc:  # noqa: BLE001 — CLI must fail loudly on DB errors
+        print(f"drift-mute failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
 
 
 def _handle_job(args: argparse.Namespace) -> int:
@@ -1007,6 +1031,8 @@ def main(argv: list[str] | None = None) -> None:
         if code != 0:
             sys.exit(code)
         return
+    elif args.command == "drift-mute":
+        sys.exit(_handle_drift_mute(args))
     else:
         parser.print_help()
         sys.exit(1)

@@ -1021,6 +1021,10 @@ class LibraryPlaylist(BaseModel):
     ownership: Ownership = Field(
         default="owned", description="Whether the account owns or follows it"
     )
+    image_url: str | None = Field(
+        default=None,
+        description="Available Spotify artwork URL when the source provides one",
+    )
 
 
 class LibraryCounts(BaseModel):
@@ -1203,6 +1207,10 @@ class PlaylistDetail(BaseModel):
         description=(
             "Tracks matching the applied D-4 filters, or None when none are applied"
         ),
+    )
+    image_url: str | None = Field(
+        default=None,
+        description="Available Spotify artwork URL when the source provides one",
     )
 
     @property

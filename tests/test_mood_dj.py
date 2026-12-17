@@ -939,7 +939,9 @@ class TestLiveDatabase:
             return True
 
         try:
-            asyncio.run(probe())
+            from tests.conftest import run_live
+
+            run_live(probe())
         except (SQLAlchemyError, OSError) as exc:  # pragma: no cover - offline host
             pytest.skip(f"the campaign's database is unreachable: {exc}")
 

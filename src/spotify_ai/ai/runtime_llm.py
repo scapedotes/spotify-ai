@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from spotify_ai.ai.chat_preferences import preference_prompt
 from spotify_ai.config.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -79,9 +80,20 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "key_env": "OPENCODE_GO_API_KEY",
         "key_env_aliases": ("OPENCODE_API_KEY",),
         "needs_key": True,
-        "note": "OpenCode Go router (DeepSeek, GLM, and others).",
+        "note": "OpenCode Go router (DeepSeek V4.1, GLM 5.3, MiMo, Kimi, Qwen).",
         # The OpenCode Go console requires a session header on every chat call
         # (MissingSessionID otherwise); the agent uses the same header.
+        "default_headers": {"x-opencode-session": "spotify-ai-chat"},
+    },
+    "opencode": {
+        "label": "OpenCode Zen",
+        "kind": "openai_compatible",
+        "default_base_url": "https://opencode.ai/zen/v1",
+        "default_model": "deepseek-v4.1-flash-free",
+        "key_env": "OPENCODE_API_KEY",
+        "key_env_aliases": ("OPENCODE_ZEN_API_KEY", "OPENCODE_GO_API_KEY"),
+        "needs_key": True,
+        "note": "OpenCode Zen / Console curated models.",
         "default_headers": {"x-opencode-session": "spotify-ai-chat"},
     },
     "litellm": {
@@ -550,6 +562,7 @@ _EFFORT_PROMPTS: dict[str, str] = {
     "fast": "Answer as concisely as accuracy allows.",
     "balanced": "",
     "deep": "Think through the evidence carefully before answering; check edge cases and explain the reasoning briefly.",
+    "max": "Use maximum reasoning depth: compare several alternatives, verify every factual claim, and surface the strongest evidence before answering.",
 }
 
 
@@ -559,6 +572,7 @@ def generation_from_request(
     max_tokens: int | None = None,
     reasoning_effort: str = "",
     persona: str = "",
+    preferences: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Build the ContextVar payload from a chat request's generation controls."""
     effort = (reasoning_effort or "").strip().lower()
@@ -567,7 +581,13 @@ def generation_from_request(
     persona_key = (persona or "").strip().lower()
     persona_prompt = PERSONA_PROMPTS.get(persona_key, "")
     effort_prompt = _EFFORT_PROMPTS.get(effort, "")
-    extra = "\n".join(part for part in (persona_prompt, effort_prompt) if part) or None
+    pref_prompt = (
+        preference_prompt(preferences) if isinstance(preferences, dict) else ""
+    )
+    extra = (
+        "\n".join(part for part in (persona_prompt, effort_prompt, pref_prompt) if part)
+        or None
+    )
     if temperature is None and max_tokens is None and extra is None:
         return None
     return {

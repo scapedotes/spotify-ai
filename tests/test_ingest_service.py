@@ -98,7 +98,7 @@ class TestSourceIntervals:
             "artist_genres": 21600,
             # E-6's release rail, whose key and interval are the releases
             # module's own constants (``releases.SOURCE_INTERVAL_SECONDS``).
-            "new_releases": 21600,
+            "new_releases": 86400,
         }
 
     def test_every_category_names_a_run(self):
@@ -329,6 +329,33 @@ class TestGet:
         ]
         assert not any("playlist_tracks" in sql for sql in executed)
 
+    def test_quota_exceeded_raises_immediately_without_retry(self):
+        from spotify_ai.services.spotify_rate_limit import (
+            is_quota_blocked,
+            reset_rate_limit_state,
+        )
+
+        reset_rate_limit_state()
+        try:
+            client: Any = FakeClient(
+                [
+                    FakeResponse(
+                        {"error": {"status": 429, "reason": "QUOTA_EXCEEDED"}},
+                        status_code=429,
+                        headers={"Retry-After": "7200"},
+                    ),
+                    FakeResponse({"never": "reached"}),
+                ]
+            )
+            with pytest.raises(RuntimeError) as excinfo:
+                SpotifyIngestService._get(client, "https://x/y", "tok")
+            assert "QUOTA_EXCEEDED" in str(excinfo.value)
+            assert "retry_after=" in str(excinfo.value)
+            assert len(client.calls) == 1, "quota errors must never be retried"
+            assert is_quota_blocked() > 0
+        finally:
+            reset_rate_limit_state()
+
     def test_retries_on_502_and_transport_error(self, monkeypatch):
         import httpx
 
@@ -465,3 +492,136 @@ class TestDueSelection:
         )
         due = SpotifyIngestService.due_sources(db, now=now)
         assert "playlists" not in due
+
+    def test_rate_limited_failure_waits_full_interval_not_5_minutes(self):
+        from unittest.mock import MagicMock
+        from spotify_ai.db.models import SyncState
+
+        now = datetime.now(UTC)
+        row = SyncState(
+            source="playlists",
+            last_run_at=now - timedelta(seconds=600),
+            last_status="error",
+            details={"root_cause": "rate_limited"},
+        )
+        db = MagicMock()
+        db.get.side_effect = lambda model, src: row if src == "playlists" else None
+        assert "playlists" not in SpotifyIngestService.due_sources(db, now=now)
+
+    def test_per_source_quota_block_skips_only_blocked_source(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from spotify_ai.db.models import SyncState
+
+        now = datetime.now(UTC)
+        blocked = SyncState(
+            source="playlists",
+            last_run_at=now,
+            last_status="error",
+            last_error="quota",
+            details={
+                "quota_blocked_until": (now + timedelta(hours=1)).isoformat(),
+                "reason": "quota",
+                "root_cause": "quota_exceeded",
+            },
+        )
+        db = MagicMock()
+        db.get.side_effect = lambda model, src: blocked if src == "playlists" else None
+        monkeypatch.setattr(
+            SpotifyIngestService, "source_handlers", classmethod(lambda cls, db: {})
+        )
+        due = SpotifyIngestService.due_sources(db, now=now)
+        assert "playlists" not in due
+        assert "recently_played" in due
+        outcome = SpotifyIngestService.run_due(db, now=now, force=True)
+        assert "playlists" not in outcome["ran"]
+        assert "recently_played" in outcome["ran"]
+
+
+class TestPlaylistSyncBudget:
+    def test_track_page_budget_stops_the_run_partial_and_keeps_snapshots(
+        self, monkeypatch
+    ):
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock
+
+        import spotify_ai.services.ingest_service as ingest_mod
+
+        monkeypatch.setattr(ingest_mod, "PLAYLIST_TRACK_PAGE_BUDGET", 2)
+        monkeypatch.setattr(
+            ingest_mod.httpx,
+            "Client",
+            lambda *args, **kwargs: nullcontext(MagicMock()),
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService, "token", classmethod(lambda cls, db: "tok")
+        )
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_paged",
+            lambda *args, **kwargs: [
+                {
+                    "id": "pl-big",
+                    "uri": "spotify:playlist:pl-big",
+                    "name": "Big",
+                    "snapshot_id": "snap-big",
+                    "tracks": {"total": 3},
+                },
+                {
+                    "id": "pl-next",
+                    "uri": "spotify:playlist:pl-next",
+                    "name": "Next",
+                    "snapshot_id": "snap-next",
+                    "tracks": {"total": 1},
+                },
+            ],
+        )
+        pages = []
+
+        def fake_get(client, url, token, params=None):
+            pages.append(params["offset"])
+            if params["offset"] == 0:
+                return {
+                    "items": [{"track": {"uri": "spotify:track:a"}}],
+                    "next": "page-2",
+                }
+            if params["offset"] == 1:
+                return {
+                    "items": [{"track": {"uri": "spotify:track:b"}}],
+                    "next": "page-3",
+                }
+            return {
+                "items": [{"track": {"uri": "spotify:track:c"}}],
+                "next": None,
+            }
+
+        monkeypatch.setattr(SpotifyIngestService, "_get", staticmethod(fake_get))
+        monkeypatch.setattr(
+            SpotifyIngestService,
+            "_resolve_track",
+            classmethod(lambda cls, db, track: None),
+        )
+        captured: dict = {}
+        original_finish = SpotifyIngestService._finish_state
+
+        def spy_finish(row, status, **kwargs):
+            captured.update(kwargs.get("details") or {})
+            return original_finish(row, status, **kwargs)
+
+        monkeypatch.setattr(
+            SpotifyIngestService, "_finish_state", staticmethod(spy_finish)
+        )
+        db = MagicMock()
+        db.get.return_value = None
+        db.execute.return_value.scalars.return_value = []
+        db.execute.return_value.scalar_one_or_none.return_value = None
+
+        result = SpotifyIngestService.sync_playlists(db)
+
+        assert result["status"] == "partial"
+        assert result["budget_exhausted"] is True
+        assert result["track_pages_fetched"] == 3
+        assert result["playlists"] == 1
+        assert len(pages) == 3
+        # The finished playlist kept its snapshot; the next run must not refetch it.
+        assert captured["playlist_snapshots"]["pl-big"] == "snap-big"
+        assert "pl-next" not in captured["playlist_snapshots"]

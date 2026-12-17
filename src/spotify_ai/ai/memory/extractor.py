@@ -200,8 +200,15 @@ async def extract_facts(
 
 def parse_facts(raw: str) -> list[dict[str, str]]:
     """The valid facts in an extraction response; ``[]`` when it is unusable."""
+    cleaned = (raw or "").strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if len(lines) >= 2:
+            cleaned = "\n".join(lines[1:])
+        if cleaned.rstrip().endswith("```"):
+            cleaned = cleaned.rstrip()[:-3]
     try:
-        memories = json.loads(raw.strip())
+        memories = json.loads(cleaned.strip())
     except json.JSONDecodeError:
         logger.warning("Memory extractor received malformed JSON: %.200s", raw)
         return []

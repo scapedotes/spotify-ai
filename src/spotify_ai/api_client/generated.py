@@ -9,7 +9,7 @@ never from a hand-written file.  ``scripts/generate_api_client.py --check``
 and ``tests/test_api_client.py`` fail while this module has drifted from the
 app: edit the generator (or regenerate), never this file.
 
-OpenAPI 3.1.0 · app version 0.1.0 · 117 paths · 126 operations
+OpenAPI 3.1.0 · app version 0.1.0 · 122 paths · 133 operations
 """
 
 from dataclasses import dataclass
@@ -69,13 +69,13 @@ class ChatQueryRequest(TypedDict):
     max_tokens: NotRequired[int | None]
     model: NotRequired[str]
     persona: NotRequired[str]
+    preferences: NotRequired[dict[str, Any] | None]
     progress: NotRequired[bool]
     provider: NotRequired[str]
     question: Required[str]
     reasoning_effort: NotRequired[str]
     session_id: NotRequired[str]
     show_sql: NotRequired[bool]
-    streaming: NotRequired[bool]
     temperature: NotRequired[float | None]
 
 
@@ -396,6 +396,18 @@ class SelectionRequest(TypedDict):
     provider: Required[str]
 
 
+class SimilarReasoningRequest(TypedDict):
+    """Body for POST /api/recommend/similar-reasoning."""
+
+    artist_name: NotRequired[str]
+    limit: NotRequired[int]
+    mood: NotRequired[str]
+    spotify_id: NotRequired[str | None]
+    spotify_uri: NotRequired[str | None]
+    track_id: NotRequired[int | None]
+    track_name: Required[str]
+
+
 class StoredTurn(TypedDict):
     """One persisted chat turn, as stored in ``chat_messages``. The durable store returns richer rows than the legacy in-memory shape, so this model accepts both: ``role``/``content`` for stored turns and the legacy ``question``/``answer``/``turn`` trio."""
 
@@ -672,6 +684,14 @@ class GetApiRecommendForYouQuery(TypedDict):
     session_id: NotRequired[str]
 
 
+class GetApiRecommendListeningSeedsQuery(TypedDict):
+    """Query parameters for ``GET /api/recommend/listening-seeds``."""
+
+    kind: NotRequired[str]
+    limit: NotRequired[int]
+    window: NotRequired[str]
+
+
 class GetApiSearchQuery(TypedDict):
     """Query parameters for ``GET /api/search``."""
 
@@ -691,6 +711,12 @@ class GetApiSpotifyCallbackQuery(TypedDict):
     code: Required[str]
     error: NotRequired[str | None]
     state: Required[str]
+
+
+class GetApiSpotifyConnectQuery(TypedDict):
+    """Query parameters for ``GET /api/spotify/connect``."""
+
+    next: NotRequired[str | None]
 
 
 class GetApiSpotifyConnectionQuery(TypedDict):
@@ -930,6 +956,30 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "chat",
         "Delete a chat session",
         "delete_chat_session_api_chat_sessions__session_id__delete",
+    ),
+    ApiOperation(
+        "DELETE",
+        "/api/chat/settings",
+        "delete_api_chat_settings",
+        "chat",
+        "Reset chatbox preferences to defaults",
+        "delete_chat_settings_api_chat_settings_delete",
+    ),
+    ApiOperation(
+        "GET",
+        "/api/chat/settings",
+        "get_api_chat_settings",
+        "chat",
+        "Read persisted chatbox preferences",
+        "get_chat_settings_api_chat_settings_get",
+    ),
+    ApiOperation(
+        "PUT",
+        "/api/chat/settings",
+        "put_api_chat_settings",
+        "chat",
+        "Update persisted chatbox preferences",
+        "put_chat_settings_api_chat_settings_put",
     ),
     ApiOperation(
         "GET",
@@ -1324,6 +1374,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "submit_quiz_api_quiz_submit_post",
     ),
     ApiOperation(
+        "GET",
+        "/api/recommend/discover-stats",
+        "get_api_recommend_discover_stats",
+        "recommend",
+        "Discover hub live listening and coverage stats",
+        "discover_stats_api_recommend_discover_stats_get",
+    ),
+    ApiOperation(
         "POST",
         "/api/recommend/dismiss",
         "post_api_recommend_dismiss",
@@ -1349,11 +1407,27 @@ OPERATIONS: tuple[ApiOperation, ...] = (
     ),
     ApiOperation(
         "GET",
+        "/api/recommend/listening-seeds",
+        "get_api_recommend_listening_seeds",
+        "recommend",
+        "Most-listened tracks or artists by time window",
+        "listening_seeds_api_recommend_listening_seeds_get",
+    ),
+    ApiOperation(
+        "GET",
         "/api/recommend/loop-state",
         "get_api_recommend_loop_state",
         "recommend",
         "How feedback currently bends the ranking",
         "loop_state_api_recommend_loop_state_get",
+    ),
+    ApiOperation(
+        "POST",
+        "/api/recommend/similar-reasoning",
+        "post_api_recommend_similar_reasoning",
+        "recommend",
+        "Heavy-reasoning LLM + Hindsight memory similar songs",
+        "similar_reasoning_api_recommend_similar_reasoning_post",
     ),
     ApiOperation(
         "GET",
@@ -1392,7 +1466,7 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "/api/spotify/connect",
         "get_api_spotify_connect",
         "spotify",
-        "Connect Spotify via the Appwrite broker",
+        "Connect Spotify via the Appwrite broker or PKCE",
         "spotify_connect_api_spotify_connect_get",
     ),
     ApiOperation(
@@ -1540,6 +1614,14 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "prompted_playlist_examples_api_spotify_playlists_prompt_examples_get",
     ),
     ApiOperation(
+        "POST",
+        "/api/spotify/playlists/sync-local/{playlist_id}",
+        "post_api_spotify_playlists_sync_local_playlist_id",
+        "spotify",
+        "Push a locally saved curated playlist to Spotify",
+        "sync_local_playlist_to_spotify_api_spotify_playlists_sync_local__playlist_id__post",
+    ),
+    ApiOperation(
         "GET",
         "/api/spotify/playlists/sync-status",
         "get_api_spotify_playlists_sync_status",
@@ -1585,7 +1667,7 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "get_api_spotify_refresh",
         "spotify",
         "Refresh the Spotify access token",
-        "",
+        "spotify_refresh_get",
     ),
     ApiOperation(
         "POST",
@@ -1593,7 +1675,7 @@ OPERATIONS: tuple[ApiOperation, ...] = (
         "post_api_spotify_refresh",
         "spotify",
         "Refresh the Spotify access token",
-        "",
+        "spotify_refresh_post",
     ),
     ApiOperation(
         "GET",
@@ -1894,6 +1976,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/chat/sessions": ("get",),
     "/api/chat/sessions/stats": ("get",),
     "/api/chat/sessions/{session_id}": ("delete",),
+    "/api/chat/settings": ("delete", "get", "put"),
     "/api/chat/stream": ("get", "post"),
     "/api/chat/suggestions": ("get",),
     "/api/chat/thread": ("get",),
@@ -1938,10 +2021,13 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/quiz/export": ("post",),
     "/api/quiz/questions": ("get",),
     "/api/quiz/submit": ("post",),
+    "/api/recommend/discover-stats": ("get",),
     "/api/recommend/dismiss": ("post",),
     "/api/recommend/feedback": ("post",),
     "/api/recommend/for-you": ("get",),
+    "/api/recommend/listening-seeds": ("get",),
     "/api/recommend/loop-state": ("get",),
+    "/api/recommend/similar-reasoning": ("post",),
     "/api/search": ("get",),
     "/api/spotify/broker-status": ("get",),
     "/api/spotify/callback": ("get",),
@@ -1964,6 +2050,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "/api/spotify/playlists/mine": ("get",),
     "/api/spotify/playlists/prompt": ("post",),
     "/api/spotify/playlists/prompt/examples": ("get",),
+    "/api/spotify/playlists/sync-local/{playlist_id}": ("post",),
     "/api/spotify/playlists/sync-status": ("get",),
     "/api/spotify/playlists/trigger-sync": ("post",),
     "/api/spotify/playlists/{playlist_id}/refine": ("post",),
@@ -2117,6 +2204,18 @@ class Client:
             "/api/chat/sessions/{session_id}",
             path_params={"session_id": session_id},
         )
+
+    def delete_api_chat_settings(self) -> httpx.Response:
+        """``DELETE /api/chat/settings`` — Reset chatbox preferences to defaults"""
+        return self.request("DELETE", "/api/chat/settings")
+
+    def get_api_chat_settings(self) -> httpx.Response:
+        """``GET /api/chat/settings`` — Read persisted chatbox preferences"""
+        return self.request("GET", "/api/chat/settings")
+
+    def put_api_chat_settings(self) -> httpx.Response:
+        """``PUT /api/chat/settings`` — Update persisted chatbox preferences"""
+        return self.request("PUT", "/api/chat/settings")
 
     def get_api_chat_stream(self, *, params: GetApiChatStreamQuery) -> httpx.Response:
         """``GET /api/chat/stream`` — Chat Stream Get"""
@@ -2387,6 +2486,10 @@ class Client:
         """``POST /api/quiz/submit`` — Submit quiz choices & compute archetype"""
         return self.request("POST", "/api/quiz/submit", body=body)
 
+    def get_api_recommend_discover_stats(self) -> httpx.Response:
+        """``GET /api/recommend/discover-stats`` — Discover hub live listening and coverage stats"""
+        return self.request("GET", "/api/recommend/discover-stats")
+
     def post_api_recommend_dismiss(self, *, body: "DismissRequest") -> httpx.Response:
         """``POST /api/recommend/dismiss`` — Don't show me again"""
         return self.request("POST", "/api/recommend/dismiss", body=body)
@@ -2401,9 +2504,21 @@ class Client:
         """``GET /api/recommend/for-you`` — Taste-ranked picks with explanations"""
         return self.request("GET", "/api/recommend/for-you", params=params)
 
+    def get_api_recommend_listening_seeds(
+        self, *, params: GetApiRecommendListeningSeedsQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/recommend/listening-seeds`` — Most-listened tracks or artists by time window"""
+        return self.request("GET", "/api/recommend/listening-seeds", params=params)
+
     def get_api_recommend_loop_state(self) -> httpx.Response:
         """``GET /api/recommend/loop-state`` — How feedback currently bends the ranking"""
         return self.request("GET", "/api/recommend/loop-state")
+
+    def post_api_recommend_similar_reasoning(
+        self, *, body: "SimilarReasoningRequest"
+    ) -> httpx.Response:
+        """``POST /api/recommend/similar-reasoning`` — Heavy-reasoning LLM + Hindsight memory similar songs"""
+        return self.request("POST", "/api/recommend/similar-reasoning", body=body)
 
     def get_api_search(self, *, params: GetApiSearchQuery) -> httpx.Response:
         """``GET /api/search`` — Search tracks, artists, albums and playlists"""
@@ -2425,9 +2540,11 @@ class Client:
         """``GET /api/spotify/capabilities`` — Which affordances the measured scopes enable, and why not (A-11)"""
         return self.request("GET", "/api/spotify/capabilities")
 
-    def get_api_spotify_connect(self) -> httpx.Response:
-        """``GET /api/spotify/connect`` — Connect Spotify via the Appwrite broker"""
-        return self.request("GET", "/api/spotify/connect")
+    def get_api_spotify_connect(
+        self, *, params: GetApiSpotifyConnectQuery | None = None
+    ) -> httpx.Response:
+        """``GET /api/spotify/connect`` — Connect Spotify via the Appwrite broker or PKCE"""
+        return self.request("GET", "/api/spotify/connect", params=params)
 
     def get_api_spotify_connection(
         self, *, params: GetApiSpotifyConnectionQuery | None = None
@@ -2525,6 +2642,16 @@ class Client:
     def get_api_spotify_playlists_prompt_examples(self) -> httpx.Response:
         """``GET /api/spotify/playlists/prompt/examples`` — Prompted Playlist Examples"""
         return self.request("GET", "/api/spotify/playlists/prompt/examples")
+
+    def post_api_spotify_playlists_sync_local_playlist_id(
+        self, playlist_id: str
+    ) -> httpx.Response:
+        """``POST /api/spotify/playlists/sync-local/{playlist_id}`` — Push a locally saved curated playlist to Spotify"""
+        return self.request(
+            "POST",
+            "/api/spotify/playlists/sync-local/{playlist_id}",
+            path_params={"playlist_id": playlist_id},
+        )
 
     def get_api_spotify_playlists_sync_status(self) -> httpx.Response:
         """``GET /api/spotify/playlists/sync-status`` — Get scheduled auto-sync status"""
@@ -2824,6 +2951,7 @@ __all__ = [
     "RenamePlaylistRequest",
     "SearchResult",
     "SelectionRequest",
+    "SimilarReasoningRequest",
     "StoredTurn",
     "SurfaceContext",
     "SynthesizeRequest",
@@ -2856,9 +2984,11 @@ __all__ = [
     "GetApiMemoryQuery",
     "GetApiModelsQuery",
     "GetApiRecommendForYouQuery",
+    "GetApiRecommendListeningSeedsQuery",
     "GetApiSearchQuery",
     "GetApiSpotifyBrokerStatusQuery",
     "GetApiSpotifyCallbackQuery",
+    "GetApiSpotifyConnectQuery",
     "GetApiSpotifyConnectionQuery",
     "GetApiSpotifyLoginQuery",
     "GetApiSpotifyPlayerFeaturesQuery",

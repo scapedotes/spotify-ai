@@ -17,12 +17,12 @@
 
   /* ── Colour · surfaces ─────────────────────────────────────────────── */
   --color-surface: #121212;
-  --color-surface-raised: #181818;
-  --color-surface-card: #1e1e2e;
-  --color-surface-card-hover: #252538;
-  --color-surface-input: #2a2a3e;
-  --color-surface-sidebar: #0d0d14;
-  --color-surface-sidebar-hover: #1a1a2e;
+  --color-surface-raised: #171719;
+  --color-surface-card: #1b1b1f;
+  --color-surface-card-hover: #242429;
+  --color-surface-input: #202025;
+  --color-surface-sidebar: #0b0b0d;
+  --color-surface-sidebar-hover: #161619;
 
   /* ── Colour · text ─────────────────────────────────────────────────── */
   --color-text: #eeeeee;
@@ -55,9 +55,9 @@
   --color-purple: #a78bfa;
 
   /* ── Colour · borders (on dark surfaces) ───────────────────────────── */
-  --border-color: #2a2a3e;
-  --border-subtle: #1e1e2e;
-  --border-strong: #3a3a52;
+  --border-color: #2a2a30;
+  --border-subtle: #1e1e22;
+  --border-strong: #3b3b43;
 
   /* ── Type scale (1.200 minor-third-ish ratio; see --type-ratio) ────── */
   --type-ratio: 1.2;
@@ -70,9 +70,10 @@
   --font-size-2xl: 1.728rem;   /* 27.6px */
   --font-size-3xl: 2.074rem;   /* 33px  */
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
-    Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "SF Mono", "Fira Code", "Fira Mono", "Roboto Mono", monospace;
+  --font-sans: "Inter", "SF Pro Text", "Segoe UI Variable", "Segoe UI",
+    -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", "Fira Mono",
+    "Roboto Mono", ui-monospace, monospace;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
@@ -370,11 +371,12 @@ html[data-theme="light"] {
 :root,
 [data-theme="dark"] {
   /* Geometry */
-  --radius-xl: 20px;
-  --radius-2xl: 28px;
+  --radius-xl: 22px;
+  --radius-2xl: 30px;
   --header-height: 58px;
   --tabbar-height: 62px;
   --content-max: 1180px;
+  --layout-max-width: 1600px;
   --nav-float-inset: var(--space-sm);
 
   /* Glass — a raised surface, thinned so the page tint reads through it. */

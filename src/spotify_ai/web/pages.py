@@ -60,9 +60,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
-from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -77,8 +76,6 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.templating import Jinja2Templates
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,7 +87,6 @@ from spotify_ai.analytics.schemas import (
     LibraryGrid,
     PlaybackHistoryPage,
     TimeMachine,
-    TotalStats,
 )
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.api.ui_routes import CONFIDENCE_OPTIONS, PERIOD_WINDOWS
@@ -112,7 +108,7 @@ from spotify_ai.analytics.service import (
     anniversary_window,
     window_label,
 )
-from spotify_ai.caching import data_generation, invalidate_on_write
+from spotify_ai.caching import invalidate_on_write
 from spotify_ai.bulk_sync import engine as bulk_engine
 from spotify_ai.bulk_sync import ops as bulk_ops
 from spotify_ai.bulk_sync import preview as bulk_preview
@@ -147,7 +143,6 @@ from spotify_ai.writeback import ops as writeback_ops
 from spotify_ai.writeback.client import build_client as build_writeback_client
 from spotify_ai.services import job_runs
 from spotify_ai.services import releases as releases_surface
-from spotify_ai.services.chat_thread import owner_thread_id
 from spotify_ai.services.playlist_export import (
     ExportStorageError,
     export_playlist,
@@ -159,7 +154,6 @@ from spotify_ai.services.learning_journal import (
     parse_day,
 )
 from spotify_ai.services.period import PERIODS, parse_period, resolve_period
-from spotify_ai.services.playback import POLL_INTERVAL_SECONDS
 from spotify_ai.ai.memory.provenance import MEMORY_SIGNAL
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import (
@@ -167,9 +161,7 @@ from spotify_ai.db.models import (
     AppFeedback,
     ConversationMemory,
     LearningRun,
-    ListeningHistory,
     SyncState,
-    TasteProfile,
     UserPlaylist,
 )
 from spotify_ai.db.queries import (
@@ -255,9 +247,34 @@ from spotify_ai.web.covers import (
     cover_etag,
     cover_etag_for,
     cover_path,
+    cover_source,
     cover_svg,
+    spotify_artwork_url,
 )
-from spotify_ai.web.deep_links import TEMPLATE_GLOBALS
+from spotify_ai.web.onboarding_routes import (  # noqa: F401 - legacy re-exports
+    _FALLBACK_GENRE_WINDOW_DAYS,
+    _ONBOARDING_SOURCE,
+    _onboarding_context,
+    _onboarding_dismissed,
+    _onboarding_facts,
+    _record_onboarding_dismissed,
+    dismiss_onboarding,
+    page_onboarding,
+    router as onboarding_router,
+)
+from spotify_ai.web.rendering import (
+    _EMPTY_TOTAL_STATS,
+    _TEMPLATES_DIR,  # noqa: F401 - legacy template directory access for tests
+    ServiceDep,
+    _db_offline,
+    _discard_failed_read,
+    _jinja_env,
+    _render,
+    _safe,
+    _settings,
+    get_service,  # noqa: F401 - dependency override target for tests/callers
+    templates,  # noqa: F401 - legacy template environment access for tests/callers
+)
 from spotify_ai.web.year_review_export import (
     export_etag,
     render_year_export,
@@ -272,28 +289,6 @@ from spotify_ai.web.discovery import (
 )
 
 log = logging.getLogger(__name__)
-
-_TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
-
-# ``jinja2.ext.do`` is required: the chart partials build SVG path strings with
-# ``{% do parts.append(...) %}``. Starlette's Jinja2Templates no longer forwards
-# Environment options, so the environment is built here and handed over.
-_jinja_env = Environment(
-    loader=FileSystemLoader(str(_TEMPLATES_DIR)),
-    extensions=["jinja2.ext.do"],
-    autoescape=True,
-)
-# E-10 · the Spotify link shapes are built by ``web/deep_links.py`` and handed to
-# the environment, so no template spells a scheme or an origin itself.  The bare
-# ``Environment`` in ``tests/test_action_row.py`` registers the same dict, which
-# is what keeps both render paths on the same markup.
-_jinja_env.globals.update(TEMPLATE_GLOBALS)
-# F-3 · the now-playing strip's poll interval, stated once.  It is a Jinja
-# global rather than a per-render context key because two render paths need it
-# (the dashboard's card carries the ``hx-trigger``, and the fragment answers the
-# poll) and neither should be able to state a different number.
-_jinja_env.globals.setdefault("now_playing_poll", POLL_INTERVAL_SECONDS)
-templates = Jinja2Templates(env=_jinja_env)
 
 
 # ---------------------------------------------------------------------------
@@ -403,106 +398,20 @@ async def _profile_theme(request: Request, db: AsyncSession = Depends(get_db)) -
 
 
 router = APIRouter(tags=["pages"], dependencies=[Depends(_profile_theme)])
-
-_settings = Settings()
-
-_EMPTY_TOTAL_STATS = TotalStats(
-    total_plays=0,
-    total_hours=0.0,
-    timespan_years=0.0,
-    unique_artists=0,
-    unique_tracks=0,
-    avg_daily_plays=0.0,
-)
-
-
-def get_service(db: AsyncSession = Depends(get_db)) -> AnalyticsService:
-    """FastAPI dependency — the analytics service backing every page."""
-    return AnalyticsService(db, data_anchor_date=_settings.effective_data_anchor_date())
-
-
-ServiceDep = Depends(get_service)
+for _route in onboarding_router.routes:
+    router.add_api_route(
+        _route.path,
+        _route.endpoint,
+        methods=sorted(_route.methods or ()),
+        response_class=_route.response_class,
+        include_in_schema=_route.include_in_schema,
+        name=_route.name,
+    )
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _db_offline(request: Request) -> bool:
-    """Whether the lifespan probe failed to reach the database."""
-    return not getattr(request.app.state, "db_available", False)
-
-
-def _render(
-    request: Request,
-    template: str,
-    context: dict[str, Any] | None = None,
-    *,
-    status_code: int = 200,
-) -> HTMLResponse:
-    ctx = dict(context or {})
-    ctx.setdefault("db_offline", _db_offline(request))
-    # I-10 · every page states when *it* rendered and which data generation it
-    # is showing, so a stale number is labelled as one instead of being drawn as
-    # if it were live.  ``setdefault`` so a fragment that stamps its own (the
-    # stats-bar partial does) keeps that value.
-    rendered_at = datetime.now(UTC)
-    ctx.setdefault("refreshed_at", rendered_at.isoformat(timespec="seconds"))
-    ctx.setdefault("refreshed_display", rendered_at.strftime("%H:%M:%S"))
-    ctx.setdefault("data_generation", data_generation())
-    # B-7 · the owner's stored choice, when this request read one (the
-    # ``_profile_theme`` dependency above).  It is ``setdefault`` on purpose: a
-    # route that passes its own ``theme`` (the B-1 component gallery) keeps it,
-    # and base.html still lets an explicit ``?theme=`` outrank both.
-    stored_theme = getattr(request.state, "profile_theme", None)
-    if stored_theme is not None:
-        ctx.setdefault("theme", stored_theme)
-    # F-1 · the chat sheet is part of the shell, so every page has to say whose
-    # thread it opens on — the composer posts it as the session id.  Derived
-    # from the owner's identity and not from this request or this process
-    # (``services/chat_thread.py``), because a thread has to still be there
-    # after the process that started it is gone.  Without a configured session
-    # secret it is "default", which is what the page-shaped chat used before
-    # this item, so the turns already stored under that id stay reachable.
-    ctx.setdefault(
-        "chat_thread_id",
-        owner_thread_id(
-            getattr(request.app.state, "session_settings", None) or _settings
-        ),
-    )
-    # F-2 · and which surface that thread is being asked *about*.  The page
-    # decides (``ai/surface_context.py``): a route that has an entity to name
-    # passes a ``SurfaceContext``, and every other page leaves this ``None`` and
-    # renders no chip -- the sheet never carries a context in from anywhere but
-    # the document being rendered.
-    ctx.setdefault("chat_context", None)
-    return templates.TemplateResponse(request, template, ctx, status_code=status_code)
-
-
-async def _safe(
-    request: Request,
-    call: Callable[[], Awaitable[Any]],
-    fallback: Any,
-    *,
-    what: str,
-) -> Any:
-    """Run an analytics query, falling back to *fallback* on any failure.
-
-    A page must never 500 because one aggregate query timed out or the
-    database dropped: it renders with empty data and the degraded banner.
-
-    When the startup probe already failed (``db_available`` is False) the query
-    is skipped entirely rather than attempted and caught: there is no point
-    holding a request open on a database we know is unreachable.
-    """
-    if _db_offline(request):
-        return fallback
-    try:
-        return await call()
-    except Exception as exc:  # noqa: BLE001
-        log.warning("page query %s failed (%s) — rendering empty", what, exc)
-        return fallback
 
 
 async def _latest_digest(request: Request, db: AsyncSession) -> dict[str, Any] | None:
@@ -562,25 +471,6 @@ def _empty_insights() -> InsightsSummary:
         top_artists_all_time=[],
         top_tracks_all_time=[],
     )
-
-
-# ---------------------------------------------------------------------------
-# First-run onboarding (B-9)
-# ---------------------------------------------------------------------------
-
-#: ``sync_state.source`` under which the first-run dismissal is recorded.
-#:
-#: The dismissal is *server state*, not a cookie: a phone that has never opened
-#: the app must not be greeted by it either, and a redeploy must not bring it
-#: back.  ``sync_state`` is the app's existing server-side flag store — a
-#: ``source`` primary key plus a JSONB ``details`` payload — so the flag costs
-#: no migration and no new table (models and migrations are owned elsewhere);
-#: the row is bookkeeping, exactly like the ingest cursors sharing the table.
-_ONBOARDING_SOURCE = "onboarding"
-
-#: Genre window used when the history has no readable first play (empty or
-#: unreachable database).  Otherwise the window is derived from the data.
-_FALLBACK_GENRE_WINDOW_DAYS = 3650
 
 
 def _first_run_wired(request: Request) -> bool:
@@ -927,149 +817,12 @@ _jinja_env.globals["build_info"] = build_info
 _jinja_env.globals["library_href"] = library_href
 # ...and every card's cover through the one path builder (``web/covers.py``).
 _jinja_env.globals["cover_path"] = cover_path
+_jinja_env.globals["cover_source"] = cover_source
+_jinja_env.globals["spotify_artwork_url"] = spotify_artwork_url
 _jinja_env.filters["library_duration"] = library_duration
 _jinja_env.filters["track_duration"] = track_duration
 _jinja_env.filters["platform_label"] = platform_label
 _jinja_env.filters["source_label"] = source_label
-
-
-async def _discard_failed_read(db: AsyncSession) -> None:
-    """End a transaction that a failed statement left aborted.
-
-    Postgres refuses every statement on a connection until it is rolled back
-    (``InFailedSqlTransaction``), so a failed read here would otherwise poison the rest of the
-    request. Best effort: if the rollback itself fails, the caller still answers.
-    """
-    try:
-        await db.rollback()
-    except Exception as exc:  # noqa: BLE001
-        log.warning("could not roll back after a failed read: %s", exc)
-
-
-async def _onboarding_dismissed(request: Request, db: AsyncSession) -> bool:
-    """Whether the owner has already dismissed the first-run screen."""
-    if _db_offline(request):
-        return False
-    try:
-        stmt = select(SyncState.details).where(SyncState.source == _ONBOARDING_SOURCE)
-        details = (await db.execute(stmt)).scalar_one_or_none()
-    except Exception as exc:  # noqa: BLE001
-        # A read that FAILS is not a flag that is ABSENT, and the difference is user-visible
-        # (KI-026): treating a failure as "first run" redirects a returning owner to a screen they
-        # already dismissed. A failure therefore fails OPEN - the dashboard renders, which is what
-        # the app did before this gate existed and never contradicts a choice already made. The
-        # session is rolled back first, because the failed statement left it refusing every later
-        # statement in the same request.
-        await _discard_failed_read(db)
-        log.warning(
-            "onboarding flag unreadable (%s) - rendering the dashboard rather than claiming a "
-            "first run (KI-026)",
-            exc,
-        )
-        return True
-    return bool(details and details.get("dismissed"))
-
-
-async def _record_onboarding_dismissed(db: AsyncSession) -> None:
-    """Persist the dismissal server-side, idempotently."""
-    stmt = pg_insert(SyncState).values(
-        source=_ONBOARDING_SOURCE,
-        details={"dismissed": True, "dismissed_at": datetime.now(UTC).isoformat()},
-    )
-    stmt = stmt.on_conflict_do_update(
-        index_elements=[SyncState.source],
-        set_={"details": stmt.excluded.details},
-    )
-    await db.execute(stmt)
-    await db.commit()
-
-
-async def _onboarding_facts(request: Request, db: AsyncSession) -> dict[str, Any]:
-    """The facts only a live query can answer: span, memory size, taste model.
-
-    The play count and the genres come from :class:`AnalyticsService`; there is
-    no analytics method for the span, the memory count or the taste-model
-    version, so those three are read straight from their tables here — the
-    smallest query that answers the question, in the module that renders it.
-    """
-    facts: dict[str, Any] = {
-        "first_play": None,
-        "last_play": None,
-        "memory_count": None,
-        "taste_version": None,
-        "taste_confidence": None,
-        "taste_computed_at": None,
-    }
-    if _db_offline(request):
-        return facts
-    try:
-        span = (
-            await db.execute(
-                select(func.min(ListeningHistory.ts), func.max(ListeningHistory.ts))
-            )
-        ).one()
-        facts["first_play"], facts["last_play"] = span[0], span[1]
-        count = (
-            await db.execute(select(func.count()).select_from(ConversationMemory))
-        ).scalar()
-        facts["memory_count"] = int(count or 0)
-        profile = (
-            await db.execute(
-                select(
-                    TasteProfile.version,
-                    TasteProfile.confidence,
-                    TasteProfile.computed_at,
-                )
-                .order_by(TasteProfile.id.desc())
-                .limit(1)
-            )
-        ).one_or_none()
-        if profile is not None:
-            facts["taste_version"] = int(profile[0])
-            facts["taste_confidence"] = round(float(profile[1]), 3)
-            facts["taste_computed_at"] = profile[2]
-    except Exception as exc:  # noqa: BLE001
-        log.warning("onboarding facts query failed (%s) — rendering what is known", exc)
-    return facts
-
-
-async def _onboarding_context(
-    request: Request, service: AnalyticsService, db: AsyncSession
-) -> dict[str, Any]:
-    """Everything the first-run screen renders, all of it from a live query."""
-    stats = await _safe(
-        request,
-        service.total_stats,
-        _EMPTY_TOTAL_STATS,
-        what="onboarding_total_stats",
-    )
-    facts = await _onboarding_facts(request, db)
-    first_play = facts["first_play"]
-    # Ask for a genre window that actually covers the history: the fixed 30-day
-    # default would render a near-empty chart beside a decade of plays.
-    window = (
-        max((datetime.now(UTC).date() - first_play.date()).days + 1, 30)
-        if first_play is not None
-        else _FALLBACK_GENRE_WINDOW_DAYS
-    )
-    genres = await _safe(
-        request,
-        lambda: service.genre_distribution(period_days=window),
-        [],
-        what="onboarding_genres",
-    )
-    return {
-        "total_plays": stats.total_plays,
-        "total_hours": stats.total_hours,
-        "first_play": first_play,
-        "last_play": facts["last_play"],
-        "memory_count": facts["memory_count"],
-        "taste_version": facts["taste_version"],
-        "taste_confidence": facts["taste_confidence"],
-        "taste_computed_at": facts["taste_computed_at"],
-        "top_genres": list(genres)[:5],
-        "genre_window_days": window,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -4238,7 +3991,7 @@ async def _playlist_detail(
 )
 async def page_playlist(
     request: Request,
-    playlist_id: int,
+    playlist_id: str,
     service: AnalyticsService = ServiceDep,
     cursor: str | None = Query(None),
     limit: int = Query(
@@ -4268,6 +4021,24 @@ async def page_playlist(
     stable; the filter is carried on the "load more" request by
     ``partials/_playlist_rows.html``, built from the same resolved set.
     """
+    try:
+        numeric_id = int(playlist_id)
+    except ValueError:
+        row = None
+        try:
+            with sync_session_factory() as sdb:
+                row = sdb.execute(
+                    text(
+                        "SELECT id FROM user_playlists WHERE spotify_id = :sid LIMIT 1"
+                    ),
+                    {"sid": playlist_id},
+                ).first()
+        except Exception:  # noqa: BLE001
+            row = None
+        if row is None:
+            return RedirectResponse(url="/library", status_code=303)
+        return RedirectResponse(url=f"/playlist/{int(row[0])}", status_code=303)
+    playlist_id = numeric_id
     filters = resolve_track_filters(request.query_params)
     detail = await _playlist_detail(
         request, service, playlist_id, cursor, limit, filters
@@ -5530,37 +5301,3 @@ async def fragment_explore_chart(
             "filters": {"artist": artist, "genre": genre, "platform": platform},
         },
     )
-
-
-# ---------------------------------------------------------------------------
-# First-run onboarding (B-9)
-# ---------------------------------------------------------------------------
-
-
-@router.get("/onboarding", response_class=HTMLResponse, include_in_schema=False)
-async def page_onboarding(
-    request: Request,
-    service: AnalyticsService = ServiceDep,
-    db: AsyncSession = Depends(get_db),
-) -> Response:
-    """What the app knows about the owner — history span, plays, genres, memory.
-
-    Shown once.  Dismissal is a server-side flag, so once it is set this URL
-    stops rendering the screen and simply returns to the dashboard.
-    """
-    if await _onboarding_dismissed(request, db):
-        return RedirectResponse("/", status_code=303)
-    context = await _onboarding_context(request, service, db)
-    return _render(request, "onboarding.html", context)
-
-
-@router.post("/onboarding/dismiss", include_in_schema=False)
-async def dismiss_onboarding(db: AsyncSession = Depends(get_db)) -> RedirectResponse:
-    """Record the dismissal server-side and return to the dashboard."""
-    try:
-        await _record_onboarding_dismissed(db)
-    except Exception as exc:  # noqa: BLE001
-        # The screen must not 500 because the flag could not be written; it
-        # simply comes back on the next visit rather than losing the request.
-        log.warning("onboarding dismissal could not be persisted (%s)", exc)
-    return RedirectResponse("/", status_code=303)

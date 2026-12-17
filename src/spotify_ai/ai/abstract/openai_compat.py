@@ -246,6 +246,11 @@ class OpenAICompatibleClient(LLMClient):
         self._owns_client = self._client is None
         self._active_provider = ""
         self._active_model = ""
+        #: Raw provider-reported ``usage`` payload from the latest call, when
+        #: the upstream returned one.  The wrapping ``LLMClient`` normalizes it
+        #: through ``record_provider_usage``; keeping it here is what makes
+        #: ordinary compat turns report provider tokens instead of estimates.
+        self.last_usage: Optional[Dict[str, Any]] = None
         # Rail label -> monotonic deadline. A rail that answers auth/billing
         # failures (401/402/403) is skipped for the cooldown instead of being
         # probed again on every one of a turn's sequential model calls.
@@ -308,6 +313,12 @@ class OpenAICompatibleClient(LLMClient):
             if kwargs.get(key) is not None:
                 body[key] = kwargs[key]
         return body
+
+    @staticmethod
+    def _usage_from(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Return the raw provider ``usage`` mapping when one was reported."""
+        usage = data.get("usage") if isinstance(data, dict) else None
+        return dict(usage) if isinstance(usage, dict) and usage else None
 
     @staticmethod
     def _extract_text(data: Dict[str, Any]) -> str:
@@ -400,6 +411,7 @@ class OpenAICompatibleClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Send a chat completion and return the assistant text."""
+        self.last_usage = None
         data, rail = await self._post_with_fallback(
             lambda rail: self._body(
                 rail, system_prompt, messages, max_tokens, False, **kwargs
@@ -407,6 +419,7 @@ class OpenAICompatibleClient(LLMClient):
         )
         self._active_provider = rail.label
         self._active_model = rail.model
+        self.last_usage = self._usage_from(data)
         text = self._extract_text(data)
         if not text:
             finish = (data.get("choices") or [{}])[0].get("finish_reason")
@@ -443,6 +456,7 @@ class OpenAICompatibleClient(LLMClient):
         ordinary non-streaming request, without invoking ``on_text`` — the caller
         then renders the complete answer from ``LLMResponse.text``.
         """
+        self.last_usage = None
         stream = bool(kwargs.pop("stream", False))
         on_text = kwargs.pop("on_text", None)
         norm_tools = _normalize_tools(tools)
@@ -477,6 +491,7 @@ class OpenAICompatibleClient(LLMClient):
         )
         self._active_provider = rail.label
         self._active_model = rail.model
+        self.last_usage = self._usage_from(data)
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         calls: List[ToolCall] = []
@@ -627,6 +642,7 @@ class OpenAICompatibleClient(LLMClient):
                     )
                 )
             text = "".join(content_parts).strip() or "".join(reasoning_parts).strip()
+            self.last_usage = usage or None
             return LLMResponse(
                 text=text,
                 tool_calls=calls,
@@ -650,12 +666,14 @@ class OpenAICompatibleClient(LLMClient):
         fails *before* emitting any content is skipped, so a dead gateway falls
         through to the secondary rail without the user seeing an error.
         """
+        self.last_usage = None
         errors: List[str] = []
         now = time.monotonic()
         rails = self._rails()
         alive = [r for r in rails if self._rail_dead_until.get(r.label, 0.0) <= now]
         for rail in alive or rails:
             emitted = False
+            usage: Optional[Dict[str, Any]] = None
             body = self._body(rail, system_prompt, messages, max_tokens, True, **kwargs)
             try:
                 async with self._http().stream(
@@ -681,15 +699,27 @@ class OpenAICompatibleClient(LLMClient):
                             continue
                         chunk = line[5:].strip()
                         if chunk == "[DONE]":
+                            self.last_usage = usage
                             return
                         try:
-                            delta = json.loads(chunk)["choices"][0].get("delta") or {}
-                        except json.JSONDecodeError, KeyError, IndexError:
+                            payload = json.loads(chunk)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(payload, dict) and isinstance(
+                            payload.get("usage"), dict
+                        ):
+                            captured = self._usage_from(payload)
+                            if captured:
+                                usage = captured
+                        try:
+                            delta = payload["choices"][0].get("delta") or {}
+                        except KeyError, IndexError, TypeError:
                             continue
                         piece = delta.get("content") or ""
                         if piece:
                             emitted = True
                             yield piece
+                    self.last_usage = usage
                     if emitted:
                         return
                     errors.append(f"{rail.label}: empty stream")
@@ -698,6 +728,7 @@ class OpenAICompatibleClient(LLMClient):
                 self._rail_dead_until[rail.label] = (
                     time.monotonic() + _RAIL_COOLDOWN_TRANSIENT
                 )
+                self.last_usage = usage
                 if emitted:
                     return
                 continue

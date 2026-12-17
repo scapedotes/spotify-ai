@@ -537,9 +537,9 @@ class TestTheCalls:
     def test_a_create_names_the_owner_path_and_the_created_id(self) -> None:
         calls = wb_engine.calls_for(plan("create_playlist", new_name="Made"))
         assert calls[0].method == "POST"
-        assert calls[0].path == "/users/{owner}/playlists"
+        assert calls[0].path == "/me/playlists"
         assert calls[0].body == {"name": "Made", "public": False}
-        assert calls[1].path == "/playlists/{created}/tracks"
+        assert calls[1].path == "/playlists/{created}/items"
         assert calls[1].body == {
             "uris": ["spotify:track:a", "spotify:track:b", "spotify:track:a"]
         }
@@ -553,19 +553,21 @@ class TestTheCalls:
         planned = plan("remove_tracks", remove_positions=(1, 3))
         calls = wb_engine.calls_for(planned)
         assert calls[0].method == "DELETE"
-        assert calls[0].body == {
-            "tracks": [{"uri": "spotify:track:a", "positions": [1, 3]}]
-        }
+        assert calls[0].body == {"items": [{"uri": "spotify:track:a"}]}
 
-    def test_a_delete_is_the_followers_endpoint(self) -> None:
+    def test_a_delete_removes_from_the_library(self) -> None:
         calls = wb_engine.calls_for(plan("delete_playlist"))
-        assert calls == (wb_engine.WriteCall("DELETE", "/playlists/sp-7/followers"),)
+        assert calls == (
+            wb_engine.WriteCall(
+                "DELETE", "/me/library", {"uris": "spotify:playlist:sp-7"}
+            ),
+        )
 
     def test_a_call_renders_as_one_line(self) -> None:
         rendered = wb_engine.calls_for(
             plan("reorder_playlist", from_position=1, to_position=3)
         )[0]
-        assert rendered.describe().startswith("PUT /playlists/sp-7/tracks ")
+        assert rendered.describe().startswith("PUT /playlists/sp-7/items ")
 
 
 class TestTheExecution:
@@ -574,7 +576,7 @@ class TestTheExecution:
         assert run_.dry_run is True
         assert run_.status == wb_engine.STATUS_DRY_RUN
         assert run_.applied == 0
-        assert run_.calls == ("DELETE /playlists/sp-7/followers",)
+        assert run_.calls == ("DELETE /me/library {'uris': 'spotify:playlist:sp-7'}",)
 
     def test_a_hidden_plan_is_refused_before_a_client_is_touched(self) -> None:
         run_ = run(plan("delete_playlist", report=REFUSED), Exploding(), dry_run=False)
@@ -675,13 +677,11 @@ def transport(handler: Any) -> httpx.MockTransport:
 
 
 class TestTheRealClient:
-    def test_a_create_reads_me_first_and_returns_the_new_id(self) -> None:
+    def test_a_create_posts_me_playlists_and_returns_the_new_id(self) -> None:
         seen: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             seen.append(request)
-            if request.url.path == "/v1/me":
-                return httpx.Response(200, json={"id": "owner-1"})
             return httpx.Response(201, json={"id": "sp-9", "name": "Made"})
 
         client = wb_client.SpotifyWriteBackClient(
@@ -689,19 +689,17 @@ class TestTheRealClient:
         )
         created = asyncio.run(client.create_playlist(name="Made", public=False))
         assert created == "sp-9"
-        assert [r.url.path for r in seen] == ["/v1/me", "/v1/users/owner-1/playlists"]
-        body = seen[1].read().decode()
+        assert [r.url.path for r in seen] == ["/v1/me/playlists"]
+        body = seen[0].read().decode()
         assert '"name": "Made"' in body or '"name":"Made"' in body
         assert '"public": false' in body or '"public":false' in body
-        assert seen[1].headers["authorization"] == "Bearer tok"
+        assert seen[0].headers["authorization"] == "Bearer tok"
 
-    def test_the_user_id_is_read_once(self) -> None:
+    def test_creating_twice_posts_twice_without_a_me_lookup(self) -> None:
         hits: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             hits.append(request.url.path)
-            if request.url.path == "/v1/me":
-                return httpx.Response(200, json={"id": "owner-1"})
             return httpx.Response(201, json={"id": "sp-1"})
 
         client = wb_client.SpotifyWriteBackClient(
@@ -709,7 +707,7 @@ class TestTheRealClient:
         )
         asyncio.run(client.create_playlist(name="A", public=True))
         asyncio.run(client.create_playlist(name="B", public=True))
-        assert hits.count("/v1/me") == 1
+        assert hits == ["/v1/me/playlists", "/v1/me/playlists"]
 
     def test_a_rename_puts_the_name_on_the_playlist(self) -> None:
         seen: list[httpx.Request] = []
@@ -742,7 +740,7 @@ class TestTheRealClient:
             )
         )
         assert seen[0].method == "PUT"
-        assert seen[0].url.path == "/v1/playlists/sp-1/tracks"
+        assert seen[0].url.path == "/v1/playlists/sp-1/items"
         body = seen[0].read().decode().replace(" ", "")
         assert '"range_start":2' in body
         assert '"insert_before":0' in body
@@ -760,10 +758,10 @@ class TestTheRealClient:
         )
         asyncio.run(client.add_tracks("sp-1", ["spotify:track:a"]))
         assert seen[0].method == "POST"
-        assert seen[0].url.path == "/v1/playlists/sp-1/tracks"
+        assert seen[0].url.path == "/v1/playlists/sp-1/items"
         assert "spotify:track:a" in seen[0].read().decode()
 
-    def test_a_removal_posts_uri_and_positions(self) -> None:
+    def test_a_removal_posts_items_by_uri(self) -> None:
         seen: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -776,10 +774,10 @@ class TestTheRealClient:
         asyncio.run(client.remove_tracks("sp-1", [("spotify:track:a", (1, 3))]))
         body = seen[0].read().decode().replace(" ", "")
         assert seen[0].method == "DELETE"
-        assert '"positions":[1,3]' in body
-        assert '"uri":"spotify:track:a"' in body
+        assert seen[0].url.path == "/v1/playlists/sp-1/items"
+        assert '"items":[{"uri":"spotify:track:a"}]' in body
 
-    def test_a_delete_is_the_followers_endpoint(self) -> None:
+    def test_a_delete_removes_from_the_library(self) -> None:
         seen: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -791,7 +789,8 @@ class TestTheRealClient:
         )
         asyncio.run(client.delete_playlist("sp-1"))
         assert seen[0].method == "DELETE"
-        assert seen[0].url.path == "/v1/playlists/sp-1/followers"
+        assert seen[0].url.path == "/v1/me/library"
+        assert seen[0].url.params["uris"] == "spotify:playlist:sp-1"
 
     def test_a_spotify_error_carries_spotify_s_own_message(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -1034,7 +1033,7 @@ class TestTheRoutes:
         )
         assert response.status_code == 200
         assert 'data-testid="writeback-run-status">dry_run<' in response.text
-        assert "DELETE /playlists/sp-7/followers" in response.text
+        assert "DELETE /me/library" in response.text
         assert "not sent" in response.text
 
     def test_an_unknown_operation_is_refused(

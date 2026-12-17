@@ -26,6 +26,43 @@
 </header>
 
 {% if stage == "pick" %}
+<div id="similar-ai-root" class="sim-ai-root">
+  {# 1. Live Now Playing Showcase #}
+  <section class="ui-card sim-np-section" aria-label="Currently playing track">
+    <div id="similar-now-playing">
+      <div class="sim-np-empty"><span class="sim-np-dot"></span><span>Checking what you’re listening to…</span></div>
+    </div>
+  </section>
+
+  {# 2. Heavy Reasoning AI + Hindsight Memory Results Panel (opens when user presses Find Relevant Songs) #}
+  <section class="ui-card sim-ai-results" id="similar-ai-results" aria-live="polite" hidden>
+    <div id="similar-ai-results-body"></div>
+  </section>
+
+  {# 3. Most Listened by Today / Week / Month / All-Time with Songs / Artists toggle #}
+  <section class="ui-card sim-window-card" aria-labelledby="similar-window-heading">
+    <div class="sim-window-head">
+      <div>
+        <h2 class="ui-card-title" id="similar-window-heading">Your Listening Showcase</h2>
+        <p class="ui-text-muted" id="similar-window-status">Loading your top songs…</p>
+      </div>
+      <div class="sim-window-controls">
+        <div class="segmented" role="group" aria-label="Time window">
+          <button type="button" class="period-btn active" data-sim-window="today" aria-pressed="true">Today</button>
+          <button type="button" class="period-btn" data-sim-window="week" aria-pressed="false">Week</button>
+          <button type="button" class="period-btn" data-sim-window="month" aria-pressed="false">Month</button>
+          <button type="button" class="period-btn" data-sim-window="all" aria-pressed="false">All Time</button>
+        </div>
+        <div class="segmented" role="group" aria-label="View songs or artists">
+          <button type="button" class="period-btn active" data-sim-kind="tracks" aria-pressed="true">Songs</button>
+          <button type="button" class="period-btn" data-sim-kind="artists" aria-pressed="false">Artists</button>
+        </div>
+      </div>
+    </div>
+    <ul class="sim-seed-list" id="similar-window-list"></ul>
+  </section>
+</div>
+
 <section class="ui-card" aria-labelledby="similar-pick-heading" data-testid="similar-seed-picker">
   <h2 class="ui-card-title" id="similar-pick-heading">
     {% if picks.query %}Tracks matching &ldquo;{{ picks.query }}&rdquo;{% else %}Your most-played tracks{% endif %}
@@ -137,4 +174,8 @@
   {% endif %}
 </section>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/discover-similar.js" defer></script>
 {% endblock %}

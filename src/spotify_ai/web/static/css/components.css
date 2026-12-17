@@ -8,6 +8,19 @@
    gets deleted as pages migrate onto it.
    ========================================================================= */
 
+/* Connect is available on every phone page, not only in the You section.
+   Desktop keeps it in the sidebar footer. */
+.spotify-connect-mobile {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .spotify-connect-mobile {
+    display: inline-flex;
+    margin-bottom: var(--space-sm);
+  }
+}
+
 /* ── Buttons (≥44px tap targets) ─────────────────────────────────────── */
 .ui-btn {
   display: inline-flex;

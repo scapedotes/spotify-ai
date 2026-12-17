@@ -1,9 +1,11 @@
-# Deployment status — Google Cloud, measured 2026-09-26
+# Deployment status
 
-Everything below was read from the live project with `gcloud` or probed over HTTPS on
-2026-09-26. Project `project-a6cd5f66-cb83-4cbd-a21`, region `europe-north2` (Stockholm).
-This file is the *state*; the *plan* is `docs/gcp-deployment-plan.md` and the *work* is
-roadmap Phase 0.
+The **current** production deployment is the 2026-12-15 release (§ Current deployment below). The
+Google Cloud record that follows was read from the live project with `gcloud` or probed over HTTPS
+on 2026-09-26, re-measured 2026-09-30, and is **retired** — it is kept because a deployment record
+that hides its own retirement teaches nothing. Project `project-a6cd5f66-cb83-4cbd-a21`, region
+`europe-north2` (Stockholm). This file is the *state*; the *plan* is `docs/gcp-deployment-plan.md`
+and the *work* was roadmap Phase 0.
 
 > **Re-measured the same day, after the Phase 0 pass.** The revision, the image tag, the runtime
 > identity and the egress setting all changed (see the table and the "Fixed" section below). The
@@ -11,12 +13,44 @@ roadmap Phase 0.
 > automatically on every deploy.
 
 
+## Current deployment (recorded 2026-12-15)
+
+**Deployed revision: `app:e8b3bd6`** — the 2026-12-15 release of `master` @ `e8b3bd6`. (The `app:`
+prefix is the changelog's deploy identity; production is a git checkout on the VPS, not a container
+image.) The GCP Cloud Run record below describes the deployment this replaced.
+
+| Target | Serves | Revision | Verified | Evidence |
+|---|---|---|---|---|
+| `https://spotrecap.cloud` | onecom VPS `164.37.124.101` (`cloud-server-10763069`), Traefik → `127.0.0.1:8770`, systemd **user** unit `spotify-ai.service`, checkout `/home/ubuntu/repos/my-repo` | `master` @ `e8b3bd6`, fast-forwarded from `51b36b9` on 2026-12-15 | 2026-12-15 | `/health` → `{"status":"ok","db_available":true,"ai_available":true}`; `/chat` carries the focus/verbose controls; `/discover/liked` → 200 (§ Live topology below) |
+| `https://spotrecap.com` | WSL app on `127.0.0.1:8765` via the `spotrecap-tunnel` reverse tunnel (EC2 `:8081` → `:8765`) | WSL checkout — **no commit pinned in the deploy record**; the origin comparison recorded app version 0.2.0, same code as `spotrecap.cloud` | 2026-12-15 | live `POST /api/chat/query` (SSE + Hindsight recall), `GET /api/chat/history`, `GET /api/insights/taste-drift`, `GET /api/chat/suggestions` → 200; `audit/origin-comparison-2026-12-15.md` |
+
+Pinning the WSL checkout's commit is open work: the update procedure ("restart the `:8765` process
+after a pull") does not record which commit it serves, so `spotrecap.com` is the one deployment
+claim without a recorded SHA.
+
+**Open work (2026-12-16 audit):** `TASK-001`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` — all 11
+complete and verified locally on `feat/next-tasks-execution`; 0 open. The 20/20 / 100 % overhaul-campaign record of 2026-12-15 predates
+this audit and does not cover it. This branch has not been deployed; the deployed revision above
+remains the last recorded deploy.
+
+**Latency/memory benchmarks (TASK-009, 2026-12-16):** `scripts/benchmark_chat.py` reports
+revision-pinned percentiles for cold start, time to first token, total turn, tool time, memory
+source and provider fallback. The hermetic local baseline is recorded at
+`audit/task-009/benchmark-local.json` (revision `b5bd788`, clean tree); live numbers are opt-in via
+`uv run python scripts/benchmark_chat.py --base-url <deployed-url> --runs 10 --warmup 2
+--expected-provider <primary> --output audit/task-009/benchmark-live.json`. No live deployed
+benchmark has been recorded in this pass, so no latency claim is made for production.
+
+**Repository state (2026-12-16):** `master` has advanced past the deployed `e8b3bd6` through
+`86c21b2`/`ec7ab75`. Those commits are recorded here as repository state only — no deploy or
+verification has been recorded since 2026-12-15, so no target is claimed to run them.
+
 ## What exists
 
 | Resource | State |
 |---|---|
 | Cloud Run service `spotify-ai` | Ready. Canonical URL `https://spotify-ai-rhstl3e6ra-ma.a.run.app`. |
-| Revisions | `spotify-ai-00013-q27` (**current**, image tag `app:c7e4f35` = the `master` merge commit I-2 deployed), `spotify-ai-00012-hj9` (image tag `app:0454ec6`, the branch's last deploy and the revision A-13's cold start was measured on), `spotify-ai-00010-2ff` (image tag `app:24e3d6e` — the stale revision A-5 replaced), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the original stale one). Re-read 2026-09-30 with `gcloud run revisions list --service spotify-ai --region europe-north2`; `deploy/gcp/verify_deploy.sh` fails the deploy if the running tag is not `HEAD`'s short SHA. |
+| Revisions | `spotify-ai-00013-q27` (**final GCP revision — deployment retired 2026-12-15**, image tag `app:c7e4f35` = the `master` merge commit I-2 deployed), `spotify-ai-00012-hj9` (image tag `app:0454ec6`, the branch's last deploy and the revision A-13's cold start was measured on), `spotify-ai-00010-2ff` (image tag `app:24e3d6e` — the stale revision A-5 replaced), …, `spotify-ai-00002-ghp` (image tag `app:11dc1f9`, the original stale one). Re-read 2026-09-30 with `gcloud run revisions list --service spotify-ai --region europe-north2`; `deploy/gcp/verify_deploy.sh` fails the deploy if the running tag is not `HEAD`'s short SHA. |
 | Request timeout | **3600 s** — set for SSE chat streams. |
 | Scaling | `minScale` unset (→ 0), `maxScale` 3. |
 | Ingress | `all`. |
@@ -235,7 +269,7 @@ hide and G-2 is marked blocked.
 <!-- A-11:scope-table:start -->
 <!-- Generated by `scripts/spotify_scope_status.py` — do not edit by hand. -->
 
-Machine check `2026-09-28T02:33:25.540031+00:00`, against `http://127.0.0.1:8765`: probe ok (Spotify `/v1/me` answered 200 for "willexmen", product `premium`).
+Machine check `2026-09-30T19:23:36.872155+00:00`, against `http://127.0.0.1:8765`: probe ok (Spotify `/v1/me` answered 200 for "willexmen", product `premium`).
 Token source `broker`; scope string measured: yes; token refreshed by this check: no.
 
 | # | Scope | Unlocks | Roadmap | State |
@@ -246,15 +280,15 @@ Token source `broker`; scope string measured: yes; token refreshed by this check
 | 4 | `user-read-currently-playing` | What is playing now (playback state, current track) | F-3 | granted |
 | 5 | `user-modify-playback-state` | Transport control (play, pause, skip, queue) | B-6, F-3 | granted |
 | 6 | `user-library-modify` | Save albums and tracks to the library | D-7 | granted |
-| 7 | `user-follow-modify` | Follow and unfollow artists | D-7 | **missing** |
+| 7 | `user-follow-modify` | Follow and unfollow artists | D-7 | granted |
 | 8 | `playlist-modify-public` | Playlist write-back (create, edit, reorder, delete) | D-9 | granted |
 | 9 | `playlist-modify-private` | Playlist write-back (create, edit, reorder, delete) | D-9 | granted |
 | 10 | `playlist-read-private` | Private and collaborative playlist read | D-1 | granted |
 | 11 | `playlist-read-collaborative` | Private and collaborative playlist read | D-1 | granted |
 
-**10 of 11 required scopes granted** — missing: `user-follow-modify`.
+**11 of 11 required scopes granted**.
 
-Plan degrade while this table stands: D-9 write affordances visible, G-2 available; one re-consent pending for `user-follow-modify` — owner action, once: open /api/spotify/connect and approve the write and transport scopes in the single consent screen.
+Plan degrade while this table stands: D-9 write affordances visible, G-2 available; one re-consent granted.
 <!-- A-11:scope-table:end -->
 
 **What this does not prove.** The check reads whichever URL it is pointed at. Read from a deployed
@@ -375,8 +409,8 @@ image, and the smoke test's tag check then passes unchanged.
 
 ## Live topology (updated 2026-12-15)
 
-The 2026-12-15 release (`master` @ `e8b3bd6`) is what is running now; the Cloud Run notes above
-describe the retired GCP deployment.
+The 2026-12-15 release (`master` @ `e8b3bd6`) is the release recorded as running when this section
+was updated; the Cloud Run notes above describe the retired GCP deployment.
 
 | Surface | Serves | How to update |
 |---|---|---|

@@ -206,31 +206,37 @@ class SyncRun:
 def write_call_for(plan: SyncPlan, batch: Sequence[SyncItem], index: int) -> WriteCall:
     """The Spotify request batch *index* of *plan* becomes.
 
-    Spotify's own shapes: ``/me/tracks`` takes the URIs in a JSON body;
-    ``/me/following`` takes the artist ids in the query string (with
-    ``type=artist``); a playlist removal takes ``{uri, positions}`` objects in a
-    JSON body.  A batch is never longer than the plan's own
-    :data:`~spotify_ai.bulk_sync.ops.BATCH_SIZE`.
+    Spotify's own shapes: ``/me/library`` takes comma-separated ``uris`` in the
+    query string (tracks and artists alike); a playlist removal takes
+    ``{"items": [{"uri": ...}]}`` in a JSON body. A batch is never longer than
+    the plan's own :data:`~spotify_ai.bulk_sync.ops.BATCH_SIZE`.
     """
     if plan.target == TARGET_LIBRARY:
         return WriteCall(
             op=plan.op,
             target=plan.target,
             method="PUT" if plan.op == "like_all" else "DELETE",
-            path="/me/tracks",
+            path="/me/library",
             items=len(batch),
-            json={"ids": [item.request_value for item in batch]},
+            params=(
+                (
+                    "uris",
+                    ",".join(item.request_value for item in batch),
+                ),
+            ),
         )
     if plan.target == TARGET_FOLLOWS:
         return WriteCall(
             op=plan.op,
             target=plan.target,
             method="PUT" if plan.op == "follow_all" else "DELETE",
-            path="/me/following",
+            path="/me/library",
             items=len(batch),
             params=(
-                ("type", "artist"),
-                ("ids", ",".join(item.request_value for item in batch)),
+                (
+                    "uris",
+                    ",".join(f"spotify:artist:{item.request_value}" for item in batch),
+                ),
             ),
         )
     if plan.target == TARGET_PLAYLIST:
@@ -240,14 +246,9 @@ def write_call_for(plan: SyncPlan, batch: Sequence[SyncItem], index: int) -> Wri
             op=plan.op,
             target=plan.target,
             method="DELETE",
-            path=f"/playlists/{plan.playlist_spotify_id}/tracks",
+            path=f"/playlists/{plan.playlist_spotify_id}/items",
             items=len(batch),
-            json={
-                "tracks": [
-                    {"uri": item.request_value, "positions": list(item.positions)}
-                    for item in batch
-                ]
-            },
+            json={"items": [{"uri": item.request_value} for item in batch]},
         )
     raise ValueError(f"unknown sync target: {plan.target!r}")
 

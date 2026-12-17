@@ -24,9 +24,9 @@ from spotify_ai.services.spotify_rate_limit import (
     is_quota_blocked,
     is_quota_exceeded,
     mark_quota_blocked,
+    pace_spotify_request,
     parse_retry_after,
     record_spotify_call,
-    wait_for_sync_slot,
 )
 
 logger = logging.getLogger(__name__)
@@ -182,24 +182,22 @@ class SpotifySyncService:
             )
 
         with httpx.Client(timeout=10.0) as client:
-            is_mock = isinstance(
-                getattr(client, "_transport", None), httpx.MockTransport
-            ) or not callable(getattr(client, "request", None))
             record_spotify_call(endpoint_key(SPOTIFY_RECENTLY_PLAYED_URL))
-            if not is_mock:
-                wait_for_sync_slot(is_mock=False)
+            pace_spotify_request(client)
             resp = client.get(
                 SPOTIFY_RECENTLY_PLAYED_URL, headers=headers, params=params
             )
             if resp.status_code == 429 and is_quota_exceeded(resp):
-                waited = mark_quota_blocked(parse_retry_after(resp, 1))
+                retry_after = parse_retry_after(resp, 1)
+                waited = mark_quota_blocked(retry_after)
                 logger.error(
                     "Spotify Developer Mode QUOTA_EXCEEDED on recently-played; "
                     "breaker set for %.0fs",
                     waited,
                 )
                 raise SpotifyQuotaExceeded(
-                    "Spotify QUOTA_EXCEEDED on /me/player/recently-played"
+                    "Spotify QUOTA_EXCEEDED on /me/player/recently-played "
+                    f"(retry_after={int(waited)})"
                 )
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After", "5")

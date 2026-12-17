@@ -1,0 +1,63 @@
+{
+  "base_url": "http://127.0.0.1:37751",
+  "checks": {
+    "desktop_rendering": true,
+    "memory_provenance": true,
+    "mobile_rendering": true,
+    "persisted_turn": true,
+    "sse_has_no_error": true,
+    "visible_response": true
+  },
+  "errors": [],
+  "metrics": {
+    "answer_chars": 93,
+    "desktop_after": {
+      "inner_width": 1440,
+      "input_visible": true,
+      "input_width": 981,
+      "scroll_width": 1440,
+      "send_visible": true
+    },
+    "desktop_before": {
+      "inner_width": 1440,
+      "input_visible": true,
+      "input_width": 981,
+      "scroll_width": 1440,
+      "send_visible": true
+    },
+    "events": [
+      "status",
+      "status",
+      "intent",
+      "tool_call",
+      "sql_none",
+      "text",
+      "memory_used",
+      "memory_status",
+      "done"
+    ],
+    "memory_provenance": {
+      "fallback_reason": null,
+      "memory_used_count": 1,
+      "provenance_ok": true,
+      "source": "postgres_local"
+    },
+    "mobile": {
+      "inner_width": 390,
+      "input_visible": true,
+      "input_width": 236,
+      "scroll_width": 390,
+      "send_visible": true
+    },
+    "session_id": "default"
+  },
+  "mode": "local-fixture",
+  "ok": true,
+  "question": "What are my top tracks this month?",
+  "revision": {
+    "branch": "feat/next-tasks-execution",
+    "commit": "e9311745958c01aa220713ca2178cbd20c0ef305",
+    "dirty": false,
+    "short": "e931174"
+  }
+}

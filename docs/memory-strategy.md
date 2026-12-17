@@ -267,6 +267,24 @@ never extracted cannot be invented, and an extractor outage is reported per turn
 rather than failing the run. F-6's service has its own database; nothing here has
 been exercised against it, because that is deployed infrastructure.
 
+## The F-6 auth model, as built
+
+The service stays private: Cloud Run IAM keeps the `run.app` URL and no
+`allUsers` binding is added, so every request needs a Google ID token whose
+audience is the service base URL. That token is what travels in `Authorization`;
+the service's own shared secret therefore cannot also live there, and it does
+not — it travels in `X-Memory-Token` and is compared with
+`secrets.compare_digest` (absent, empty or wrong ⇒ 401). `/health` carries no
+auth dependency, because Cloud Run's own probe must reach it.
+
+The app's client (`RemoteMemoryStore`) mints the ID token from its ambient
+service account, caches it until shortly before expiry, and sends both headers.
+`SEMANTIC_MEMORY_ID_TOKEN=0` is the only way to send the shared secret alone,
+for a local service that is not behind IAM. Every failure — no credentials,
+401/403/503, an unreachable service — is caught and answered by the F-5
+Postgres path; the deployed-app acceptance clause of F-6 is only reachable once
+the service is deployed with that identity.
+
 ## Decision record
 
 | # | Decision | Rationale | Revisit when |

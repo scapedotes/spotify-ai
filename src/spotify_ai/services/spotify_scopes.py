@@ -505,87 +505,65 @@ class OwnerToken:
     error: str | None = None
 
 
+def _load_local_owner_token(*, force_refresh: bool = False) -> OwnerToken:
+    # Local Postgres token row is the single source of truth (Appwrite broker retired).
+    from spotify_ai.db.session import sync_session_factory
+    from spotify_ai.services.spotify_sync import SpotifySyncService
+
+    try:
+        with sync_session_factory() as db:
+            row = SpotifySyncService.get_stored_token(db)
+            if row is None or not row.access_token:
+                return OwnerToken(
+                    token=None,
+                    scope=None,
+                    source=DATABASE_SOURCE,
+                    error="no Spotify token stored - connect Spotify at /api/spotify/login",
+                )
+            refreshed = False
+            persisted: bool | None = None
+            scope_before = row.scope
+            if force_refresh or SpotifySyncService._is_token_expiring(
+                row.expires_at, buffer_seconds=60
+            ):
+                stale = row.access_token
+                new_token = SpotifySyncService._refresh_access_token(db, row)
+                if not new_token:
+                    return OwnerToken(
+                        token=None,
+                        scope=scope_before,
+                        source=DATABASE_SOURCE,
+                        error="Spotify token refresh failed - check SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET or reconnect Spotify",
+                    )
+                refreshed = True
+                persisted = new_token != stale
+            scope = row.scope if row.scope is not None else scope_before
+            return OwnerToken(
+                token=row.access_token,
+                scope=scope,
+                source=DATABASE_SOURCE,
+                refreshed=refreshed,
+                refresh_persisted=persisted,
+                expires_at=row.expires_at.isoformat() if row.expires_at else None,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Local owner token read failed (%s).", exc)
+        return OwnerToken(
+            token=None,
+            scope=None,
+            source=DATABASE_SOURCE,
+            error=str(exc),
+        )
+
+
 def load_owner_token(
     settings: Any = None,
     *,
     force_refresh: bool = False,
     timeout: float = 15.0,
 ) -> OwnerToken:
-    """Read the owner's token from the Appwrite broker.  Never raises.
-
-    Read-only: one document GET, plus the broker's ``/refresh`` call when the
-    stored token is expired or *force_refresh* asks for one.  The refresh is the
-    broker's job (it holds the Spotify refresh token and client secret), which is
-    also why this is the path the deployed service takes.
-
-    The token document's ``scope`` string is returned verbatim so the caller can
-    measure it — a broker read is the only place the granted scopes are recorded
-    (the Postgres token row has no scope column).
-
-    Deliberately mirrors :meth:`AppwriteSpotifyBroker.get_valid_access_token` —
-    the same expiry rule, the same single refresh — because this path also needs
-    the document's ``scope`` string and whether a refresh actually moved the
-    stored token, neither of which that method returns.
-    """
-    try:
-        from spotify_ai.services.appwrite_broker import AppwriteSpotifyBroker
-    except Exception as exc:  # noqa: BLE001 — an import fault must not break /me
-        logger.warning("Broker client unavailable (%s).", exc)
-        return OwnerToken(token=None, scope=None, source=NO_SOURCE, error=str(exc))
-
-    broker = AppwriteSpotifyBroker(settings, timeout=timeout)
-    try:
-        if not broker.configured:
-            return OwnerToken(token=None, scope=None, source=NO_SOURCE)
-        document = broker.fetch_token_document()
-        if document is None:
-            return OwnerToken(
-                token=None,
-                scope=None,
-                source=BROKER_SOURCE,
-                error="the broker has no readable token document",
-            )
-
-        refreshed = False
-        persisted: bool | None = None
-        scope_before = document.get("scope")
-        if force_refresh or broker.is_expiring(document):
-            stale = document.get("access_token")
-            refreshed = broker.refresh()
-            if refreshed:
-                reread = broker.fetch_token_document()
-                if reread is not None:
-                    document = reread
-                persisted = document.get("access_token") != stale
-        # Spotify's refresh response omits ``scope`` when the grant is unchanged,
-        # so a refresh whose document dropped the field must not downgrade a
-        # measured grant to an unmeasured one.
-        scope = document.get("scope")
-        if scope is None and refreshed:
-            scope = scope_before
-        token = document.get("access_token")
-        if not isinstance(token, str) or not token:
-            return OwnerToken(
-                token=None,
-                scope=scope,
-                source=BROKER_SOURCE,
-                refreshed=refreshed,
-                refresh_persisted=persisted,
-                error="the broker's stored token document carries no access token",
-            )
-        return OwnerToken(
-            token=token,
-            scope=scope,
-            source=BROKER_SOURCE,
-            refreshed=refreshed,
-            refresh_persisted=persisted,
-            expires_at=document.get("expires_at"),
-        )
-    except Exception as exc:  # noqa: BLE001 — a probe must answer, not raise
-        logger.warning("Owner token read failed (%s).", exc)
-        return OwnerToken(token=None, scope=None, source=BROKER_SOURCE, error=str(exc))
-    finally:
-        broker.close()
+    # Read the owner token from the local Postgres spotify_tokens table.
+    return _load_local_owner_token(force_refresh=force_refresh)
 
 
 def token_report(

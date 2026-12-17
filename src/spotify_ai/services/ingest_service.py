@@ -26,15 +26,16 @@ broker is picked up on the next run without touching the app.
 """
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from spotify_ai.caching import invalidate_on_write
 from spotify_ai.services.appwrite_broker import (
@@ -49,7 +50,6 @@ from spotify_ai.services.appwrite_broker import (
     ROOT_CAUSE_SPOTIFY_ERROR,
     ROOT_CAUSE_TOKEN_EXPIRED,
     ROOT_CAUSE_TOKEN_REJECTED,
-    AppwriteSpotifyBroker,
     BrokerError,
 )
 from spotify_ai.db.models import (
@@ -73,18 +73,26 @@ from spotify_ai.services.spotify_rate_limit import (
     is_quota_exceeded,
     mark_quota_blocked,
     mark_rate_limited,
+    pace_spotify_request,
     parse_retry_after,
     record_spotify_call,
-    wait_for_sync_slot,
 )
 from spotify_ai.services.spotify_sync import SpotifySyncService
-from spotify_ai.services.spotify_token_bridge import SpotifyTokenBridge
 
 logger = logging.getLogger(__name__)
 
 SPOTIFY_API = "https://api.spotify.com/v1"
 PAGE_SLEEP_SECONDS = 0.2
 MAX_LIKED_ITEMS = 5000
+
+#: Sync-state row that persists a QUOTA_EXCEEDED pause across process restarts.
+#: Spotify's Retry-After for a quota error can be hours; restarting the service
+#: must not wipe the pause and immediately retry every source.
+QUOTA_STATE_SOURCE = "spotify_quota"
+
+#: Root cause for a Development/personal quota exhaustion (429 with
+#: ``"reason": "QUOTA_EXCEEDED"``), kept distinct from a rolling rate limit.
+ROOT_CAUSE_QUOTA_EXCEEDED = "quota_exceeded"
 
 
 #: Why a category could not run, in the one sentence a human reads in
@@ -132,6 +140,11 @@ BROKER_REASONS: dict[str, str] = {
     ROOT_CAUSE_RATE_LIMITED: (
         "Spotify rate-limited the call (HTTP 429) — the next interval retries."
     ),
+    ROOT_CAUSE_QUOTA_EXCEEDED: (
+        "Spotify developer quota is exhausted (HTTP 429 QUOTA_EXCEEDED) — "
+        "background Spotify sync is paused until the Retry-After window resets; "
+        "do not retry earlier or the pause extends."
+    ),
     ROOT_CAUSE_TOKEN_REJECTED: (
         "Spotify rejected the token (HTTP 401) — the stored token is no longer "
         "valid; reconnect Spotify."
@@ -169,6 +182,10 @@ def classify_failure(message: str) -> TokenDiagnosis:
         return TokenDiagnosis(
             ROOT_CAUSE_SCOPE_MISSING, BROKER_REASONS[ROOT_CAUSE_SCOPE_MISSING]
         )
+    if "quota_exceeded" in low:
+        return TokenDiagnosis(
+            ROOT_CAUSE_QUOTA_EXCEEDED, BROKER_REASONS[ROOT_CAUSE_QUOTA_EXCEEDED]
+        )
     if "429" in low or "rate limit" in low or "rate-limit" in low:
         return TokenDiagnosis(
             ROOT_CAUSE_RATE_LIMITED, BROKER_REASONS[ROOT_CAUSE_RATE_LIMITED]
@@ -202,6 +219,13 @@ def broker_diagnosis(error: BrokerError | None) -> TokenDiagnosis:
     return TokenDiagnosis(error.code, reason)
 
 
+#: Track pages fetched per ``sync_playlists`` run.  The library holds 1,000+
+#: playlists / 380k+ items, so an unbounded backfill is ~2,300 Spotify calls and
+#: burns the developer quota in one tick.  Once this budget is spent the run
+#: ends ``partial`` (after the playlist it is on), snapshots the playlists it
+#: finished, and the next tick continues from the rest.
+PLAYLIST_TRACK_PAGE_BUDGET = 100
+
 # Seconds between runs per source.  ``run_due`` compares these against the last
 # recorded run in ``sync_state``; the scheduler ticks more often than the
 # shortest interval so a due source is picked up promptly.
@@ -234,50 +258,20 @@ class SpotifyIngestService:
     def token_status(
         cls, db: Session | None
     ) -> tuple[str | None, TokenDiagnosis | None]:
-        """Resolve a Spotify token, and say why when there is none.
-
-        The chain is broker → mirrored row → row refresh.  Every failure is kept
-        as a :class:`TokenDiagnosis`; nothing here swallows it, which is the
-        difference between A8's ``never synced`` and a sentence naming HTTP 402.
-        """
-        broker = AppwriteSpotifyBroker()
-        broker_error: BrokerError | None = None
-        try:
-            if broker.configured:
-                result = broker.resolve()
-                if result.token:
-                    if db is not None and result.document is not None:
-                        try:
-                            SpotifyTokenBridge.mirror(db, result.document)
-                        except Exception:  # noqa: BLE001 — mirroring must not block a sync
-                            logger.exception(
-                                "Could not mirror the broker token into spotify_tokens"
-                            )
-                    return result.token, None
-                broker_error = result.error
-        finally:
-            broker.close()
-
-        if db is None:
-            return None, broker_diagnosis(broker_error)
-
-        token_row = SpotifySyncService.get_stored_token(db)
-        if token_row is not None and token_row.access_token:
-            if not SpotifySyncService._is_token_expiring(
-                token_row.expires_at, buffer_seconds=60
-            ):
-                # The broker is down but the mirrored row is still good: use it
-                # rather than failing the category for a broker outage.
-                return token_row.access_token, None
-            refreshed = SpotifySyncService._refresh_access_token(db, token_row)
-            if refreshed:
-                return refreshed, None
-            return None, TokenDiagnosis(
-                ROOT_CAUSE_TOKEN_EXPIRED, BROKER_REASONS[ROOT_CAUSE_TOKEN_EXPIRED]
-            )
-
-        if broker_error is not None:
-            return None, broker_diagnosis(broker_error)
+        # Resolve the local spotify_tokens row and refresh it when expiring.
+        if db is not None:
+            token_row = SpotifySyncService.get_stored_token(db)
+            if token_row is not None and token_row.access_token:
+                if not SpotifySyncService._is_token_expiring(
+                    token_row.expires_at, buffer_seconds=60
+                ):
+                    return token_row.access_token, None
+                refreshed = SpotifySyncService._refresh_access_token(db, token_row)
+                if refreshed:
+                    return refreshed, None
+                return None, TokenDiagnosis(
+                    ROOT_CAUSE_TOKEN_EXPIRED, BROKER_REASONS[ROOT_CAUSE_TOKEN_EXPIRED]
+                )
         return None, TokenDiagnosis(
             ROOT_CAUSE_NO_TOKEN_ROW, BROKER_REASONS[ROOT_CAUSE_NO_TOKEN_ROW]
         )
@@ -363,9 +357,6 @@ class SpotifyIngestService:
         headers = SpotifyIngestService._headers(token)
         max_attempts = 4
         retryable_statuses = {429, 500, 502, 503, 504}
-        is_mock = not callable(getattr(client, "request", None)) or isinstance(
-            getattr(client, "_transport", None), httpx.MockTransport
-        )
 
         for attempt in range(max_attempts):
             blocked_s = is_quota_blocked()
@@ -376,9 +367,7 @@ class SpotifyIngestService:
                 )
 
             record_spotify_call(endpoint_key(url))
-            if not is_mock:
-                wait_for_sync_slot(is_mock=False)
-
+            pace_spotify_request(client)
             try:
                 response = client.get(url, headers=headers, params=params)
             except httpx.TransportError as exc:
@@ -402,17 +391,21 @@ class SpotifyIngestService:
                 time.sleep(backoff)
                 continue
 
+            # QUOTA_EXCEEDED is a quota error, not a rolling rate limit:
+            # Spotify's docs say stop and do NOT retry automatically. Tripping
+            # the breaker + raising immediately avoids extending the ban.
             if response.status_code == 429 and is_quota_exceeded(response):
                 retry_after = parse_retry_after(response, attempt + 1)
-                waited = mark_quota_blocked(retry_after)
+                block_s = mark_quota_blocked(retry_after)
                 logger.error(
-                    "Spotify Developer Mode QUOTA_EXCEEDED on %s — breaker set for %.0fs; "
-                    "aborting without retry",
+                    "Spotify developer quota exhausted (QUOTA_EXCEEDED) on %s "
+                    "— pausing Spotify sync for %.0fs (no retry)",
                     url,
-                    waited,
+                    block_s,
                 )
                 raise SpotifyQuotaExceeded(
-                    f"Spotify QUOTA_EXCEEDED on {url} (retry after {retry_after:.0f}s)"
+                    f"Spotify 429 QUOTA_EXCEEDED on {url} "
+                    f"(retry_after={int(block_s)}): {response.text[:200]}"
                 )
 
             if response.status_code in retryable_statuses:
@@ -512,25 +505,90 @@ class SpotifyIngestService:
         reason.  A caller that already knows the cause (the broker's) passes
         *root_cause* and keeps its own sentence verbatim.
         """
-        row.last_run_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        row.last_run_at = now
         row.last_status = status
-        if error is not None and status == "error":
+        if error is not None and status in ("error", "quota_exceeded"):
             diagnosis = classify_failure(error)
             if root_cause is not None:
                 diagnosis = TokenDiagnosis(root_cause, error)
             merged = dict(details if details is not None else (row.details or {}))
             merged["reason"] = diagnosis.reason
             merged["root_cause"] = diagnosis.root_cause
+            if diagnosis.root_cause == ROOT_CAUSE_QUOTA_EXCEEDED:
+                match = re.search(r"retry_after=(\d+)", str(error), re.I)
+                retry_s = int(match.group(1)) if match else 3600
+                block_until = now + timedelta(seconds=max(retry_s, 60))
+                merged["quota_blocked_until"] = block_until.isoformat()
+            else:
+                merged.pop("quota_blocked_until", None)
             row.last_error = diagnosis.reason
             row.details = merged
         else:
             row.last_error = error
             if details is not None:
                 row.details = details
+            elif isinstance(row.details, dict):
+                row.details.pop("quota_blocked_until", None)
+                row.details.pop("root_cause", None)
         if items_total is not None:
             row.items_total = items_total
         if cursor is not None:
             row.cursor = cursor
+
+    @staticmethod
+    def _persist_quota_block(row: Any, block_until: datetime, reason: str) -> None:
+        """Store a QUOTA_EXCEEDED pause in ``sync_state`` so restarts honour it.
+
+        The in-memory breaker dies with the process; a restart in the middle of
+        a long Retry-After window used to trigger an immediate ingest retry and
+        extend the ban. A dedicated ``spotify_quota`` row is shared by all
+        sources and checked by :meth:`due_sources` / :meth:`run_due`.
+        """
+        try:
+            session = object_session(row)
+            if session is None:
+                return
+            quota_row = session.get(SyncState, QUOTA_STATE_SOURCE)
+            if quota_row is None:
+                quota_row = SyncState(
+                    source=QUOTA_STATE_SOURCE, items_total=0, details={}
+                )
+                session.add(quota_row)
+            quota_row.last_run_at = datetime.now(UTC)
+            quota_row.last_status = "blocked"
+            quota_row.last_error = reason
+            quota_row.details = {
+                "quota_blocked_until": block_until.isoformat(),
+                "reason": reason,
+            }
+        except Exception:  # noqa: BLE001 — bookkeeping must not mask the error
+            logger.warning("Could not persist Spotify quota block", exc_info=True)
+
+    @staticmethod
+    def _quota_blocked_until(db: Session | None, now: datetime) -> datetime | None:
+        """Return the active persisted quota-block deadline, or ``None``."""
+        if db is None:
+            return None
+        try:
+            row = db.get(SyncState, QUOTA_STATE_SOURCE)
+        except Exception:  # noqa: BLE001 — a stub/read-only session has no block
+            return None
+        if row is None:
+            return None
+        details = getattr(row, "details", None)
+        if not isinstance(details, dict):
+            return None
+        raw = details.get("quota_blocked_until")
+        if not isinstance(raw, str) or not raw:
+            return None
+        try:
+            until = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        return until if until > now else None
 
     @staticmethod
     def _learning_run(
@@ -860,7 +918,6 @@ class SpotifyIngestService:
                 "playlists": 0,
                 "memberships": 0,
             }
-
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "playlists")
@@ -876,6 +933,8 @@ class SpotifyIngestService:
         membership_count = 0
         skipped_unchanged = 0
         quota_aborted = False
+        budget_exhausted = False
+        track_pages_fetched = 0
         try:
             with httpx.Client(timeout=20.0) as client:
                 playlists = cls._paged(
@@ -886,8 +945,8 @@ class SpotifyIngestService:
                     max_items=limit,
                 )
                 for playlist in playlists:
-                    if is_quota_blocked() > 0:
-                        quota_aborted = True
+                    if track_pages_fetched >= PLAYLIST_TRACK_PAGE_BUDGET:
+                        budget_exhausted = True
                         break
                     if limit and playlist_count >= limit:
                         break
@@ -946,9 +1005,10 @@ class SpotifyIngestService:
                     try:
                         offset = 0
                         while True:
+                            track_pages_fetched += 1
                             page = cls._get(
                                 client,
-                                f"{SPOTIFY_API}/playlists/{playlist_id}/tracks",
+                                f"{SPOTIFY_API}/playlists/{playlist_id}/items",
                                 token,
                                 {"limit": 100, "offset": offset},
                             )
@@ -957,7 +1017,7 @@ class SpotifyIngestService:
                                 position = offset + offset_item
                                 if position in existing_positions:
                                     continue
-                                track_data = item.get("track") or {}
+                                track_data = item.get("item") or item.get("track") or {}
                                 if not track_data.get("uri"):
                                     continue
                                 track_id = cls._resolve_track(db, track_data)
@@ -999,14 +1059,34 @@ class SpotifyIngestService:
                 "quota_exceeded" if isinstance(exc, SpotifyQuotaExceeded) else "error"
             )
             state = cls._state(db, "playlists")
-            cls._finish_state(state, status, error=str(exc)[:500])
+            # Preserve snapshots/memberships already fetched before a later page
+            # failed (e.g. /me/playlists page 2 hit QUOTA_EXCEEDED). Without
+            # this the next run re-fetches every playlist from scratch.
+            cls._finish_state(
+                state,
+                status,
+                error=str(exc)[:500],
+                details={
+                    "memberships_added": membership_count,
+                    "skipped_unchanged": skipped_unchanged,
+                    "quota_aborted": quota_aborted,
+                    "budget_exhausted": budget_exhausted,
+                    "track_pages_fetched": track_pages_fetched,
+                    "playlist_snapshots": updated_snapshots,
+                },
+            )
             cls._learning_run(
                 db,
                 "ingest.playlists",
                 status,
                 playlist_count,
                 membership_count,
-                {"error": str(exc)[:500]},
+                {
+                    "error": str(exc)[:500],
+                    "skipped_unchanged": skipped_unchanged,
+                    "memberships_added": membership_count,
+                    "track_pages_fetched": track_pages_fetched,
+                },
             )
             db.commit()
             return {
@@ -1016,26 +1096,31 @@ class SpotifyIngestService:
             }
 
         state = cls._state(db, "playlists")
+        partial = quota_aborted or budget_exhausted
         cls._finish_state(
             state,
-            "partial" if quota_aborted else "success",
+            "partial" if partial else "success",
             items_total=playlist_count,
             details={
                 "memberships_added": membership_count,
                 "skipped_unchanged": skipped_unchanged,
                 "quota_aborted": quota_aborted,
+                "budget_exhausted": budget_exhausted,
+                "track_pages_fetched": track_pages_fetched,
                 "playlist_snapshots": updated_snapshots,
             },
         )
         cls._learning_run(
             db,
             "ingest.playlists",
-            "partial" if quota_aborted else "success",
+            "partial" if partial else "success",
             playlist_count,
             membership_count,
             {
                 "skipped_unchanged": skipped_unchanged,
                 "quota_aborted": quota_aborted,
+                "budget_exhausted": budget_exhausted,
+                "track_pages_fetched": track_pages_fetched,
             },
         )
         db.commit()
@@ -1044,11 +1129,13 @@ class SpotifyIngestService:
             # is stale.  Guarded — an unchanged sync clears nothing.
             invalidate_on_write("ingest.playlists")
         return {
-            "status": "partial" if quota_aborted else "success",
+            "status": "partial" if partial else "success",
             "playlists": playlist_count,
             "memberships_added": membership_count,
             "skipped_unchanged": skipped_unchanged,
             "quota_aborted": quota_aborted,
+            "budget_exhausted": budget_exhausted,
+            "track_pages_fetched": track_pages_fetched,
         }
 
     @classmethod
@@ -1510,15 +1597,38 @@ class SpotifyIngestService:
         due: list[str] = []
         for source, interval in SOURCE_INTERVALS.items():
             row = db.get(SyncState, source)
+            details = (
+                row.details if row is not None and isinstance(row.details, dict) else {}
+            )
+            qbu = details.get("quota_blocked_until")
+            if isinstance(qbu, str) and qbu:
+                try:
+                    quntil = datetime.fromisoformat(qbu.replace("Z", "+00:00"))
+                    if quntil.tzinfo is None:
+                        quntil = quntil.replace(tzinfo=UTC)
+                    if quntil > now:
+                        continue
+                except ValueError:
+                    pass
             if row is None or row.last_run_at is None:
                 due.append(source)
                 continue
             last = row.last_run_at
             if last.tzinfo is None:
                 last = last.replace(tzinfo=UTC)
-            effective_interval = (
-                300 if row.last_status != "success" else max(0, interval - 120)
-            )
+            details = row.details if isinstance(row.details, dict) else {}
+            if row.last_status == "success":
+                effective_interval = max(0, interval - 120)
+            elif details.get("root_cause") in (
+                ROOT_CAUSE_RATE_LIMITED,
+                ROOT_CAUSE_QUOTA_EXCEEDED,
+            ):
+                # A 429 failure must NOT be retried in a 5-minute loop: that
+                # keeps the rolling window / quota saturated. Wait at least an
+                # hour (or the source's own interval if longer).
+                effective_interval = max(interval, 3600)
+            else:
+                effective_interval = 300
             if (now - last).total_seconds() >= effective_interval:
                 due.append(source)
         return due
@@ -1562,7 +1672,23 @@ class SpotifyIngestService:
         Returns:
             ``{"ran": [...], "skipped": [...], "results": {...}}``.
         """
+        now = now or datetime.now(UTC)
         due = list(SOURCE_INTERVALS) if force else cls.due_sources(db, now=now)
+        for source in list(due):
+            row = db.get(SyncState, source)
+            details = (
+                row.details if row is not None and isinstance(row.details, dict) else {}
+            )
+            qbu = details.get("quota_blocked_until")
+            if isinstance(qbu, str) and qbu:
+                try:
+                    quntil = datetime.fromisoformat(qbu.replace("Z", "+00:00"))
+                    if quntil.tzinfo is None:
+                        quntil = quntil.replace(tzinfo=UTC)
+                    if quntil > now:
+                        due.remove(source)
+                except ValueError:
+                    pass
         skipped = [source for source in SOURCE_INTERVALS if source not in due]
 
         handlers = cls.source_handlers(db)
@@ -1600,14 +1726,7 @@ _credential_cache: dict[str, Any] = {"at": 0.0, "valid": False, "diagnosis": Non
 
 
 def credential_diagnosis(settings: Any = None) -> TokenDiagnosis | None:
-    """Why the broker has no credential right now, or ``None`` when it has one.
-
-    The health surfaces call this when ``sync_state`` has no recorded error — a
-    category that never ran still has a real, upstream cause (A8: Appwrite
-    answers HTTP 402), and that cause is not stored anywhere in the app's own
-    tables.  The probe is cached for a minute so the per-page banner cannot turn
-    a dead broker into a per-request timeout.
-    """
+    # Why no local Spotify token is usable right now, or None when one is.
     now = time.monotonic()
     if (
         _credential_cache["valid"]
@@ -1616,10 +1735,16 @@ def credential_diagnosis(settings: Any = None) -> TokenDiagnosis | None:
     ):
         return _credential_cache["diagnosis"]
 
-    from spotify_ai.services.appwrite_broker import probe_broker_token
+    from spotify_ai.db.session import sync_session_factory
 
-    result = probe_broker_token(settings)
-    diagnosis = None if result.token else broker_diagnosis(result.error)
+    try:
+        with sync_session_factory() as db:
+            token, diagnosis = SpotifyIngestService.token_status(db)
+        diagnosis = None if token else diagnosis
+    except Exception as exc:  # noqa: BLE001
+        diagnosis = TokenDiagnosis(
+            ROOT_CAUSE_SPOTIFY_ERROR, f"Local Spotify token check failed: {exc}"
+        )
     _credential_cache.update({"at": now, "valid": True, "diagnosis": diagnosis})
     return diagnosis
 
@@ -1680,6 +1805,10 @@ REMEDIATION_BY_ROOT_CAUSE: dict[str, str] = {
         "Reconnect Spotify and grant the scopes listed on Settings → Spotify."
     ),
     ROOT_CAUSE_RATE_LIMITED: "No action — the next interval retries after the backoff.",
+    ROOT_CAUSE_QUOTA_EXCEEDED: (
+        "Wait for the quota Retry-After window to reset — background sync is paused "
+        "automatically and retrying early extends the pause."
+    ),
     ROOT_CAUSE_TOKEN_REJECTED: "Reconnect Spotify to replace the rejected token.",
 }
 

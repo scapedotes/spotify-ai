@@ -36,6 +36,9 @@ class StudioTrack(BaseModel):
     tempo: float | None = Field(default=None, description="BPM, when measured")
     energy: float | None = Field(default=None, description="0–1, when measured")
     valence: float | None = Field(default=None, description="0–1, when measured")
+    loudness: float | None = Field(
+        default=None, description="dB (negative), when measured — D-11 reads this"
+    )
     release_date: date | None = Field(
         default=None, description="Always null today — see the module docstring"
     )
@@ -178,6 +181,41 @@ class SkippedParamView(BaseModel):
     reason: str
 
 
+class NormalizeGainView(BaseModel):
+    """One row's measured level and the gain that would reach the target (D-11)."""
+
+    playlist_track_id: int = Field(description="The row this gain belongs to")
+    title: str = Field(description="Track name, for a person reading the sample")
+    loudness: float = Field(description="The row's measured level, in dB")
+    gain_db: float = Field(description="Target minus measured, in dB")
+
+
+class NormalizeView(BaseModel):
+    """What a normalize plan aims at, and the two jumps it is judged by (D-11).
+
+    ``max_step_before`` and ``max_step_after`` are the claim: the largest
+    difference between consecutive tracks in the playlist's own order, and in the
+    order this plan would produce.  The operation is only worth offering when the
+    second is smaller, and the preview states both rather than the conclusion.
+    """
+
+    target_lufs: float = Field(description="The level the sequence is aimed at")
+    text: str = Field(description="What the operation does, in one sentence")
+    measured_count: int = Field(description="Rows carrying a usable measurement")
+    unmeasured_count: int = Field(
+        description="Rows with no usable measurement, kept at the end in their own order"
+    )
+    max_step_before: float | None = Field(
+        default=None, description="Largest consecutive jump in the playlist's own order"
+    )
+    max_step_after: float | None = Field(
+        default=None, description="Largest consecutive jump in the planned order"
+    )
+    gains: list[NormalizeGainView] = Field(
+        default_factory=list, description="The first 'sample' rows' levels and gains"
+    )
+
+
 class StudioPreview(BaseModel):
     """One editing operation's preview: what it did, and what it would remove.
 
@@ -207,5 +245,6 @@ class StudioPreview(BaseModel):
     shuffle: ShuffleView | None = None
     duplicates: DedupeView | None = None
     split: SplitView | None = None
+    normalize: NormalizeView | None = None
     skipped: list[SkippedParamView] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)

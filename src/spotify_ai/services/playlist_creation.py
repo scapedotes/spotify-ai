@@ -5,8 +5,8 @@ app already knows how to do:
 
 * **the owner's token** — ``api.spotify_routes._owner_token`` is the one path
   (broker first, stored PKCE row second).  It is borrowed, never re-implemented;
-* **the owner's id** — ``GET /v1/me``, because ``POST /v1/users/{id}/playlists``
-  takes the user in the *path* and a wrong id there is a silent 403;
+* **the owner's id** — ``GET /v1/me``, kept for compatibility; the Personal
+  Web API creates playlists through ``POST /v1/me/playlists``;
 * **the tracks' URIs** — nothing here invents one.  A name is resolved against
   the local catalogue first (``tracks``/``artists``), then — only when a token
   exists — against ``GET /v1/search``; a name that resolves to neither stays
@@ -19,7 +19,7 @@ bubble::
     {"ok": False, "error": {"reason": "missing_scope",
                             "missing": ["playlist-modify-private"]}}
     {"ok": False, "error": {"reason": "spotify_status", "status": 403,
-                            "endpoint": "/users/me/playlists",
+                            "endpoint": "/me/playlists",
                             "detail": "Insufficient client scope"}}
 
 ``reason`` is the vocabulary the handler and the card speak; ``detail`` is a
@@ -27,7 +27,7 @@ short excerpt of Spotify's body, capped by :data:`BODY_EXCERPT_LIMIT` so a
 gateway's HTML error page cannot be pasted into a chat message.
 
 Tracks are added in chunks of :data:`TRACK_CHUNK` — Spotify's
-``POST /v1/playlists/{id}/tracks`` accepts at most 100 URIs per call, and a
+``POST /v1/playlists/{id}/items`` accepts at most 100 URIs per call, and a
 playlist bigger than that is the normal case, not an edge case.
 """
 
@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 #: The Spotify Web API root — the base every client in this repo speaks.
 SPOTIFY_API_BASE = "https://api.spotify.com/v1"
 
-#: Spotify's per-call cap on ``POST /v1/playlists/{id}/tracks``.
+#: Spotify's per-call cap on ``POST /v1/playlists/{id}/items``.
 TRACK_CHUNK = 100
 
 #: How much of a failing response body is quoted back.  Enough to read a
@@ -272,7 +272,7 @@ async def create_playlist(
         if description:
             body["description"] = description.strip()[:300]
 
-        endpoint = f"/users/{user_id}/playlists"
+        endpoint = "/me/playlists"
         try:
             response = await spotify_request_async(
                 spotify.client,
@@ -309,7 +309,7 @@ async def create_playlist(
 
         uris = [uri for uri in track_uris if isinstance(uri, str) and uri.strip()]
         added = 0
-        tracks_endpoint = f"/playlists/{playlist_id}/tracks"
+        tracks_endpoint = f"/playlists/{playlist_id}/items"
         for start in range(0, len(uris), TRACK_CHUNK):
             chunk = uris[start : start + TRACK_CHUNK]
             try:
@@ -485,7 +485,7 @@ async def replace_playlist_tracks(
     clean = [uri for uri in track_uris if isinstance(uri, str) and uri][:TRACK_CHUNK]
     try:
         response = await spotify.client.put(
-            f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks",
+            f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items",
             headers=spotify.headers,
             json={"uris": clean},
         )
@@ -495,12 +495,12 @@ async def replace_playlist_tracks(
             "error": {
                 "reason": REASON_SPOTIFY_STATUS,
                 "status": 502,
-                "endpoint": f"/playlists/{playlist_id}/tracks",
+                "endpoint": f"/playlists/{playlist_id}/items",
                 "detail": str(exc)[:BODY_EXCERPT_LIMIT],
             },
         }
     if response.status_code not in (200, 201):
-        return status_error(response, f"/playlists/{playlist_id}/tracks")
+        return status_error(response, f"/playlists/{playlist_id}/items")
     try:
         snapshot = response.json().get("snapshot_id")
     except ValueError:
@@ -732,7 +732,7 @@ async def save_local_playlist(
     """Persist a curated playlist + tracks into Postgres ``user_playlists``/``playlist_tracks``.
 
     Used as a reliable fallback when Spotify's Development Mode daily write quota
-    (HTTP 429 ``QUOTA_EXCEEDED``) blocks live ``POST /playlists/{id}/tracks`` so
+    (HTTP 429 ``QUOTA_EXCEEDED``) blocks live ``POST /playlists/{id}/items`` so
     the user still gets a real, playable, exportable playlist inside ``/library``.
     """
     local_id = f"local:curated:{uuid.uuid4().hex[:12]}"
@@ -804,8 +804,8 @@ async def save_local_playlist(
     return {
         "ok": True,
         "id": local_id,
-        "uri": local_id,
-        "url": f"/playlist/{local_id}",
+        "uri": None,
+        "url": f"/playlist/{playlist_pk}",
         "name": name[:100],
         "description": description[:300],
         "track_count": len(uris),

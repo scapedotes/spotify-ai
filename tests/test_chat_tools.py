@@ -543,7 +543,7 @@ class TestPlaylistHandler:
                 "error": {
                     "reason": "spotify_status",
                     "status": 403,
-                    "endpoint": "/v1/users/me/playlists",
+                    "endpoint": "/v1/me/playlists",
                     "detail": "Insufficient client scope",
                 },
             },
@@ -648,7 +648,7 @@ def _transport(
                     "snapshot_id": "snap-1",
                 },
             )
-        if path.endswith("/tracks") and request.method == "POST":
+        if path.endswith("/items") and request.method == "POST":
             if tracks_status >= 400:
                 return httpx.Response(tracks_status, text="bad uris")
             return httpx.Response(201, json={"snapshot_id": "snap-2"})
@@ -684,8 +684,8 @@ class TestCreatePlaylist:
         # The URL, not just the path suffix: a doubled ``/v1`` (a base that ends
         # in /v1 plus a path that starts with it) would still end in "/playlists"
         # and would still have passed a suffix check.
-        assert posts[0].url.path == "/v1/users/owner-1/playlists"
-        assert posts[1].url.path == "/v1/playlists/pl-1/tracks"
+        assert posts[0].url.path == "/v1/me/playlists"
+        assert posts[1].url.path == "/v1/playlists/pl-1/items"
         chunks = [json.loads(r.content.decode())["uris"] for r in posts[1:]]
         assert [len(chunk) for chunk in chunks] == [100, 100, 50]
         body = json.loads(posts[0].content.decode())
@@ -709,8 +709,8 @@ class TestCreatePlaylist:
         assert result["ok"] is False
         assert result["error"]["reason"] == "spotify_status"
         assert result["error"]["status"] == 403
-        assert result["error"]["endpoint"] == "/users/owner-1/playlists"
-        assert result["error"]["endpoint"].startswith("/users/")
+        assert result["error"]["endpoint"] == "/me/playlists"
+        assert result["error"]["endpoint"].startswith("/me/")
         assert "Insufficient client scope" in result["error"]["detail"]
         assert len(result["error"]["detail"]) <= playlist_creation.BODY_EXCERPT_LIMIT
 

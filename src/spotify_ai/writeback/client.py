@@ -10,16 +10,15 @@ Spotify itself sent.
 **The endpoints are Spotify's documented ones**, named here so a reader can check
 them rather than trust them:
 
-* ``GET /me`` — the owner's own id, needed by the create endpoint's path;
-* ``POST /users/{user_id}/playlists`` — create (name, ``public``, description);
+* ``POST /me/playlists`` — create (name, ``public``, description);
 * ``PUT /playlists/{id}`` — rename (the only writable field here is the name);
-* ``PUT /playlists/{id}/tracks`` — reorder (``range_start``/``insert_before``);
-* ``POST /playlists/{id}/tracks`` — add uris, at most
+* ``PUT /playlists/{id}/items`` — reorder (``range_start``/``insert_before``);
+* ``POST /playlists/{id}/items`` — add uris, at most
   :data:`~spotify_ai.writeback.ops.TRACK_BATCH` per request;
-* ``DELETE /playlists/{id}/tracks`` — remove uris at positions;
-* ``DELETE /playlists/{id}/followers`` — "delete": Spotify's Web API has no hard
-  delete, and the plan says so rather than pretending otherwise;
-* ``GET /playlists/{id}`` and ``GET /playlists/{id}/tracks`` — the read-back.
+* ``DELETE /playlists/{id}/items`` — remove items by uri;
+* ``DELETE /me/library?uris=spotify:playlist:{id}`` — "delete": Spotify's Web
+  API has no hard delete, and the plan says so rather than pretending otherwise;
+* ``GET /playlists/{id}`` and ``GET /playlists/{id}/items`` — the read-back.
 
 Nothing here runs against the live account in this campaign: A-11 measured the
 owner's token as carrying none of ``playlist-modify-*``, so the surface hides the
@@ -136,10 +135,9 @@ class SpotifyWriteBackClient:
 
     async def create_playlist(self, *, name: str, public: bool) -> str:
         """Create an empty playlist and return **the id Spotify gave it**."""
-        user_id = await self.resolve_user_id()
         response = await self._request(
             "POST",
-            f"/users/{user_id}/playlists",
+            "/me/playlists",
             json={
                 "name": name,
                 "public": bool(public),
@@ -149,7 +147,7 @@ class SpotifyWriteBackClient:
         payload = response.json()
         playlist_id = payload.get("id") if isinstance(payload, dict) else None
         if not playlist_id:
-            raise WriteBackError("POST /users/{id}/playlists answered without an id")
+            raise WriteBackError("POST /me/playlists answered without an id")
         return str(playlist_id)
 
     async def rename_playlist(self, playlist_id: str, name: str) -> None:
@@ -167,7 +165,7 @@ class SpotifyWriteBackClient:
         """Move one row, in Spotify's own ``range_start``/``insert_before`` terms."""
         await self._request(
             "PUT",
-            f"/playlists/{playlist_id}/tracks",
+            f"/playlists/{playlist_id}/items",
             json={
                 "range_start": int(range_start),
                 "insert_before": int(insert_before),
@@ -178,24 +176,23 @@ class SpotifyWriteBackClient:
     async def add_tracks(self, playlist_id: str, uris: list[str]) -> None:
         """Add one batch of uris — the engine chunks them at Spotify's ceiling."""
         await self._request(
-            "POST", f"/playlists/{playlist_id}/tracks", json={"uris": list(uris)}
+            "POST", f"/playlists/{playlist_id}/items", json={"uris": list(uris)}
         )
 
     async def remove_tracks(
         self, playlist_id: str, rows: list[tuple[str, tuple[int, ...]]]
     ) -> None:
-        """Remove uris at positions: ``{"tracks": [{"uri": ..., "positions": [...]}]}``."""
-        body = {
-            "tracks": [
-                {"uri": uri, "positions": [int(p) for p in positions]}
-                for uri, positions in rows
-            ]
-        }
-        await self._request("DELETE", f"/playlists/{playlist_id}/tracks", json=body)
+        """Remove items by uri: ``{"items": [{"uri": ...}, ...]}``."""
+        body = {"items": [{"uri": uri} for uri, _positions in rows]}
+        await self._request("DELETE", f"/playlists/{playlist_id}/items", json=body)
 
     async def delete_playlist(self, playlist_id: str) -> None:
-        """The Web API's own "delete": unfollow, which removes it from the library."""
-        await self._request("DELETE", f"/playlists/{playlist_id}/followers")
+        """The Web API's own "delete": remove it from the library."""
+        await self._request(
+            "DELETE",
+            "/me/library",
+            params={"uris": f"spotify:playlist:{playlist_id}"},
+        )
 
     # -- the read-back -----------------------------------------------------
 
@@ -231,11 +228,11 @@ class SpotifyWriteBackClient:
         for page in range(READ_BACK_PAGES):
             response = await self._request(
                 "GET",
-                f"/playlists/{playlist_id}/tracks",
+                f"/playlists/{playlist_id}/items",
                 params={
                     "limit": READ_BACK_PAGE,
                     "offset": page * READ_BACK_PAGE,
-                    "fields": "items(track(uri)),total,next",
+                    "fields": "items(item(uri)),total,next",
                 },
             )
             payload = response.json()
@@ -243,7 +240,10 @@ class SpotifyWriteBackClient:
                 break
             items = payload.get("items") or []
             for item in items:
-                track = item.get("track") if isinstance(item, dict) else None
+                if not isinstance(item, dict):
+                    uris.append("")
+                    continue
+                track = item.get("item") or item.get("track")
                 uri = track.get("uri") if isinstance(track, dict) else None
                 uris.append(str(uri) if uri else "")
             total = int(payload.get("total") or len(uris))

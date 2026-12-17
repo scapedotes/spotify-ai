@@ -606,7 +606,7 @@ async def sync_local_playlist_to_spotify(
     from spotify_ai.services import playlist_creation
     from spotify_ai.services.spotify_rate_limit import is_quota_blocked
 
-    quota_wait = is_quota_blocked()
+    quota_wait = is_quota_blocked("write")
     if quota_wait > 0:
         return {
             "ok": False,
@@ -1051,8 +1051,15 @@ async def spotify_disconnect(
 # ---------------------------------------------------------------------------
 
 
-@router.api_route(
-    "/refresh", methods=["GET", "POST"], summary="Refresh the Spotify access token"
+@router.get(
+    "/refresh",
+    operation_id="spotify_refresh_get",
+    summary="Refresh the Spotify access token",
+)
+@router.post(
+    "/refresh",
+    operation_id="spotify_refresh_post",
+    summary="Refresh the Spotify access token",
 )
 async def spotify_refresh(
     db: AsyncSession = Depends(get_db),

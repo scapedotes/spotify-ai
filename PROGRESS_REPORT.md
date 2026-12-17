@@ -1,3 +1,128 @@
+# Progress Report — P0 Roadmap Execution (TASK-001..TASK-011) (2026-12-16)
+
+Branch: `feat/next-tasks-execution` · Status: all 11 audit tasks implemented and verified locally; not yet deployed.
+
+## Completed in this pass (11/11 audit tasks, 0 open)
+
+- **TASK-001 — Deployment/completion evidence:** one dated, revision-pinned deployment record
+  (`spotrecap.cloud`: VPS `master` @ `e8b3bd6`, verified 2026-12-15; `spotrecap.com`: WSL,
+  no commit pinned; GCP retired; repo ahead through `86c21b2`/`ec7ab75` not deployed), honest
+  audit backlog accounting, and shallow/no-git-safe changelog validation.
+- **TASK-002 — Chat streaming control:** removed the misleading Streaming checkbox and client
+  streaming payload/persistence; the endpoint keeps returning SSE for existing clients that still
+  send `streaming`; regression tests cover the contract.
+- **TASK-003 — SQL visibility:** tool-calling agent propagates actually executed SQL to
+  `HandlerResult.sql`; `show_sql=true` emits `sql` when present or an explicit `sql_none` notice
+  when the selected tool produced no SQL; `show_sql=false` emits/leaks no SQL; chat UI renders
+  `sql_none` as a plain notice rather than a SQL block.
+- **TASK-004 — Hindsight persistence/fallback:** local Postgres write survives mirror failure;
+  `recall_hybrid` resets and reports `last_recall_source`/`last_fallback_reason` deterministically
+  across success, cache, error, empty/unmappable, race-win, and total-failure paths; injector
+  telemetry exposes only safe fields; opt-in isolated live check added at
+  `scripts/verify_hindsight_recall.py` with `docs/hindsight-verification.md`.
+- **TASK-005 — Honest provider usage telemetry:** `LLMClient` captures provider-reported usage
+  across proxy/compat/universal paths; `chat_usage.build_chat_meta` labels provider vs estimated
+  usage, keeps missing token fields null, and emits `cost_usd` only from provider usage plus
+  explicitly configured pricing (otherwise null / `cost n/a`); route meta is captured before
+  background memory extraction; chat footer marks estimates with `~` and `(estimated)`.
+- **TASK-006 — Mobile chat & dashboard hierarchy:** mobile chat suggestions are a 2×2 grid with
+  wrapping labels, 44px primary touch targets and quieter secondary rail actions; dashboard mobile
+  shows top 5 artists/tracks/genres with 44px `Show all` expanders (all rows stay in DOM, desktop
+  unchanged), reducing 380px page height 4906px → 3709px; audited at 380×844 and 390×844 with
+  0 small targets and `scrollWidth == innerWidth` (see `audit/task-006/`).
+- **TASK-007 — Artwork with reliable fallbacks:** `web/covers.py` validates Spotify CDN artwork
+  URLs and exposes `cover_source`/`spotify_artwork_url`; library cards and the playlist header
+  prefer available artwork with square `object-fit: cover` frames and an `onerror` fallback to
+  the deterministic monogram SVG route; missing/invalid artwork renders the monogram directly
+  (`tests/test_artwork_fallbacks.py`, 8 passed).
+- **TASK-008 — Web module split:** extracted the first-run onboarding page group into
+  `web/onboarding_routes.py` and shared rendering primitives into `web/rendering.py`; `pages.py`
+  shrank from 5,575 to 5,288 lines while keeping URLs, legacy attributes and router dependencies
+  (`tests/test_web_module_split.py`, 4 passed).
+- **TASK-009 — Revision-pinned benchmarks:** added `services/chat_benchmark.py` and
+  `scripts/benchmark_chat.py` reporting cold start, TTFT, total turn, tool time, memory source,
+  provider fallback, p50/p95/p99 summaries and the tested git revision; hermetic local baseline is
+  stored at `audit/task-009/benchmark-local.json` and live mode runs with `--base-url`
+  (`tests/test_benchmark_harness.py`, 6 passed).
+- **TASK-010 — Real chat and memory smoke test:** added `scripts/chat_memory_smoke.py` with
+  Playwright Chromium checks for visible response, persisted turn via `/api/chat/history`, memory
+  provenance from `memory_status`, and desktop 1440×900 / mobile 390×844 no-overflow rendering;
+  supports a configured deployment or hermetic `--local-fixture` mode, plus
+  `smoke/test_chat_memory_smoke.py` (skips unless `CHAT_SMOKE_BASE_URL` is set) and
+  `docs/chat-memory-smoke.md`; evidence under `audit/task-010/`
+  (`tests/test_chat_memory_smoke.py`, 7 passed).
+- **TASK-011 — Explainable, actionable taste learning:** verified the existing feedback/ranking
+  and explanation stack with `tests/test_taste_learning_explainability.py` — explicit feedback
+  flips candidate ranking, `explain_candidate` cites `app_feedback` / `taste_profiles.*`/…
+  evidence sources, and the recommend page exposes `fy-why` reasons plus `/api/recommend/feedback`
+  controls; evidence under `audit/task-011/` (6 new + 51 existing recommend tests passed).
+
+Verification: `169 passed, 2 skipped` across changelog, chat telemetry, SSE/UI streaming, memory
+Hindsight, live-skip, agent router, and hindsight pill suites; TASK-006 suites `295 passed,
+1 skipped`; `tests/test_client.py` 5 passed in a clean runtime env; changed Python files pass
+`ruff format --check` and `ruff check`; `chat.js` passes `node --check`; `git diff --check` clean.
+Known pre-existing baseline failures unrelated to these changes remain:
+`tests/test_chat_token_streaming.py::TestDsmlLeakage::test_unparseable_dsml_is_redriven_once_and_stripped`,
+`tests/test_design_tokens.py` ratchet ceilings and `tests/test_tab_nav.py` `style.css` 1600px literal.
+
+Remaining: none of the audit backlog; deployment of this branch and opt-in live TASK-009
+benchmark + TASK-010 smoke runs remain. Deployment of this branch has not been recorded; the last recorded deploy remains
+`app:e8b3bd6` (2026-12-15).
+
+---
+
+# Progress Report — Deployment & Completion Evidence Reconciliation (2026-12-16)
+
+Branch: `feat/next-tasks-execution` · Scope: `PROGRESS.json`, `PROGRESS_REPORT.md`, `CHANGELOG.md`, `docs/deployment-status.md`, `tests/test_changelog.py`
+
+## Deployment state (recorded evidence, not re-verified in this pass)
+
+- **`https://spotrecap.cloud`** — onecom VPS (`164.37.124.101`), running `master` @ `e8b3bd6`
+  (fast-forwarded from `51b36b9`), verified 2026-12-15: both `/health` endpoints returned
+  `{"status":"ok","db_available":true,"ai_available":true}`, `/chat` carried the focus/verbose
+  controls, `/discover/liked` answered 200 (`docs/deployment-status.md` § Live topology).
+- **`https://spotrecap.com`** — WSL app on `127.0.0.1:8765` via the EC2 relay tunnel, verified
+  2026-12-15 by live API checks and the origin comparison (app version 0.2.0, same code as
+  `spotrecap.cloud`); **no commit SHA is pinned in the deploy record for this surface** — pinning
+  it is open work.
+- **Repository state (2026-12-16):** `master` has advanced past the deployed `e8b3bd6` through
+  `86c21b2`/`ec7ab75`. Recorded as repository state only — nothing has been deployed or
+  re-verified since 2026-12-15, so no target is claimed to run those commits.
+- **Blocked:** the Appwrite broker still answers HTTP 402 `team_read_only`, so the fixed
+  `spotify-oauth` function is not live and refreshed Spotify tokens cannot persist through it.
+
+## Completion accounting (agrees with PROGRESS.json)
+
+- Overhaul campaign (R1–R7 + Wave 4 mobile pass): **20/20 tasks, 100 % — as recorded 2026-12-15**,
+  critic score 9.0/10. This is a dated campaign record, not the current backlog.
+- 2026-12-16 repository audit (`NEXT_TASKS_TO_BEGIN.md`): **11 audit tasks, now 11 complete
+  (`TASK-001`–`TASK-011`) / 0 open → 100 % of the audit backlog** as of this execution pass (the
+  audit backlog started at 0/11 before implementation).
+
+## Corrections made this pass
+
+- `CHANGELOG.md` *Unreleased* claimed "Nothing has landed on `master` since `app:c7e4f35`" —
+  false: `master` advanced through `app:e8b3bd6` (deployed 2026-12-15) and beyond it
+  (`86c21b2`/`ec7ab75`, 2026-12-16). Rewritten; the 2026-12-15 release is now the newest released
+  changelog entry, matching `docs/deployment-status.md`.
+- `PROGRESS.json` reported 20/20/100 % as the live state — that was the overhaul campaign's
+  record, not the current backlog; the counters now track the audit backlog (currently 11/11 =
+  100 %, from 0/11 at audit start) with the campaign preserved as a dated record.
+- `docs/deployment-status.md` now separates the **retired** GCP Cloud Run record from the
+  **current** deployment table, names target + revision + verification date for each live surface,
+  and states the repository-vs-deployed distinction explicitly.
+- `tests/test_changelog.py` now detects when commit history is not consultable (shallow clone, or
+  no git repository for the checkout) and skips the history-dependent checks with that reason
+  instead of reporting every cited SHA as missing; a full non-shallow repository keeps them strict.
+
+---
+
+> Editor's note (2026-12-16): the two 2026-12-15 sections below are dated campaign records, kept
+> as written. Their AWS EC2 VPS references (`13.61.87.11`) are superseded — `https://spotrecap.cloud`
+> runs on the onecom VPS (`164.37.124.101`) per `docs/deployment-status.md` and
+> `audit/local-vs-vps-comparison.md` ("AWS VPS (Outdated)") — and their "Next" items were
+> superseded by the 2026-12-15 deploy of `master` @ `e8b3bd6` and the 2026-12-16 audit.
+
 # Progress Report — Focused Chatbox, Hindsight Migrations & Full Spotify Control (2026-12-15)
 
 Branch: `feat/chatbox-hindsight-spotify-control` · Live Local App: `https://spotrecap.com` (`127.0.0.1:8765`) · AWS VPS: `13.61.87.11` (`https://13-61-87-11.sslip.io` / `spotrecap.cloud`)

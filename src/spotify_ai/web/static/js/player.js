@@ -87,6 +87,10 @@
   var drawerOpen = false;
   var sdkStarted = false;
   var sdkTried = false;
+  var sdkDeviceId = null;     // Web Playback SDK device_id when ready
+  var sdkPlayer = null;       // window.Spotify.Player instance
+  var sdkActivated = false;   // autoplay audio element unlocked by user gesture
+  var tickTimer = null;       // smooth 1s progress interpolation while playing
   var savedCache = {};        // track_id -> bool
   var previewAudio = null;
   var previewState = null;
@@ -791,16 +795,75 @@
     if (document.visibilityState === "visible") poll();
   }
 
-  // ── commands (instant optimistic UX + preview fallback) ──────────────────
+  // ── commands (instant optimistic UX + Web SDK + preview fallback) ────────
+  function activateSdkOnGesture() {
+    if (sdkPlayer && !sdkActivated && typeof sdkPlayer.activateElement === "function") {
+      try {
+        sdkPlayer.activateElement();
+        sdkActivated = true;
+      } catch (_) { /* ignore */ }
+    }
+  }
+
+  function isSdkActiveDevice() {
+    return Boolean(
+      sdkPlayer &&
+      sdkDeviceId &&
+      lastState &&
+      (lastState.source === "web-sdk" ||
+        (lastState.device && lastState.device.id === sdkDeviceId))
+    );
+  }
+
   function command(action, params) {
     params = params || {};
+    activateSdkOnGesture();
     var previewCandidate = params.track || null;
     if ((action === "play" || action === "pause") && lastState && lastState.source === "preview" && previewAudio) {
       togglePreview(action === "play");
       return Promise.resolve({ ok: true, preview: true, data: { state: previewState } });
     }
+    // Instant local Web Playback SDK transport when this browser tab is the active device
+    if (isSdkActiveDevice()) {
+      if (action === "pause" && typeof sdkPlayer.pause === "function") {
+        sdkPlayer.pause().catch(function () { /* fallback handled by poll */ });
+        applyState(Object.assign({}, lastState || {}, { is_playing: false }), "sdk-local");
+        return Promise.resolve({ ok: true, local: true, data: { ok: true, state: lastState } });
+      }
+      if (action === "play" && !params.uri && typeof sdkPlayer.resume === "function") {
+        sdkPlayer.resume().catch(function () { /* fallback handled by poll */ });
+        applyState(Object.assign({}, lastState || {}, { is_playing: true }), "sdk-local");
+        return Promise.resolve({ ok: true, local: true, data: { ok: true, state: lastState } });
+      }
+      if (action === "next" && typeof sdkPlayer.nextTrack === "function") {
+        sdkPlayer.nextTrack().catch(function () { /* ignore */ });
+        return Promise.resolve({ ok: true, local: true, data: { ok: true, state: lastState } });
+      }
+      if (action === "previous" && typeof sdkPlayer.previousTrack === "function") {
+        sdkPlayer.previousTrack().catch(function () { /* ignore */ });
+        return Promise.resolve({ ok: true, local: true, data: { ok: true, state: lastState } });
+      }
+      if (action === "seek" && typeof params.position_ms === "number" && typeof sdkPlayer.seek === "function") {
+        sdkPlayer.seek(params.position_ms).catch(function () { /* ignore */ });
+        applyState(Object.assign({}, lastState || {}, { progress_ms: params.position_ms }), "sdk-local");
+        return Promise.resolve({ ok: true, local: true, data: { ok: true, state: lastState } });
+      }
+      if (action === "volume" && typeof params.volume_percent === "number" && typeof sdkPlayer.setVolume === "function") {
+        sdkPlayer.setVolume(Math.max(0, Math.min(1, params.volume_percent / 100))).catch(function () { /* ignore */ });
+        return Promise.resolve({ ok: true, local: true, data: { ok: true, state: lastState } });
+      }
+    }
     var body = Object.assign({ action: action }, params);
     delete body.track;
+    // Auto-target this tab's Web Playback SDK device when no active device exists
+    if (
+      sdkDeviceId &&
+      !body.device_id &&
+      (action === "play" || action === "play_uri" || action === "queue") &&
+      (!lastState || !lastState.device || !lastState.device.id)
+    ) {
+      body.device_id = sdkDeviceId;
+    }
     lastStateEtag = null;
     lastDevicesEtag = null;
     var prevSnapshot = lastState;
@@ -878,6 +941,7 @@
       var data = result.data || {};
       if (!result.ok) {
         // no_token (503) and friends: the SDK must never be loaded.
+        sdkTried = false; // allow retry later if user connects Spotify
         log("token refused", data);
         return;
       }
@@ -890,76 +954,148 @@
       }
       if (sdkStarted) return;
       sdkStarted = true;
-      if (note) { setText(note, "This tab can play audio as “Hermes Web Player”."); show(note); }
+      if (note) { setText(note, "Connecting browser audio as “Hermes Web Player”…"); show(note); }
       loadSDK(data);
     });
   }
 
-  function loadSDK(tokenDocument) {
-    window.onSpotifyWebPlaybackSDKReady = function () {
-      try {
-        var player = new window.Spotify.Player({
-          name: "Hermes Web Player",
-          getOAuthToken: function (done) {
-            fetchJSON(API.tokenUrl).then(function (result) {
-              if (result.ok && result.data && result.data.token) done(result.data.token);
-              else log("token refused for SDK", result.data);
+  var ALL_SDK_CONTROLS = ["play", "pause", "next", "previous", "seek", "volume", "shuffle", "repeat"];
+
+  function initSDKPlayer() {
+    try {
+      var player = new window.Spotify.Player({
+        name: "Hermes Web Player",
+        getOAuthToken: function (done) {
+          fetchJSON(API.tokenUrl).then(function (result) {
+            if (result.ok && result.data && result.data.token) done(result.data.token);
+            else log("token refused for SDK", result.data);
+          });
+        },
+        volume: 0.7
+      });
+
+      player.addListener("ready", function (event) {
+        sdkDeviceId = (event && event.device_id) || null;
+        log("sdk ready", { device: "Hermes Web Player", device_id: sdkDeviceId });
+        var note = $("pd-sdk");
+        if (note) {
+          setText(note, "Browser player ready (“Hermes Web Player”).");
+          show(note);
+        }
+        // Inject our browser device into lastState.devices so the bar knows a device is ready
+        if (sdkDeviceId && lastState) {
+          var devs = Array.isArray(lastState.devices) ? lastState.devices.slice() : [];
+          if (!devs.some(function (d) { return d && d.id === sdkDeviceId; })) {
+            devs.unshift({
+              id: sdkDeviceId,
+              name: "Hermes Web Player",
+              type: "Computer",
+              is_active: !lastState.device,
+              is_restricted: false,
+              volume_percent: 70
             });
-          },
-          volume: 0.5
-        });
+            applyState(Object.assign({}, lastState, { devices: devs }), "sdk-ready");
+          }
+        }
+        if (drawerOpen) refreshDevices();
+      });
+      player.addListener("not_ready", function (event) {
+        log("sdk not ready", { device_id: event && event.device_id });
+        if (event && event.device_id === sdkDeviceId) sdkDeviceId = null;
+        var note = $("pd-sdk");
+        if (note) { setText(note, "Browser player offline — reconnecting…"); show(note); }
+        window.setTimeout(function () {
+          if (sdkPlayer && !sdkDeviceId) sdkPlayer.connect().catch(function () {});
+        }, 4000);
+      });
+      player.addListener("initialization_error", function (event) { showReason("Web Player init failed: " + event.message); });
+      player.addListener("authentication_error", function (event) { showReason("Web Player auth failed: " + event.message); });
+      player.addListener("account_error", function (event) { showReason("Web Player requires Spotify Premium: " + event.message); });
+      player.addListener("playback_error", function (event) {
+        log("sdk playback error", { message: event.message });
+        showToast("Playback error: " + event.message, true);
+      });
 
-        player.addListener("ready", function (_event) {
-          log("sdk ready", { device: "Hermes Web Player" });
-          if (drawerOpen) refreshDevices();
-        });
-        player.addListener("not_ready", function () { log("sdk not ready", {}); });
-        player.addListener("initialization_error", function (event) { showReason("Web Player init failed: " + event.message); });
-        player.addListener("authentication_error", function (event) { showReason("Web Player auth failed: " + event.message); });
-        player.addListener("account_error", function (event) { showReason("Web Player account error: " + event.message); });
-        player.addListener("playback_error", function (event) { log("sdk playback error", { message: event.message }); });
+      player.addListener("player_state_changed", function (sdkState) {
+        if (!sdkState) return; // a pause without a device reports null
+        var activeDevice = {
+          id: sdkDeviceId || (lastState && lastState.device && lastState.device.id) || null,
+          name: "Hermes Web Player",
+          type: "Computer",
+          is_active: true,
+          volume_percent: (lastState && lastState.device && lastState.device.volume_percent != null) ? lastState.device.volume_percent : 70,
+          is_restricted: false
+        };
+        var curTrack = sdkState.track_window && sdkState.track_window.current_track;
+        applyState({
+          available: true,
+          is_playing: !sdkState.paused,
+          progress_ms: sdkState.position,
+          duration_ms: sdkState.duration,
+          shuffle: sdkState.shuffle,
+          repeat: sdkState.repeat_mode === 0 ? "off" : sdkState.repeat_mode === 1 ? "context" : "track",
+          device: activeDevice,
+          devices: (lastState && lastState.devices && lastState.devices.length) ? lastState.devices : [activeDevice],
+          track: curTrack ? {
+            spotify_id: curTrack.id,
+            uri: curTrack.uri,
+            name: curTrack.name,
+            artist: curTrack.artists.map(function (a) { return a.name; }).join(", "),
+            album: curTrack.album ? curTrack.album.name : null,
+            cover_url: curTrack.album && curTrack.album.images && curTrack.album.images[0] ? curTrack.album.images[0].url : null,
+            duration_ms: sdkState.duration
+          } : null,
+          progress_percent: sdkState.duration ? Math.round((sdkState.position / sdkState.duration) * 100) : 0,
+          controls: (lastState && lastState.controls && lastState.controls.length) ? lastState.controls : ALL_SDK_CONTROLS,
+          read_at: new Date().toISOString(),
+          error: null,
+          source: "web-sdk"
+        }, "sdk");
+      });
 
-        player.addListener("player_state_changed", function (sdkState) {
-          if (!sdkState) return; // a pause without a device reports null
-          applyState({
-            available: true,
-            is_playing: !sdkState.paused,
-            progress_ms: sdkState.position,
-            duration_ms: sdkState.duration,
-            shuffle: sdkState.shuffle,
-            repeat: sdkState.repeat_mode === 0 ? "off" : sdkState.repeat_mode === 1 ? "context" : "track",
-            device: lastState && lastState.device ? lastState.device : { id: null, name: "Hermes Web Player", type: "Computer", is_active: true, volume_percent: null, is_restricted: false },
-            devices: (lastState && lastState.devices) || [],
-            track: sdkState.track_window && sdkState.track_window.current_track ? {
-              spotify_id: sdkState.track_window.current_track.id,
-              uri: sdkState.track_window.current_track.uri,
-              name: sdkState.track_window.current_track.name,
-              artist: sdkState.track_window.current_track.artists.map(function (a) { return a.name; }).join(", "),
-              album: sdkState.track_window.current_track.album ? sdkState.track_window.current_track.album.name : null,
-              cover_url: sdkState.track_window.current_track.album && sdkState.track_window.current_track.album.images && sdkState.track_window.current_track.album.images[0] ? sdkState.track_window.current_track.album.images[0].url : null,
-              duration_ms: sdkState.duration
-            } : null,
-            progress_percent: sdkState.duration ? Math.round((sdkState.position / sdkState.duration) * 100) : 0,
-            controls: (lastState && lastState.controls) || [],
-            read_at: new Date().toISOString(),
-            error: null,
-            source: "web-sdk"
-          }, "sdk");
-        });
+      player.connect();
+      sdkPlayer = player;
+      window.__hermesSpotifyPlayer = player; // the drawer's own handles live here
+    } catch (err) {
+      showReason(REASONS.sdk_failed);
+      log("sdk failed", { message: String(err) });
+    }
+  }
 
-        player.connect();
-        window.__hermesSpotifyPlayer = player; // the drawer's own handles live here
-      } catch (err) {
-        showReason(REASONS.sdk_failed);
-        log("sdk failed", { message: String(err) });
-      }
-    };
+  function loadSDK(_tokenDocument) {
+    if (window.Spotify && typeof window.Spotify.Player === "function") {
+      initSDKPlayer();
+      return;
+    }
+    window.onSpotifyWebPlaybackSDKReady = initSDKPlayer;
 
+    var existing = document.querySelector('script[src="https://sdk.scdn.co/spotify-player.js"]');
+    if (existing) return;
     var script = document.createElement("script");
     script.src = "https://sdk.scdn.co/spotify-player.js";
     script.async = true;
     script.onerror = function () { showReason(REASONS.sdk_failed); };
     document.head.appendChild(script);
+  }
+
+  function startProgressTicker() {
+    if (tickTimer) return;
+    tickTimer = window.setInterval(function () {
+      if (document.visibilityState !== "visible") return;
+      if (!lastState || !lastState.is_playing || !lastState.duration_ms) return;
+      var seek = $("pd-seek");
+      if (seek && seek.getAttribute("data-dragging") === "true") return;
+      var nextPos = Math.min(lastState.duration_ms, (lastState.progress_ms || 0) + 1000);
+      var pct = Math.round((nextPos / lastState.duration_ms) * 100);
+      lastState = Object.assign({}, lastState, { progress_ms: nextPos, progress_percent: pct });
+      var mpFill = $("mp-progress-fill");
+      if (mpFill) mpFill.style.width = pct + "%";
+      if (drawerOpen) {
+        if (seek) seek.value = String(Math.round((nextPos / lastState.duration_ms) * 1000));
+        setText($("pd-elapsed"), fmtTime(nextPos));
+      }
+      try { if (window.Store) window.Store.set("player", lastState); } catch (_) { /* ignore */ }
+    }, 1000);
   }
 
   // ── the drawer ───────────────────────────────────────────────────────────
@@ -1163,6 +1299,8 @@
     if (!$("mini-player")) return; // a page without the partial (none today)
     bind();
     poll();
+    maybeStartSDK();
+    startProgressTicker();
     window.setInterval(pollIfVisible, adaptivePollMs());
   }
 

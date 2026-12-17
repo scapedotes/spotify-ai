@@ -106,10 +106,10 @@ OP_OWNER: dict[str, str] = {
 }
 
 #: How many items one request may carry — Spotify's documented ceilings for the
-#: endpoints these operations use (50 for ``/me/tracks`` and ``/me/following``,
-#: 100 for a playlist's tracks).  The executor chunks to these and never sends a
-#: longer request, so the "chunked to Spotify's rate limits" criterion is a
-#: property of the plan rather than of the caller's diligence.
+#: endpoints these operations use (50 for ``/me/library``, 100 for a playlist's
+#: items).  The executor chunks to these and never sends a longer request, so the
+#: "chunked to Spotify's rate limits" criterion is a property of the plan rather
+#: than of the caller's diligence.
 BATCH_SIZE: dict[str, int] = {
     TARGET_LIBRARY: 50,
     TARGET_PLAYLIST: 100,

@@ -172,7 +172,7 @@ class SpotifyService:
             "description": description,
             "public": is_public,
         }
-        url = f"{SPOTIFY_API_BASE}/users/{user_id}/playlists"
+        url = f"{SPOTIFY_API_BASE}/me/playlists"
         try:
             with httpx.Client(timeout=15.0) as client:
                 resp = spotify_request_sync(
@@ -200,7 +200,7 @@ class SpotifyService:
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
         }
-        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks"
+        url = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items"
 
         # Chunk into 100 URIs per request as specified by Spotify Web API
         chunk_size = 100

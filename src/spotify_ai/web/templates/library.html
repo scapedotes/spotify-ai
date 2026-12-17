@@ -69,7 +69,7 @@
     margin: 0;
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-semibold);
-    line-height: var(--line-height-tight);
+    line-height: var(--line-height-normal);
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -173,7 +173,7 @@
     <span aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-md); background: var(--color-accent-dim); color: var(--color-accent); font-size: var(--font-size-lg);">&hearts;</span>
     <div>
       <h2 style="margin: 0; font-size: var(--font-size-md);">
-        <a href="/library/liked" style="color: var(--color-text); text-decoration: none;">Liked Songs</a>
+        <a href="/library/liked" style="display: inline-flex; align-items: center; min-block-size: var(--tap-min); color: var(--color-text); text-decoration: none;">Liked Songs</a>
       </h2>
       <p style="margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary);">
         {{ '{:,}'.format(liked_count) }} saved track{{ '' if liked_count == 1 else 's' }} in your Spotify library
@@ -191,15 +191,21 @@
   {% for card in (visible_cards if visible_cards is defined else grid.cards) %}
   <li class="library-card" data-testid="library-card"
       data-playlist-id="{{ card.id }}" data-ownership="{{ card.ownership }}">
+    {% set card_artwork = spotify_artwork_url(card.image_url) %}
+    {% set card_fallback = cover_path(card.id) %}
     {% if card.spotify_url %}
     <a class="library-card-cover" href="{{ card.spotify_url }}" rel="noopener" target="_blank"
        aria-hidden="true" tabindex="-1">
-      <img class="library-cover" src="{{ cover_path(card.id) }}" alt="" aria-hidden="true"
+      <img class="library-cover" src="{{ card_artwork or card_fallback }}" alt="" aria-hidden="true"
+           data-cover-kind="{{ 'spotify' if card_artwork else 'monogram' }}"
+           {% if card_artwork %}data-fallback-src="{{ card_fallback }}" onerror="this.onerror=null;this.src=this.dataset.fallbackSrc"{% endif %}
            width="300" height="300" loading="lazy" decoding="async">
     </a>
     {% else %}
     <div class="library-card-cover" aria-hidden="true">
-      <img class="library-cover" src="{{ cover_path(card.id) }}" alt="" aria-hidden="true"
+      <img class="library-cover" src="{{ card_artwork or card_fallback }}" alt="" aria-hidden="true"
+           data-cover-kind="{{ 'spotify' if card_artwork else 'monogram' }}"
+           {% if card_artwork %}data-fallback-src="{{ card_fallback }}" onerror="this.onerror=null;this.src=this.dataset.fallbackSrc"{% endif %}
            width="300" height="300" loading="lazy" decoding="async">
     </div>
     {% endif %}
@@ -229,7 +235,7 @@
       {%- endif %}
       {%- if card.spotify_url %}
       <a class="library-card-spotify" data-testid="library-card-spotify" href="{{ card.spotify_url }}" rel="noopener" target="_blank"> · Spotify</a>
-      {%- elif card.id and card.id.startswith('local:curated:') %}
+      {%- elif card.id and (card.id | string).startswith('local:curated:') %}
       <button type="button" class="ui-btn ui-btn-ghost" data-sync-local="{{ card.id }}"
               onclick="(async function(btn){btn.disabled=true;btn.textContent='Syncing…';try{var r=await fetch('/api/spotify/playlists/sync-local/'+encodeURIComponent(btn.dataset.syncLocal),{method:'POST'});var d=await r.json();if(d.ok){btn.textContent='Synced ✓';if(d.url)window.open(d.url,'_blank','noopener');}else{btn.textContent=d.detail||'Quota active';btn.disabled=false;}}catch(e){btn.textContent='Retry sync';btn.disabled=false;}})(this)"
               style="padding: var(--space-3xs) var(--space-2xs); font-size: var(--font-size-2xs);">Sync to Spotify</button>

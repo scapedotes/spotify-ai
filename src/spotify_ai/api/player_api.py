@@ -747,25 +747,23 @@ async def toggle_liked_track(
         }
 
     method = "PUT" if liked else "DELETE"
-    headers = {
-        "Authorization": f"Bearer {access.token}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Authorization": f"Bearer {access.token}"}
+    params = {"uris": f"spotify:track:{tid}"}
     try:
         if http_client is not None:
             resp = await http_client.request(
                 method,
-                f"{SPOTIFY_API_BASE}/me/tracks",
+                f"{SPOTIFY_API_BASE}/me/library",
                 headers=headers,
-                json={"ids": [tid]},
+                params=params,
             )
         else:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.request(
                     method,
-                    f"{SPOTIFY_API_BASE}/me/tracks",
+                    f"{SPOTIFY_API_BASE}/me/library",
                     headers=headers,
-                    json={"ids": [tid]},
+                    params=params,
                 )
     except httpx.HTTPError as exc:
         return {
@@ -780,7 +778,7 @@ async def toggle_liked_track(
             "ok": False,
             "status_code": resp.status_code if resp.status_code >= 400 else 502,
             "reason": "spotify_status",
-            "detail": f"Spotify /me/tracks returned HTTP {resp.status_code}",
+            "detail": f"Spotify /me/library returned HTTP {resp.status_code}",
         }
 
     await _sync_liked_track_local(tid, liked)
@@ -897,9 +895,9 @@ async def player_saved_tracks(
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(
-                f"{SPOTIFY_API_BASE}/me/tracks/contains",
+                f"{SPOTIFY_API_BASE}/me/library/contains",
                 headers={"Authorization": f"Bearer {access.token}"},
-                params={"ids": ",".join(clean_ids)},
+                params={"uris": ",".join(f"spotify:track:{tid}" for tid in clean_ids)},
             )
         if resp.status_code == 200:
             flags = resp.json()
@@ -911,7 +909,7 @@ async def player_saved_tracks(
                 saved_cache[cache_key] = (now, result)
                 return result
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Spotify /me/tracks/contains fallback to local DB: %s", exc)
+        logger.warning("Spotify /me/library/contains fallback to local DB: %s", exc)
 
     local_result = {"saved": await _local_saved_map(clean_ids), "source": "local"}
     saved_cache[cache_key] = (now, local_result)
@@ -1402,7 +1400,7 @@ async def add_tracks_to_owner_playlist(
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
-                f"{SPOTIFY_API_BASE}/playlists/{clean_pid}/tracks",
+                f"{SPOTIFY_API_BASE}/playlists/{clean_pid}/items",
                 headers={
                     "Authorization": f"Bearer {access.token}",
                     "Content-Type": "application/json",

@@ -1,0 +1,91 @@
+{
+  "version": 2,
+  "run": {
+    "runId": "bbc183c6-50b1-457f-b9ad-3b1c49ff5dd5",
+    "workflow": {
+      "key": null,
+      "name": "delegate-coder-ok",
+      "description": "Delegate the exact prompt to coder",
+      "provenance": "inline"
+    },
+    "location": "/home/hoffe/repos/my-repo",
+    "parentSessionID": "ses_d867db684ffes48Q5B5x74HkM2",
+    "status": "succeeded",
+    "waiting": false,
+    "background": false,
+    "phases": [],
+    "phasesDeclared": false,
+    "currentPhase": null,
+    "units": [
+      {
+        "unitId": "8b8e3906-f396-4978-b5fd-bd2451526b22",
+        "runId": "bbc183c6-50b1-457f-b9ad-3b1c49ff5dd5",
+        "ordinal": 1,
+        "label": "coder",
+        "subagent": "coder",
+        "phase": null,
+        "status": "succeeded",
+        "sessionID": "ses_d86733b2affeNbfF0Md65dRUt3",
+        "location": "/home/hoffe/repos/my-repo",
+        "prompt": "TASK: 1.1\nACCEPTANCE: Reply with exactly OK\nReply with exactly OK",
+        "model": {
+          "requested": null,
+          "resolved": "opencode-go/deepseek-v4.1-flash"
+        },
+        "schema": false,
+        "resultPath": "text",
+        "attempts": [
+          {
+            "turn": 0,
+            "path": "text",
+            "ok": true
+          }
+        ],
+        "usage": {
+          "tokens": {
+            "input": 43668,
+            "output": 3,
+            "reasoning": 243,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "cost": 0
+        },
+        "startedAt": 1797335598279,
+        "endedAt": 1797335626214,
+        "output": "OK"
+      }
+    ],
+    "logs": [],
+    "errors": [],
+    "interactions": [],
+    "resolved": [],
+    "usage": {
+      "tokens": {
+        "input": 43668,
+        "output": 3,
+        "reasoning": 243,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "cost": 0
+    },
+    "tokensSpent": 3,
+    "budget": {
+      "total": null,
+      "hard": false
+    },
+    "startedAt": 1797335597822,
+    "endedAt": 1797335626239,
+    "resultPreview": "OK",
+    "resumeOf": null,
+    "error": null,
+    "cleanup": "none",
+    "revision": 9
+  },
+  "owner": {
+    "pid": 89683,
+    "instance": "54d4f298-b81f-4987-885a-8efc52d9c7bd",
+    "startedAt": 1797335212000
+  }
+}

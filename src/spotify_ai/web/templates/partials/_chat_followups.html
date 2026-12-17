@@ -1,9 +1,10 @@
-{# v4 · always-on contextual suggestions above the composer.
+{# v5 · always-on contextual suggestions above the composer.
    The welcome cards own the first impression; this rail survives after the
    welcome is removed, refreshes after every assistant turn, and grows deeper
    (more chips, more specific questions) as the thread gets longer. #}
 <div class="chat-followups" data-chat-role="followups" hidden>
   <span class="chat-followups-label" data-chat-role="followups-label" aria-hidden="true">Next</span>
+  <p class="chat-followup-insight" data-chat-role="followup-insight" hidden></p>
   <div
     class="chat-followup-insights"
     data-chat-role="followup-insights"
@@ -22,4 +23,9 @@
           data-chat-role="followups-refresh"
           aria-label="Refresh suggested follow-ups"
           title="Refresh suggested follow-ups">&#8635;</button>
+  <button type="button"
+          class="chat-followups-refresh chat-followups-showall"
+          data-chat-role="show-all-suggestions"
+          aria-label="Show all suggested prompt variants"
+          title="Open the full screen of suggested prompts, heavy prompts and insights">Show all</button>
 </div>

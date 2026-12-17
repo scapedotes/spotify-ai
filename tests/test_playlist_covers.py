@@ -248,7 +248,16 @@ def covers_table(live_engine: Any) -> Any:
         await conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
         for statement in _SCRATCH_DDL:
             await conn.execute(text(statement))
-        await conn.execute(text(f'CREATE SCHEMA "{COVERS_SCHEMA}"'))
+        # ``covers.playlist_covers`` is built **here**, not adopted from migration
+        # 015 (this fixture's contract: the test never depends on the migration
+        # having run).  The migrated table is dropped inside this transaction and
+        # rebuilt from the model, so the table's foreign keys resolve inside the
+        # scratch schema instead of binding to ``public.user_playlists``; the drop
+        # is rolled back with everything else.
+        await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{COVERS_SCHEMA}"'))
+        await conn.execute(
+            text(f'DROP TABLE IF EXISTS "{COVERS_SCHEMA}".playlist_covers')
+        )
         await conn.run_sync(PlaylistCover.__table__.create)
         for statement, params in _SEED:
             await conn.execute(text(statement), params)

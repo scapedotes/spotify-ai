@@ -67,6 +67,9 @@
        names one scheme, an unchosen theme supports both and lets the OS pick. #}
   <meta name="color-scheme" content="{% if theme_resolved == 'light' %}light{% elif theme_resolved == 'dark' %}dark{% else %}dark light{% endif %}">
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <style>@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");</style>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
        today) and the theme colour is read from the B-1 token sheet at the
@@ -411,6 +414,7 @@
             <span>Sign out</span>
           </button>
         </form>
+        <a class="ui-btn ui-btn-secondary" href="/api/spotify/connect" data-testid="spotify-connect" data-tooltip="Connect or reconnect your Spotify account">Connect Spotify</a>
         {{ theme_toggle("sidebar-theme", theme_resolved, request.url.path) }}
         <span class="sidebar-version">v0.2.0</span>
       </div>
@@ -547,6 +551,7 @@
         {% endif %}
       </div>
       {% endif %}
+      <a class="ui-btn ui-btn-secondary spotify-connect-mobile" href="/api/spotify/connect" data-testid="spotify-connect-mobile">Connect Spotify</a>
       {# B-4 · the connection state, named on every page.  It sits above the
          ingest mark and the page's own content because it is a statement about
          *all* of them: while it says offline, everything below is as old as the

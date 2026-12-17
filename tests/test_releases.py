@@ -617,8 +617,8 @@ class TestTheRun:
         assert len(seen) == 1
         assert "followed_artists" in seen[0] and "artists" in seen[0]
 
-    def test_the_category_interval_is_six_hours(self) -> None:
-        assert releases.SOURCE_INTERVAL_SECONDS == 21600
+    def test_the_category_interval_is_daily(self) -> None:
+        assert releases.SOURCE_INTERVAL_SECONDS == 86400
         assert SOURCE_INTERVALS[releases.SOURCE] == releases.SOURCE_INTERVAL_SECONDS
 
 
@@ -986,10 +986,11 @@ class TestTheRail:
         assert health.stale is False and health.overdue_label == "on time"
 
     def test_a_recorded_success_older_than_the_interval_is_stale(self) -> None:
+        interval_hours = releases.SOURCE_INTERVAL_SECONDS // 3600
         health = ingest_health.assess(
             releases.SOURCE,
             interval=releases.SOURCE_INTERVAL_SECONDS,
-            last_run_at=NOW - timedelta(hours=10),
+            last_run_at=NOW - timedelta(hours=interval_hours + 4),
             last_status="success",
             now=NOW,
         )
@@ -1034,16 +1035,15 @@ class TestTheRoute:
         assert "Results are not built yet" not in body
         assert 'data-testid="releases-window"' in body
 
-    def test_the_door_below_still_serves_the_items_that_have_not_landed(self) -> None:
+    def test_the_door_rejects_missing_items_without_shadowing_releases(self) -> None:
         app = FastAPI()
         app.state.db_available = False
         app.include_router(pages.router)
         door = TestClient(app, raise_server_exceptions=False)
-        # E-4 delivered the ``genres`` screen after this file was written, so the
-        # only card E-1's door still serves is the one whose item is unwritten.
-        for slug in ("unknown",):
-            body = door.get(f"/discover/{slug}").text
-            assert "Results are not built yet" in body, slug
+        # E-5 landed; nonexistent slugs now return a real 404, not a placeholder.
+        response = door.get("/discover/unlanded-item")
+        assert response.status_code == 404
+        assert response.json() == {"detail": "no discovery surface 'unlanded-item'"}
         assert "Results are not built yet" not in door.get(pages.RELEASES_PATH).text
 
     def test_the_screen_carries_the_card_s_own_sentence_and_item(self) -> None:
@@ -1155,11 +1155,12 @@ class TestTheStaleBanner:
     """Criterion three: the banner is an assertion about a recorded timestamp."""
 
     def test_a_stale_ingest_shows_the_banner(self) -> None:
-        page = _page(ingest=_ingest(stale=True, hours_ago=10))
+        interval_hours = releases.SOURCE_INTERVAL_SECONDS // 3600
+        page = _page(ingest=_ingest(stale=True, hours_ago=interval_hours + 4))
         body = _plain(client(page=page).get(pages.RELEASES_PATH).text)
         assert 'data-testid="releases-stale-banner"' in body
         assert 'data-release-overdue="4.0 h overdue"' in body
-        assert "every 6 h" in body
+        assert f"every {interval_hours} h" in body
 
     def test_a_fresh_ingest_shows_no_banner(self) -> None:
         page = _page(ingest=_ingest(stale=False, hours_ago=1))
@@ -1654,7 +1655,11 @@ class TestLiveDatabase:
         assert 'data-release-overdue="10 min overdue"' in body
 
     def test_a_category_with_no_row_reads_as_never_ingested(self) -> None:
-        """The live store has no row for this category today, and says so."""
+        """An absent category reports never synced when the live store has no row."""
+        if _row_left_behind():
+            pytest.skip(
+                "live releases ingest exists; absence is covered by the offline test"
+            )
         page = _stored_and_read(
             {"stored": 0, "details": {}}, last_run_at=None, write_row=False
         )
@@ -1669,7 +1674,7 @@ class TestLiveDatabase:
     def test_the_read_agrees_with_the_rule_the_health_table_applies(self) -> None:
         """One rule, two readers: the surface cannot call fresh what G-7 calls late."""
         summary, _, _, _ = _recorded_run()
-        recorded = NOW - timedelta(hours=7)
+        recorded = NOW - timedelta(seconds=releases.SOURCE_INTERVAL_SECONDS + 3600)
         page = _stored_and_read(summary, last_run_at=recorded)
         health = ingest_health.assess(
             releases.SOURCE,
@@ -1683,9 +1688,10 @@ class TestLiveDatabase:
         assert page.ingest.interval_seconds == health.interval_seconds
 
     def test_the_test_s_own_write_is_rolled_back(self) -> None:
+        before = _row_left_behind()
         summary, _, _, _ = _recorded_run()
         _stored_and_read(summary, last_run_at=NOW)
-        assert _row_left_behind() == 0
+        assert _row_left_behind() == before
 
     def test_the_page_renders_the_real_database(self) -> None:
         """The route, the two statements and the template, against the real store."""

@@ -306,11 +306,11 @@ async def fetch_playlist_tracks(token: str, playlist_id: str) -> list[dict[str, 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
-                f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks",
+                f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items",
                 headers={"Authorization": f"Bearer {token}"},
                 params={
                     "limit": 100,
-                    "fields": "items(track(name,artists(name),uri))",
+                    "fields": "items(item(name,artists(name),uri))",
                 },
             )
         if resp.status_code != 200:
@@ -320,7 +320,9 @@ async def fetch_playlist_tracks(token: str, playlist_id: str) -> list[dict[str, 
         return []
     out: list[dict[str, str]] = []
     for item in items:
-        track = item.get("track") if isinstance(item, Mapping) else None
+        if not isinstance(item, Mapping):
+            continue
+        track = item.get("item") or item.get("track")
         if not isinstance(track, Mapping):
             continue
         artists = track.get("artists") or []

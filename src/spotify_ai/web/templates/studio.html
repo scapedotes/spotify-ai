@@ -108,6 +108,20 @@
         {% for note in preview.notes %}<li class="ui-text-muted">{{ note }}</li>{% endfor %}
       </ul>
       {% endif %}
+      {% if preview.normalize %}
+      <ul class="studio-statements" data-testid="studio-normalize">
+        <li data-testid="studio-normalize-target">target: <strong>{{ '%.1f'|format(preview.normalize.target_lufs) }} dB</strong> — {{ preview.normalize.text }}</li>
+        <li data-testid="studio-normalize-counts">measured: {{ preview.normalize.measured_count }}{% if preview.normalize.unmeasured_count %} · unmeasured, kept at the end: {{ preview.normalize.unmeasured_count }}{% endif %}</li>
+        <li data-testid="studio-normalize-steps">largest jump between consecutive tracks: {{ preview.normalize.max_step_before if preview.normalize.max_step_before is not none else 'n/a' }} dB now → <strong>{{ preview.normalize.max_step_after if preview.normalize.max_step_after is not none else 'n/a' }} dB</strong> after</li>
+      </ul>
+      {% if preview.normalize.gains %}
+      <ul class="studio-statements" data-testid="studio-normalize-gains">
+        {% for gain in preview.normalize.gains %}
+        <li>{{ gain.title }} — measured {{ '%.1f'|format(gain.loudness) }} dB, gain {{ '%+.1f'|format(gain.gain_db) }} dB</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% endif %}
     </div>
   </div>
 </section>

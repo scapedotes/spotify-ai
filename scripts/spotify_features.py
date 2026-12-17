@@ -275,7 +275,7 @@ def cmd_playlist() -> None:
     for offset in range(0, len(track_uris), BATCH_SIZE):
         batch = track_uris[offset : offset + BATCH_SIZE]
         resp = httpx.post(
-            f"{SPOTIFY_API}/playlists/{playlist_id}/tracks",
+            f"{SPOTIFY_API}/playlists/{playlist_id}/items",
             headers=headers,
             json={"uris": batch, "position": offset},
         )

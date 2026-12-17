@@ -251,10 +251,10 @@ def test_request_models_carry_required_and_optional_fields() -> None:
             "temperature",
             "max_tokens",
             "persona",
-            "streaming",
             "progress",
             "fallback_provider",
             "fallback_model",
+            "preferences",
         }
     )
 

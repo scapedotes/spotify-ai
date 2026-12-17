@@ -92,6 +92,8 @@ class Router:
         on_text: Any = None,
         on_status: Any = None,
         on_curation: Any = None,
+        secondary_provider: str | None = None,
+        secondary_model: str | None = None,
     ) -> tuple[IntentResult, HandlerResult]:
         """Execute via unified tool-calling agent when supported, else classify & dispatch."""
         use_agent = (
@@ -100,14 +102,26 @@ class Router:
         )
         if use_agent:
             try:
-                intent, handler_result = await self._agent.run(
-                    question,
-                    context=context,
-                    session_id=session_id,
-                    on_text=on_text,
-                    on_status=on_status,
-                    on_curation=on_curation,
-                )
+                if secondary_provider or secondary_model:
+                    intent, handler_result = await self._agent.run(
+                        question,
+                        context=context,
+                        session_id=session_id,
+                        on_text=on_text,
+                        on_status=on_status,
+                        on_curation=on_curation,
+                        secondary_provider=secondary_provider,
+                        secondary_model=secondary_model,
+                    )
+                else:
+                    intent, handler_result = await self._agent.run(
+                        question,
+                        context=context,
+                        session_id=session_id,
+                        on_text=on_text,
+                        on_status=on_status,
+                        on_curation=on_curation,
+                    )
                 return IntentResult(
                     intent=intent, confidence=1.0, params={}
                 ), handler_result

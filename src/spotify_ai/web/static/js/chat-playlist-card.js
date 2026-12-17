@@ -139,6 +139,16 @@
     Array.prototype.forEach.call(
       card.querySelectorAll('[data-needs-player="true"]'),
       function (button) {
+        // A row play button with a preview_url remains usable without a player.
+        if (
+          button.getAttribute("data-track-action") === "play" &&
+          button.getAttribute("data-track-preview-source") === "true"
+        ) {
+          button.disabled = false;
+          button.removeAttribute("title");
+          button.setAttribute("aria-disabled", "false");
+          return;
+        }
         button.disabled = !enabled;
         if (enabled) button.removeAttribute("title");
         else button.setAttribute("title", PLAYER_MISSING);
@@ -182,15 +192,73 @@
     );
   }
 
+  // 30-second preview fallback when no Connect player is on the page.
+  var previewAudio = null;
+  var previewButton = null;
+
+  function stopPreview() {
+    if (previewAudio) {
+      try {
+        previewAudio.pause();
+      } catch (_) {
+        /* audio element may already be gone */
+      }
+      previewAudio = null;
+    }
+    if (previewButton) {
+      previewButton.textContent = "\u25B6";
+      previewButton.classList.remove("is-playing");
+      previewButton.setAttribute("aria-pressed", "false");
+      previewButton = null;
+    }
+  }
+
+  function togglePreview(button, previewUrl) {
+    if (!previewUrl) return false;
+    if (previewButton === button) {
+      stopPreview();
+      return true;
+    }
+    stopPreview();
+    try {
+      previewAudio = new Audio(previewUrl);
+      previewButton = button;
+      button.textContent = "\u25A0";
+      button.classList.add("is-playing");
+      button.setAttribute("aria-pressed", "true");
+      previewAudio.addEventListener("ended", stopPreview);
+      previewAudio.addEventListener("error", stopPreview);
+      var played = previewAudio.play();
+      if (played && typeof played.catch === "function") {
+        played.catch(stopPreview);
+      }
+      return true;
+    } catch (_) {
+      stopPreview();
+      return false;
+    }
+  }
+
+  function spotifyTrackUrl(tid, name, artist) {
+    if (tid) return "https://open.spotify.com/track/" + encodeURIComponent(tid);
+    var query = [name, artist].filter(Boolean).join(" ").trim();
+    return query
+      ? "https://open.spotify.com/search/" + encodeURIComponent(query)
+      : "https://open.spotify.com/";
+  }
+
   function renderTrackRow(track, index) {
     var item = node("li", "chat-playlist-track");
     var uri = text(track && track.uri);
     var tid = extractTrackId(track);
+    var previewUrl = text(track && track.preview_url);
+    var name = text(track && track.name) || "Untitled";
+    var artist = text(track && track.artist);
     item.setAttribute("data-track-uri", uri);
     if (tid) item.setAttribute("data-track-id", tid);
-    if (track && track.preview_url) item.setAttribute("data-track-preview", text(track.preview_url));
-    if (track && track.name) item.setAttribute("data-track-name", text(track.name));
-    if (track && track.artist) item.setAttribute("data-track-artist", text(track.artist));
+    if (previewUrl) item.setAttribute("data-track-preview", previewUrl);
+    if (track && track.name) item.setAttribute("data-track-name", name);
+    if (track && track.artist) item.setAttribute("data-track-artist", artist);
     if (track && (track.image_url || track.cover_url)) {
       item.setAttribute("data-track-image", text(track.image_url || track.cover_url));
     }
@@ -199,52 +267,69 @@
     item.appendChild(position);
 
     var meta = node("span", "chat-playlist-track-meta");
-    meta.appendChild(node("span", "chat-playlist-track-name", text(track && track.name) || "Untitled"));
-    meta.appendChild(node("span", "chat-playlist-track-artist", text(track && track.artist)));
+    meta.appendChild(node("span", "chat-playlist-track-name", name));
+    meta.appendChild(node("span", "chat-playlist-track-artist", artist));
     item.appendChild(meta);
 
     var duration = formatDuration(track && track.duration_ms);
     if (duration) item.appendChild(node("span", "chat-playlist-track-time", duration));
 
+    var actions = node("span", "chat-playlist-track-actions");
+
+    var play = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\u25B6");
+    play.type = "button";
+    play.setAttribute("data-track-action", "play");
+    if (previewUrl) play.setAttribute("data-track-preview-source", "true");
+    // A row play button is always actionable: in-page player when available,
+    // else the 30s preview, else the per-row Spotify link beside it.
+    play.setAttribute("aria-label", "Play " + name);
+    play.setAttribute("aria-pressed", "false");
+    actions.appendChild(play);
+
+    var likedNow = !!(
+      (track && track.liked) ||
+      (tid && window.HermesPlayer && typeof window.HermesPlayer.isSaved === "function" && window.HermesPlayer.isSaved(tid))
+    );
+    var likeBtn = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn chat-playlist-track-btn--like", likedNow ? "\u2665" : "\u2661");
+    likeBtn.type = "button";
+    likeBtn.setAttribute("data-testid", "track-like-btn");
+    likeBtn.setAttribute("data-track-action", "like");
+    likeBtn.setAttribute("aria-pressed", likedNow ? "true" : "false");
+    likeBtn.classList.toggle("is-liked", likedNow);
+    likeBtn.setAttribute("aria-label", "Save " + name + " to Liked Songs");
+    if (!tid && !uri) {
+      likeBtn.disabled = true;
+      likeBtn.setAttribute("aria-disabled", "true");
+      likeBtn.title = "No Spotify id was returned for this track — open it in Spotify to save it.";
+    }
+    actions.appendChild(likeBtn);
+
     if (uri || tid) {
-      var actions = node("span", "chat-playlist-track-actions");
-
-      var play = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\u25B6");
-      play.type = "button";
-      play.setAttribute("data-track-action", "play");
-      play.setAttribute("data-needs-player", "true");
-      play.setAttribute("aria-label", "Play " + (track.name || "track"));
-      actions.appendChild(play);
-
-      var likedNow = !!(
-        (track && track.liked) ||
-        (tid && window.HermesPlayer && typeof window.HermesPlayer.isSaved === "function" && window.HermesPlayer.isSaved(tid))
-      );
-      var likeBtn = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn chat-playlist-track-btn--like", likedNow ? "\u2665" : "\u2661");
-      likeBtn.type = "button";
-      likeBtn.setAttribute("data-testid", "track-like-btn");
-      likeBtn.setAttribute("data-track-action", "like");
-      likeBtn.setAttribute("aria-pressed", likedNow ? "true" : "false");
-      likeBtn.classList.toggle("is-liked", likedNow);
-      likeBtn.setAttribute("aria-label", "Save " + (track.name || "track") + " to Liked Songs");
-      actions.appendChild(likeBtn);
-
       var addPl = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\u271A");
       addPl.type = "button";
       addPl.setAttribute("data-testid", "track-add-playlist-btn");
       addPl.setAttribute("data-track-action", "add-playlist");
-      addPl.setAttribute("aria-label", "Add " + (track.name || "track") + " to playlist");
+      addPl.setAttribute("aria-label", "Add " + name + " to playlist");
       actions.appendChild(addPl);
 
       var queue = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\uFF0B");
       queue.type = "button";
       queue.setAttribute("data-track-action", "queue");
       queue.setAttribute("data-needs-player", "true");
-      queue.setAttribute("aria-label", "Add " + (track.name || "track") + " to the queue");
+      queue.setAttribute("aria-label", "Add " + name + " to the queue");
       actions.appendChild(queue);
-
-      item.appendChild(actions);
     }
+
+    var openLink = node("a", "ui-btn ui-btn-ghost chat-playlist-track-btn chat-playlist-track-open", "\u2197");
+    openLink.href = spotifyTrackUrl(tid, name, artist);
+    openLink.target = "_blank";
+    openLink.rel = "noopener noreferrer";
+    openLink.setAttribute("data-testid", "track-open-spotify");
+    openLink.setAttribute("aria-label", "Open " + name + " in Spotify");
+    openLink.title = "Open in Spotify";
+    actions.appendChild(openLink);
+
+    item.appendChild(actions);
     return item;
   }
 
@@ -329,7 +414,7 @@
         open.removeAttribute("href");
       }
     }
-    if (playAll) playAll.hidden = !payload.uri;
+    if (playAll) playAll.hidden = !(typeof payload.uri === "string" && payload.uri.indexOf("spotify:") === 0);
     if (viewer) viewer.hidden = tracks.length === 0;
     if (share) share.hidden = !(payload.url || payload.uri || payload.name);
 
@@ -357,14 +442,64 @@
         var verb = trackButton.getAttribute("data-track-action");
         var api = player();
         if (verb === "like") {
+          if (trackButton.disabled) return;
           if (api && typeof api.toggleLike === "function") {
             api.toggleLike(trackObj);
+            return;
+          }
+          if (tid) {
+            var wasLiked = trackButton.getAttribute("aria-pressed") === "true";
+            var method = wasLiked ? "DELETE" : "PUT";
+            var likeUrl = wasLiked
+              ? "/api/spotify/player/like?spotify_id=" + encodeURIComponent(tid)
+              : "/api/spotify/player/like";
+            var likeOpts = { method: method, headers: { "Content-Type": "application/json" } };
+            if (!wasLiked) {
+              likeOpts.body = JSON.stringify({
+                spotify_id: tid,
+                uri: uri || "spotify:track:" + tid,
+                name: trackObj.name,
+                artist: trackObj.artist,
+              });
+            }
+            fetch(likeUrl, likeOpts)
+              .then(function (response) {
+                return response.ok ? response.json() : null;
+              })
+              .then(function (body) {
+                if (!body) return;
+                var saved = body.liked != null ? !!body.liked : !wasLiked;
+                trackButton.setAttribute("aria-pressed", saved ? "true" : "false");
+                trackButton.classList.toggle("is-liked", saved);
+                trackButton.textContent = saved ? "\u2665" : "\u2661";
+              })
+              .catch(function () {});
           }
           return;
         }
         if (verb === "add-playlist") {
           if (api && typeof api.openPlaylistPicker === "function") {
             api.openPlaylistPicker(trackObj);
+          }
+          return;
+        }
+        if (verb === "play") {
+          if (api && uri) {
+            var played = playerCommand("play_uri", { uri: uri, track: trackObj });
+            if (played) return;
+          }
+          if (trackObj.preview_url) {
+            togglePreview(trackButton, trackObj.preview_url);
+            return;
+          }
+          if (api && uri) {
+            trackButton.setAttribute("title", PLAYER_MISSING);
+          } else {
+            // No in-page player and no preview: open Spotify for this track.
+            var open = row
+              ? row.querySelector('[data-testid="track-open-spotify"]')
+              : null;
+            if (open && typeof open.click === "function") open.click();
           }
           return;
         }
@@ -382,7 +517,7 @@
       var action = role.getAttribute("data-role");
       if (action === "play-all") {
         event.preventDefault();
-        if (!payload.uri) return;
+        if (!payload.uri || payload.uri.indexOf("spotify:") !== 0) return;
         if (!playerCommand("play_uri", { context_uri: payload.uri })) {
           role.setAttribute("title", PLAYER_MISSING);
         }
@@ -553,7 +688,7 @@
     panel.appendChild(list);
 
     var footer = node("div", "chat-playlist-viewer-actions");
-    if (payload.uri) {
+    if (typeof payload.uri === "string" && payload.uri.indexOf("spotify:") === 0) {
       var playAll = node("button", "ui-btn ui-btn-primary", "Play entire playlist here");
       playAll.type = "button";
       playAll.setAttribute("data-needs-player", "true");
