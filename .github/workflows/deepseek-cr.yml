@@ -26,7 +26,7 @@ jobs:
       || (github.event_name == 'issue_comment'
           && github.event.issue.pull_request
           && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-          && contains(github.event.comment.body, '@deepseek'))
+          && contains(github.event.comment.body, '@deepseek-cr'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted base or default branch only
@@ -74,7 +74,7 @@ jobs:
           chat-token: ${{ secrets.OPENCODE_API_KEY }}
           base-url: http://127.0.0.1:4141/v1
           model: deepseek-v4.1-flash
-          watch-mention: "@deepseek"
+          watch-mention: "@deepseek-cr"
           sys-prompt: >-
             You are a senior code reviewer following .github/agents/code-reviewer.agent.md.
             Group findings by Critical, Warning, and Suggestion with exact file paths and concise fixes.
