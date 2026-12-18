@@ -55,3 +55,17 @@ Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversaria
 - [x] [M6-5] Fix test-sync gaps (migration 023 ledger, `/api/ingest/sync-now` disposition, image-hygiene scanner false positive) and add `PROGRESS_REPORT.md`.
 
 **Working on / next:** deploy branch to AWS and re-verify live; add local test-DB credentials; real-device Android pass; resolve Appwrite 402.
+
+## Track 8: R8 — New Replica VPS, n8n, VS Code Local Models & Mobile Copilot (2026-12-18)
+
+- [x] [R8-1] Sync new-vps (`cloudy`, `164.37.124.45`) to parity: OpenCode 2.5.1 + dynamic workflows/subagent-router/swarm/etc plugins, Hermes, Copilot CLI + host + model bridge, T3 Code, LiteLLM, 9Router, VS Code Web, Hindsight, Docker/n8n, secrets/configs, repos, `.claude`/`.agents`/`.gcp`, 4 GB swapfile.
+- [x] [R8-2] Recover new-vps after memory pressure: rebooted via one.com dashboard, killed stale OpenCode processes, added 4 GB swap, verified all user services active.
+- [x] [R8-3] n8n on new-vps: 28 real credentials and 10 active workflows; default local LLM routes `hermes-auto` / `deepseek-v4.1-flash`; added/dev-tested `/webhook/ai-chat`, `/webhook/phone-notify`, `/webhook/github-repo-lookup`, `/webhook/ai-stack-health`.
+- [x] [R8-4] Add n8n MCP server to OpenCode and Copilot configs (69 tools connected); verified all OpenCode MCP servers connected on new-vps.
+- [x] [R8-5] Build and deploy Copilot Mobile PWA (`scripts/copilot_mobile/`) on `127.0.0.1:8099`, exposed via Tailscale Serve as `https://cloudy.tailb9956.ts.net:8452/`; verified DeepSeek/Hermes Auto chat end-to-end.
+- [x] [R8-6] Verify VS Code local BYOK model providers (`chatLanguageModels.json`: Hermes Smart Router, OpenCode Go, LiteLLM, 9Router, Azure, Hermes Agent, Antigravity, Ollama), ACP agents, local n8n MCP and VS Code Web tailnet access `:8458`.
+- [x] [R8-7] Confirm Spotify domain-related config parity (84-key `.env`, `SPOTIFY_REDIRECT_URI=https://spotrecap.com/api/spotify/callback`, Appwrite settings); public DNS remains on `164.37.124.101`.
+- [x] [R8-8] Update repository README/TODO with new replica topology, endpoints and Android usage.
+- [ ] [R8-9] Approve T3 Connect device-code login for the new `cloudy` identity so it appears in T3 Code Mobile (code + Telegram link delivered).
+- [ ] [R8-10] Refresh invalid Discord bot token (one.com had HTTP 403) and Anthropic API key (HTTP 401) in n8n; all other tested credentials pass.
+- [ ] [R8-11] Optional cutover: move `spotrecap.com` / `spotrecap.cloud` / `vscode.domenode.cloud` DNS and public Traefik from `164.37.124.101` to new-vps `164.37.124.45` once ready.

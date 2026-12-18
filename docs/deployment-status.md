@@ -13,20 +13,37 @@ and the *work* was roadmap Phase 0.
 > automatically on every deploy.
 
 
-## Current deployment (recorded 2026-12-15)
+## Current deployment (verified 2026-12-18)
 
-**Deployed revision: `app:e8b3bd6`** — the 2026-12-15 release of `master` @ `e8b3bd6`. (The `app:`
-prefix is the changelog's deploy identity; production is a git checkout on the VPS, not a container
-image.) The GCP Cloud Run record below describes the deployment this replaced.
+**Live topology (2026-12-18):** production is served directly by the onecom VPS
+`cloud-server-10763069` (`164.37.124.101`). The WSL reverse-SSH relay is stopped and disabled;
+both `spotrecap.com` and `spotrecap.cloud` resolve to onecom and hit Traefik (`:80/:443`) →
+`0.0.0.0:8770` systemd user `spotify-ai.service` (`enabled`, `active`).
 
-| Target | Serves | Revision | Verified | Evidence |
-|---|---|---|---|---|
-| `https://spotrecap.cloud` | onecom VPS `164.37.124.101` (`cloud-server-10763069`), Traefik → `127.0.0.1:8770`, systemd **user** unit `spotify-ai.service`, checkout `/home/ubuntu/repos/my-repo` | `master` @ `e8b3bd6`, fast-forwarded from `51b36b9` on 2026-12-15 | 2026-12-15 | `/health` → `{"status":"ok","db_available":true,"ai_available":true}`; `/chat` carries the focus/verbose controls; `/discover/liked` → 200 (§ Live topology below) |
-| `https://spotrecap.com` | WSL app on `127.0.0.1:8765` via the `spotrecap-tunnel` reverse tunnel (EC2 `:8081` → `:8765`) | WSL checkout — **no commit pinned in the deploy record**; the origin comparison recorded app version 0.2.0, same code as `spotrecap.cloud` | 2026-12-15 | live `POST /api/chat/query` (SSE + Hindsight recall), `GET /api/chat/history`, `GET /api/insights/taste-drift`, `GET /api/chat/suggestions` → 200; `audit/origin-comparison-2026-12-15.md` |
+| Target | Serves | Verified | Evidence |
+|---|---|---|---|
+| `https://spotrecap.com`, `https://spotrecap.cloud` | onecom VPS `164.37.124.101` (`cloud-server-10763069`), Traefik → `127.0.0.1:8770`, `spotify-ai.service` in `/home/ubuntu/repos/my-repo` | 2026-12-18 | `/health` → `{"status":"ok","db_available":true,"ai_available":true}`; `/chat` and `/discover/liked` → 200; service active/enabled, local relay `spotrecap-cloud-relay.service` disabled |
+| `spotrecap-origin` mirror (not DNS-targeted) | AWS EC2 `52.23.169.220` (`i-0e9edaa1f8cec1a8c`, Amazon Linux 2023), nginx mirror → `https://spotrecap.com` | 2026-12-18 | HTTP/HTTPS `/health` 200; legacy broken `:8081` configs archived in `/etc/nginx/conf.d/backup-origin/` |
+| `cloudy` automation replica (`164.37.124.45`, order `10764095`) | Tailscale `100.74.24.115`; n8n + Hindsight + Hermes + VS Code Web + T3 + OpenCode + Copilot bridge/mobile | 2026-12-18 | n8n `/healthz` 200 and 10/10 workflows active; Tailscale `:8446/:8447/:8452/:8458` → 200; bridge chat completion OK; VS Code workbench loads |
+| WSL local app | systemd `spotrecap-local.service` → `127.0.0.1:8770`; local-only dev origin | 2026-12-18 | `/health` 200 |
 
-Pinning the WSL checkout's commit is open work: the update procedure ("restart the `:8765` process
-after a pull") does not record which commit it serves, so `spotrecap.com` is the one deployment
-claim without a recorded SHA.
+**Fleet controls (2026-12-18):** both one.com VPSes have 12 GB swap (`/swapfile` 4 GB +
+`/swapfile2` 8 GB, persisted in `/etc/fstab`); fail2ban sshd jail; UFW `22/tcp` ALLOW (no
+rate-limiting `limit` rule); sshd `/etc/ssh/sshd_config.d/00-vps-hardening.conf`
+(`PasswordAuthentication no`, `MaxAuthTries 3`, `LoginGraceTime 20`, `MaxStartups 10:30:60`);
+`ssh.service.d/99-oom.conf` (`OOMScoreAdjust=-1000`); systemd and Docker memory limits persisted
+(n8n 1536M/2560M swap, postgres 512M/1024M, Hermes 1G/1.5G, Hindsight 2G–2.5G, Copilot bridge
+768M); Tailscale Serve on cloudy binds `:8446/:8447/:8452/:8458` only so Dokploy Traefik owns
+`:80/:443`. Both one.com VPSes host GitHub Actions runners (`cloudy-vps` labels
+`vps-runner,cloudy`; `onecom-vps` label `vps-runner`): repo variable
+`RUNNER_LABEL=vps-runner` routes `deepseek-dynamic-workflow.yml`, and `TESTS_RUNNER_LABEL=cloudy`
+pins `tests.yml` to cloudy (port 5432 free for service containers; onecom has local postgres on
+`127.0.0.1:5432`). Unset the variables to fall back to `ubuntu-latest`.
+
+**Historical note (2026-12-15):** the previous release was `app:e8b3bd6` and `spotrecap.com`
+was served through the WSL app via the EC2 `:8081` reverse tunnel. That relay and the EC2 `:8081`
+backend are retired; the historical record below is kept. The Appwrite `team_read_only` 402 remains
+blocked.
 
 **Open work (2026-12-16 audit):** `TASK-001`–`TASK-011` of `NEXT_TASKS_TO_BEGIN.md` — all 11
 complete and verified locally on `feat/next-tasks-execution`; 0 open. The 20/20 / 100 % overhaul-campaign record of 2026-12-15 predates
@@ -407,21 +424,21 @@ A deploy-only change (an env var, a flag such as the egress fix above) does not 
 `gcloud run services update spotify-ai --region europe-north2 <flag>` creates a revision on the same
 image, and the smoke test's tag check then passes unchanged.
 
-## Live topology (updated 2026-12-15)
-
-The 2026-12-15 release (`master` @ `e8b3bd6`) is the release recorded as running when this section
-was updated; the Cloud Run notes above describe the retired GCP deployment.
+## Live topology (updated 2026-12-18)
 
 | Surface | Serves | How to update |
 |---|---|---|
-| `https://spotrecap.com` | WSL app on `127.0.0.1:8765` via the `spotrecap-tunnel` reverse tunnel (EC2 `:8081` → `:8765`) | the WSL checkout is the source of truth; restart the `:8765` process after a pull |
-| `https://spotrecap.cloud` | onecom VPS (`164.37.124.101`, `cloud-server-10763069`), Traefik → `127.0.0.1:8770`, systemd **user** unit `spotify-ai.service`, checkout `/home/ubuntu/repos/my-repo` | `git pull --ff-only origin master && systemctl --user restart spotify-ai.service` from the VPS |
+| `https://spotrecap.com`, `https://spotrecap.cloud` | onecom VPS (`164.37.124.101`, `cloud-server-10763069`), Traefik → `127.0.0.1:8770`, systemd **user** unit `spotify-ai.service`, checkout `/home/ubuntu/repos/my-repo` | `git pull --ff-only origin master && systemctl --user restart spotify-ai.service` from the VPS |
+| `https://vscode.domenode.cloud` | onecom VPS Traefik → `172.17.0.1:8458` (`vscode-web.service`) | `systemctl --user restart vscode-web.service` on onecom |
+| `spotrecap-origin` (`52.23.169.220`) | nginx mirror proxy to `https://spotrecap.com` (not DNS-targeted) | edit `/etc/nginx/conf.d/spotrecap-origin.conf`; old configs in `backup-origin/` |
+| `cloudy` (`164.37.124.45`) | n8n, Hindsight, Hermes, VS Code Web, T3, OpenCode, Copilot bridge/mobile; Tailscale Serve `:8446/:8447/:8452/:8458`, public n8n via Dokploy Traefik `:80/:443` | follow `README.md` §7 and §Fleet reliability & limits |
 | WSL local app | systemd system unit `spotrecap-local.service` → `127.0.0.1:8770` (`scripts/serve_local.sh` exports `.env`) | `sudo systemctl restart spotrecap-local` |
 
-Verified this release: both public `/health` endpoints return `{"status":"ok","db_available":true,
-"ai_available":true}`, `/chat` on both carries the new focus/verbose controls, and
-`/discover/liked` returns 200. The VPS pull was fast-forwarded from `51b36b9` to `e8b3bd6`; local
-uncommitted VPS work was preserved in a `git stash` named `pre-deploy local tree …`.
+Verified 2026-12-18: both public `/health` endpoints return `{"status":"ok","db_available":true,
+"ai_available":true}`, `/chat` and `/discover/liked` return 200, and single-command probes find
+onecom, cloudy, and EC2 mirror reachable with 12 GB swap / hardened SSH / persisted memory limits.
+The local reverse-SSH relay `spotrecap-cloud-relay.service` is stopped and disabled; production
+no longer depends on WSL.
 
 **Blocked:** the Appwrite project `69e55525003b3a548682` answers HTTP 402 `team_read_only`, so the
 `spotify-oauth` function could not be redeployed with the token/PKCE permission fix (`e8b3bd6` is in
