@@ -38,19 +38,28 @@ EXPECTED_AGENT_FILES = frozenset(
     {
         "auto-coder.agent.md",
         "azure-devops.agent.md",
+        "cleaner.agent.md",
         "code-reviewer.agent.md",
+        "codebase-auditor.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
         "my-agent.agent.md",
         "repo-analyst.agent.md",
+        "swarm-coordinator.agent.md",
         "workflow-orchestrator.agent.md",
     }
 )
 
 NEW_AGENT_FILES = frozenset(
     {
+        "auto-coder.agent.md",
+        "cleaner.agent.md",
+        "code-reviewer.agent.md",
+        "codebase-auditor.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
+        "repo-analyst.agent.md",
+        "swarm-coordinator.agent.md",
         "workflow-orchestrator.agent.md",
     }
 )
@@ -59,21 +68,33 @@ EXPECTED_PROMPT_FILES = frozenset(
     {
         "ado-work-item-triage.prompt.md",
         "ado-work-item-update.prompt.md",
+        "agent-debate.prompt.md",
+        "autosolve.prompt.md",
+        "ci-autofix.prompt.md",
+        "cleaner.prompt.md",
+        "deepseek-task.prompt.md",
         "dynamic-workflow.prompt.md",
         "model-router-check.prompt.md",
         "permanent-task-actor.prompt.md",
         "pr-autopilot.prompt.md",
         "repo-switch-audit.prompt.md",
+        "swarm-review.prompt.md",
+        "swarm.prompt.md",
     }
 )
 
 NEW_PROMPT_FILES = frozenset(
     {
+        "agent-debate.prompt.md",
+        "autosolve.prompt.md",
+        "ci-autofix.prompt.md",
         "dynamic-workflow.prompt.md",
         "model-router-check.prompt.md",
         "permanent-task-actor.prompt.md",
         "pr-autopilot.prompt.md",
         "repo-switch-audit.prompt.md",
+        "swarm-review.prompt.md",
+        "swarm.prompt.md",
     }
 )
 
@@ -202,6 +223,25 @@ def test_multi_repo_ops_declares_handoffs() -> None:
     assert isinstance(handoffs, list) and handoffs
 
 
+@pytest.mark.parametrize("path", AGENT_FILES, ids=lambda path: path.name)
+def test_agent_handoff_targets_exist(path: Path) -> None:
+    data = _parse_frontmatter(path)
+    handoffs = data.get("handoffs")
+    if not handoffs:
+        return
+    assert isinstance(handoffs, list)
+    known_agents = {
+        _require_non_empty_string(_parse_frontmatter(p), "name", p) for p in AGENT_FILES
+    }
+    for handoff in handoffs:
+        assert isinstance(handoff, dict)
+        target = handoff.get("agent")
+        assert isinstance(target, str) and target.strip()
+        assert target in known_agents, (
+            f"{path}: handoff target {target!r} is not defined in .github/agents/"
+        )
+
+
 @pytest.mark.parametrize("path", PROMPT_FILES, ids=lambda path: path.name)
 def test_prompt_frontmatter_valid(path: Path) -> None:
     data = _parse_frontmatter(path)
@@ -253,8 +293,13 @@ def test_vscode_mcp_json_schema_and_required_servers() -> None:
     assert "mcpServers" not in data, "VS Code mcp.json must use top-level 'servers'"
 
     servers = data["servers"]
-    for name in ("github", "hindsight", "codegraph"):
+    for name in ("github", "dynamic-workflow", "hindsight", "codegraph"):
         assert name in servers, f".vscode/mcp.json missing MCP server {name!r}"
+
+    dynamic_wf = servers["dynamic-workflow"]
+    assert isinstance(dynamic_wf, dict)
+    assert dynamic_wf.get("url") == "http://127.0.0.1:4098/mcp"
+    assert dynamic_wf.get("type") == "http"
 
     hindsight = servers["hindsight"]
     assert isinstance(hindsight, dict)

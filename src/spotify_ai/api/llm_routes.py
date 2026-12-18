@@ -35,7 +35,9 @@ from spotify_ai.config.settings import Settings
 router = APIRouter(prefix="/api/system/llm", tags=["llm"])
 models_router = APIRouter(tags=["models"])
 
-#: The rails the chat header offers, in display order.
+#: The rails the chat header offers, in display order.  Every concrete
+#: provider in ``runtime_llm.PROVIDERS`` except the free-form ``custom`` rail
+#: (which has no default endpoint/model and is configured via Settings).
 RAIL_PROVIDERS: tuple[str, ...] = (
     "opencode_go",
     "opencode",
@@ -45,6 +47,11 @@ RAIL_PROVIDERS: tuple[str, ...] = (
     "litellm",
     "9router",
     "deepseek",
+    "vertex_ai",
+    "openai",
+    "anthropic",
+    "xai",
+    "openrouter",
 )
 
 #: Extra model ids a rail serves that the registry's single ``default_model``
@@ -136,6 +143,14 @@ MODEL_CATALOG: dict[str, tuple[str, ...]] = {
     "deepseek": ("deepseek-chat", "deepseek-reasoner"),
     "vertex_ai": ("gemini-2.5-flash",),
     "openai": ("gpt-5-mini", "gpt-5", "gpt-5-nano"),
+    "anthropic": ("claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"),
+    "xai": ("grok-3-mini", "grok-4", "grok-code-fast-1"),
+    "openrouter": (
+        "google/gemini-2.5-flash-lite",
+        "google/gemini-3.5-flash-lite",
+        "google/gemini-3.8-flash",
+        "deepseek/deepseek-v4.1-flash",
+    ),
 }
 
 MODEL_DISPLAY_NAMES: dict[str, str] = {
@@ -178,6 +193,16 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
     "gpt-5-mini": "OpenAI GPT-5 Mini",
     "gpt-5": "OpenAI GPT-5",
     "gpt-5-nano": "OpenAI GPT-5 Nano",
+    "claude-sonnet-4-5": "Claude Sonnet 4.5",
+    "claude-opus-4-1": "Claude Opus 4.1",
+    "claude-haiku-4-5": "Claude Haiku 4.5",
+    "grok-3-mini": "Grok 3 Mini",
+    "grok-4": "Grok 4",
+    "grok-code-fast-1": "Grok Code Fast 1",
+    "google/gemini-2.5-flash-lite": "OpenRouter Gemini 2.5 Flash Lite",
+    "google/gemini-3.5-flash-lite": "OpenRouter Gemini 3.5 Flash Lite",
+    "google/gemini-3.8-flash": "OpenRouter Gemini 3.8 Flash",
+    "deepseek/deepseek-v4.1-flash": "OpenRouter DeepSeek V4.1 Flash",
 }
 
 
@@ -292,6 +317,7 @@ _BASE_URL_ENV: dict[str, tuple[str, ...]] = {
     "9router": ("NINEROUTER_URL",),
     "deepseek": ("DEEPSEEK_BASE_URL",),
     "hermes": ("HERMES_URL", "HERMES_BASE_URL"),
+    "openrouter": ("OPENROUTER_BASE_URL",),
 }
 
 _health_cache: dict[str, Any] = {"key": "", "at": 0.0, "payload": None}
@@ -884,7 +910,7 @@ async def _compute_health_payload(
     )
     for row, probe in zip(rails, probes, strict=True):
         if (
-            row["provider"] == "google"
+            row["provider"] in ("google", "vertex_ai")
             and probe.get("status") == "unreachable"
             and probe.get("detail") == "no endpoint configured"
             and not row.get("base_url")

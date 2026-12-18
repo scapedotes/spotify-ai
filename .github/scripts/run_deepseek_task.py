@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configured DeepSeek Task Runner for Spotify AI Analytics.
+"""Configured DeepSeek Task Runner for any repository.
 
 Loads named tasks from `.github/deepseek-tasks.yml`, collects bounded,
 secret-safe repository context, and executes them against an OpenAI-compatible
@@ -21,6 +21,24 @@ import yaml
 
 DEFAULT_CONFIG_PATH = ".github/deepseek-tasks.yml"
 DEFAULT_TIMEOUT_SECONDS = 120
+DEFAULT_TASK_NAME = "repo-health-audit"
+#: Candidate files for an unconfigured `--task custom` run.  Only existing files
+#: are included, so the same runner works in Python, Node, Go, Android, or a
+#: static-site repository without editing the script.
+CUSTOM_CONTEXT_CANDIDATES: tuple[str, ...] = (
+    "AGENTS.md",
+    "README.md",
+    ".github/copilot-instructions.md",
+    "pyproject.toml",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "Makefile",
+)
 SENSITIVE_NAME_PATTERNS: tuple[str, ...] = (
     ".env",
     ".env.*",
@@ -47,6 +65,28 @@ def is_sensitive_path(path: pathlib.Path) -> bool:
         if lowered in {".git", ".venv", "__pycache__", "node_modules"}:
             return True
     return any(fnmatch.fnmatch(name, pat) for pat in SENSITIVE_NAME_PATTERNS)
+
+
+def default_task_name(registry: dict[str, Any]) -> str:
+    """Pick a sensible default task for any repository's registry."""
+    tasks = registry.get("tasks") or {}
+    if DEFAULT_TASK_NAME in tasks:
+        return DEFAULT_TASK_NAME
+    if "spotify-health-audit" in tasks:
+        return "spotify-health-audit"
+    if tasks:
+        return str(sorted(tasks)[0])
+    return DEFAULT_TASK_NAME
+
+
+def _custom_context_paths(repo_root: pathlib.Path) -> list[str]:
+    """Auto-detect the repository files worth sending for a custom task."""
+    found = [
+        candidate
+        for candidate in CUSTOM_CONTEXT_CANDIDATES
+        if (repo_root / candidate).is_file()
+    ]
+    return found or ["README.md"]
 
 
 def load_task_registry(config_path: pathlib.Path) -> dict[str, Any]:
@@ -140,7 +180,7 @@ def build_chat_payload(
         spec: dict[str, Any] = {
             "description": "Custom DeepSeek task",
             "prompt": custom_prompt.strip(),
-            "paths": extra_paths or ["AGENTS.md", "pyproject.toml"],
+            "paths": extra_paths or _custom_context_paths(repo_root),
         }
     else:
         if task_name not in tasks:
@@ -212,7 +252,7 @@ def invoke_chat_completion(
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "spotify-ai-deepseek-task/1.0",
+        "User-Agent": "ai-deepseek-task-runner/1.0",
     }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -274,8 +314,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--task",
-        default="spotify-health-audit",
-        help="Configured task name (or 'custom' with --prompt)",
+        default="",
+        help=(
+            "Configured task name (or 'custom' with --prompt). Defaults to "
+            "'repo-health-audit' when present, otherwise the first configured task."
+        ),
     )
     parser.add_argument(
         "--prompt",
@@ -348,10 +391,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- {item['name']} ({item['model']}): {item['description']}")
         return 0
 
+    task_name = args.task.strip() or default_task_name(registry)
     extra_paths = [p.strip() for p in args.paths.split(",") if p.strip()]
     payload, included_files = build_chat_payload(
         registry=registry,
-        task_name=args.task,
+        task_name=task_name,
         repo_root=repo_root,
         custom_prompt=args.prompt,
         model_override=args.model,
@@ -371,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         preview = {
-            "task": args.task,
+            "task": task_name,
             "model": payload["model"],
             "base_url": base_url,
             "max_tokens": payload["max_tokens"],
@@ -395,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         f"completion={usage.get('completion_tokens', 'n/a')})"
     )
     rendered = (
-        f"## DeepSeek Configured Task: `{args.task}`\n\n"
+        f"## DeepSeek Configured Task: `{task_name}`\n\n"
         f"- **Model:** `{payload['model']}`\n"
         f"- **Context files ({len(included_files)}):** "
         f"{', '.join(f'`{f}`' for f in included_files) or 'none'}\n"

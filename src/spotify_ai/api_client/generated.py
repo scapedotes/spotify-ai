@@ -557,6 +557,7 @@ class GetApiChatSuggestionsQuery(TypedDict):
     context_kind: NotRequired[str | None]
     context_label: NotRequired[str | None]
     context_reference: NotRequired[str | None]
+    exclude: NotRequired[str | None]
     limit: NotRequired[int]
     llm: NotRequired[bool]
     session_id: NotRequired[str | None]

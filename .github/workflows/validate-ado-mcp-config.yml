@@ -22,14 +22,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v3
       - name: Validate remote server configuration
         run: |
-          python3 - <<'PY'
+          set -euo pipefail
+          uv run --no-project python - <<'PY'
           import json
+          import re
           from pathlib import Path
 
-          config = json.loads(Path(".vscode/mcp.json").read_text())
+          raw = Path(".vscode/mcp.json").read_text(encoding="utf-8")
+          config = json.loads(raw)
           server = config["servers"]["ado-remote-mcp"]
           assert server["type"] == "http", "Azure DevOps MCP must use HTTP transport"
           assert server["url"].startswith("https://mcp.dev.azure.com/"), "Unexpected Azure DevOps MCP endpoint"
+          for section_name in ("headers", "env"):
+              section = server.get(section_name)
+              if isinstance(section, dict):
+                  for key, val in section.items():
+                      val_str = str(val).strip()
+                      if any(tok in key.lower() for tok in ("auth", "token", "pat", "secret", "key")):
+                          assert re.fullmatch(r"(?:Bearer\s+)?\$\{(?:input|env):[A-Za-z0-9_.-]+\}", val_str), (
+                              f"ado-remote-mcp.{section_name}.{key} must not contain inline credentials"
+                          )
           PY

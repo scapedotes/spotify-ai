@@ -27,6 +27,9 @@ def settings(tmp_path, monkeypatch) -> Settings:
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("NINEROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
     return Settings(
         runtime_dir=str(tmp_path),
         llm_provider="proxy",
@@ -396,15 +399,20 @@ class TestRailHealth:
             "litellm",
             "9router",
             "deepseek",
+            "vertex_ai",
+            "openai",
+            "anthropic",
+            "xai",
+            "openrouter",
         ]
         assert all(rail["status"] == "ok" for rail in data["rails"])
         assert all(
             rail["base_url"]
             for rail in data["rails"]
-            if rail["provider"] not in ("google", "agy")
+            if rail["provider"] not in ("google", "agy", "vertex_ai")
         )
         assert data["cached"] is False
-        assert len(probed) == 7
+        assert len(probed) == 12
 
     def test_second_call_is_served_from_cache(
         self, client: TestClient, probed: list[str]
@@ -414,7 +422,7 @@ class TestRailHealth:
 
         assert resp.status_code == 200
         assert resp.json()["cached"] is True
-        assert len(probed) == 7  # no second fan-out
+        assert len(probed) == 12  # no second fan-out
 
     def test_never_serialises_a_key(
         self, client: TestClient, settings: Settings, probed: list[str]
@@ -513,6 +521,14 @@ class TestModelsEndpointAndProviders:
         assert spec["default_base_url"] == "https://api.deepseek.com/v1"
         assert spec["default_model"] == "deepseek-chat"
 
+    def test_openrouter_provider_uses_live_flash_lite_default(self) -> None:
+        assert "openrouter" in runtime_llm.PROVIDERS
+        spec = runtime_llm.PROVIDERS["openrouter"]
+        assert spec["kind"] == "openai_compatible"
+        assert spec["default_base_url"] == "https://openrouter.ai/api/v1"
+        assert spec["default_model"] == "google/gemini-2.5-flash-lite"
+        assert spec["key_env"] == "OPENROUTER_API_KEY"
+
     def test_litellm_default_base_url_port_4000(self, monkeypatch) -> None:
         # The default is only observable with the operator's overrides cleared;
         # .env may legitimately point the gateway at another port.
@@ -540,6 +556,11 @@ class TestModelsEndpointAndProviders:
             "litellm",
             "9router",
             "deepseek",
+            "vertex_ai",
+            "openai",
+            "anthropic",
+            "xai",
+            "openrouter",
         ]
         assert data["providers"] == expected_providers
 
@@ -593,3 +614,23 @@ class TestModelsEndpointAndProviders:
         result = asyncio.run(llm_routes._probe_rail("http://127.0.0.1:8000/v1", "k"))
         assert result["ok"] is True
         assert result["models"] == ["gemini-3.8-flash", "vertex-gemini-3.8-flash"]
+
+    def test_openrouter_base_url_env_override_applies_to_runtime_selection(
+        self, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        custom_url = "https://proxy.example.test/openrouter/v1"
+        monkeypatch.setenv("OPENROUTER_BASE_URL", custom_url)
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
+        monkeypatch.setenv("SPOTIFY_LLM_PROVIDER", "openrouter")
+        monkeypatch.delenv("SPOTIFY_LLM_MODEL", raising=False)
+
+        env_sel = runtime_llm.env_alias_selection(settings)
+        assert env_sel is not None
+        assert env_sel.provider == "openrouter"
+        assert env_sel.base_url == custom_url
+
+        req_sel = runtime_llm.selection_from_request(
+            settings, provider="openrouter", model="google/gemini-2.5-flash-lite"
+        )
+        assert req_sel is not None
+        assert req_sel.base_url == custom_url

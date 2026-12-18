@@ -14,10 +14,12 @@ on:
         type: choice
         options:
           - spotify-health-audit
+          - repo-health-audit
           - analytics-query-review
           - ui-chat-review
           - ci-test-triage
           - docs-consistency
+          - cleaner-pass
           - custom
       prompt:
         description: "Optional extra focus (required when task=custom)"
@@ -125,17 +127,25 @@ jobs:
 
           if [ "$EVENT_NAME" = "issue_comment" ]; then
             # Parse optional task name after /deepseek-task or @deepseek-task
+            # using the live task registry so every configured task works.
             PARSED="$(python3 - <<'PY'
-          import os, re
+          import os, re, yaml
           body = os.environ.get("COMMENT_BODY", "").strip()
+          with open(".github/deepseek-tasks.yml", encoding="utf-8") as fh:
+              registry = yaml.safe_load(fh) or {}
+          valid = set((registry.get("tasks") or {}).keys())
+          default_task = (
+              "spotify-health-audit"
+              if "spotify-health-audit" in valid
+              else next(iter(valid), "repo-health-audit")
+          )
           m = re.search(r'(?:/deepseek-task|@deepseek-task)\s*([a-z0-9-]+)?\s*(.*)', body, re.S)
-          valid = {"spotify-health-audit", "analytics-query-review", "ui-chat-review", "ci-test-triage", "docs-consistency", "custom"}
           if not m:
-              print("spotify-health-audit\n")
+              print(f"{default_task}\n")
           else:
               first = (m.group(1) or "").strip()
               rest = (m.group(2) or "").strip()
-              if first in valid:
+              if first in valid or first == "custom":
                   print(f"{first}\n{rest}")
               else:
                   combined = f"{first} {rest}".strip()
