@@ -12,6 +12,21 @@
       "problemMatcher": []
     },
     {
+      "label": "DeepSeek: Repo Health Audit",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task repo-health-audit",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "DeepSeek: Spotify Health Audit",
       "type": "shell",
       "command": "uv run python .github/scripts/run_deepseek_task.py --task spotify-health-audit",
@@ -72,6 +87,21 @@
       "problemMatcher": []
     },
     {
+      "label": "Cleaner: Repo Cleanup Pass (GLM 5.3 Flash)",
+      "type": "shell",
+      "command": "uv run python .github/scripts/run_deepseek_task.py --task cleaner-pass",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "DeepSeek: Custom Task Prompt",
       "type": "shell",
       "command": "uv run python .github/scripts/run_deepseek_task.py --task custom --prompt \"${input:deepseekTaskPrompt}\"",
@@ -95,6 +125,60 @@
         "panel": "shared"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek Dynamic Swarm: Multi-Agent PR Review (v4.1 Flash)",
+      "type": "shell",
+      "command": "uv run python .github/scripts/deepseek_dynamic_agent.py --mode pr-review --base origin/master",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek Dynamic Swarm: Custom Multi-Agent Objective (v4.1 Flash)",
+      "type": "shell",
+      "command": "uv run python .github/scripts/deepseek_dynamic_agent.py --mode multi-agent-task --objective \"${input:deepseekSwarmObjective}\"",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "AI Rails: Check Bridge (4097) & Dynamic Workflow MCP (4098)",
+      "type": "shell",
+      "command": "curl -sf http://127.0.0.1:4097/health && echo '' && curl -sf http://127.0.0.1:4098/health",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Quality Gate: Ruff + Offline Pytest",
+      "type": "shell",
+      "command": "uv run ruff format --check && uv run ruff check && uv run pytest -q --tb=short tests/test_deepseek_task.py tests/test_deepseek_dynamic_agent.py tests/test_github_agents_workflows.py tests/test_migrate_ai_config.py tests/test_runtime_llm.py",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
     }
   ],
   "inputs": [
@@ -102,6 +186,11 @@
       "id": "deepseekTaskPrompt",
       "type": "promptString",
       "description": "Custom DeepSeek task prompt to execute against the Spotify AI repo"
+    },
+    {
+      "id": "deepseekSwarmObjective",
+      "type": "promptString",
+      "description": "Complex multi-agent objective for DeepSeek v4.1 Flash dynamic workflow swarm"
     }
   ]
 }

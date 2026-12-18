@@ -1,0 +1,300 @@
+name: DeepSeek v4.1 Agentic Dynamic Workflow
+
+# Multi-agent agentic dynamic workflow powered by OpenCode Go deepseek-v4.1-flash
+# (+ glm-5.3-flash cleaner tier):
+#   - Automatically attaches to every non-draft pull request (Planner -> parallel
+#     specialist swarm -> Adversarial Critic -> Synthesizer) and updates one sticky
+#     PR review comment.
+#   - Responds to maintainer comments containing /dynamic-workflow or @dynamic-workflow
+#     (review | task | consensus | audit | code).
+#   - Supports manual workflow_dispatch for complex multi-agent tasks, consensus,
+#     repo audits, or autonomous coding draft PRs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Agentic workflow mode"
+        required: true
+        default: pr-review
+        type: choice
+        options:
+          - pr-review
+          - multi-agent-task
+          - consensus
+          - repo-audit
+          - autonomous-code
+      objective:
+        description: "Objective, focus, or coding task for the multi-agent swarm"
+        required: false
+        default: ""
+        type: string
+      pr_number:
+        description: "Optional PR number to attach the report comment to"
+        required: false
+        default: ""
+        type: string
+      max_parallel:
+        description: "Max concurrent specialist agents (1-6)"
+        required: false
+        default: "4"
+        type: string
+      dry_run:
+        description: "Validate swarm planning without calling remote models"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  # Include event_name so comment triggers never cancel automatic PR reviews.
+  group: deepseek-dynamic-workflow-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  multi-agent-workflow:
+    if: >-
+      (github.event_name == 'pull_request'
+        && !github.event.pull_request.draft
+        && github.event.pull_request.user.type != 'Bot')
+      || (github.event_name == 'workflow_dispatch'
+        && inputs.mode != 'autonomous-code')
+      || (github.event_name == 'issue_comment'
+        && github.event.comment.user.type != 'Bot'
+        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+        && (contains(github.event.comment.body, '/dynamic-workflow')
+            || contains(github.event.comment.body, '@dynamic-workflow'))
+        && !contains(github.event.comment.body, '/dynamic-workflow code')
+        && !contains(github.event.comment.body, '@dynamic-workflow code'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Start OpenCode Go local proxy (127.0.0.1:4141)
+        if: ${{ !inputs.dry_run }}
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_MODEL: "deepseek-v4.1-flash"
+          OPENCODE_SESSION_ID: "ses_dynwf_${{ github.run_id }}"
+          OPENCODE_PROXY_HOST: "127.0.0.1"
+          OPENCODE_PROXY_PORT: "4141"
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENCODE_API_KEY:-}" ]; then
+            echo "::error::OPENCODE_API_KEY secret is not configured"
+            exit 1
+          fi
+          nohup python3 .github/scripts/opencode_go_proxy.py > /tmp/opencode-go-proxy.log 2>&1 < /dev/null &
+          for _ in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:4141/health > /dev/null 2>&1; then
+              echo "OpenCode Go proxy is ready on 127.0.0.1:4141"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/opencode-go-proxy.log || true
+          exit 1
+
+      - name: Run DeepSeek v4.1 Multi-Agent Dynamic Workflow
+        id: run_swarm
+        env:
+          DEEPSEEK_TASK_BASE_URL: "http://127.0.0.1:4141/v1"
+          DEEPSEEK_TASK_API_KEY: "local-proxy"
+          DEEPSEEK_TASK_MODEL: "deepseek-v4.1-flash"
+          DEEPSEEK_CLEANER_MODEL: "glm-5.3-flash"
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode || 'pr-review' }}
+          INPUT_OBJECTIVE: ${{ inputs.objective || '' }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number || '' }}
+          INPUT_MAX_PARALLEL: ${{ inputs.max_parallel || '4' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+          PR_NUMBER_EVENT: ${{ github.event.pull_request.number || '' }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          ISSUE_NUMBER_EVENT: ${{ github.event.issue.number || '' }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+        run: |
+          set -euo pipefail
+          MODE="$INPUT_MODE"
+          OBJECTIVE="$INPUT_OBJECTIVE"
+          TARGET_NUMBER="${PR_NUMBER_EVENT:-${ISSUE_NUMBER_EVENT:-$INPUT_PR_NUMBER}}"
+          BASE_REF="$PR_BASE_SHA"
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            MODE="pr-review"
+            if [ -z "$OBJECTIVE" ]; then
+              OBJECTIVE="Perform a thorough multi-agent review of PR #${PR_NUMBER_EVENT} covering correctness, security, workflow safety, and test coverage."
+            fi
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
+            PARSED="$(python3 - <<'PY'
+          import os, re
+          body = os.environ.get("COMMENT_BODY", "").strip()
+          m = re.search(r'(?:/dynamic-workflow|@dynamic-workflow)\s*([a-z-]+)?\s*(.*)', body, re.S)
+          mode_map = {
+              "review": "pr-review",
+              "pr-review": "pr-review",
+              "task": "multi-agent-task",
+              "multi-agent-task": "multi-agent-task",
+              "consensus": "consensus",
+              "audit": "repo-audit",
+              "repo-audit": "repo-audit",
+          }
+          if not m:
+              print("pr-review\n")
+          else:
+              token = (m.group(1) or "").strip().lower()
+              rest = (m.group(2) or "").strip()
+              if token in mode_map:
+                  print(f"{mode_map[token]}\n{rest}")
+              else:
+                  combined = f"{token} {rest}".strip()
+                  print(f"multi-agent-task\n{combined}")
+          PY
+          )"
+            MODE="$(printf '%s' "$PARSED" | head -n 1)"
+            OBJECTIVE="$(printf '%s' "$PARSED" | tail -n +2)"
+          fi
+
+          CMD=(
+            python3 .github/scripts/deepseek_dynamic_agent.py
+            --mode "$MODE"
+            --max-parallel "$INPUT_MAX_PARALLEL"
+            --output /tmp/dynamic-workflow-report.md
+            --json-out /tmp/dynamic-workflow-report.json
+          )
+          if [ -n "$OBJECTIVE" ]; then
+            CMD+=(--objective "$OBJECTIVE")
+          fi
+          if [ -n "$BASE_REF" ]; then
+            CMD+=(--base "$BASE_REF")
+          fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            CMD+=(--dry-run)
+          fi
+
+          "${CMD[@]}"
+          if [ -f /tmp/dynamic-workflow-report.md ]; then
+            cat /tmp/dynamic-workflow-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "target_number=${TARGET_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Upsert sticky PR or issue comment
+        if: >-
+          !inputs.dry_run
+          && steps.run_swarm.outputs.target_number != ''
+          && (github.event_name == 'pull_request'
+              || github.event_name == 'issue_comment'
+              || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_NUMBER: ${{ steps.run_swarm.outputs.target_number }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          {
+            cat /tmp/dynamic-workflow-report.md
+            echo ""
+            echo "<sub>[Workflow run](${RUN_URL})</sub>"
+          } > /tmp/sticky-comment.md
+
+          EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${TARGET_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.body | contains("<!-- deepseek-dynamic-workflow:v1 -->")) | .id' | tail -n 1 || true)"
+          if [ -n "$EXISTING_ID" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" \
+              -F body=@/tmp/sticky-comment.md > /dev/null
+          else
+            gh issue comment "$TARGET_NUMBER" --body-file /tmp/sticky-comment.md
+          fi
+
+  autonomous-code:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'autonomous-code')
+      || (github.event_name == 'issue_comment'
+          && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && (contains(github.event.comment.body, '/dynamic-workflow code')
+              || contains(github.event.comment.body, '@dynamic-workflow code')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Install @opencode/cli
+        run: |
+          set -euo pipefail
+          npm install -g @opencode/cli@2.5.1
+          opencode --version
+
+      - name: Execute Autonomous Multi-Agent Coding (opencode-go/deepseek-v4.1-flash)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
+          USER_OBJECTIVE: ${{ inputs.objective || github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          BRANCH="dynamic-wf/auto-${GITHUB_RUN_ID}"
+          git config user.name "deepseek-dynamic-bot[bot]"
+          git config user.email "deepseek-dynamic-bot[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+
+          ORCHESTRATOR_PROMPT="$(cat .github/agents/workflow-orchestrator.agent.md)"
+          CODER_PROMPT="$(cat .github/agents/auto-coder.agent.md)"
+          opencode run --standalone --auto --archived --model opencode-go/deepseek-v4.1-flash -- "${ORCHESTRATOR_PROMPT}
+
+          ${CODER_PROMPT}
+
+          Execute this autonomous engineering task on ${GITHUB_REPOSITORY} with full verification (uv run ruff + uv run pytest):
+          ${USER_OBJECTIVE}" | tee /tmp/dynamic-coding.md
+
+          {
+            echo '## DeepSeek v4.1 Autonomous Coding Run'
+            echo ""
+            cat /tmp/dynamic-coding.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "feat(dynamic-workflow): autonomous coding run ${GITHUB_RUN_ID}"
+            git push -u origin "$BRANCH"
+            PR_URL="$(gh pr create --draft --title "[Dynamic Workflow] Autonomous run ${GITHUB_RUN_ID}" --body-file /tmp/dynamic-coding.md)"
+            echo "Created draft PR: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$ISSUE_NUMBER" ]; then
+              gh issue comment "$ISSUE_NUMBER" --body "Opened draft PR: ${PR_URL} (DeepSeek v4.1 Agentic Dynamic Workflow)"
+            fi
+          else
+            echo "No file modifications produced." >> "$GITHUB_STEP_SUMMARY"
+          fi

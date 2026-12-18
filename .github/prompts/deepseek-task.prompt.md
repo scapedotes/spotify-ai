@@ -1,8 +1,8 @@
 ---
 name: deepseek-task
 description: Execute or customize a configured DeepSeek v4.1 Flash task on the Spotify AI repository via .github/deepseek-tasks.yml.
-argument-hint: "Task name (spotify-health-audit | analytics-query-review | ui-chat-review | ci-test-triage | docs-consistency | custom) and optional focus"
-agent: agent
+argument-hint: "Task name (spotify-health-audit | repo-health-audit | analytics-query-review | ui-chat-review | ci-test-triage | docs-consistency | cleaner-pass | custom) and optional focus"
+agent: hermes-bridge
 tools: ['read', 'search', 'terminal']
 ---
 

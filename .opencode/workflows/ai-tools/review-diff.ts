@@ -55,6 +55,9 @@ export default defineWorkflow({
         .map((s) => s.trim())
         .filter(Boolean)
     let base = args.base.trim()
+    if (base && (base.startsWith("-") || !/^[A-Za-z0-9._/~^@{}-]+$/.test(base))) {
+      throw new Error(`Invalid git base ref: ${base}`)
+    }
     if (!base) {
       const headRef = await $`git rev-parse --verify --quiet origin/HEAD`
       const originHead = headRef.exitCode === 0 ? headRef.stdout.trim() : ""

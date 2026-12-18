@@ -22,9 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v3
       - name: Validate remote server configuration
         run: |
-          python3 - <<'PY'
+          uv run python - <<'PY'
           import json
           from pathlib import Path
 

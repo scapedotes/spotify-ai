@@ -38,6 +38,7 @@ EXPECTED_AGENT_FILES = frozenset(
     {
         "auto-coder.agent.md",
         "azure-devops.agent.md",
+        "cleaner.agent.md",
         "code-reviewer.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
@@ -49,8 +50,12 @@ EXPECTED_AGENT_FILES = frozenset(
 
 NEW_AGENT_FILES = frozenset(
     {
+        "auto-coder.agent.md",
+        "cleaner.agent.md",
+        "code-reviewer.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
+        "repo-analyst.agent.md",
         "workflow-orchestrator.agent.md",
     }
 )
@@ -59,6 +64,8 @@ EXPECTED_PROMPT_FILES = frozenset(
     {
         "ado-work-item-triage.prompt.md",
         "ado-work-item-update.prompt.md",
+        "cleaner.prompt.md",
+        "deepseek-task.prompt.md",
         "dynamic-workflow.prompt.md",
         "model-router-check.prompt.md",
         "permanent-task-actor.prompt.md",
@@ -253,8 +260,13 @@ def test_vscode_mcp_json_schema_and_required_servers() -> None:
     assert "mcpServers" not in data, "VS Code mcp.json must use top-level 'servers'"
 
     servers = data["servers"]
-    for name in ("github", "hindsight", "codegraph"):
+    for name in ("github", "dynamic-workflow", "hindsight", "codegraph"):
         assert name in servers, f".vscode/mcp.json missing MCP server {name!r}"
+
+    dynamic_wf = servers["dynamic-workflow"]
+    assert isinstance(dynamic_wf, dict)
+    assert dynamic_wf.get("url") == "http://127.0.0.1:4098/mcp"
+    assert dynamic_wf.get("type") == "http"
 
     hindsight = servers["hindsight"]
     assert isinstance(hindsight, dict)

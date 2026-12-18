@@ -19,6 +19,22 @@ system_prompt: >
   (Critical, Warning, Suggestion), and end with 3 concrete, minimal next steps.
 
 tasks:
+  repo-health-audit:
+    description: Generic repository health audit — structure, tests, CI, docs, and concrete engineering risks.
+    model: deepseek-v4.1-flash
+    max_tokens: 1800
+    paths:
+      - AGENTS.md
+      - README.md
+      - .github/copilot-instructions.md
+      - .github/workflows/*.yml
+    prompt: >
+      Audit this repository's structure, entrypoints, CI workflows, test setup,
+      documentation, and configuration. Ground every claim in the provided
+      repository files. Group findings by severity (Critical, Warning,
+      Suggestion), cite exact file paths, and end with three concrete, minimal
+      next steps.
+
   spotify-health-audit:
     description: Audit FastAPI app factory, health endpoints, DB session boundaries, and LLM client failover wiring.
     model: deepseek-v4.1-flash
@@ -91,3 +107,20 @@ tasks:
       Compare documented environment variables, CLI commands, and architecture
       claims against settings.py and .env.example. List any drift or outdated
       references with exact line-level fixes.
+  cleaner-pass:
+    description: Fast small-model cleanup pass — find formatting, lint, dead-code, duplication, and doc-drift cleanups using GLM 5.3 Flash.
+    model: glm-5.3-flash
+    max_tokens: 1600
+    paths:
+      - src/spotify_ai/ai/runtime_llm.py
+      - src/spotify_ai/api/llm_routes.py
+      - src/spotify_ai/config/settings.py
+      - .github/scripts/run_deepseek_task.py
+      - .github/deepseek-tasks.yml
+    prompt: >
+      Act as a low-cost repository cleaner. Inspect the provided files for
+      mechanical cleanups: unused imports or helpers, duplicated literals,
+      stale comments, inconsistent env-var names, and obvious lint/formatting
+      issues. Report only concrete, low-risk edits with exact file paths and
+      line references, plus the narrow command to verify each one. Do not
+      propose broad rewrites or behaviour changes.

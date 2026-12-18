@@ -231,42 +231,42 @@ class Claim:
 CLAIMS: tuple[Claim, ...] = (
     # ── README.md — the documented-counts table ──────────────────────────────
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"taste model v(?P<ver>\d+), confidence (?P<conf>[\d.]+) over (?P<sample>[\d,]+) plays",
         {"ver": "taste_version"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"deployed URL \((?P<plays>[\d,]+) plays verified\)",
         {"plays": "plays"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"vibe vectors cover (?P<vibe>[\d,]+) of (?P<tracks>[\d,]+) tracks",
         {"vibe": "vibe_vectors", "tracks": "tracks"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`listening_history`\s*\|\s*(?P<plays>[\d,]+)\s*\|\s*2009-02-17 → (?P<end>[\d-]+)",
         {"plays": "plays", "end": "dataset_end"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`tracks`\s*\|\s*(?P<tracks>[\d,]+)\s*\|\s*(?P<played>[\d,]+) of them played",
         {"tracks": "tracks", "played": "played_tracks"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`artists`\s*\|\s*(?P<artists>[\d,]+)\s*\|\s*(?P<genres>[\d,]+) with genres",
         {"artists": "artists", "genres": "artists_with_genres"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`albums`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "albums"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`track_features`\s*\|\s*(?P<feat>[\d,]+)\s*\|\s*(?P<pct>[\d.]+) % of the "
         r"catalog; (?P<gap>[\d,]+) \*played\* tracks",
         {
@@ -276,72 +276,76 @@ CLAIMS: tuple[Claim, ...] = (
         },
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`user_playlists`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "user_playlists"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`playlist_tracks`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "playlist_tracks"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`saved_tracks`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "saved_tracks"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`saved_albums`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "saved_albums"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`followed_artists`\s*/\s*`followed_users`\s*\|\s*(?P<fa>[\d,]+)\s*/\s*"
         r"(?P<fu>[\d,]+)\s*\|",
         {"fa": "followed_artists", "fu": "followed_users"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`semantic_vibe_vectors`\s*\|\s*(?P<vibe>[\d,]+)\s*\|\s*per-track vibe "
         r"embeddings — (?P<pct>[\d.]+) %",
         {"vibe": "vibe_vectors", "pct": "vibe_coverage"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`conversation_memory`\s*\|\s*\*\*~(?P<mem>[\d,]+)\*\*\s*\|",
         {"mem": "memory_rows"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`cultural_references`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "cultural_references"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`taste_profiles`\s*/\s*`taste_snapshots`\s*\|\s*(?P<tp>[\d,]+)\s*/\s*"
         r"(?P<ts>[\d,]+)\s*\|\s*newest profile: v(?P<ver>\d+)",
         {"tp": "taste_profiles", "ts": "taste_snapshots", "ver": "taste_version"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\*\*The last (?P<gap>[\d,]+) played tracks\*\* have no features",
         {"gap": "featureless_played"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"\|\s*`app_feedback`\s*\|\s*(?P<v>[\d,]+)\s*\|",
         {"v": "app_feedback"},
     ),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
         r"Database totals: \*\*(?P<tables>[\d,]+) tables, (?P<idx>[\d,]+) indexes, "
         r"(?P<mv>[\d,]+) materialised views",
         {"tables": "tables", "idx": "indexes", "mv": "matviews"},
     ),
-    Claim("README.md", r"`vector`, (?P<mb>[\d,]+) MB\.\*\*", {"mb": "db_size_mb"}),
     Claim(
-        "README.md",
+        "docs/dataset-and-operations.md",
+        r"`vector`, (?P<mb>[\d,]+) MB\.\*\*",
+        {"mb": "db_size_mb"},
+    ),
+    Claim(
+        "docs/dataset-and-operations.md",
         r"the buckets sum to the (?P<plays>[\d,]+) in the table above",
         {"plays": "plays"},
     ),

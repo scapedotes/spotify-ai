@@ -86,7 +86,7 @@ def test_deepseek_prompt_actor_frontmatter() -> None:
     frontmatter = yaml.safe_load(text.split("---\n", 2)[1])
     assert frontmatter["name"] == "deepseek-task"
     assert frontmatter["description"].strip()
-    assert frontmatter["agent"] == "agent"
+    assert frontmatter["agent"] == "hermes-bridge"
 
 
 def test_collect_context_excludes_sensitive_files(tmp_path: pathlib.Path) -> None:

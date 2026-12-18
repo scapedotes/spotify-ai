@@ -199,7 +199,10 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "label": "OpenRouter",
         "kind": "openai_compatible",
         "default_base_url": "https://openrouter.ai/api/v1",
-        "default_model": "anthropic/claude-sonnet-4.5",
+        # Verified live 2026-12-18 (the previous claude-sonnet-4.5 default was
+        # retired/not served for this key); this small Flash model is our
+        # cheapest working default and a good cleaner/background tier.
+        "default_model": "google/gemini-2.5-flash-lite",
         "key_env": "OPENROUTER_API_KEY",
         "needs_key": True,
         "note": "OpenRouter multi-provider gateway (100+ models with auto-routing).",
