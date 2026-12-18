@@ -4,6 +4,7 @@
 Serves a PWA on 127.0.0.1:8099 and proxies chat requests to the local
 OpenAI-compatible model bridge (127.0.0.1:4097). No third-party services.
 """
+
 import json
 import os
 import sys
@@ -16,12 +17,36 @@ PORT = int(os.environ.get("COPILOT_MOBILE_PORT", "8099"))
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 MODELS = {
-    "auto": {"url": "http://127.0.0.1:4097/smart/v1/chat/completions", "model": "hermes-auto", "label": "Hermes Auto"},
-    "deepseek": {"url": "http://127.0.0.1:4097/opencode/v1/chat/completions", "model": "deepseek-v4.1-flash", "label": "DeepSeek v4.1 Flash"},
-    "hermes": {"url": "http://127.0.0.1:4097/hermes/v1/chat/completions", "model": "hermes-agent", "label": "Hermes Agent"},
-    "fast": {"url": "http://127.0.0.1:4097/smart/v1/chat/completions", "model": "hermes-fast", "label": "Hermes Fast"},
-    "deep": {"url": "http://127.0.0.1:4097/smart/v1/chat/completions", "model": "hermes-deep", "label": "Hermes Deep"},
-    "review": {"url": "http://127.0.0.1:4097/smart/v1/chat/completions", "model": "hermes-review", "label": "Hermes Review"},
+    "auto": {
+        "url": "http://127.0.0.1:4097/smart/v1/chat/completions",
+        "model": "hermes-auto",
+        "label": "Hermes Auto",
+    },
+    "deepseek": {
+        "url": "http://127.0.0.1:4097/opencode/v1/chat/completions",
+        "model": "deepseek-v4.1-flash",
+        "label": "DeepSeek v4.1 Flash",
+    },
+    "hermes": {
+        "url": "http://127.0.0.1:4097/hermes/v1/chat/completions",
+        "model": "hermes-agent",
+        "label": "Hermes Agent",
+    },
+    "fast": {
+        "url": "http://127.0.0.1:4097/smart/v1/chat/completions",
+        "model": "hermes-fast",
+        "label": "Hermes Fast",
+    },
+    "deep": {
+        "url": "http://127.0.0.1:4097/smart/v1/chat/completions",
+        "model": "hermes-deep",
+        "label": "Hermes Deep",
+    },
+    "review": {
+        "url": "http://127.0.0.1:4097/smart/v1/chat/completions",
+        "model": "hermes-review",
+        "label": "Hermes Review",
+    },
 }
 
 MIME = {
@@ -70,7 +95,10 @@ def call_bridge(choice, messages, system, temperature):
         body = e.read().decode(errors="replace")[:400]
         return {"ok": False, "error": f"Bridge HTTP {e.code}: {body}"}
     except Exception as e:
-        return {"ok": False, "error": f"Bridge error: {type(e).__name__}: {str(e)[:200]}"}
+        return {
+            "ok": False,
+            "error": f"Bridge error: {type(e).__name__}: {str(e)[:200]}",
+        }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -106,7 +134,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/api/status":
-            self.send_json(200, {"ok": True, "models": {k: v["label"] for k, v in MODELS.items()}})
+            self.send_json(
+                200, {"ok": True, "models": {k: v["label"] for k, v in MODELS.items()}}
+            )
             return
         if path in ("/", "/index.html"):
             self.send_file("index.html")
@@ -136,7 +166,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         clean = []
         for m in messages[-24:]:
-            if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content"):
+            if (
+                isinstance(m, dict)
+                and m.get("role") in ("user", "assistant")
+                and m.get("content")
+            ):
                 clean.append({"role": m["role"], "content": str(m["content"])[:12000]})
         if not clean:
             self.send_json(400, {"ok": False, "error": "no valid messages"})
@@ -149,7 +183,9 @@ class Handler(BaseHTTPRequestHandler):
             "You are Copilot Mobile, a concise, capable coding and automation assistant for the user's "
             "Replica VPS. Use markdown when useful. Prefer concrete steps and working code."
         )
-        result = call_bridge(str(body.get("choice") or "auto"), clean, system, max(0.0, min(1.5, temp)))
+        result = call_bridge(
+            str(body.get("choice") or "auto"), clean, system, max(0.0, min(1.5, temp))
+        )
         self.send_json(200 if result.get("ok") else 502, result)
 
 
