@@ -271,13 +271,32 @@ jobs:
             echo "<sub>[Workflow run](${RUN_URL})</sub>"
           } > /tmp/sticky-comment.md
 
-          EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${TARGET_NUMBER}/comments" --paginate \
-            --jq '.[] | select(.body | contains("<!-- deepseek-dynamic-workflow:v1 -->")) | .id' | tail -n 1 || true)"
-          if [ -n "$EXISTING_ID" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" \
-              -F body=@/tmp/sticky-comment.md > /dev/null
-          else
-            gh issue comment "$TARGET_NUMBER" --body-file /tmp/sticky-comment.md
+          upsert_comment() {
+            local existing_id=""
+            if ! existing_id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${TARGET_NUMBER}/comments" --paginate \
+              --jq '.[] | select(.body | contains("<!-- deepseek-dynamic-workflow:v1 -->")) | .id' 2>/tmp/gh-comment.err | tail -n 1)"; then
+              return 1
+            fi
+            if [ -n "$existing_id" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing_id}" \
+                -F body=@/tmp/sticky-comment.md > /dev/null 2>/tmp/gh-comment.err
+            else
+              gh issue comment "$TARGET_NUMBER" --body-file /tmp/sticky-comment.md 2>/tmp/gh-comment.err
+            fi
+          }
+
+          if ! upsert_comment; then
+            if grep -qi "rate limit" /tmp/gh-comment.err; then
+              echo "::warning::GitHub API rate limit hit while posting sticky comment; retrying once after 5s (full report is in Job Summary)."
+              sleep 5
+              if ! upsert_comment; then
+                echo "::warning::Skipping sticky PR comment due to GitHub API rate limit; full report is published in Job Summary."
+                exit 0
+              fi
+            else
+              cat /tmp/gh-comment.err >&2 || true
+              exit 1
+            fi
           fi
 
   autonomous-code:

@@ -31,13 +31,15 @@ def test_deepseek_tasks_registry_schema() -> None:
 
     assert registry["default_model"] == "deepseek-v4.1-flash"
     expected_tasks = {
+        "repo-health-audit",
         "spotify-health-audit",
         "analytics-query-review",
         "ui-chat-review",
         "ci-test-triage",
         "docs-consistency",
+        "cleaner-pass",
     }
-    assert expected_tasks.issubset(set(registry["tasks"].keys()))
+    assert set(registry["tasks"].keys()) == expected_tasks
     for name, task in registry["tasks"].items():
         assert task["description"].strip(), f"{name} missing description"
         assert task["prompt"].strip(), f"{name} missing prompt"

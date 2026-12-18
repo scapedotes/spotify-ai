@@ -12,7 +12,7 @@ tools:
 handoffs:
   - label: Fix verified findings
     agent: auto-coder
-    prompt: "Implement minimal fixes and regression tests for every Critical and Warning finding from the review above, then run ruff and pytest."
+    prompt: "Implement minimal fixes and regression tests for every Critical and Warning finding from the review above, then run `uv run ruff format --check && uv run ruff check && uv run pytest -q --tb=short`."
     send: false
 ---
 

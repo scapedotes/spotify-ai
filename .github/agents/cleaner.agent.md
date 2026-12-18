@@ -1,10 +1,11 @@
 ---
 name: cleaner
-description: "Low-cost cleanup worker that uses a small fast model (GLM 5.3 Flash via the local OpenCode Go bridge) for formatting, lint, dead-code, duplication, and documentation tidy-ups."
+description: "Low-cost cleanup worker that uses a small fast model (GLM 5.3 Flash via DEEPSEEK_TASK_BASE_URL / local BYOK bridge) for formatting, lint, dead-code, duplication, and documentation tidy-ups."
 tools:
   - search
   - codebase
   - runCommands
+  - runTasks
   - edit
   - problems
 ---
