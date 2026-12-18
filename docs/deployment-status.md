@@ -34,9 +34,11 @@ rate-limiting `limit` rule); sshd `/etc/ssh/sshd_config.d/00-vps-hardening.conf`
 `ssh.service.d/99-oom.conf` (`OOMScoreAdjust=-1000`); systemd and Docker memory limits persisted
 (n8n 1536M/2560M swap, postgres 512M/1024M, Hermes 1G/1.5G, Hindsight 2G–2.5G, Copilot bridge
 768M); Tailscale Serve on cloudy binds `:8446/:8447/:8452/:8458` only so Dokploy Traefik owns
-`:80/:443`. `cloudy` also hosts GitHub Actions runner `cloudy-vps` (label `vps-runner`); repo
-variable `RUNNER_LABEL=vps-runner` routes `tests.yml` and `deepseek-dynamic-workflow.yml` there when
-GitHub-hosted minutes are unavailable (`ubuntu-latest` is the fallback when unset).
+`:80/:443`. Both one.com VPSes host GitHub Actions runners (`cloudy-vps` labels
+`vps-runner,cloudy`; `onecom-vps` label `vps-runner`): repo variable
+`RUNNER_LABEL=vps-runner` routes `deepseek-dynamic-workflow.yml`, and `TESTS_RUNNER_LABEL=cloudy`
+pins `tests.yml` to cloudy (port 5432 free for service containers; onecom has local postgres on
+`127.0.0.1:5432`). Unset the variables to fall back to `ubuntu-latest`.
 
 **Historical note (2026-12-15):** the previous release was `app:e8b3bd6` and `spotrecap.com`
 was served through the WSL app via the EC2 `:8081` reverse tunnel. That relay and the EC2 `:8081`
