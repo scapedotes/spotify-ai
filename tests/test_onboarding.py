@@ -301,7 +301,10 @@ class TestDismissalIsServerSide:
         direct = client.get("/onboarding")
         assert direct.status_code == 303
         assert direct.headers["location"] == "/"
-        dashboard = client.get("/")
+        chat = client.get("/")
+        assert chat.status_code == 200
+        assert "Chat — Spotify AI Analytics" in chat.text
+        dashboard = client.get("/dashboard")
         assert dashboard.status_code == 200
         assert "Dashboard — Spotify AI Analytics" in dashboard.text
 
@@ -318,7 +321,7 @@ class TestWiring:
 
     def test_bare_app_dashboard_is_unchanged(self) -> None:
         client, _, _ = build_app(wired=False)
-        response = client.get("/")
+        response = client.get("/dashboard")
         assert response.status_code == 200
         assert "Dashboard — Spotify AI Analytics" in response.text
 

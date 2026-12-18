@@ -159,7 +159,7 @@ class TestContinuityAndRecovery:
         block = CHAT_JS.split("function renderStored", 1)[1][:900]
         assert "if (!list.length)" in block
         assert "restoreWelcome()" in block
-        assert "loadSuggestions(false)" in block
+        assert "loadSuggestions(false, true)" in block
 
     def test_the_follow_up_rail_scales_with_thread_depth(self) -> None:
         assert "depthLimit" in CHAT_JS

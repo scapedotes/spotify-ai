@@ -3995,6 +3995,66 @@ body[data-chat-page="true"] .chat-followup-chip {
   font-size: var(--font-size-xs);
 }
 
+/* Dynamic insights: short, grounded lines that sit above the follow-up
+   chips (and under the welcome starters).  Clickable insights use the same
+   one-tap send path as a suggestion chip. */
+.chat-followup-insights,
+.chat-suggestion-insights {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2xs);
+  overflow-x: auto;
+  padding: 0 var(--space-2xs) var(--space-3xs);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chat-followup-insights::-webkit-scrollbar,
+.chat-suggestion-insights::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-insight-item {
+  flex: 0 0 auto;
+  max-width: min(78vw, 30rem);
+  padding: var(--space-3xs) var(--space-xs);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.chat-insight-item {
+  cursor: pointer;
+  color: var(--color-text);
+  border-color: color-mix(in srgb, var(--color-accent) 35%, var(--border-subtle));
+  min-height: var(--tap-min, 44px);
+}
+
+button.chat-insight-item:hover,
+button.chat-insight-item:focus-visible {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+.chat-followup-insights[data-kind="memory"] .chat-insight-item,
+.chat-insight-item[data-kind="memory"],
+.chat-insight-item[data-kind="rediscover"] {
+  border-color: color-mix(in srgb, var(--color-accent) 28%, var(--border-subtle));
+}
+
+@media (max-width: 767px) {
+  .chat-followup-insights,
+  .chat-suggestion-insights {
+    padding-inline: var(--space-sm);
+  }
+}
+
 /* ── The dock: one field row + one tiny configuration line ─────────────── */
 
 body[data-chat-page="true"] .chat-composer {

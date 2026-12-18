@@ -19,6 +19,14 @@ from spotify_ai.ai.client import LLMClient, build_background_client
 from spotify_ai.config.settings import Settings
 from spotify_ai.core.type_utils import safe_float
 from spotify_ai.db.queries import update_track_audio_features
+from spotify_ai.services.spotify_rate_limit import (
+    SpotifyQuotaExceeded,
+    is_quota_blocked,
+    is_quota_exceeded,
+    mark_quota_blocked,
+    parse_retry_after,
+    spotify_request_async,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -306,12 +314,29 @@ class AudioFeatureService:
         # Batch in chunks of 100
         batch_size = 100
         for i in range(0, len(cleaned_ids), batch_size):
+            if is_quota_blocked() > 0:
+                raise SpotifyQuotaExceeded(
+                    "Spotify Development Mode QUOTA_EXCEEDED breaker is active; "
+                    "skipping audio-features fetch."
+                )
             chunk = cleaned_ids[i : i + batch_size]
             await self._throttle_spotify_api()
             url = f"https://api.spotify.com/v1/audio-features?ids={','.join(chunk)}"
             headers = {"Authorization": f"Bearer {spotify_token}"}
             try:
-                response = await client.get(url, headers=headers)
+                response = await spotify_request_async(
+                    client, "GET", url, headers=headers
+                )
+                if response.status_code == 429 and is_quota_exceeded(response):
+                    waited = mark_quota_blocked(parse_retry_after(response, 1))
+                    logger.error(
+                        "Spotify Developer Mode QUOTA_EXCEEDED on audio-features; "
+                        "breaker set for %.0fs",
+                        waited,
+                    )
+                    raise SpotifyQuotaExceeded(
+                        "Spotify QUOTA_EXCEEDED on /audio-features"
+                    )
                 if response.status_code == 200:
                     data = response.json()
                     features_list = data.get("audio_features", [])
@@ -324,6 +349,11 @@ class AudioFeatureService:
                         response.status_code,
                         response.text,
                     )
+                    if response.status_code == 429:
+                        # Do not burn the remaining batches against a rate limit.
+                        break
+            except SpotifyQuotaExceeded:
+                raise
             except Exception as exc:
                 logger.warning("Failed to fetch Spotify audio features: %s", exc)
 

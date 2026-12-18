@@ -62,9 +62,10 @@ ENDPOINT_ATTRS = (
     ("data-chat-history-url", "/api/chat/history"),
 )
 
-#: The page that *is* a chat surface.  It gets the page-shaped surface instead
-#: of the sheet, so it is excluded from "every page has the layer".
+#: The pages that *are* a chat surface.  They get the page-shaped surface
+#: instead of the sheet, so they are excluded from "every page has the layer".
 CHAT_PAGE_PATH = "/chat"
+CHAT_PAGE_PATHS = frozenset({"/", "/chat"})
 
 COLOUR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 SPACING_LITERAL = re.compile(r"(?<![\w-])\d+(?:\.\d+)?(?:px|rem|em)(?![\w-])")
@@ -182,8 +183,8 @@ class TestTheLayerIsOnEveryPage:
     def test_every_page_draws_one_sheet_and_one_trigger(
         self, client: TestClient, path: str
     ) -> None:
-        if path == CHAT_PAGE_PATH:
-            pytest.skip("/chat is the surface itself — covered below")
+        if path in CHAT_PAGE_PATHS:
+            pytest.skip(f"{path} is the surface itself — covered below")
         html = _page_html(client, path)
         assert html.count('data-chat-surface="sheet"') == 1, path
         assert html.count("data-chat-open") == 1, path
@@ -195,8 +196,8 @@ class TestTheLayerIsOnEveryPage:
         self, client: TestClient, path: str
     ) -> None:
         """It is ``hidden``: no script, no layer — and the page is readable."""
-        if path == CHAT_PAGE_PATH:
-            pytest.skip("/chat is the surface itself — covered below")
+        if path in CHAT_PAGE_PATHS:
+            pytest.skip(f"{path} is the surface itself — covered below")
         html = _page_html(client, path)
         sheet = _sheet_markup(html)
         assert re.search(r"\bhidden\s*>", sheet), f"{path}: the sheet is not hidden"

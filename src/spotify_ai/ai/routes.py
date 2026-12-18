@@ -25,7 +25,7 @@ import logging
 import re
 import time
 import zlib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
@@ -35,7 +35,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sse_starlette.sse import EventSourceResponse
 
@@ -1634,6 +1634,65 @@ _ROTATION_COUNTER: dict[str, int] = {}
 _ROTATION_LAST: dict[str, tuple[str, ...]] = {}
 _ROTATION_MAX_KEYS = 512
 
+#: Short-TTL cache for the expensive listening aggregates behind the suggestion
+#: rail.  The conversation/memory reads stay fresh on every refresh; only the
+#: heavy rollups (recent plays, 30-day top lists, rediscovery count) are reused
+#: for a few seconds so a refresh per reply costs a fraction of the queries.
+_SUGGESTION_FACTS_TTL_S = 45.0
+_SUGGESTION_FACTS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def clear_suggestion_facts_cache() -> None:
+    """Drop the suggestion-fact cache (used by tests and manual invalidation)."""
+    _SUGGESTION_FACTS_CACHE.clear()
+
+
+def _norm_query(value: Any) -> str:
+    """Canonical form used to compare suggestion queries for exclusion."""
+    return " ".join(str(value or "").split()).strip().lower()
+
+
+def _parse_exclude(exclude: str | Sequence[str] | None) -> set[str]:
+    """Parse recently-shown queries.
+
+    Accepts a JSON array (preferred when queries contain commas), a
+    newline/pipe/comma separated string, or a sequence of queries.  Queries can
+    contain commas, so JSON/newline/pipe is unambiguous; comma remains
+    supported for simple callers.
+    """
+    if not exclude:
+        return set()
+    parts: list[str] = []
+    if isinstance(exclude, str):
+        raw = exclude.strip()
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                parts = [str(item) for item in parsed]
+            else:
+                parts = [raw]
+        elif "\n" in raw:
+            parts = raw.split("\n")
+        elif "|" in raw:
+            parts = raw.split("|")
+        else:
+            parts = raw.split(",")
+    else:
+        parts = [str(item) for item in exclude]
+    return {normalized for part in parts if (normalized := _norm_query(part))}
+
+
+def _filter_excluded(
+    chips: list[dict[str, Any]], excluded: set[str]
+) -> list[dict[str, Any]]:
+    """Drop chips already shown, preserving order."""
+    if not excluded:
+        return chips
+    return [chip for chip in chips if _norm_query(chip.get("query")) not in excluded]
+
 
 @dataclass
 class SuggestionFacts:
@@ -1745,21 +1804,166 @@ def _weekday_signal(plays: list[dict[str, Any]]) -> tuple[str, int] | None:
     return best, counts[best]
 
 
+def build_insights(facts: SuggestionFacts) -> list[dict[str, Any]]:
+    """Ground 2-4 short, checkable insights in the facts the rail already read.
+
+    Pure and deterministic: every number and name comes from *facts*, never
+    from a model.  An insight with a ``query`` is one-tap sendable, so the
+    insight strip doubles as a suggestion rail.
+    """
+    insights: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add(
+        text: str,
+        kind: str,
+        query: str | None = None,
+        label: str | None = None,
+    ) -> None:
+        cleaned = _clean_name(text)
+        if not cleaned:
+            return
+        key = _norm_query(cleaned)
+        if key in seen:
+            return
+        seen.add(key)
+        insights.append(
+            {
+                "label": label or kind.replace("_", " ").title(),
+                "text": cleaned[:180],
+                "kind": kind,
+                "query": query[:200] if query else None,
+            }
+        )
+
+    now_track = _clean_name(facts.active_track_name)
+    now_artist = _clean_name(facts.active_track_artist)
+    if now_track:
+        byline = f" by {now_artist}" if now_artist else ""
+        add(
+            f"Now playing: {now_track}{byline}",
+            "live",
+            f'Tell me more about "{now_track}"{byline}',
+            label="Now playing",
+        )
+
+    top_artists = facts.top_artists or []
+    if top_artists:
+        first = top_artists[0]
+        name = _clean_name(first.get("name"))
+        plays = _int_or_zero(first.get("plays"))
+        if name and plays > 0:
+            add(
+                f"{name} leads your last 30 days with {plays} plays",
+                "listening",
+                f"What do I listen to most from {name}, and when did I last play them?",
+                label="Top artist",
+            )
+
+    for memory in (facts.memories or [])[:1]:
+        if not isinstance(memory, dict):
+            continue
+        text = _clean_name(memory.get("text"))
+        if len(text) < 8:
+            continue
+        snippet = text if len(text) <= 80 else text[:77].rstrip() + "…"
+        add(
+            f"From memory: {snippet}",
+            str(memory.get("type") or "memory"),
+            f'Given that I told you "{snippet}", what should I listen to next?',
+            label="Memory",
+        )
+
+    narrative = _clean_name(facts.taste_narrative)
+    if narrative:
+        add(
+            narrative[:200],
+            "taste",
+            "What does my taste profile say about me?",
+            label="Taste profile",
+        )
+
+    if int(facts.turn_count or 0) >= 3:
+        add(
+            f"{facts.turn_count} turns in this thread — prompts now build on "
+            "earlier context and get more specific.",
+            "learning",
+            "What have you learned about my listening lately?",
+            label="Learning",
+        )
+
+    top_tracks = facts.top_tracks or []
+    if top_tracks:
+        first = top_tracks[0]
+        name = _clean_name(first.get("name"))
+        artist = _clean_name(first.get("artist"))
+        plays = _int_or_zero(first.get("plays"))
+        if name and plays > 0:
+            byline = f" by {artist}" if artist else ""
+            add(
+                f"Top track: {name}{byline} ({plays} plays in 30 days)",
+                "top_track",
+                f'How often did I play "{name}"{byline}?',
+                label="Top track",
+            )
+
+    if facts.rediscover_count > 0:
+        total = max(facts.total_tracks, facts.rediscover_count)
+        add(
+            f"{facts.rediscover_count} of your {total} tracks have had no play "
+            f"in {SUGGESTION_REDISCOVER_DAYS} days",
+            "rediscover",
+            "Which tracks have I not played in the last two months?",
+            label="Rediscover",
+        )
+
+    if int(facts.turn_count or 0) >= 1 and facts.last_message:
+        excerpt = _answer_excerpt(facts.last_message, max_chars=48)
+        if excerpt:
+            add(
+                f"Latest answer touched: “{excerpt}”",
+                "conversation",
+                "Show the evidence behind that answer — tracks, dates and counts.",
+                label="Thread",
+            )
+
+    context_label = _clean_name(facts.active_context_label)
+    if context_label:
+        add(
+            f"Viewing {context_label}",
+            "context",
+            f"What stands out about {context_label}, and what should I listen to from there?",
+            label="Context",
+        )
+
+    if not insights:
+        add(
+            "Listening data is not loaded yet — showing generic starters.",
+            "fallback",
+            label="Heads up",
+        )
+    return insights[:4]
+
+
 def build_suggestions(
     facts: SuggestionFacts,
     *,
     surface: str = "page",
     limit: int = 4,
     offset: int = 0,
+    exclude: str | Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Turn *facts* into at most *limit* chips, rotated by *offset*.
 
     Pure: no database, no clock, no randomness.  Every chip is
     ``{"label", "query", "kind", "why"}``; a chip that can act without a chat
-    turn also carries ``action`` (and ``uri`` for ``play_uri``).
+    turn also carries ``action`` (and ``uri`` for ``play_uri``).  Queries in
+    *exclude* (recently shown by this thread) are filtered out so a refresh
+    never repeats stale chips.
     """
     limit = max(1, min(int(limit), 8))
     surface = surface if surface in SUGGESTION_SURFACES else "page"
+    excluded = _parse_exclude(exclude)
     pool: list[dict[str, Any]] = []
 
     # ── Live currently playing Spotify track & active device ─────────────
@@ -2149,6 +2353,9 @@ def build_suggestions(
             }
         )
 
+    # ── Filter recently shown chips before ranking/rotation ─────────────
+    pool = _filter_excluded(pool, excluded)
+
     # ── Lead with the kinds this surface is for, then rotate ────────────
     # Pin live now_playing chips ahead of rotation so currently playing track
     # actions always surface immediately when Spotify Connect is active.
@@ -2202,6 +2409,8 @@ def build_suggestions(
         for general in GENERAL_SUGGESTIONS:
             if len(selected) >= limit:
                 break
+            if _norm_query(general["query"]) in excluded:
+                continue
             if any(chip["query"] == general["query"] for chip in selected):
                 continue
             selected.append(dict(general))
@@ -2215,27 +2424,46 @@ def _top_up_suggestions(
     surface: str,
     limit: int,
     offset: int,
+    exclude: str | Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Keep the LLM's chips first, then fill the rail from the facts.
 
     A model that returns fewer chips than asked (or one with a slow rail) must
     not shrink the follow-up rail.  The deterministic builder supplies the
-    missing slots without repeating a query the model already chose.
+    missing slots without repeating a query the model already chose or one in
+    *exclude*.
     """
+    excluded = _parse_exclude(exclude)
+    selected = _filter_excluded(selected, excluded)
     if len(selected) >= limit:
         return selected[:limit]
-    seen = {str(chip.get("query") or "") for chip in selected}
+    seen = {_norm_query(chip.get("query")) for chip in selected}
     out = list(selected)
     for chip in build_suggestions(
-        facts, surface=surface, limit=max(limit, len(selected) + 2), offset=offset
+        facts,
+        surface=surface,
+        limit=max(limit, len(selected) + 3),
+        offset=offset,
+        exclude=excluded,
     ):
-        query = str(chip.get("query") or "")
+        query = _norm_query(chip.get("query"))
         if not query or query in seen:
             continue
         seen.add(query)
         out.append(chip)
         if len(out) >= limit:
             break
+    # If exclusion emptied the deterministic pool, fall back to general
+    # starters that were not shown yet; never repeat an excluded query.
+    if len(out) < limit:
+        for general in GENERAL_SUGGESTIONS:
+            query = _norm_query(general["query"])
+            if query in seen or query in excluded:
+                continue
+            seen.add(query)
+            out.append(dict(general))
+            if len(out) >= limit:
+                break
     return out[:limit]
 
 
@@ -2269,12 +2497,14 @@ async def _generate_llm_suggestions(
     *,
     surface: str = "context",
     limit: int = 4,
+    exclude: str | Sequence[str] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Ask the configured LLM for fresh suggestion chips grounded in *facts*.
 
     Best-effort: returns ``None`` on any failure so the deterministic builder
     remains the fallback (latency and correctness over cleverness).
     """
+    excluded = _parse_exclude(exclude)
     artists = ", ".join(
         f"{_clean_name(row.get('name'))} ({_int_or_zero(row.get('plays'))} plays)"
         for row in facts.top_artists[:5]
@@ -2308,30 +2538,48 @@ async def _generate_llm_suggestions(
             "thought, and make each question more specific than the last."
         )
     )
+    last_assistant = next(
+        (
+            _clean_name(str(message.get("content")))
+            for message in reversed(facts.recent_messages)
+            if isinstance(message, dict)
+            and str(message.get("role")) == "assistant"
+            and str(message.get("content") or "").strip()
+        ),
+        "",
+    )
+    recently_shown = ", ".join(sorted(excluded)[:24]) or "none"
     system = (
-        "You generate short, specific next-question suggestions for a personal "
+        "You generate short, specific follow-up suggestions for a personal "
         "Spotify analytics chat. Return ONLY a JSON array of objects "
         '{"label": short chip text (<= 42 chars), "query": user question (<= 110 chars), '
-        '"why": why it fits (<= 80 chars)}. Make every set feel personal and '
+        '"why": why it fits (<= 80 chars)}. Advance the conversation: reference an '
+        "entity or finding from the just-completed answer when one exists, then vary "
+        "angles (memory continuity, listening pattern, rediscovery, action). Never "
+        "repeat a question listed as recently shown. Make every set feel personal and "
         "fresh: ground each chip in THIS conversation (quote or reference the "
         "owner's last question or your last answer), their saved memories, and "
         "their real listening context. Mix at least: one memory-grounded chip, "
         "one follow-up that goes deeper into the conversation, one listening/"
         "recommendation action, and one discovery/playlist idea. As the thread "
         "grows, make suggestions deeper and more precise; never repeat the same "
-        "generic feature tour across turns."
+        "generic feature tour across turns. Do not invent names or numbers; "
+        "ground every chip in the context below."
     )
     user = (
         f"Surface: {surface}. {context}\n"
         f"Turn count: {facts.turn_count}. {depth}\n"
         f"Last intent: {facts.last_intent or 'none'}\n"
-        f"Last message: {_clean_name(facts.last_message)[:300] or 'none'}\n"
+        f"Last user message: {_clean_name(facts.last_message)[:300] or 'none'}\n"
+        f"Just-completed assistant answer:\n{last_assistant[:900] or 'none'}\n"
         f"Conversation so far (oldest first):\n{transcript or 'none'}\n"
         f"Top artists: {artists or 'none'}\n"
         f"Top tracks: {tracks or 'none'}\n"
         f"Saved memories: {memories or 'none'}\n"
+        f"Recently shown (never return these): {recently_shown}\n"
         f"Return exactly {max(1, min(limit, 8))} suggestions, each different from "
-        "the last set and clearly tied to the conversation or memory."
+        "the last set, clearly tied to the conversation or memory, and never one "
+        "already listed as recently shown."
     )
     options = runtime_llm.generation_from_request(
         temperature=0.6,
@@ -2346,7 +2594,7 @@ async def _generate_llm_suggestions(
         # the deterministic builder takes over.
         raw = await asyncio.wait_for(
             llm.invoke(system, [{"role": "user", "content": user}], max_tokens=600),
-            timeout=6.0,
+            timeout=5.0,
         )
     except Exception:  # noqa: BLE001 — suggestions must never fail a refresh
         return None
@@ -2369,13 +2617,16 @@ async def _generate_llm_suggestions(
     if not isinstance(parsed, list):
         return None
     out: list[dict[str, Any]] = []
-    for item in parsed[:limit]:
+    seen_queries: set[str] = set()
+    for item in parsed:
         if not isinstance(item, dict):
             continue
         query = _clean_name(item.get("query"))
         label = _clean_name(item.get("label")) or query[:42]
-        if not query:
+        normalized = _norm_query(query)
+        if not query or normalized in excluded or normalized in seen_queries:
             continue
+        seen_queries.add(normalized)
         out.append(
             {
                 "label": label[:60],
@@ -2384,6 +2635,8 @@ async def _generate_llm_suggestions(
                 "why": _clean_name(item.get("why"))[:120],
             }
         )
+        if len(out) >= limit:
+            break
     return out or None
 
 
@@ -2410,74 +2663,89 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
     rediscover_cutoff = now - timedelta(days=SUGGESTION_REDISCOVER_DAYS)
 
     facts = SuggestionFacts()
+    cache_entry = _SUGGESTION_FACTS_CACHE.get("listening")
+    cached = (
+        cache_entry[1]
+        if cache_entry is not None and cache_entry[0] > time.monotonic()
+        else None
+    )
+    if cached is not None:
+        facts.plays = [dict(row) for row in cached.get("plays") or []]
+        facts.top_artists = [dict(row) for row in cached.get("top_artists") or []]
+        facts.top_tracks = [dict(row) for row in cached.get("top_tracks") or []]
+        facts.has_token = bool(cached.get("has_token"))
+        facts.total_tracks = int(cached.get("total_tracks") or 0)
+        facts.rediscover_count = int(cached.get("rediscover_count") or 0)
+
     async with async_session_factory() as db:
-        recent_rows = (
-            await db.execute(
-                select(
-                    Track.name.label("track"),
-                    Artist.name.label("artist"),
-                    Track.spotify_uri.label("uri"),
-                    ListeningHistory.ts.label("ts"),
+        if cached is None:
+            recent_rows = (
+                await db.execute(
+                    select(
+                        Track.name.label("track"),
+                        Artist.name.label("artist"),
+                        Track.spotify_uri.label("uri"),
+                        ListeningHistory.ts.label("ts"),
+                    )
+                    .join(Track, Track.id == ListeningHistory.track_id)
+                    .outerjoin(Artist, Artist.id == Track.artist_id)
+                    .order_by(ListeningHistory.ts.desc())
+                    .limit(SUGGESTION_RECENT_PLAYS)
                 )
-                .join(Track, Track.id == ListeningHistory.track_id)
-                .outerjoin(Artist, Artist.id == Track.artist_id)
-                .order_by(ListeningHistory.ts.desc())
-                .limit(SUGGESTION_RECENT_PLAYS)
-            )
-        ).all()
-        for row in recent_rows:
-            facts.plays.append(
+            ).all()
+            for row in recent_rows:
+                facts.plays.append(
+                    {
+                        "track": row.track,
+                        "artist": row.artist,
+                        "uri": row.uri,
+                        "ts": row.ts,
+                    }
+                )
+
+            artist_rows = (
+                await db.execute(
+                    select(
+                        Artist.name.label("name"),
+                        func.count(ListeningHistory.id).label("plays"),
+                    )
+                    .join(Track, Track.artist_id == Artist.id)
+                    .join(ListeningHistory, ListeningHistory.track_id == Track.id)
+                    .where(ListeningHistory.ts >= cutoff)
+                    .group_by(Artist.name)
+                    .order_by(func.count(ListeningHistory.id).desc())
+                    .limit(5)
+                )
+            ).all()
+            facts.top_artists = [
+                {"name": row.name, "plays": row.plays} for row in artist_rows
+            ]
+
+            track_rows = (
+                await db.execute(
+                    select(
+                        Track.name.label("name"),
+                        Artist.name.label("artist"),
+                        Track.spotify_uri.label("uri"),
+                        func.count(ListeningHistory.id).label("plays"),
+                    )
+                    .join(ListeningHistory, ListeningHistory.track_id == Track.id)
+                    .outerjoin(Artist, Artist.id == Track.artist_id)
+                    .where(ListeningHistory.ts >= cutoff)
+                    .group_by(Track.name, Artist.name, Track.spotify_uri)
+                    .order_by(func.count(ListeningHistory.id).desc())
+                    .limit(5)
+                )
+            ).all()
+            facts.top_tracks = [
                 {
-                    "track": row.track,
+                    "name": row.name,
                     "artist": row.artist,
                     "uri": row.uri,
-                    "ts": row.ts,
+                    "plays": row.plays,
                 }
-            )
-
-        artist_rows = (
-            await db.execute(
-                select(
-                    Artist.name.label("name"),
-                    func.count(ListeningHistory.id).label("plays"),
-                )
-                .join(Track, Track.artist_id == Artist.id)
-                .join(ListeningHistory, ListeningHistory.track_id == Track.id)
-                .where(ListeningHistory.ts >= cutoff)
-                .group_by(Artist.name)
-                .order_by(func.count(ListeningHistory.id).desc())
-                .limit(5)
-            )
-        ).all()
-        facts.top_artists = [
-            {"name": row.name, "plays": row.plays} for row in artist_rows
-        ]
-
-        track_rows = (
-            await db.execute(
-                select(
-                    Track.name.label("name"),
-                    Artist.name.label("artist"),
-                    Track.spotify_uri.label("uri"),
-                    func.count(ListeningHistory.id).label("plays"),
-                )
-                .join(ListeningHistory, ListeningHistory.track_id == Track.id)
-                .outerjoin(Artist, Artist.id == Track.artist_id)
-                .where(ListeningHistory.ts >= cutoff)
-                .group_by(Track.name, Artist.name, Track.spotify_uri)
-                .order_by(func.count(ListeningHistory.id).desc())
-                .limit(5)
-            )
-        ).all()
-        facts.top_tracks = [
-            {
-                "name": row.name,
-                "artist": row.artist,
-                "uri": row.uri,
-                "plays": row.plays,
-            }
-            for row in track_rows
-        ]
+                for row in track_rows
+            ]
 
         intent_stmt = (
             select(ChatMessage.intent)
@@ -2522,22 +2790,40 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
             if stored_turns:
                 facts.turn_count = max(facts.turn_count, int(stored_turns))
 
-        facts.has_token = (
-            await db.execute(select(SpotifyToken.id).limit(1))
-        ).first() is not None
+        if cached is None:
+            facts.has_token = (
+                await db.execute(select(SpotifyToken.id).limit(1))
+            ).first() is not None
 
-        facts.total_tracks = (
-            await db.execute(select(func.count(Track.id)))
-        ).scalar() or 0
-        played_recently = select(ListeningHistory.track_id).where(
-            ListeningHistory.ts >= rediscover_cutoff,
-            ListeningHistory.track_id.is_not(None),
-        )
-        facts.rediscover_count = (
-            await db.execute(
-                select(func.count(Track.id)).where(Track.id.not_in(played_recently))
-            )
-        ).scalar() or 0
+            facts.total_tracks = (
+                await db.execute(select(func.count(Track.id)))
+            ).scalar() or 0
+            facts.rediscover_count = (
+                await db.execute(
+                    select(func.count(Track.id)).where(
+                        ~exists(
+                            select(1).where(
+                                ListeningHistory.track_id == Track.id,
+                                ListeningHistory.ts >= rediscover_cutoff,
+                            )
+                        )
+                    )
+                )
+            ).scalar() or 0
+            if facts.plays or facts.top_artists or facts.top_tracks:
+                if len(_SUGGESTION_FACTS_CACHE) > 8:
+                    _SUGGESTION_FACTS_CACHE.clear()
+                _SUGGESTION_FACTS_CACHE["listening"] = (
+                    time.monotonic() + _SUGGESTION_FACTS_TTL_S,
+                    {
+                        "plays": [dict(row) for row in facts.plays],
+                        "top_artists": [dict(row) for row in facts.top_artists],
+                        "top_tracks": [dict(row) for row in facts.top_tracks],
+                        "has_token": facts.has_token,
+                        "total_tracks": facts.total_tracks,
+                        "rediscover_count": facts.rediscover_count,
+                    },
+                )
 
         # Continuity for the always-on rail: the newest durable memories.  One
         # bounded query, newest first; the endpoint never scans the whole store.
@@ -2593,6 +2879,63 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
             facts.taste_narrative = None
 
     return facts
+
+
+async def _augment_memories_with_hindsight(
+    request: Request,
+    facts: SuggestionFacts,
+    session_id: str | None,
+) -> None:
+    """Best-effort bounded Hindsight recall so chips/insights use durable memory.
+
+    Wraps every failure (missing service, timeout, non-dict rows): the rail is
+    decoration on top of the facts and must never fail or stall the endpoint.
+    """
+    query_text = _clean_name(facts.last_message)
+    if not query_text:
+        return
+    services = getattr(request.app.state, "chat_services", None)
+    store = getattr(services, "memory_store", None) if services is not None else None
+    recall = getattr(store, "recall_memories", None)
+    if not callable(recall):
+        return
+    try:
+        rows = await asyncio.wait_for(
+            recall(session_id or "default", query_text, top_k=3),
+            timeout=1.5,
+        )
+    except Exception:  # noqa: BLE001 — Hindsight is best-effort grounding
+        return
+    if not isinstance(rows, list):
+        return
+    existing = {
+        _norm_query(memory.get("text"))
+        for memory in facts.memories
+        if isinstance(memory, dict)
+    }
+    extra: list[dict[str, str]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        text_value = _clean_name(
+            row.get("memory_text") or row.get("text") or row.get("content")
+        )
+        if len(text_value) < 8:
+            continue
+        normalized = _norm_query(text_value)
+        if normalized in existing:
+            continue
+        existing.add(normalized)
+        extra.append(
+            {
+                "text": text_value,
+                "type": str(row.get("memory_type") or row.get("type") or "hindsight"),
+            }
+        )
+        if len(extra) >= 2:
+            break
+    if extra:
+        facts.memories = (extra + list(facts.memories))[:6]
 
 
 _HEAVY_CHIP_KINDS = {"conversation", "playlist", "deep_analysis"}
@@ -2696,6 +3039,10 @@ async def chat_suggestions(
     session_id: str | None = Query(
         None, description="Chat session the rotation belongs to (optional)"
     ),
+    exclude: str | None = Query(
+        None,
+        description="Comma/newline separated queries already shown in this thread (optional)",
+    ),
     context_kind: str | None = Query(
         None, description="Surface context kind the page named (optional)"
     ),
@@ -2728,6 +3075,7 @@ async def chat_suggestions(
     surface = surface if surface in SUGGESTION_SURFACES else "page"
     key = _rotation_key(request, session_id)
     offset = _next_rotation_offset(key)
+    excluded = _parse_exclude(exclude)
 
     degraded = False
     explanation: str | None = None
@@ -2789,6 +3137,8 @@ async def chat_suggestions(
             facts.active_track_name = active_track
             facts.active_track_artist = active_artist
             facts.active_device_name = active_device
+            if facts.plays or facts.top_artists or facts.top_tracks:
+                await _augment_memories_with_hindsight(request, facts, session_id)
             if not facts.plays and not facts.top_artists and not facts.top_tracks:
                 degraded = True
                 explanation = (
@@ -2827,17 +3177,30 @@ async def chat_suggestions(
             if llm_client is not None:
                 try:
                     selected = await _generate_llm_suggestions(
-                        llm_client, facts, surface=surface, limit=limit
+                        llm_client,
+                        facts,
+                        surface=surface,
+                        limit=limit,
+                        exclude=excluded,
                     )
                 except Exception:  # noqa: BLE001 — fall back to deterministic
                     selected = None
         if selected:
             selected = _top_up_suggestions(
-                selected, facts, surface=surface, limit=limit, offset=offset
+                selected,
+                facts,
+                surface=surface,
+                limit=limit,
+                offset=offset,
+                exclude=excluded,
             )
         else:
             selected = build_suggestions(
-                facts, surface=surface, limit=limit, offset=offset
+                facts,
+                surface=surface,
+                limit=limit,
+                offset=offset,
+                exclude=excluded,
             )
 
     # A rotation can only repeat when the pool is smaller than it looks
@@ -2846,12 +3209,23 @@ async def chat_suggestions(
     # a row" true rather than likely.
     fingerprint = tuple(chip["query"] for chip in selected)
     if _ROTATION_LAST.get(key) == fingerprint and not degraded:
-        selected = build_suggestions(
-            facts, surface=surface, limit=limit, offset=offset + 1
-        )
-        fingerprint = tuple(chip["query"] for chip in selected)
+        for bump in range(1, 6):
+            candidate = build_suggestions(
+                facts,
+                surface=surface,
+                limit=limit,
+                offset=offset + bump,
+                exclude=excluded,
+            )
+            candidate_fp = tuple(chip["query"] for chip in candidate)
+            if candidate_fp != fingerprint:
+                selected = candidate
+                fingerprint = candidate_fp
+                break
     _ROTATION_LAST[key] = fingerprint
     selected = _mark_chip_weight(selected)
+
+    insights = build_insights(facts)
 
     return JSONResponse(
         content={
@@ -2860,7 +3234,7 @@ async def chat_suggestions(
             "degraded": degraded,
             "explanation": explanation,
             "suggestions": selected,
-            "insights": _suggestion_insights(facts),
+            "insights": insights,
             "depth": facts.turn_count,
         },
         headers={

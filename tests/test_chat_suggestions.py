@@ -34,7 +34,9 @@ from spotify_ai.ai import routes as chat_routes
 from spotify_ai.ai.routes import (
     FALLBACK_SUGGESTIONS,
     SuggestionFacts,
+    build_insights,
     build_suggestions,
+    clear_suggestion_facts_cache,
 )
 
 # ---------------------------------------------------------------------------
@@ -95,9 +97,11 @@ def _fresh_rotation():
     """Each test owns the rotation memory; a previous test must not seed it."""
     chat_routes._ROTATION_COUNTER.clear()
     chat_routes._ROTATION_LAST.clear()
+    clear_suggestion_facts_cache()
     yield
     chat_routes._ROTATION_COUNTER.clear()
     chat_routes._ROTATION_LAST.clear()
+    clear_suggestion_facts_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -386,3 +390,131 @@ class TestTheEndpoint:
         for chip in FALLBACK_SUGGESTIONS:
             assert chip["kind"] == "fallback"
             assert "played" not in chip["why"]
+
+
+class TestDynamicPerTurnContract:
+    """Exclude, insights and Hindsight grounding for the per-reply rail."""
+
+    def test_exclude_filters_deterministic_chips(self) -> None:
+        facts = _seeded_facts(has_token=True)
+        first = build_suggestions(facts, surface="context", limit=4, offset=0)
+        excluded = "\n".join(chip["query"] for chip in first)
+        second = build_suggestions(
+            facts, surface="context", limit=4, offset=1, exclude=excluded
+        )
+        assert second, "there are still other grounded chips to offer"
+        shown = {chip["query"] for chip in first}
+        assert not (shown & {chip["query"] for chip in second})
+        assert len(second) == 4
+
+    def test_exclude_accepts_a_sequence(self) -> None:
+        facts = _seeded_facts(has_token=True)
+        first = build_suggestions(facts, surface="page", limit=3, offset=0)
+        second = build_suggestions(
+            facts,
+            surface="page",
+            limit=3,
+            offset=0,
+            exclude=[chip["query"] for chip in first],
+        )
+        assert not (
+            {chip["query"] for chip in first} & {chip["query"] for chip in second}
+        )
+
+    def test_endpoint_returns_grounded_insights(self, monkeypatch) -> None:
+        async def fake_loader(session_id=None):
+            return _seeded_facts(
+                memories=[{"text": "Loves late-night ambient", "type": "preference"}]
+            )
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        body = TestClient(_app()).get("/api/chat/suggestions").json()
+        insights = body["insights"]
+        assert 2 <= len(insights) <= 4
+        for insight in insights:
+            assert set(insight) >= {"text", "kind", "query"}
+            assert insight["text"].strip()
+        joined = " ".join(item["text"] for item in insights)
+        assert "Radiohead" in joined
+        assert "12 plays" in joined
+        assert "late-night ambient" in joined
+        for invented in ("Taylor Swift", "Drake", "Beyoncé"):
+            assert invented not in joined
+
+    def test_endpoint_exclude_never_repeats_shown_queries(self, monkeypatch) -> None:
+        async def fake_loader(session_id=None):
+            return _seeded_facts(has_token=True)
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        client = TestClient(_app())
+        first = client.get(
+            "/api/chat/suggestions",
+            params={"surface": "context", "limit": 4, "session_id": "s-ex"},
+        ).json()
+        shown = [chip["query"] for chip in first["suggestions"]]
+        second = client.get(
+            "/api/chat/suggestions",
+            params={
+                "surface": "context",
+                "limit": 4,
+                "session_id": "s-ex",
+                "exclude": __import__("json").dumps(shown),
+            },
+        ).json()
+        assert second["suggestions"]
+        assert not (set(shown) & {chip["query"] for chip in second["suggestions"]})
+
+    def test_hindsight_memories_feed_insights_and_chips(self, monkeypatch) -> None:
+        from types import SimpleNamespace
+
+        class FakeStore:
+            async def recall_memories(self, session_id, query_text, top_k=5):
+                return [
+                    {
+                        "memory_text": "Loves late-night slowcore without heavy drums",
+                        "memory_type": "preference",
+                    }
+                ]
+
+        async def fake_loader(session_id=None):
+            return _seeded_facts(
+                last_message="You played Radiohead 12 times this month.",
+                turn_count=2,
+            )
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        app = _app()
+        app.state.chat_services = SimpleNamespace(memory_store=FakeStore())
+        body = (
+            TestClient(app)
+            .get("/api/chat/suggestions", params={"surface": "context", "limit": 5})
+            .json()
+        )
+        joined = " ".join(item["text"] for item in body["insights"])
+        assert "slowcore" in joined
+        assert any("slowcore" in chip["query"] for chip in body["suggestions"]), (
+            "Hindsight memories should be eligible for follow-up chips"
+        )
+
+    def test_hindsight_failure_never_breaks_the_endpoint(self, monkeypatch) -> None:
+        from types import SimpleNamespace
+
+        class BrokenStore:
+            async def recall_memories(self, session_id, query_text, top_k=5):
+                raise RuntimeError("hindsight down")
+
+        async def fake_loader(session_id=None):
+            return _seeded_facts(last_message="You played Radiohead 12 times.")
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        app = _app()
+        app.state.chat_services = SimpleNamespace(memory_store=BrokenStore())
+        response = TestClient(app).get("/api/chat/suggestions")
+        assert response.status_code == 200
+        assert response.json()["suggestions"]
+
+    def test_insights_are_grounded_for_an_empty_dataset(self) -> None:
+        insights = build_insights(SuggestionFacts())
+        assert insights
+        assert all(item["kind"] == "fallback" for item in insights)
+        assert "played" not in " ".join(item["text"] for item in insights).split("—")[0]

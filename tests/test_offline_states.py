@@ -868,10 +868,10 @@ class TestTheOfflineShell:
         # destinations had been left behind, which is exactly the divergence this
         # pin exists to catch.
         assert [entry["href"] for entry in destinations] == [
-            "/",
+            "/dashboard",
             "/library",
             "/discover",
-            "/chat",
+            "/",
             "/memory",
         ]
 

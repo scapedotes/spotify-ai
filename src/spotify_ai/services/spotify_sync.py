@@ -19,9 +19,14 @@ from sqlalchemy.orm import Session
 from spotify_ai.config.settings import Settings
 from spotify_ai.db.models import Album, Artist, ListeningHistory, SpotifyToken, Track
 from spotify_ai.services.spotify_rate_limit import (
+    SpotifyQuotaExceeded,
+    endpoint_key,
+    is_quota_blocked,
     is_quota_exceeded,
     mark_quota_blocked,
     pace_spotify_request,
+    parse_retry_after,
+    record_spotify_call,
 )
 
 logger = logging.getLogger(__name__)
@@ -170,26 +175,32 @@ class SpotifySyncService:
             "User-Agent": "spotify-ai/1.0",
         }
         params = {"limit": min(limit, 50)}
+        if is_quota_blocked() > 0:
+            raise SpotifyQuotaExceeded(
+                "Spotify Development Mode QUOTA_EXCEEDED breaker is active; "
+                "skipping recently-played fetch."
+            )
 
         with httpx.Client(timeout=10.0) as client:
+            record_spotify_call(endpoint_key(SPOTIFY_RECENTLY_PLAYED_URL))
             pace_spotify_request(client)
             resp = client.get(
                 SPOTIFY_RECENTLY_PLAYED_URL, headers=headers, params=params
             )
+            if resp.status_code == 429 and is_quota_exceeded(resp):
+                retry_after = parse_retry_after(resp, 1)
+                waited = mark_quota_blocked(retry_after)
+                logger.error(
+                    "Spotify Developer Mode QUOTA_EXCEEDED on recently-played; "
+                    "breaker set for %.0fs",
+                    waited,
+                )
+                raise SpotifyQuotaExceeded(
+                    "Spotify QUOTA_EXCEEDED on /me/player/recently-played "
+                    f"(retry_after={int(waited)})"
+                )
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After", "5")
-                if is_quota_exceeded(resp):
-                    try:
-                        retry_s = float(retry_after)
-                    except TypeError, ValueError:
-                        retry_s = 3600.0
-                    block_s = mark_quota_blocked(retry_s)
-                    raise httpx.HTTPStatusError(
-                        f"Spotify 429 QUOTA_EXCEEDED (retry_after={int(block_s)}): "
-                        "developer quota exhausted",
-                        request=resp.request,
-                        response=resp,
-                    )
                 raise httpx.HTTPStatusError(
                     f"Rate limited by Spotify API (429). Retry after {retry_after}s",
                     request=resp.request,

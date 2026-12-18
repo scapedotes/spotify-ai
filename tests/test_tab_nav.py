@@ -38,7 +38,7 @@ STYLE = WEB_DIR / "static" / "style.css"
 #: The five destinations, in the order the bar must render them:
 #: ``(tab id, label, landing href)``.
 TABS: tuple[tuple[str, str, str], ...] = (
-    ("home", "Home", "/"),
+    ("home", "Home", "/dashboard"),
     # D-1 moved the Library tab's landing from /insights to the playlist grid:
     # the row calls that grid "the images' front door to playlists", and IMG-8
     # puts the library's search in the grid's own header.  Insights keeps its
@@ -48,7 +48,8 @@ TABS: tuple[tuple[str, str, str], ...] = (
     # (IMG-3/IMG-4): the five named surfaces are one tap from it, and
     # Recommendations keeps its place in the switcher, so it stays one tap away.
     ("discover", "Discover", "/discover"),
-    ("chat", "Chat", "/chat"),
+    # The chatbox is the app's default landing page at ``/``.
+    ("chat", "Chat", "/"),
     ("you", "You", "/memory"),
 )
 
@@ -57,7 +58,8 @@ TABS: tuple[tuple[str, str, str], ...] = (
 #: and not in the section switcher.  :func:`_router_pages` asserts this covers
 #: the router exactly.
 PAGE_SECTION: dict[str, str] = {
-    "/": "home",
+    "/": "chat",
+    "/chat": "chat",
     "/dashboard": "home",
     "/onboarding": "home",
     "/library": "library",
@@ -75,7 +77,6 @@ PAGE_SECTION: dict[str, str] = {
     "/recommend": "discover",
     "/cultural": "discover",
     "/quiz": "discover",
-    "/chat": "chat",
     "/memory": "you",
     "/compatibility": "you",
     "/system-status": "you",
@@ -88,14 +89,14 @@ PAGE_SECTION: dict[str, str] = {
     "/settings": "you",
 }
 
-#: Pages the router serves under two paths.  ``/dashboard`` is the same page as
-#: ``/``: it belongs to the Home tab but is not a second destination, so the
-#: section switcher names the canonical path only.
-ALIASES: dict[str, str] = {"/dashboard": "/"}
+#: Pages the router serves under two paths.  ``/chat`` is the same chat surface
+#: as the default landing ``/``: it belongs to the Chat tab but is not a second
+#: destination, so the section switcher names the canonical path only.
+ALIASES: dict[str, str] = {"/chat": "/"}
 
 #: The pages the section switcher offers inside each tab (the landing first).
 SECTION_PAGES: dict[str, tuple[str, ...]] = {
-    "home": ("/", "/onboarding"),
+    "home": ("/dashboard", "/onboarding"),
     "library": (
         "/library",
         "/insights",
@@ -106,7 +107,7 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
         "/time-machine",
     ),
     "discover": ("/discover", "/recommend", "/cultural", "/quiz"),
-    "chat": ("/chat",),
+    "chat": ("/",),
     "you": (
         "/memory",
         "/compatibility",
@@ -288,12 +289,16 @@ class TestTheBarRenders:
                     assert not tab["aria_current"], f"{path}: {tab['tab']} also marked"
 
     def test_an_alias_and_a_second_page_share_a_tab(self, client: TestClient) -> None:
-        # /dashboard is the same page as / and /onboarding is a different page:
-        # both are Home, and neither is the bar's own href.
-        for path in ("/dashboard", "/onboarding"):
-            tabs = _nav(_get(client, path)).tabs
-            marked = [t["tab"] for t in tabs if t["aria_current"]]
-            assert marked == ["home"], path
+        # /chat is the same chat surface as /; /onboarding is a different page:
+        # both are Chat/Home respectively and only / and /dashboard are bar hrefs.
+        assert [
+            t["tab"] for t in _nav(_get(client, "/chat")).tabs if t["aria_current"]
+        ] == ["chat"]
+        assert [
+            t["tab"]
+            for t in _nav(_get(client, "/onboarding")).tabs
+            if t["aria_current"]
+        ] == ["home"]
 
 
 # ---------------------------------------------------------------------------
@@ -399,12 +404,12 @@ class TestTheMapping:
     def test_an_alias_is_never_a_destination_of_its_own(
         self, client: TestClient
     ) -> None:
-        nav = _nav(_get(client, "/dashboard"))
+        nav = _nav(_get(client, "/chat"))
         destinations = [tab["href"] for tab in nav.tabs] + [
             link["href"] for links in nav.sections.values() for link in links
         ]
-        assert "/dashboard" not in destinations
-        assert nav.sidebar.count("/dashboard") <= 1  # the sidebar may keep the alias
+        assert "/chat" not in destinations
+        assert nav.sidebar.count("/chat") <= 1  # the sidebar may keep the alias
 
 
 # ---------------------------------------------------------------------------

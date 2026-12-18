@@ -67,11 +67,15 @@ from spotify_ai.db.models import (
 )
 from spotify_ai.services import releases as releases_service
 from spotify_ai.services.spotify_rate_limit import (
+    SpotifyQuotaExceeded,
+    endpoint_key,
+    is_quota_blocked,
     is_quota_exceeded,
     mark_quota_blocked,
     mark_rate_limited,
     pace_spotify_request,
     parse_retry_after,
+    record_spotify_call,
 )
 from spotify_ai.services.spotify_sync import SpotifySyncService
 
@@ -339,16 +343,30 @@ class SpotifyIngestService:
     def _get(
         client: httpx.Client, url: str, token: str, params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """GET a Spotify URL with up to 4 attempts and exponential backoff.
+        """GET a Spotify URL with shared pacing and honest 429/quota handling.
 
-        Handles HTTP 429 (respecting Retry-After up to 300s), HTTP 500, 502, 503, 504,
-        and httpx.TransportError (SSL EOF, connection drops).
+        - Checks the global Development-Mode QUOTA_EXCEEDED breaker first and
+          fails fast with :class:`SpotifyQuotaExceeded` (no HTTP call).
+        - Paces real clients through the same token bucket as the rest of the app.
+        - A 429 whose body says ``QUOTA_EXCEEDED`` trips the global breaker and
+          aborts immediately — retrying a daily quota ban only lengthens it.
+        - Rolling 429s respect ``Retry-After`` only up to 30 s; a longer wait is
+          reported rather than slept through.
+        - HTTP 5xx and transport errors keep the short exponential backoff.
         """
         headers = SpotifyIngestService._headers(token)
         max_attempts = 4
         retryable_statuses = {429, 500, 502, 503, 504}
 
         for attempt in range(max_attempts):
+            blocked_s = is_quota_blocked()
+            if blocked_s > 0:
+                raise SpotifyQuotaExceeded(
+                    f"Spotify QUOTA_EXCEEDED breaker active for {blocked_s:.0f}s; "
+                    f"skipping {url}"
+                )
+
+            record_spotify_call(endpoint_key(url))
             pace_spotify_request(client)
             try:
                 response = client.get(url, headers=headers, params=params)
@@ -385,7 +403,7 @@ class SpotifyIngestService:
                     url,
                     block_s,
                 )
-                raise RuntimeError(
+                raise SpotifyQuotaExceeded(
                     f"Spotify 429 QUOTA_EXCEEDED on {url} "
                     f"(retry_after={int(block_s)}): {response.text[:200]}"
                 )
@@ -396,13 +414,16 @@ class SpotifyIngestService:
                     raise RuntimeError(msg)
 
                 if response.status_code == 429:
-                    try:
-                        retry_after = float(
-                            response.headers.get("Retry-After", "2") or 2
+                    retry_after = parse_retry_after(response, attempt + 1)
+                    if retry_after > 30.0:
+                        msg = (
+                            f"Spotify 429 on {url}: Retry-After {retry_after:.0f}s "
+                            "exceeds the 30s cap"
                         )
-                    except ValueError, TypeError:
-                        retry_after = 2.0
-                    sleep_s = min(max(retry_after, 1.0), 300.0)
+                        mark_rate_limited(30.0)
+                        logger.warning(msg)
+                        raise RuntimeError(msg)
+                    sleep_s = max(retry_after, 1.0)
                     mark_rate_limited(sleep_s)
                     logger.warning(
                         "Spotify rate limit on %s (attempt %d/%d) — sleeping %.1fs",
@@ -487,7 +508,7 @@ class SpotifyIngestService:
         now = datetime.now(UTC)
         row.last_run_at = now
         row.last_status = status
-        if error is not None and status == "error":
+        if error is not None and status in ("error", "quota_exceeded"):
             diagnosis = classify_failure(error)
             if root_cause is not None:
                 diagnosis = TokenDiagnosis(root_cause, error)
@@ -734,6 +755,14 @@ class SpotifyIngestService:
         Returns:
             Summary dict with fetched/inserted/skipped counts.
         """
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping liked-songs sync.",
+                "fetched": 0,
+                "inserted": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "liked_songs")
@@ -827,18 +856,21 @@ class SpotifyIngestService:
                     if next_url and len(fetched) < max_items:
                         time.sleep(PAGE_SLEEP_SECONDS)
         except Exception as exc:  # noqa: BLE001 — reported, not raised
+            status = (
+                "quota_exceeded" if isinstance(exc, SpotifyQuotaExceeded) else "error"
+            )
             state = cls._state(db, "liked_songs")
-            cls._finish_state(state, "error", error=str(exc)[:500])
+            cls._finish_state(state, status, error=str(exc)[:500])
             cls._learning_run(
                 db,
                 "ingest.liked",
-                "error",
+                status,
                 len(fetched),
                 inserted,
                 {"error": str(exc)[:500]},
             )
             db.commit()
-            return {"status": "error", "error": str(exc)[:500]}
+            return {"status": status, "error": str(exc)[:500]}
 
         state = cls._state(db, "liked_songs")
         cls._finish_state(
@@ -878,6 +910,14 @@ class SpotifyIngestService:
     @classmethod
     def sync_playlists(cls, db: Session, limit: int = 0) -> dict[str, Any]:
         """Sync the account's playlists and their memberships (snapshot-delta aware)."""
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping playlist sync.",
+                "playlists": 0,
+                "memberships": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "playlists")
@@ -908,6 +948,8 @@ class SpotifyIngestService:
                     if track_pages_fetched >= PLAYLIST_TRACK_PAGE_BUDGET:
                         budget_exhausted = True
                         break
+                    if limit and playlist_count >= limit:
+                        break
                     spotify_id = playlist.get("uri") or playlist.get("id")
                     if not spotify_id:
                         continue
@@ -933,6 +975,20 @@ class SpotifyIngestService:
                     if not playlist_id:
                         continue
                     remote_snapshot = str(playlist.get("snapshot_id") or "")
+                    # Delta skip BEFORE touching playlist_tracks: an unchanged
+                    # snapshot or empty playlist costs zero DB membership reads
+                    # and zero /playlists/{id}/tracks requests.
+                    if (
+                        remote_snapshot
+                        and stored_snapshots.get(playlist_id) == remote_snapshot
+                    ):
+                        skipped_unchanged += 1
+                        continue
+                    if remote_total == 0:
+                        if remote_snapshot:
+                            updated_snapshots[playlist_id] = remote_snapshot
+                        skipped_unchanged += 1
+                        continue
                     existing_positions = set(
                         db.execute(
                             select(PlaylistTrack.position).where(
@@ -940,21 +996,7 @@ class SpotifyIngestService:
                             )
                         ).scalars()
                     )
-                    # Delta skip: if Spotify's snapshot_id hasn't changed OR we
-                    # already hold all tracks for this playlist, skip fetching
-                    # /playlists/{id}/items completely (saves thousands of calls).
-                    if (
-                        remote_snapshot
-                        and stored_snapshots.get(playlist_id) == remote_snapshot
-                    ):
-                        skipped_unchanged += 1
-                        continue
-                    if remote_total > 0 and len(existing_positions) >= remote_total:
-                        if remote_snapshot:
-                            updated_snapshots[playlist_id] = remote_snapshot
-                        skipped_unchanged += 1
-                        continue
-                    if remote_total == 0:
+                    if len(existing_positions) >= remote_total:
                         if remote_snapshot:
                             updated_snapshots[playlist_id] = remote_snapshot
                         skipped_unchanged += 1
@@ -1013,13 +1055,16 @@ class SpotifyIngestService:
                             break
                         continue
         except Exception as exc:  # noqa: BLE001 — reported, not raised
+            status = (
+                "quota_exceeded" if isinstance(exc, SpotifyQuotaExceeded) else "error"
+            )
             state = cls._state(db, "playlists")
             # Preserve snapshots/memberships already fetched before a later page
             # failed (e.g. /me/playlists page 2 hit QUOTA_EXCEEDED). Without
             # this the next run re-fetches every playlist from scratch.
             cls._finish_state(
                 state,
-                "error",
+                status,
                 error=str(exc)[:500],
                 details={
                     "memberships_added": membership_count,
@@ -1033,7 +1078,7 @@ class SpotifyIngestService:
             cls._learning_run(
                 db,
                 "ingest.playlists",
-                "error",
+                status,
                 playlist_count,
                 membership_count,
                 {
@@ -1045,7 +1090,7 @@ class SpotifyIngestService:
             )
             db.commit()
             return {
-                "status": "error",
+                "status": status,
                 "error": str(exc)[:500],
                 "playlists": playlist_count,
             }
@@ -1096,6 +1141,14 @@ class SpotifyIngestService:
     @classmethod
     def sync_followed_artists(cls, db: Session) -> dict[str, Any]:
         """Sync followed artists into ``followed_artists``."""
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping followed-artists sync.",
+                "fetched": 0,
+                "added": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "followed_artists")
@@ -1151,6 +1204,14 @@ class SpotifyIngestService:
         cls, db: Session, time_range: str = "medium_term"
     ) -> dict[str, Any]:
         """Store Spotify's ranked top artists and tracks for *time_range*."""
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping top-items sync.",
+                "artists": 0,
+                "tracks": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "top_items")
@@ -1290,6 +1351,13 @@ class SpotifyIngestService:
         once and cached; artists that cannot be resolved are marked synced so no
         run ever loops over them again.
         """
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping artist-genres sync.",
+                "artists_updated": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "artist_genres")
@@ -1345,15 +1413,18 @@ class SpotifyIngestService:
                         updated += 1
                     time.sleep(PAGE_SLEEP_SECONDS)
         except Exception as exc:  # noqa: BLE001 — partial progress is kept
+            status = (
+                "quota_exceeded" if isinstance(exc, SpotifyQuotaExceeded) else "error"
+            )
             db.commit()
             state = cls._state(db, "artist_genres")
             cls._finish_state(
-                state, "error", error=str(exc)[:500], details={"updated": updated}
+                state, status, error=str(exc)[:500], details={"updated": updated}
             )
             cls._learning_run(
                 db,
                 "ingest.genres",
-                "error",
+                status,
                 len(pending),
                 updated,
                 {"error": str(exc)[:500]},
@@ -1363,7 +1434,7 @@ class SpotifyIngestService:
                 # I-10: genres written before the failure are still new genres.
                 invalidate_on_write("ingest.artist_genres")
             return {
-                "status": "error",
+                "status": status,
                 "error": str(exc)[:500],
                 "artists_updated": updated,
             }
@@ -1405,6 +1476,14 @@ class SpotifyIngestService:
     @classmethod
     def sync_recently_played(cls, db: Session, limit: int = 50) -> dict[str, Any]:
         """Delegate to the play-history sync and record its outcome."""
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping recently-played sync.",
+                "fetched": 0,
+                "inserted": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "recently_played")
@@ -1455,6 +1534,13 @@ class SpotifyIngestService:
         why ``db.queries.ALBUM_RELEASE_DATE_AVAILABLE`` is an explicit flag rather
         than a silent COALESCE.
         """
+        if is_quota_blocked() > 0:
+            return {
+                "status": "quota_exceeded",
+                "reason": "quota_exceeded",
+                "error": "Spotify Development Mode quota is exhausted; skipping releases sync.",
+                "stored": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "new_releases")
@@ -1467,13 +1553,16 @@ class SpotifyIngestService:
 
                 summary = releases_service.sync(db, token, fetch)
         except Exception as exc:  # noqa: BLE001 — the rail records, never crashes
+            status = (
+                "quota_exceeded" if isinstance(exc, SpotifyQuotaExceeded) else "error"
+            )
             state = cls._state(db, releases_service.SOURCE)
-            cls._finish_state(state, "error", error=str(exc)[:500])
+            cls._finish_state(state, status, error=str(exc)[:500])
             cls._learning_run(
-                db, "ingest.releases", "error", 0, 0, {"error": str(exc)[:500]}
+                db, "ingest.releases", status, 0, 0, {"error": str(exc)[:500]}
             )
             db.commit()
-            return {"status": "error", "error": str(exc)[:500]}
+            return {"status": status, "error": str(exc)[:500]}
 
         state = cls._state(db, releases_service.SOURCE)
         cls._finish_state(
@@ -1497,7 +1586,13 @@ class SpotifyIngestService:
 
     @classmethod
     def due_sources(cls, db: Session, now: datetime | None = None) -> list[str]:
-        """Return the sources whose interval has elapsed."""
+        """Return the sources whose interval has elapsed.
+
+        While the global Development-Mode QUOTA_EXCEEDED breaker is open no
+        source is due: the next tick must not touch Spotify at all.
+        """
+        if is_quota_blocked() > 0:
+            return []
         now = now or datetime.now(UTC)
         due: list[str] = []
         for source, interval in SOURCE_INTERVALS.items():

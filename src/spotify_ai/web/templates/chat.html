@@ -27,6 +27,17 @@
   child template's top-level ``{% set %}`` is not visible to the parent.
 #}
 {% block content %}
+{% if db_offline %}
+<!-- Chat still renders while the analytics database is unreachable; answers
+     degrade honestly via the SSE error envelope instead of a blank page. -->
+<div class="degraded-banner" role="alert">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div>
+    <strong>Database unavailable</strong>
+    <p>The analytics database could not be reached. Chat history and listening data are temporarily unavailable — the assistant will answer from cached context where it can.</p>
+  </div>
+</div>
+{% endif %}
 {#
   B-8 · every document needs a level-one heading (axe `page-has-heading-one`),
   and this screen's only visible title is the welcome `<h2>` below.  The
@@ -179,6 +190,12 @@
         <button type="button" class="suggestion-chip" data-kind="fallback" data-query="What genre do I listen to most in the morning?">What genre do I listen to most in the morning?</button>
         <button type="button" class="suggestion-chip" data-kind="fallback" data-query="Compare my listening on weekdays vs weekends">Compare my listening on weekdays vs weekends</button>
       </div>
+      <div
+        class="chat-suggestion-insights"
+        data-chat-role="suggestion-insights"
+        aria-live="polite"
+        hidden
+      ></div>
       <div class="chat-suggestions-actions">
         <button type="button"
                 class="chat-suggestions-refresh"

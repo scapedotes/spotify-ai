@@ -842,7 +842,7 @@ async def page_components(request: Request, theme: str = "dark") -> HTMLResponse
     return _render(request, "components.html", {"theme": current})
 
 
-@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
 async def page_dashboard(
     request: Request,
     service: AnalyticsService = ServiceDep,
@@ -927,15 +927,24 @@ async def page_dashboard(
     )
 
 
-@router.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
-async def page_dashboard_alias(
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def page_root(
     request: Request,
-    service: AnalyticsService = ServiceDep,
     db: AsyncSession = Depends(get_db),
-    period: str | None = Query(None),
 ) -> Response:
-    """Alias for ``/`` — the sidebar's Dashboard link uses the root path."""
-    return await page_dashboard(request, service, db, period)
+    """Root landing page — the chatbox is the app's front door.
+
+    The first-run onboarding gate still takes precedence exactly as it did on
+    the dashboard: a brand-new owner is introduced to the app first, then lands
+    on chat.  The analytical dashboard stays at ``/dashboard``.
+    """
+    if (
+        not _db_offline(request)
+        and _first_run_wired(request)
+        and not await _onboarding_dismissed(request, db)
+    ):
+        return RedirectResponse("/onboarding", status_code=303)
+    return _render(request, "chat.html", {"chat_page_surface": True})
 
 
 @router.get("/chat", response_class=HTMLResponse, include_in_schema=False)
@@ -5114,7 +5123,7 @@ async def refresh_dashboard() -> Response:
     """
     result = invalidate_on_write("dashboard.refresh")
     log.info("dashboard refresh: %s", result)
-    return Response(status_code=204, headers={"HX-Redirect": "/"})
+    return Response(status_code=204, headers={"HX-Redirect": "/dashboard"})
 
 
 @router.get("/dashboard/streak", response_class=HTMLResponse, include_in_schema=False)
