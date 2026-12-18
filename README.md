@@ -156,3 +156,37 @@ DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
 - [docs/architecture.md](docs/architecture.md) — Backend architecture, data flow, and Cloud Run Jobs
 - [docs/deployment-status.md](docs/deployment-status.md) — Live deployment notes and Spotify broker wiring
 - [AGENTS.md](AGENTS.md) — Enforced coding conventions, testing patterns, and workflows
+
+---
+
+## 7. New Replica VPS (`cloudy`, `164.37.124.45`) — Mobile Copilot + Local Model Stack (2026-12-18)
+
+The newer one.com Cloud Server `10764095` (`cloudy`, `164.37.124.45`, Tailscale `cloudy.tailb9956.ts.net`) is now the full automation replica for n8n, local LLM tooling, VS Code, T3 Code and Copilot-compatible BYOK. The older `164.37.124.101` (`cloud-server-10763069`) still serves the public domain routes (`spotrecap.com`, `spotrecap.cloud`, `domenode.cloud`, `vscode.domenode.cloud`) because DNS currently points there.
+
+### Tailnet endpoints (phone-friendly, no public exposure)
+
+| Surface | URL |
+|---|---|
+| **Copilot Mobile PWA** (local LLM chat) | `https://cloudy.tailb9956.ts.net:8452/` |
+| **OpenCode 2.5.1** | `https://cloudy.tailb9956.ts.net:8447/` |
+| **VS Code Web** (local/BYOK models) | `https://cloudy.tailb9956.ts.net:8458/` |
+| **T3 Code** | `https://cloudy.tailb9956.ts.net:8446/` |
+| **n8n Agent Hub** | `https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io` |
+| Legacy onecom Tailscale proxies for new-vps | `https://cloud-server-10763069.tailb9956.ts.net:8449` (OpenCode), `:8450` (VS Code), `:8451` (T3) |
+
+### Local model stack & defaults
+
+- **Default model:** Hermes Auto / DeepSeek v4.1 Flash (`hermes-auto`, `deepseek-v4.1-flash`) through the local bridge at `http://127.0.0.1:4097`.
+- **Bridge routes:** `/smart/v1` (Hermes auto/fast/deep/review), `/opencode/v1` (DeepSeek v4.1 Flash, GLM 5.3, MiMo 2.6), `/hermes/v1`, `/litellm/v1`, `/9router/v1`, `/azure/v1`.
+- **Copilot Mobile PWA:** `scripts/copilot_mobile/` (stdlib Python proxy + mobile-first single-file UI, voice input via Web Speech, PWA manifest/service worker, model picker for Auto/DeepSeek/Hermes/Fast/Deep/Review). Runs as user systemd service `copilot-mobile.service` on `127.0.0.1:8099`, exposed only via Tailscale Serve.
+- **VS Code:** `~/.vscode-server/data/User/chatLanguageModels.json` registers local BYOK providers (Hermes Smart Router, OpenCode Go, LiteLLM Proxy, 9Router, Azure Foundry Direct, Hermes Agent, Antigravity, Ollama); ACP agents for Hermes, OpenCode, Antigravity and Copilot CLI are configured in `settings.json`; n8n MCP is added to both OpenCode and Copilot MCP configs. VS Code Web serves `~/repos/my-repo` on `127.0.0.1:8444` (Tailscale 8458), without connection token.
+- **n8n:** 28 credentials and 10 active workflows, including `[H] GitHub Repo Inspector`, `[H] Phone Notify (Telegram)`, the Universal Self-Hosted LLM API, multi-model smart router, Copilot PR Maintainer, Hermes Agent Chat, Multi-Agent Swarm, GitHub Agent Hub and Replica Health Monitor. Local model credentials use `hermes-auto` / `deepseek-v4.1-flash`. All workflows use the local bridge or real Hermes tokens; no GitHub Copilot subscription is required.
+- **Spotify domain config:** `~/repos/my-repo/.env` on new-vps has the same 84-key schema as the onecom production host, including `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI=https://spotrecap.com/api/spotify/callback` and Appwrite settings. DNS and public Traefik for `spotrecap.com` / `spotrecap.cloud` remain on `164.37.124.101`; new-vps is ready for cutover after DNS is moved.
+
+Mobile-friendly Android usage:
+1. Install Tailscale on Android, join the tailnet and open any `cloudy.tailb9956.ts.net` URL above.
+2. Open the Copilot Mobile URL in Chrome → menu → **Add to Home screen** for a standalone PWA chat with DeepSeek/Hermes models; microphone button uses Android speech recognition.
+3. In VS Code Web choose a local BYOK model in Chat, or use an ACP agent (Hermes / OpenCode / Copilot CLI) from the agent picker. No GitHub Copilot subscription is needed for local models.
+4. Approve T3 Connect once from a device link; then the `cloudy` environment appears in the T3 Code Android app.
+5. n8n webhooks for phone automation: `POST /webhook/ai-chat` (`{"prompt":"...","provider":"auto"}`), `POST /webhook/phone-notify` (`{"message":"..."}`), `POST /webhook/github-repo-lookup` (`{"repo":"owner/name"}`), `GET /webhook/ai-stack-health`.
+6. Set up 4 GB swap on new-vps was added for stability (`/swapfile`); avoid running recursive `code --extensions-dir ... ext list` CLI commands (VS Code CLI bug observed on 1.151).

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#0b1020">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Copilot Mobile · Local AI Hub</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<style>
+:root{--bg:#0b1020;--panel:#121a2e;--panel2:#0f1628;--text:#e7ecf7;--muted:#93a0bd;--accent:#5b8cff;--accent2:#1f6feb;--border:#253250;--me:#1d4ed8;--ai:#151f37;--ok:#22c55e;--err:#ef4444}
+@media (prefers-color-scheme: light){:root{--bg:#f4f7fc;--panel:#ffffff;--panel2:#eef3fb;--text:#111827;--muted:#5b6780;--border:#d7e0ef;--me:#2563eb;--ai:#ffffff;--accent:#2563eb}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+header{display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:var(--panel);border-bottom:1px solid var(--border);flex:0 0 auto}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;white-space:nowrap}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.brand small{display:block;font-weight:500;color:var(--muted);font-size:10px;line-height:1.1}
+.controls{margin-left:auto;display:flex;align-items:center;gap:6px}
+select,button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:10px}
+select{padding:7px 9px;font-size:12px;max-width:42vw;height:36px}
+.iconbtn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer;flex:0 0 auto}
+.iconbtn:active{transform:scale(.96)}
+#chat{flex:1 1 auto;overflow-y:auto;padding:14px 12px 18px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
+.msg{max-width:88%;padding:10px 13px;border-radius:16px;line-height:1.45;font-size:15px;word-wrap:break-word;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:var(--me);color:#fff;border-bottom-right-radius:5px}
+.msg.assistant{align-self:flex-start;background:var(--ai);border:1px solid var(--border);border-bottom-left-radius:5px}
+.msg.assistant .meta{font-size:10px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:8px}
+.msg pre{background:#070b18;color:#dbe7ff;padding:10px;border-radius:10px;overflow-x:auto;font-size:13px;margin:8px 0;border:1px solid var(--border)}
+.msg code{background:rgba(127,140,170,.22);padding:1px 5px;border-radius:6px;font-size:.92em}
+.msg pre code{background:transparent;padding:0}
+.msg p{margin:0 0 8px}.msg p:last-child{margin-bottom:0}
+.msg ul,.msg ol{margin:6px 0;padding-left:20px}
+.copy{background:none;border:0;color:var(--muted);font-size:11px;padding:2px 4px;cursor:pointer}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;color:var(--muted);padding:20px}
+.empty h1{font-size:22px;margin:0;color:var(--text)}
+.suggestions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:520px}
+.chip{border:1px solid var(--border);background:var(--panel);color:var(--text);padding:9px 12px;border-radius:999px;font-size:13px;cursor:pointer;min-height:40px}
+.typing{align-self:flex-start;color:var(--muted);font-size:13px;padding:6px 12px}
+.composer{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--border);padding:10px 10px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:flex-end}
+textarea{flex:1;resize:none;min-height:44px;max-height:140px;padding:11px 13px;border-radius:16px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font:inherit;font-size:16px;line-height:1.35;outline:none}
+textarea:focus{border-color:var(--accent)}
+#send{width:46px;height:44px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:19px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+#send:disabled{opacity:.45}
+#mic{width:44px;height:44px;border-radius:50%;flex:0 0 auto;display:none;align-items:center;justify-content:center;font-size:18px}
+#mic.show{display:inline-flex}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:#111827;color:#fff;padding:9px 14px;border-radius:999px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.show{opacity:.95}
+@media (min-width:900px){#chat{padding:20px 18vw}.msg{max-width:75%}.composer{padding-left:18vw;padding-right:18vw}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" id="statusDot"></span><span>Copilot Mobile<small id="statusText">local bridge · Hermes / DeepSeek</small></span></div>
+  <div class="controls">
+    <select id="model" aria-label="Model"></select>
+    <button class="iconbtn" id="newChat" title="New chat" aria-label="New chat">＋</button>
+  </div>
+</header>
+<main id="chat" aria-live="polite"></main>
+<div class="composer">
+  <textarea id="input" rows="1" placeholder="Ask Copilot… (DeepSeek / Hermes)" autocomplete="off"></textarea>
+  <button id="mic" title="Voice input" aria-label="Voice input">🎙</button>
+  <button id="send" title="Send" aria-label="Send">➤</button>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const chatEl = $('#chat'), input = $('#input'), send = $('#send'), modelSel = $('#model'), mic = $('#mic');
+const MODELS = [
+  ['auto','Hermes Auto (smart failover)'],
+  ['deepseek','DeepSeek v4.1 Flash'],
+  ['hermes','Hermes Agent'],
+  ['fast','Hermes Fast'],
+  ['deep','Hermes Deep'],
+  ['review','Hermes Review']
+];
+let messages = [], busy = false, deferredPrompt = null;
+const STORE = 'copilot_mobile_v1';
+try { messages = JSON.parse(localStorage.getItem(STORE + '_msgs') || '[]'); } catch(e) { messages = []; }
+const savedModel = localStorage.getItem(STORE + '_model') || 'auto';
+MODELS.forEach(([v,l]) => { const o=document.createElement('option'); o.value=v; o.textContent=l; if(v===savedModel) o.selected=true; modelSel.appendChild(o); });
+const savedDraft = localStorage.getItem(STORE + '_draft') || '';
+input.value = savedDraft;
+
+function toast(t){ const el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(window._toast); window._toast=setTimeout(()=>el.classList.remove('show'),2200); }
+function escapeHtml(s){ return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function renderMarkdown(src){
+  const blocks=[];
+  let s = escapeHtml(src || '').replace(/```(\w*)\n([\s\S]*?)```/g, (m,lang,code)=>{ blocks.push('<pre><code>'+code.trimEnd()+'</code></pre>'); return '\u0000B'+(blocks.length-1)+'\u0000'; });
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.split('\n').map(line => {
+    const t = line.trimEnd();
+    if (!t.trim()) return '';
+    const list = t.match(/^\s*[-*]\s+(.*)$/); if (list) return '<div>• '+list[1]+'</div>';
+    const num = t.match(/^\s*\d+[.)]\s+(.*)$/); if (num) return '<div>'+line+'</div>';
+    return '<p>'+t+'</p>';
+  }).join('');
+  return s.replace(/\u0000B(\d+)\u0000/g, (m,i)=>blocks[+i]);
+}
+function cleanContent(msgs){ return msgs.map(m => ({role:m.role,content:m.content})); }
+function save(){ try { localStorage.setItem(STORE + '_msgs', JSON.stringify(messages)); localStorage.setItem(STORE + '_model', modelSel.value); localStorage.setItem(STORE + '_draft', input.value || ''); } catch(e){} }
+function nearBottom(){ return chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 140; }
+function scrollDown(force){ if(force || nearBottom()) chatEl.scrollTop = chatEl.scrollHeight; }
+function addMsg(role, content, meta){
+  const div=document.createElement('div'); div.className='msg '+role;
+  if(role==='assistant'){
+    div.innerHTML = '<div class="body">'+renderMarkdown(content)+'</div><div class="meta"><span>'+escapeHtml(meta||'')+'</span><button class="copy">Copy</button></div>';
+    div.querySelector('.copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(content); toast('Copied'); };
+  } else {
+    div.textContent = content;
+  }
+  chatEl.appendChild(div); return div;
+}
+function renderAll(){
+  chatEl.innerHTML='';
+  if(!messages.length){
+    const empty=document.createElement('div'); empty.className='empty'; empty.id='emptyState';
+    empty.innerHTML='<h1>👋 What should we build?</h1><p>Powered by the local Replica VPS model bridge.<br>DeepSeek v4.1 Flash · Hermes Agent · OpenCode Go · Auto failover</p><div class="suggestions"></div>';
+    const sug=empty.querySelector('.suggestions');
+    ['Check my VPS health','Explain my repo structure','Write a mobile-friendly Python API','Debug this error:','Draft a Telegram update'].forEach(t=>{ const b=document.createElement('button'); b.className='chip'; b.textContent=t; b.onclick=()=>{ input.value = t==='Debug this error:' ? 'Debug this error: ' : t; input.focus(); autosize(); }; sug.appendChild(b); });
+    chatEl.appendChild(empty); return;
+  }
+  for(const m of messages) addMsg(m.role, m.content, m.meta || '');
+  scrollDown(true);
+}
+function autosize(){ input.style.height='auto'; input.style.height=Math.min(140, Math.max(44, input.scrollHeight))+'px'; }
+async function sendMessage(text){
+  text = (text || input.value || '').trim(); if(!text || busy) return;
+  const empty = $('#emptyState'); if(empty) empty.remove();
+  if(!messages.length || messages[messages.length-1].role === 'assistant'){ /* keep */ }
+  messages.push({role:'user', content:text});
+  addMsg('user', text); input.value=''; autosize(); save(); scrollDown(true);
+  busy=true; send.disabled=true; $('#statusText').textContent = 'thinking…';
+  const typing=document.createElement('div'); typing.className='typing'; typing.textContent='● ● ●'; chatEl.appendChild(typing); scrollDown(true);
+  const choice = modelSel.value;
+  try{
+    const r = await fetch('/api/chat', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({choice, messages: cleanContent(messages.slice(-24))})});
+    const data = await r.json().catch(()=>({ok:false,error:'Invalid response'}));
+    typing.remove();
+    if(!data.ok) throw new Error(data.error || 'Request failed');
+    const meta = (data.choice && data.choice !== 'auto' ? (MODELS.find(m=>m[0]===data.choice)?.[1] || data.choice) : 'hermes-auto') + (data.model && data.model !== 'hermes-auto' ? ' · '+data.model : '');
+    messages.push({role:'assistant', content:data.reply || '(empty reply)', meta});
+    addMsg('assistant', data.reply || '(empty reply)', meta); scrollDown(true); save();
+    $('#statusText').textContent = 'local bridge · ready';
+  }catch(err){
+    if(typing.parentNode) typing.remove();
+    addMsg('assistant', '⚠️ '+(err.message||err), 'error'); scrollDown(true);
+    $('#statusText').textContent = 'bridge error'; $('#statusDot').style.background = 'var(--err)';
+    toast('Request failed'); setTimeout(()=>{ $('#statusDot').style.background = 'var(--ok)'; }, 2500);
+  }finally{ busy=false; send.disabled=false; }
+}
+send.onclick = () => sendMessage();
+input.addEventListener('input', ()=>{ autosize(); save(); });
+input.addEventListener('keydown', e => { if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendMessage(); } });
+$('#newChat').onclick = () => { if(busy) return; messages=[]; save(); renderAll(); $('#statusText').textContent='local bridge · ready'; };
+modelSel.onchange = () => { save(); toast('Model: ' + modelSel.options[modelSel.selectedIndex].text); };
+// Voice input (Android Chrome)
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if(SR){
+  mic.classList.add('show'); let rec=null, listening=false;
+  mic.onclick = () => {
+    if(listening){ rec && rec.stop(); return; }
+    rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false;
+    listening=true; mic.style.background='var(--accent)'; mic.style.color='#fff';
+    let finalText='';
+    rec.onresult = e => { let interim=''; for(let i=e.resultIndex;i<e.results.length;i++){ const t=e.results[i][0].transcript; if(e.results[i].isFinal) finalText+=t; else interim+=t; } input.value = (finalText + interim).trim(); autosize(); };
+    rec.onerror = () => { listening=false; mic.style.background=''; mic.style.color=''; toast('Voice unavailable'); };
+    rec.onend = () => { listening=false; mic.style.background=''; mic.style.color=''; save(); if(input.value.trim()) toast('Voice captured'); };
+    rec.start();
+  };
+}
+// PWA install prompt
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt=e; toast('Install app: menu → Add to Home screen'); });
+if('serviceWorker' in navigator){ window.addEventListener('load', ()=>navigator.serviceWorker.register('/sw.js').catch(()=>{})); }
+renderAll(); autosize(); scrollDown(true);
+</script>
+</body>
+</html>

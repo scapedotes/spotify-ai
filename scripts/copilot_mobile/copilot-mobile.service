@@ -1,0 +1,17 @@
+[Unit]
+Description=Copilot Mobile — local mobile-friendly chat PWA
+After=network-online.target copilot-model-bridge.service
+Wants=network-online.target copilot-model-bridge.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ubuntu/copilot-mobile
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/ubuntu/copilot-mobile/server.py
+Restart=always
+RestartSec=3
+StandardOutput=append:/home/ubuntu/copilot-mobile.log
+StandardError=append:/home/ubuntu/copilot-mobile.log
+
+[Install]
+WantedBy=default.target
