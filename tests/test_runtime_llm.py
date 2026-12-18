@@ -614,3 +614,23 @@ class TestModelsEndpointAndProviders:
         result = asyncio.run(llm_routes._probe_rail("http://127.0.0.1:8000/v1", "k"))
         assert result["ok"] is True
         assert result["models"] == ["gemini-3.8-flash", "vertex-gemini-3.8-flash"]
+
+    def test_openrouter_base_url_env_override_applies_to_runtime_selection(
+        self, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        custom_url = "https://proxy.example.test/openrouter/v1"
+        monkeypatch.setenv("OPENROUTER_BASE_URL", custom_url)
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
+        monkeypatch.setenv("SPOTIFY_LLM_PROVIDER", "openrouter")
+        monkeypatch.delenv("SPOTIFY_LLM_MODEL", raising=False)
+
+        env_sel = runtime_llm.env_alias_selection(settings)
+        assert env_sel is not None
+        assert env_sel.provider == "openrouter"
+        assert env_sel.base_url == custom_url
+
+        req_sel = runtime_llm.selection_from_request(
+            settings, provider="openrouter", model="google/gemini-2.5-flash-lite"
+        )
+        assert req_sel is not None
+        assert req_sel.base_url == custom_url

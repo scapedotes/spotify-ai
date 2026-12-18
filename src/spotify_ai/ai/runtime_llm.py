@@ -234,6 +234,26 @@ _ENV_MODEL_NAMES: tuple[str, ...] = (
     "SPOTIFY_LLM_MODEL",
     "RUNTIME_LLM_MODEL",
 )
+_ENV_BASE_URL_NAMES: dict[str, tuple[str, ...]] = {
+    "litellm": ("LITELLM_BASE_URL", "LITELLM_URL"),
+    "opencode_go": ("OPENCODE_GO_BASE_URL",),
+    "9router": ("NINEROUTER_URL",),
+    "deepseek": ("DEEPSEEK_BASE_URL",),
+    "hermes": ("HERMES_URL", "HERMES_BASE_URL"),
+    "openrouter": ("OPENROUTER_BASE_URL",),
+}
+
+
+def _resolved_base_url(provider: str, explicit: str = "") -> str:
+    """Return *explicit*, else the provider's env base URL override, else its registry default."""
+    cleaned = explicit.strip().rstrip("/")
+    if cleaned:
+        return cleaned
+    env_override = _first_env(_ENV_BASE_URL_NAMES.get(provider, ())).rstrip("/")
+    if env_override:
+        return env_override
+    spec = PROVIDERS.get(provider) or {}
+    return str(spec.get("default_base_url") or "")
 
 
 @dataclass(frozen=True)
@@ -371,7 +391,7 @@ def _build_selection(
     return RuntimeSelection(
         provider=provider,
         model=model,
-        base_url=base_url or str(spec["default_base_url"]),
+        base_url=_resolved_base_url(provider, base_url),
         api_key=_key_for(settings, provider),
         extra_headers=dict(spec.get("default_headers") or {}),
     )
@@ -453,12 +473,11 @@ def get_selection(settings: Settings) -> RuntimeSelection | None:
         provider = str(raw.get("provider") or "")
         model = str(raw.get("model") or "")
         if provider and provider in PROVIDERS and model:
-            spec = PROVIDERS[provider]
             return _build_selection(
                 settings,
                 provider,
                 model,
-                base_url=str(raw.get("base_url") or spec["default_base_url"]),
+                base_url=str(raw.get("base_url") or ""),
             )
     return default_selection(settings)
 
@@ -502,7 +521,7 @@ def set_selection(
     if not model:
         raise ValueError("A model id is required")
     state = _read_state(settings)
-    base_url = base_url.strip() or PROVIDERS[provider]["default_base_url"]
+    base_url = _resolved_base_url(provider, base_url)
     state["selection"] = {
         "provider": provider,
         "model": model,
@@ -650,7 +669,7 @@ def selection_from_request(
     return RuntimeSelection(
         provider=provider,
         model=model,
-        base_url=base_url or spec["default_base_url"],
+        base_url=_resolved_base_url(provider, base_url or ""),
         api_key=_key_for(settings, provider),
         extra_headers=dict(spec.get("default_headers") or {}),
     )

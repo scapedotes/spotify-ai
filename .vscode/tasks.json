@@ -157,6 +157,36 @@
       "problemMatcher": []
     },
     {
+      "label": "DeepSeek Dynamic Swarm: Multi-Agent Debate (v4.1 + GLM 5.3)",
+      "type": "shell",
+      "command": "uv run python .github/scripts/deepseek_dynamic_agent.py --mode debate --objective \"${input:deepseekSwarmObjective}\"",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DeepSeek Dynamic Swarm: Auto-Solve Dry Plan (Coder <-> Reviewer)",
+      "type": "shell",
+      "command": "uv run python .github/scripts/deepseek_dynamic_agent.py --mode auto-solve --objective \"${input:deepseekSwarmObjective}\"",
+      "options": {
+        "env": {
+          "DEEPSEEK_TASK_BASE_URL": "http://127.0.0.1:4097/opencode/v1"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "AI Rails: Check Bridge (4097) & Dynamic Workflow MCP (4098)",
       "type": "shell",
       "command": "curl -sf http://127.0.0.1:4097/health && echo '' && curl -sf http://127.0.0.1:4098/health",

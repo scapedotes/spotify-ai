@@ -14,6 +14,7 @@ tools:
   - githubRepo
   - agent
 agents:
+  - swarm-coordinator
   - code-reviewer
   - repo-analyst
   - auto-coder
@@ -22,6 +23,10 @@ agents:
   - hermes-bridge
   - multi-repo-ops
 handoffs:
+  - label: Launch multi-agent swarm
+    agent: swarm-coordinator
+    prompt: "Run a parallel specialist swarm with inter-agent peer dialogue and adversarial verification for the current objective."
+    send: false
   - label: Implement next task
     agent: auto-coder
     prompt: "Implement the next approved atomic task from the plan. Keep the diff minimal, run the repository checks, and report exact files changed plus command output."

@@ -40,10 +40,12 @@ EXPECTED_AGENT_FILES = frozenset(
         "azure-devops.agent.md",
         "cleaner.agent.md",
         "code-reviewer.agent.md",
+        "codebase-auditor.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
         "my-agent.agent.md",
         "repo-analyst.agent.md",
+        "swarm-coordinator.agent.md",
         "workflow-orchestrator.agent.md",
     }
 )
@@ -53,9 +55,11 @@ NEW_AGENT_FILES = frozenset(
         "auto-coder.agent.md",
         "cleaner.agent.md",
         "code-reviewer.agent.md",
+        "codebase-auditor.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
         "repo-analyst.agent.md",
+        "swarm-coordinator.agent.md",
         "workflow-orchestrator.agent.md",
     }
 )
@@ -64,6 +68,9 @@ EXPECTED_PROMPT_FILES = frozenset(
     {
         "ado-work-item-triage.prompt.md",
         "ado-work-item-update.prompt.md",
+        "agent-debate.prompt.md",
+        "autosolve.prompt.md",
+        "ci-autofix.prompt.md",
         "cleaner.prompt.md",
         "deepseek-task.prompt.md",
         "dynamic-workflow.prompt.md",
@@ -71,16 +78,23 @@ EXPECTED_PROMPT_FILES = frozenset(
         "permanent-task-actor.prompt.md",
         "pr-autopilot.prompt.md",
         "repo-switch-audit.prompt.md",
+        "swarm-review.prompt.md",
+        "swarm.prompt.md",
     }
 )
 
 NEW_PROMPT_FILES = frozenset(
     {
+        "agent-debate.prompt.md",
+        "autosolve.prompt.md",
+        "ci-autofix.prompt.md",
         "dynamic-workflow.prompt.md",
         "model-router-check.prompt.md",
         "permanent-task-actor.prompt.md",
         "pr-autopilot.prompt.md",
         "repo-switch-audit.prompt.md",
+        "swarm-review.prompt.md",
+        "swarm.prompt.md",
     }
 )
 

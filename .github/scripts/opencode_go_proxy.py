@@ -120,12 +120,13 @@ class OpenCodeGoProxyHandler(http.server.BaseHTTPRequestHandler):
             elif self.headers.get("x-api-key"):
                 key = self.headers.get("x-api-key", "").strip()
 
+        incoming_session = self.headers.get("x-opencode-session", "").strip()
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
             "Accept": self.headers.get("Accept", "*/*"),
             "User-Agent": "opencode/2.5.1",
-            "x-opencode-session": SESSION_ID,
+            "x-opencode-session": incoming_session or SESSION_ID,
             "x-opencode-request": f"req_{uuid.uuid4().hex}",
         }
         if upstream_path == "/messages":

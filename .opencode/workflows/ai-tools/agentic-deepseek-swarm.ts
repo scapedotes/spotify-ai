@@ -25,6 +25,7 @@ const Plan = z.object({
 
 const LaneOutput = z.object({
   summary: z.string(),
+  questions_for_peers: z.array(z.string()).max(4).default([]),
   findings: z
     .array(
       z.object({
@@ -37,6 +38,18 @@ const LaneOutput = z.object({
       }),
     )
     .max(8),
+})
+
+const PeerDialogueOutput = z.object({
+  messages: z
+    .array(
+      z.object({
+        to: z.string(),
+        stance: z.enum(["agree", "challenge", "refine", "answer", "handoff"]),
+        message: z.string(),
+      }),
+    )
+    .max(4),
 })
 
 const VerifiedReport = z.object({
@@ -61,12 +74,13 @@ export default defineWorkflow({
   meta: {
     name: "agentic-deepseek-swarm",
     description:
-      "4-phase agentic multi-agent swarm (Plan -> Concurrent Specialists -> Adversarial Verify -> Synthesize) powered by DeepSeek v4.1 Flash + GLM 5.3 Flash cleaner tier",
+      "5-phase agentic multi-agent swarm (Plan -> Concurrent Specialists -> Inter-Agent Peer Dialogue -> Adversarial Verify -> Synthesize) powered by DeepSeek v4.1 Flash + GLM 5.3 Flash cleaner tier",
     whenToUse:
-      "For complex PR reviews, architecture audits, multi-file debugging, or pre-merge verification requiring parallel specialists",
+      "For complex PR reviews, architecture audits, multi-file debugging, or pre-merge verification requiring parallel specialists that talk to each other",
     phases: [
       { title: "plan" },
       { title: "fanout" },
+      { title: "peer-dialogue" },
       { title: "verify" },
       { title: "synthesize" },
     ],
@@ -103,7 +117,7 @@ export default defineWorkflow({
     }
     const diffStat = (await $`git diff --stat ${base}`).stdout.trim()
     const plan = await agent(
-      `Plan a concurrent multi-agent workflow for this objective.\n\nObjective: ${args.objective}\n\nDiff stat (${base}):\n${diffStat || "(no diff)"}\n\nAssign 2-4 focused specialist lanes. Use opencode-go/deepseek-v4.1-flash for deep reasoning/security/tests and opencode-go/glm-5.3-flash for mechanical cleaner/doc checks.`,
+      `Plan a concurrent multi-agent workflow for this objective.\n\nObjective: ${args.objective}\n\nDiff stat (${base}):\n${diffStat || "(no diff)"}\n\nAssign 2-4 focused specialist lanes with unique IDs. Use opencode-go/deepseek-v4.1-flash for deep reasoning/security/tests and opencode-go/glm-5.3-flash for mechanical cleaner/doc checks.`,
       {
         label: "planner",
         phase: "plan",
@@ -140,7 +154,7 @@ export default defineWorkflow({
         lanes.map(
           (lane) => () =>
             agent(
-              `Execute specialist lane '${lane.id}' for objective: ${args.objective}\nFocus: ${lane.focus}\nBase ref: ${base}\nRead-only inspection only. Report only evidence-backed findings.`,
+              `Execute specialist lane '${lane.id}' for objective: ${args.objective}\nFocus: ${lane.focus}\nBase ref: ${base}\nRead-only inspection only. Report only evidence-backed findings and optional questions_for_peers.`,
               {
                 label: `lane:${lane.id}`,
                 phase: "fanout",
@@ -148,14 +162,37 @@ export default defineWorkflow({
                 subagent: lane.subagent,
                 schema: LaneOutput,
               },
-            ).then((res) => res && { lane: lane.id, model: lane.model, ...res }),
+            ).then((res) => res && { lane: lane.id, subagent: lane.subagent, model: lane.model, ...res }),
         ),
       ),
     )
 
+    phase("peer-dialogue")
+    const peerDialogues =
+      laneResults.length >= 2
+        ? collect(
+            await parallel(
+              laneResults.slice(0, 3).map(
+                (selfLane) => () =>
+                  agent(
+                    `You are specialist '${selfLane.lane}'. Read your peers' findings and questions below and respond concisely (agree, challenge false positives, answer questions, or hand off cross-domain risks).\n\nPeers:\n${JSON.stringify(laneResults.filter((x) => x.lane !== selfLane.lane))}`,
+                    {
+                      label: `peer:${selfLane.lane}`,
+                      phase: "peer-dialogue",
+                      model: selfLane.model,
+                      subagent: selfLane.subagent,
+                      schema: PeerDialogueOutput,
+                    },
+                  ).then((res) => res && { from: selfLane.lane, messages: res.messages }),
+              ),
+            ),
+          )
+        : []
+    log(`Exchanged ${peerDialogues.reduce((n, d) => n + d.messages.length, 0)} peer message(s)`)
+
     phase("verify")
     const verified = await agent(
-      `Adversarially verify every specialist finding against the current repository code and diff (${base}). Mark holds=false unless directly confirmed by code. Produce executive_summary and prioritized next_actions.\n\n${JSON.stringify(laneResults)}`,
+      `Adversarially verify every specialist finding against the current repository code, peer dialogue, and diff (${base}). Mark holds=false unless directly confirmed by code. Produce executive_summary and prioritized next_actions.\n\nFindings:\n${JSON.stringify(laneResults)}\n\nPeer Dialogue:\n${JSON.stringify(peerDialogues)}`,
       {
         label: "adversarial-verifier",
         phase: "verify",
@@ -172,6 +209,7 @@ export default defineWorkflow({
       base,
       complexity: plan?.complexity ?? "complex",
       lanes: laneResults,
+      peer_dialogue: peerDialogues,
       confirmed,
       executive_summary: verified?.executive_summary ?? "",
       next_actions: verified?.next_actions ?? [],

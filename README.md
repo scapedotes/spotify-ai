@@ -78,11 +78,11 @@ GitHub Actions & gh-aw (.github/workflows/)
 
 | Layer | Files / Endpoint | Primary Model(s) | Capabilities |
 |---|---|---|---|
-| **Copilot Custom Agents** | `.github/agents/*.agent.md` | VS Code Copilot / BYOK Bridge | Self-sufficient coding (`auto-coder`), adversarial review (`code-reviewer`), multi-slice orchestration (`workflow-orchestrator`), cheap tidy-ups (`cleaner`), rail diagnostics (`hermes-bridge`), cross-repo ops (`multi-repo-ops`), architecture audit (`repo-analyst`). |
-| **Copilot Prompt Actors** | `.github/prompts/*.prompt.md` | Bound to specialist agents | Slash workflows: `/dynamic-workflow`, `/pr-autopilot`, `/permanent-task-actor`, `/deepseek-task`, `/cleaner`, `/model-router-check`, `/repo-switch-audit`. |
-| **DeepSeek v4.1 Agentic Dynamic Workflow** | `.github/workflows/deepseek-dynamic-workflow.yml`<br>`.github/scripts/deepseek_dynamic_agent.py` | `deepseek-v4.1-flash` + `glm-5.3-flash` | **Auto-attaches to every PR.** Runs a 4-phase concurrent swarm: Planner decomposes work → `ThreadPoolExecutor` fans out specialist lanes in parallel → Adversarial Critic drops unverified claims → Synthesizer posts one sticky PR comment. Also supports `/dynamic-workflow code` draft PRs. |
+| **Copilot Custom Agents** | `.github/agents/*.agent.md` | VS Code Copilot / BYOK Bridge | Self-sufficient coding (`auto-coder`), adversarial review (`code-reviewer`), multi-slice orchestration (`workflow-orchestrator`), multi-agent swarm & debate (`swarm-coordinator`), evidence-first auditing (`codebase-auditor`), cheap tidy-ups (`cleaner`), rail diagnostics (`hermes-bridge`), cross-repo ops (`multi-repo-ops`), architecture audit (`repo-analyst`). |
+| **Copilot Prompt Actors (Slash Commands)** | `.github/prompts/*.prompt.md` | Bound to specialist agents | `/swarm`, `/autosolve`, `/agent-debate`, `/swarm-review`, `/ci-autofix`, `/dynamic-workflow`, `/pr-autopilot`, `/permanent-task-actor`, `/deepseek-task`, `/cleaner`, `/model-router-check`, `/repo-switch-audit`. |
+| **DeepSeek v4.1 Agentic Dynamic Workflow** | `.github/workflows/deepseek-dynamic-workflow.yml`<br>`.github/scripts/deepseek_dynamic_agent.py` | `deepseek-v4.1-flash` + `glm-5.3-flash` | **Auto-attaches to every PR.** Runs a **5-phase** concurrent swarm: Planner → parallel specialists (with retry + GLM fallback) → **Inter-Agent Peer Dialogue bus** → Adversarial Critic (honest verified/unverified tracking) → **Coder ↔ Reviewer ↔ Verify Auto-Solve** & Synthesizer. |
 | **Configured DeepSeek Tasks** | `.github/deepseek-tasks.yml`<br>`.github/scripts/run_deepseek_task.py` | `deepseek-v4.1-flash` / `glm-5.3-flash` | Secret-safe bounded context assembly + one-shot audits (`spotify-health-audit`, `repo-health-audit`, `analytics-query-review`, `ui-chat-review`, `ci-test-triage`, `docs-consistency`, `cleaner-pass`, `custom`). |
-| **OpenCode Dynamic Workflows** | `.opencode/workflows/ai-tools/*.ts`<br>`.opencode/agent/*.md` | `opencode-go/deepseek-v4.1-flash` + `glm-5.3-flash` | TypeScript multi-phase swarms: `agentic-deepseek-swarm.ts` (4-phase swarm), `review-diff.ts` (parallel file review + adversarial verify), `model-consensus.ts` (multi-model synthesis), `qa-smoke.ts` (Playwright smoke). |
+| **OpenCode Dynamic Workflows** | `.opencode/workflows/ai-tools/*.ts`<br>`.opencode/agent/*.md` | `opencode-go/deepseek-v4.1-flash` + `glm-5.3-flash` | TypeScript multi-phase swarms: `agentic-deepseek-swarm.ts` (5-phase swarm with peer dialogue), `swarm-autosolve.ts` (Coder ↔ Reviewer ↔ Test loop), `review-diff.ts`, `model-consensus.ts`, `qa-smoke.ts`. |
 | **GitHub Agentic Workflows (`gh-aw`)** | `.github/workflows/aw-*.md` + `.lock.yml` | Copilot BYOK → `deepseek-v4.1-flash` | Sandboxed AWF workflows for multi-agent orchestration (`aw-dynamic-orchestrator`), autonomous coding (`aw-coding`), PR review (`aw-review`), weekly repo analysis (`aw-analysis`), and Playwright UI audit (`aw-ui-audit`). |
 | **Local Dynamic Workflow MCP & Bridge** | `127.0.0.1:4098/mcp` & `127.0.0.1:4097` | Multi-provider failover | Exposes `workflow_fanout`, `workflow_pipeline`, `workflow_dag`, `workflow_moa`, Headroom compression, Graphify, and 8 OpenAI-compatible provider routes with zero secrets in repo files. |
 | **Runtime App LLM Rails** | `src/spotify_ai/ai/runtime_llm.py`<br>`src/spotify_ai/api/llm_routes.py` | 12 provider rails | Live chat/model picker supporting `opencode_go`, `opencode`, `hermes`, `ollama`, `litellm`, `9router`, `deepseek`, `vertex_ai`, `openai`, `anthropic`, `xai`, and `openrouter`. |
@@ -95,9 +95,14 @@ GitHub Actions & gh-aw (.github/workflows/)
 ### A. Inside VS Code Copilot Chat
 
 1. Open the repo in VS Code — `.vscode/settings.json` automatically loads `.github/agents/`, `.github/prompts/`, `.github/instructions/`, and auto-starts the MCP servers in `.vscode/mcp.json`.
-2. Pick an agent (`workflow-orchestrator`, `auto-coder`, `code-reviewer`, `cleaner`, `hermes-bridge`) or type a slash command directly in Copilot Chat:
+2. Pick an agent (`swarm-coordinator`, `workflow-orchestrator`, `auto-coder`, `code-reviewer`, `codebase-auditor`, `cleaner`, `hermes-bridge`) or type a slash command directly in Copilot Chat:
+   - `/swarm <objective>` — concurrent multi-agent swarm with inter-agent peer dialogue & verification
+   - `/autosolve <objective>` — closed Plan → Code → Adversarial Review → Auto-Fix → Test loop until green
+   - `/agent-debate <question>` — Architect vs Risk Challenger vs Pragmatist peer rebuttal & verdict
+   - `/swarm-review [origin/master]` — 5-phase parallel PR review with peer cross-check & fix handoff
+   - `/ci-autofix [PR or test]` — parallel CI failure diagnosis, minimal fix, and local verification
    - `/dynamic-workflow <objective>` — sweep → plan → parallel specialist fan-out → verify → report
-   - `/pr-autopilot <goal>` — branch → implement → test → self-review → open PR
+   - `/pr-autopilot <PR>` — review diff, diagnose CI, apply minimal fixes, verify merge readiness
    - `/deepseek-task spotify-health-audit` — run a configured DeepSeek v4.1 audit
    - `/cleaner` — cheap GLM 5.3 Flash mechanical formatting/lint/dead-code pass
    - `/model-router-check` — probe local Bridge (`:4097`), Dynamic Workflow MCP (`:4098`), LiteLLM, 9Router, and OpenCode Go
@@ -142,10 +147,11 @@ uv run python .github/scripts/migrate_ai_config.py --target /path/to/other-repo 
 
 - **Automatic on every PR:** `DeepSeek v4.1 Agentic Dynamic Workflow`, `OpenCode PR workflow`, `DeepSeek Harness`, `DeepSeek CR`, and `AW: DeepSeek v4.1 PR Review` run automatically.
 - **PR / Issue Comments (maintainers):**
-  - `/dynamic-workflow review` — re-run the 4-phase DeepSeek v4.1 multi-agent review & update sticky comment
-  - `/dynamic-workflow task <objective>` — multi-agent decomposition & analysis
-  - `/dynamic-workflow consensus <question>` — multi-model consensus synthesis
-  - `/dynamic-workflow code <objective>` — autonomous coding run that opens a draft PR
+  - `/swarm review` or `/dynamic-workflow review` — run the 5-phase DeepSeek v4.1 multi-agent review (with peer dialogue) on the real PR head & update sticky comment
+  - `/swarm task <objective>` or `/dynamic-workflow task <objective>` — multi-agent decomposition & peer discussion
+  - `/debate <topic>` or `/swarm debate <topic>` — Architect vs Challenger vs Pragmatist adversarial debate & verdict
+  - `/triage-ci [details]` — diagnose failing CI checks and propose minimal fixes
+  - `/autosolve <objective>` or `/swarm fix <objective>` or `/dynamic-workflow code <objective>` — autonomous multi-agent coding & lint/test verification loop opening a draft PR
   - `/deepseek-task <task-name> [extra focus]` — run any named task from `.github/deepseek-tasks.yml`
   - `/oc analyze <focus>` or `/oc fix <task>` — OpenCode CLI variant runner
   - `@dsh` — DeepSeek Harness review/diagnose
