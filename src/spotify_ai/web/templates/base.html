@@ -69,7 +69,8 @@
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <style>@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");</style>
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><style>@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");</style></noscript>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
        today) and the theme colour is read from the B-1 token sheet at the
@@ -148,11 +149,18 @@
        this registration; we do not draw a button the browser has not offered
        an event for. */
     (function () {
-      var themeColour = getComputedStyle(document.documentElement)
-        .getPropertyValue('--color-surface')
-        .trim();
-      var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta && themeColour) meta.setAttribute('content', themeColour);
+      function syncThemeColor() {
+        var themeColour = getComputedStyle(document.documentElement)
+          .getPropertyValue('--color-surface')
+          .trim();
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && themeColour) meta.setAttribute('content', themeColour);
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', syncThemeColor, { once: true });
+      } else {
+        syncThemeColor();
+      }
 
       if ('serviceWorker' in navigator && window.isSecureContext) {
         /* KI-025 · one registration, at the root.  A worker's scope is the

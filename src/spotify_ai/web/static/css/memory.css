@@ -41,9 +41,7 @@
 .mem-search-input.ui-input {
   padding-inline: calc(var(--space-sm) * 2 + var(--space-md)) var(--tap-min);
   border-radius: var(--radius-full);
-  background: var(--glass-bg);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
+  background: var(--color-surface-input);
 }
 
 /* A search field's native clear affordance is too small to hit; this one is a
@@ -117,13 +115,11 @@
    material, and the active one is lit rather than merely bold — a filter you
    cannot see is a filter you forget is on. */
 .mem-pills .period-btn {
-  background: var(--glass-bg);
+  background: var(--color-surface-card);
   border: var(--hairline) solid var(--glass-border);
   border-radius: var(--radius-full);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
   transition:
-    background var(--transition),
+    background-color var(--transition),
     border-color var(--transition),
     color var(--transition),
     transform var(--transition);
@@ -218,13 +214,13 @@
   flex-direction: column;
   gap: var(--space-xs);
   padding: var(--space-md);
-  background: var(--glass-bg);
+  background: var(--color-surface-card);
   border: var(--hairline) solid var(--glass-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  transition: border-color var(--transition), background var(--transition);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+  transition: border-color var(--transition), background-color var(--transition);
 }
 
 .mem-card:hover {

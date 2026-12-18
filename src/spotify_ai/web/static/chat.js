@@ -5585,11 +5585,16 @@
     });
 
     // ── M1 · Android virtual keyboard & visualViewport resilience ────────
+    var lastPageKbInset = -1;
+    var pageKbRaf = 0;
     function syncPageKeyboard() {
+      pageKbRaf = 0;
       if (root.getAttribute("data-chat-surface") !== "page") return;
       var vv = window.visualViewport;
       if (!vv) return;
       var inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      if (inset === lastPageKbInset) return;
+      lastPageKbInset = inset;
       var open = inset > 80;
       root.style.setProperty("--chat-keyboard-inset-num", String(inset));
       root.setAttribute("data-chat-keyboard", open ? "open" : "closed");
@@ -5599,9 +5604,14 @@
       if (open) scrollToBottom();
     }
 
+    function schedulePageKeyboard() {
+      if (pageKbRaf) return;
+      pageKbRaf = window.requestAnimationFrame(syncPageKeyboard);
+    }
+
     if (root.getAttribute("data-chat-surface") === "page" && window.visualViewport) {
-      window.visualViewport.addEventListener("resize", syncPageKeyboard);
-      window.visualViewport.addEventListener("scroll", syncPageKeyboard);
+      window.visualViewport.addEventListener("resize", schedulePageKeyboard, { passive: true });
+      window.visualViewport.addEventListener("scroll", schedulePageKeyboard, { passive: true });
     }
 
     // ── M3 · Android PWA Web Share Target & query pre-seeding ────────────

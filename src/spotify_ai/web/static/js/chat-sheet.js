@@ -249,11 +249,17 @@
   function watchViewport() {
     var vv = window.visualViewport;
     if (!vv || !sheet) return;
+    var lastInset = -1;
+    var vpRaf = 0;
     function apply() {
+      vpRaf = 0;
+      if (!isOpen() && lastInset === 0) return;
       var inset = Math.max(
         0,
         Math.round(window.innerHeight - vv.height - vv.offsetTop)
       );
+      if (inset === lastInset) return;
+      lastInset = inset;
       // Below a small inset the difference is a URL bar, not a keyboard: do not lift
       // the sheet for chrome the browser already accounts for.
       var keyboard = inset > 80;
@@ -264,8 +270,12 @@
         if (messages) messages.scrollTop = messages.scrollHeight;
       }
     }
-    vv.addEventListener("resize", apply);
-    vv.addEventListener("scroll", apply);
+    function scheduleApply() {
+      if (vpRaf) return;
+      vpRaf = window.requestAnimationFrame(apply);
+    }
+    vv.addEventListener("resize", scheduleApply, { passive: true });
+    vv.addEventListener("scroll", scheduleApply, { passive: true });
     apply();
   }
 

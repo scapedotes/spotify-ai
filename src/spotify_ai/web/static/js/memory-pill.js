@@ -577,8 +577,13 @@
     close(false);
   }
 
+  var vpRaf = 0;
   function onViewportChange() {
-    if (state.open && state.anchor) place(state.popover, state.anchor);
+    if (!state.open || !state.anchor || vpRaf) return;
+    vpRaf = window.requestAnimationFrame(function () {
+      vpRaf = 0;
+      if (state.open && state.anchor) place(state.popover, state.anchor);
+    });
   }
 
   if (!window.HermesMemory) window.HermesMemory = {};
@@ -599,6 +604,6 @@
 
   document.addEventListener("keydown", onKeydown);
   document.addEventListener("pointerdown", onPointerDown, true);
-  window.addEventListener("resize", onViewportChange);
-  window.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener("resize", onViewportChange, { passive: true });
+  window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
 })();

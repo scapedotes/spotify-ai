@@ -89,23 +89,17 @@ body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) 
   flex: 1 1 100%;
 }
 body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item .ui-track-actions {
-  flex: 1 1 0;
+  flex: 1 1 100%;
   min-width: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  margin-block-start: 0;
-  gap: var(--space-3xs);
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item .ui-track-actions::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  margin-block-start: var(--space-3xs);
+  gap: var(--space-2xs);
 }
 body:is([data-page="dashboard"], [data-page="history"], [data-page="insights"]) .ranked-item .play-card {
   display: inline-flex;
   flex: 0 0 auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   margin-block-start: 0;
   gap: var(--space-3xs);

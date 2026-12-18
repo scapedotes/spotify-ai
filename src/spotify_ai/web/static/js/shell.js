@@ -26,17 +26,33 @@
   let idleTimer = 0;
   let typing = false;
   let scrollTopBtn = null;
+  let cachedHeader = null;
+  let lastScrolled = null;
+  let lastTopVisible = null;
+
+  const getHeader = () => {
+    if (cachedHeader && document.body.contains(cachedHeader)) {
+      return cachedHeader;
+    }
+    cachedHeader = document.querySelector(".app-header");
+    return cachedHeader;
+  };
 
   const syncHeaderScrolled = (y) => {
-    const header = document.querySelector(".app-header");
-    if (header) {
-      header.classList.toggle("is-scrolled", y > SCROLL_HEADER_THRESHOLD);
+    const scrolled = y > SCROLL_HEADER_THRESHOLD;
+    const header = getHeader();
+    if (header && scrolled !== lastScrolled) {
+      lastScrolled = scrolled;
+      header.classList.toggle("is-scrolled", scrolled);
     }
     if (scrollTopBtn) {
       const show = y > SCROLL_TOP_THRESHOLD;
-      scrollTopBtn.classList.toggle("is-visible", show);
-      scrollTopBtn.tabIndex = show ? 0 : -1;
-      scrollTopBtn.setAttribute("aria-hidden", show ? "false" : "true");
+      if (show !== lastTopVisible) {
+        lastTopVisible = show;
+        scrollTopBtn.classList.toggle("is-visible", show);
+        scrollTopBtn.tabIndex = show ? 0 : -1;
+        scrollTopBtn.setAttribute("aria-hidden", show ? "false" : "true");
+      }
     }
   };
 
@@ -139,54 +155,97 @@
 
   const markAll = () => strips().forEach(markStrip);
 
+  const pendingStrips = new Set();
+  let stripRaf = 0;
   document.addEventListener(
     "scroll",
     (event) => {
       const target = event.target;
       if (target instanceof HTMLElement && target.matches(STRIP_SELECTOR)) {
-        markStrip(target);
+        pendingStrips.add(target);
+        if (!stripRaf) {
+          stripRaf = window.requestAnimationFrame(() => {
+            stripRaf = 0;
+            pendingStrips.forEach(markStrip);
+            pendingStrips.clear();
+          });
+        }
       }
     },
-    true,
+    { capture: true, passive: true },
   );
 
-  window.addEventListener("resize", () => {
-    markAll();
-    syncSegmentedPills();
-  }, { passive: true });
+  let resizeRaf = 0;
+  window.addEventListener(
+    "resize",
+    () => {
+      if (resizeRaf) return;
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = 0;
+        markAll();
+        syncSegmentedPills();
+      });
+    },
+    { passive: true },
+  );
 
   // ── Mini-player bottom clearance & sheet state observer ─────────────────
+  let lastPlayerActive = null;
   const syncPlayerClearance = () => {
     const player = document.getElementById("mini-player");
     const active = !!(player && !player.hidden && player.offsetParent !== null);
+    if (active === lastPlayerActive) return;
+    lastPlayerActive = active;
     body.classList.toggle("has-mini-player", active);
     body.classList.toggle("has-active-player", active);
   };
 
+  let lastSheetOpen = null;
   const syncSheetState = () => {
     const isSheetOpen = body.getAttribute("data-chat-sheet") === "open";
+    if (isSheetOpen === lastSheetOpen) return;
+    lastSheetOpen = isSheetOpen;
     body.classList.toggle("is-chat-sheet-open", isSheetOpen);
   };
 
-  const observer = new MutationObserver(() => {
-    syncPlayerClearance();
-    syncSheetState();
-  });
-  observer.observe(body, {
+  let stateSyncRaf = 0;
+  const scheduleStateSync = () => {
+    if (stateSyncRaf) return;
+    stateSyncRaf = window.requestAnimationFrame(() => {
+      stateSyncRaf = 0;
+      syncPlayerClearance();
+      syncSheetState();
+    });
+  };
+
+  const bodyObserver = new MutationObserver(scheduleStateSync);
+  bodyObserver.observe(body, {
     attributes: true,
     attributeFilter: ["data-chat-sheet", "data-chat-page"],
-    childList: true,
-    subtree: true,
   });
+
+  let observedPlayer = null;
+  const playerObserver = new MutationObserver(scheduleStateSync);
+  const attachPlayerObserver = () => {
+    const player = document.getElementById("mini-player");
+    if (!player || player === observedPlayer) return;
+    playerObserver.disconnect();
+    observedPlayer = player;
+    playerObserver.observe(player, {
+      attributes: true,
+      attributeFilter: ["hidden", "class", "style"],
+    });
+  };
 
   // ── Animated pill segmented control (layoutId sliding indicator) ────────
   const syncSegmentedPills = () => {
     const controls = document.querySelectorAll(".segmented, .period-selector");
+    const measurements = [];
     controls.forEach((control) => {
       let indicator = control.querySelector(".segmented-indicator");
       const active = control.querySelector(".segment.is-active, .period-btn.active");
       if (!active) {
-        if (indicator) indicator.style.opacity = "0";
+        if (indicator) measurements.push({ control, indicator, active: null });
         return;
       }
       if (!indicator) {
@@ -195,10 +254,23 @@
         indicator.setAttribute("aria-hidden", "true");
         control.prepend(indicator);
       }
-      control.classList.add("has-indicator");
-      indicator.style.opacity = "1";
-      indicator.style.transform = "translate3d(" + active.offsetLeft + "px, 0, 0)";
-      indicator.style.width = active.offsetWidth + "px";
+      measurements.push({
+        control,
+        indicator,
+        active,
+        left: active.offsetLeft,
+        width: active.offsetWidth,
+      });
+    });
+    measurements.forEach((m) => {
+      if (!m.active) {
+        m.indicator.style.opacity = "0";
+        return;
+      }
+      m.control.classList.add("has-indicator");
+      m.indicator.style.opacity = "1";
+      m.indicator.style.transform = "translate3d(" + m.left + "px, 0, 0)";
+      m.indicator.style.width = m.width + "px";
     });
   };
 
@@ -479,6 +551,7 @@
     markAll();
     scrollActiveSectionIntoView();
     attachPageAwareChatContext();
+    attachPlayerObserver();
     syncPlayerClearance();
     syncSheetState();
     syncSegmentedPills();
