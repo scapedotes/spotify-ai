@@ -1,0 +1,43 @@
+name: autoagent-swarm
+title: "AutoAgent Multi-Model Swarm (GitLab Duo + Replica VPS DeepSeek v4.1)"
+description: >
+  End-to-end 5-phase autonomous engineering flow combining GitLab Duo Agent
+  Platform with Replica VPS DeepSeek v4.1 Flash + GLM 5.3 Flash parallel
+  specialists, inter-agent peer rebuttal, minimal code edits, and verified CI gates.
+triggers:
+  - "/autoagent"
+  - "/auoagent"
+  - "/auto-agent"
+  - "/autosolve"
+  - "/swarm"
+primary_backend:
+  host: cloud-server-replica-main
+  bridge_url: "http://127.0.0.1:4097"
+  mcp_url: "http://127.0.0.1:4098/mcp"
+  hindsight_url: "http://127.0.0.1:8888/mcp/hermes/"
+  n8n_hub_env: "REPLICA_N8N_BASE_URL"
+phases:
+  - id: recall_and_map
+    role: codebase-auditor
+    description: "Query Hindsight memory and CodeGraph call paths to ground blast radius and prior decisions."
+    tools: [hindsight, codegraph, read_file, grep]
+  - id: parallel_specialists
+    role: swarm-coordinator
+    description: "Fan out 2-4 disjoint specialist lanes across GitLab Duo, DeepSeek v4.1 Flash (hermes-deep), and GLM 5.3 Flash (hermes-fast)."
+    tools: [dynamic-workflow]
+    max_parallel: 4
+  - id: peer_dialogue
+    role: debate-moderator
+    description: "Cross-examine specialist findings on a shared message bus; challenge false positives and resolve cross-file conflicts."
+    tools: [dynamic-workflow]
+  - id: code_and_verify
+    role: auto-coder
+    description: "Apply minimal atomic patches + regression tests following AGENTS.md, then run ruff format/check and targeted pytest."
+    verify_commands:
+      - "uv run ruff format --check"
+      - "uv run ruff check"
+      - "uv run pytest -q --tb=short --ignore=tests/e2e --ignore=smoke"
+  - id: adversarial_review
+    role: code-reviewer
+    description: "Run a cross-vendor adversarial diff review (Duo + DeepSeek v4.1) and fix any Critical/Warning findings before presenting the MR."
+    max_rounds: 3

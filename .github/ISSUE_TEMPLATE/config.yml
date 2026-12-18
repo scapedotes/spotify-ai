@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "💻 Open Replica VS Code Web (cloud-server-replica-main)"
+    url: https://vscode.domenode.cloud
+    about: "Launch the full cloud VS Code + GitHub Copilot + DeepSeek v4.1 + MCP workspace hosted on your Replica VPS."
+  - name: "⚡ Open Replica n8n Multi-Agent Hub"
+    url: https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io
+    about: "Inspect and trigger n8n multi-agent workflows, webhooks, and Instance-level MCP tools on cloud-server-replica-main."
+  - name: "🧠 Open Replica Hermes Dashboard"
+    url: https://hermescs2456083r8n0dm-hermes-19c1be-164-37-124-101.sslip.io
+    about: "Monitor Hermes Agent runtime, skills, and gateway health on cloud-server-replica-main."

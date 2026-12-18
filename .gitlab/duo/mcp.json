@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "dynamic-workflow": {
+      "type": "http",
+      "url": "http://127.0.0.1:4098/mcp"
+    },
+    "hindsight": {
+      "type": "http",
+      "url": "http://127.0.0.1:8888/mcp/hermes/"
+    },
+    "codegraph": {
+      "type": "stdio",
+      "command": "codegraph",
+      "args": ["serve", "--mcp"]
+    },
+    "memory": {
+      "type": "stdio",
+      "command": "mcp-server-memory",
+      "args": []
+    },
+    "sequential-thinking": {
+      "type": "stdio",
+      "command": "mcp-server-sequential-thinking",
+      "args": []
+    },
+    "context7": {
+      "type": "stdio",
+      "command": "context7-mcp",
+      "args": []
+    }
+  }
+}

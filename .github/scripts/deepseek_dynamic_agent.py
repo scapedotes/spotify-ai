@@ -350,6 +350,239 @@ def extract_response_text(response: dict[str, Any]) -> str:
     raise ValueError("Response assistant message content was empty")
 
 
+_CODE_ACTION_WORDS: frozenset[str] = frozenset(
+    {"code", "fix", "repair", "solve", "implement", "patch", "build", "autofix"}
+)
+
+
+def parse_github_command(comment_body: str) -> dict[str, str]:
+    """Parse a GitHub PR/Issue comment into {trigger, job, mode, objective}.
+
+    Supports natural mentions (@deepseek, @deepseek-v4, @replica) and slash
+    commands (/autoagent, /auoagent, /auoagemt, /automated, /auto, /autosolve,
+    /swarm, /dynamic-workflow, /debate, /triage-ci).
+    """
+    body = (comment_body or "").strip()
+    if not body:
+        return {"trigger": "", "job": "none", "mode": "pr-review", "objective": ""}
+
+    # 1. Explicit autonomous coding commands (including common typo aliases)
+    m_auto = re.search(
+        r"(?i)(?:@copilot\s+)?(?P<cmd>/autoagent|/auoagent|/auoagemt|/auto-agent|/autosolve)\b\s*(?P<rest>.*)",
+        body,
+        re.S,
+    )
+    if m_auto:
+        cmd = m_auto.group("cmd").lower()
+        rest = m_auto.group("rest").strip()
+        return {
+            "trigger": cmd,
+            "job": "autonomous-code",
+            "mode": "auto-solve",
+            "objective": rest
+            or "Autonomously diagnose, fix, and verify the issue or pull request.",
+        }
+
+    # 2. /automated or /auto (or @copilot /auto)
+    m_automated = re.search(
+        r"(?i)(?:@copilot\s+)?(?P<cmd>/automated|/auto)\b\s*(?P<rest>.*)",
+        body,
+        re.S,
+    )
+    if m_automated:
+        cmd = m_automated.group("cmd").lower()
+        rest = m_automated.group("rest").strip()
+        first_word = (rest.split()[0].lower() if rest else "").strip(".,:;!?")
+        if first_word in {"review", "pr-review"}:
+            return {
+                "trigger": cmd,
+                "job": "multi-agent-workflow",
+                "mode": "pr-review",
+                "objective": " ".join(rest.split()[1:]).strip(),
+            }
+        if first_word in {"audit", "repo-audit", "health"}:
+            return {
+                "trigger": cmd,
+                "job": "multi-agent-workflow",
+                "mode": "repo-audit",
+                "objective": " ".join(rest.split()[1:]).strip(),
+            }
+        return {
+            "trigger": cmd,
+            "job": "autonomous-code",
+            "mode": "auto-solve",
+            "objective": rest
+            or "Run automated triage, repair any issues or failing checks, and verify.",
+        }
+
+    # 3. Direct @deepseek / @deepseek-v4 / @replica mention
+    m_mention = re.search(
+        r"(?i)(?P<cmd>@deepseek-v4|@deepseek|@replica)\b\s*(?P<rest>.*)",
+        body,
+        re.S,
+    )
+    if m_mention:
+        cmd = m_mention.group("cmd").lower()
+        rest = m_mention.group("rest").strip()
+        first_word = (rest.split()[0].lower() if rest else "").strip(".,:;!?")
+        if first_word in _CODE_ACTION_WORDS:
+            return {
+                "trigger": cmd,
+                "job": "autonomous-code",
+                "mode": "auto-solve",
+                "objective": rest,
+            }
+        if first_word in {"review", "pr-review"}:
+            return {
+                "trigger": cmd,
+                "job": "multi-agent-workflow",
+                "mode": "pr-review",
+                "objective": " ".join(rest.split()[1:]).strip(),
+            }
+        if first_word in {"debate", "consensus", "audit"}:
+            mapped = "repo-audit" if first_word == "audit" else first_word
+            return {
+                "trigger": cmd,
+                "job": "multi-agent-workflow",
+                "mode": mapped,
+                "objective": " ".join(rest.split()[1:]).strip(),
+            }
+        return {
+            "trigger": cmd,
+            "job": "multi-agent-workflow",
+            "mode": "ask",
+            "objective": rest
+            or "Summarize the current pull request or issue and recommend next steps.",
+        }
+
+    # 4. /debate & /triage-ci
+    m_debate = re.search(r"(?i)/debate\b\s*(.*)", body, re.S)
+    if m_debate:
+        return {
+            "trigger": "/debate",
+            "job": "multi-agent-workflow",
+            "mode": "debate",
+            "objective": m_debate.group(1).strip(),
+        }
+
+    m_triage = re.search(r"(?i)/triage-ci\b\s*(.*)", body, re.S)
+    if m_triage:
+        extra = m_triage.group(1).strip()
+        return {
+            "trigger": "/triage-ci",
+            "job": "multi-agent-workflow",
+            "mode": "multi-agent-task",
+            "objective": extra
+            or "Diagnose failing CI checks, identify root causes, and propose minimal fixes.",
+        }
+
+    # 5. /dynamic-workflow, @dynamic-workflow, /swarm
+    m_cmd = re.search(
+        r"(?i)(?P<cmd>/dynamic-workflow|@dynamic-workflow|/swarm)\b\s*([a-z-]+)?\s*(.*)",
+        body,
+        re.S,
+    )
+    if m_cmd:
+        cmd = m_cmd.group("cmd").lower()
+        token = (m_cmd.group(2) or "").strip().lower()
+        rest = (m_cmd.group(3) or "").strip()
+        if token in _CODE_ACTION_WORDS:
+            return {
+                "trigger": f"{cmd} {token}",
+                "job": "autonomous-code",
+                "mode": "auto-solve",
+                "objective": rest or f"Autonomous {token} requested via {cmd}.",
+            }
+        mode_map = {
+            "review": "pr-review",
+            "pr-review": "pr-review",
+            "task": "multi-agent-task",
+            "multi-agent-task": "multi-agent-task",
+            "consensus": "consensus",
+            "debate": "debate",
+            "audit": "repo-audit",
+            "repo-audit": "repo-audit",
+            "ask": "ask",
+        }
+        if token in mode_map:
+            return {
+                "trigger": f"{cmd} {token}",
+                "job": "multi-agent-workflow",
+                "mode": mode_map[token],
+                "objective": rest,
+            }
+        combined = f"{token} {rest}".strip()
+        return {
+            "trigger": cmd,
+            "job": "multi-agent-workflow",
+            "mode": "multi-agent-task" if combined else "pr-review",
+            "objective": combined,
+        }
+
+    return {"trigger": "", "job": "none", "mode": "pr-review", "objective": ""}
+
+
+def query_replica_vps_hub(
+    *,
+    replica_base_url: str,
+    replica_token: str,
+    mode: str,
+    prompt: str,
+    repo: str = "",
+    context: str = "",
+    model: str = DEFAULT_MODEL,
+    timeout_seconds: int = 45,
+) -> dict[str, Any]:
+    """Dispatch a request to the primary Replica VPS n8n GitHub Agent Hub.
+
+    Returns a dict with ``ok: True`` and ``reply``/``replica_host``/``hindsight_status``
+    when reachable, or ``ok: False`` + ``error`` so callers can fall back cleanly.
+    """
+    base = replica_base_url.strip().rstrip("/")
+    if not base or not replica_token.strip():
+        return {"ok": False, "error": "Replica VPS Hub not configured"}
+
+    endpoint = (
+        base
+        if base.endswith("/webhook/github-agent-hub")
+        else f"{base}/webhook/github-agent-hub"
+    )
+    payload = {
+        "mode": mode,
+        "prompt": prompt,
+        "repo": repo or os.environ.get("GITHUB_REPOSITORY", "spotify-ai"),
+        "context": context[:6000],
+        "model": model,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-Replica-Token": replica_token.strip(),
+        "User-Agent": "spotify-ai-dynamic-agent/2.1",
+    }
+    t0 = time.perf_counter()
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            if not isinstance(data, dict):
+                return {"ok": False, "error": "Unexpected non-dict hub response"}
+            data["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
+            return data
+    except (urllib.error.HTTPError, urllib.error.URLError, ValueError, OSError) as exc:
+        return {
+            "ok": False,
+            "error": str(exc)[:300],
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+
+
 def _run_single_agent(
     *,
     agent_id: str,
@@ -1359,8 +1592,10 @@ def render_markdown_report(
     verifier_status: str = "verified",
     peer_messages: list[SwarmMessage] | None = None,
     auto_solve_summary: dict[str, Any] | None = None,
+    replica_info: dict[str, Any] | None = None,
+    replica_vscode_url: str = "",
 ) -> str:
-    """Render a clean, sticky-comment-ready Markdown report with honest verification status."""
+    """Render a rich, sticky-comment-ready GitHub Markdown report."""
     sum_agent_ms = round(sum(r.elapsed_ms for r in all_runs), 1)
     total_tokens = sum(r.total_tokens for r in all_runs)
     speedup = round(sum_agent_ms / wall_ms, 2) if wall_ms > 0 else 1.0
@@ -1372,6 +1607,32 @@ def render_markdown_report(
         1 for f in verified_findings if str(f.get("severity", "")).lower() == "warning"
     )
     suggestions = len(verified_findings) - critical - warnings
+
+    if mode == "ask":
+        verdict_badge = "🤖 `@deepseek` Direct Answer"
+    elif critical > 0:
+        verdict_badge = f"❌ Action Required (`{critical}` Critical)"
+    elif warnings > 0:
+        verdict_badge = f"⚠️ Review Suggestions (`{warnings}` Warning)"
+    elif verifier_status == "unverified":
+        verdict_badge = "⚠️ Completed (Verifier Degraded)"
+    else:
+        verdict_badge = "✅ Ready / No Blocking Defects"
+
+    if replica_info and replica_info.get("ok"):
+        host_label = replica_info.get("replica_host") or "cloud-server-replica-main"
+        hs_label = replica_info.get("hindsight_status") or "ok"
+        rep_ms = replica_info.get("elapsed_ms", 0)
+        backend_line = (
+            f"- **Primary Backend:** ⚡ **Replica VPS** (`{host_label}` · "
+            f"Hindsight `{hs_label}` · `{rep_ms} ms`)"
+        )
+    else:
+        backend_line = f"- **Execution Backend:** OpenCode Go Proxy (`{primary_model}`)"
+    if replica_vscode_url.strip():
+        backend_line += (
+            f" · [💻 Open in Replica VS Code Web]({replica_vscode_url.strip()})"
+        )
 
     if verifier_status == "unverified":
         findings_bullet = (
@@ -1399,13 +1660,15 @@ def render_markdown_report(
 
     lines: list[str] = [
         "<!-- deepseek-dynamic-workflow:v1 -->",
-        f"## DeepSeek v4.1 Agentic Dynamic Workflow (`{mode}`)",
+        f"## DeepSeek v4.1 Agentic Dynamic Workflow (`{mode}`) — {verdict_badge}",
         "",
+        backend_line,
         f"- **Complexity:** `{complexity}` · **Agents executed:** `{len(all_runs)}` "
         f"· **Wall time:** `{wall_ms:.0f} ms` (cumulative `{sum_agent_ms:.0f} ms`, `{speedup}x` concurrency)",
         f"- **Models:** primary `{primary_model}`, cleaner `{cleaner_model}` · **Total tokens:** `{total_tokens}`",
-        findings_bullet,
     ]
+    if mode != "ask":
+        lines.append(findings_bullet)
     if peer_messages:
         lines.append(
             f"- **Inter-agent peer messages exchanged:** `{len(peer_messages)}`"
@@ -1418,7 +1681,26 @@ def render_markdown_report(
             f"(base `{diff_info.get('base', '')}`)"
         )
 
-    lines.extend(["", "### Synthesis", "", synthesis_text.strip(), ""])
+    section_title = "### Answer" if mode == "ask" else "### Synthesis"
+    lines.extend(["", section_title, "", synthesis_text.strip(), ""])
+
+    if (
+        replica_info
+        and replica_info.get("ok")
+        and replica_info.get("reply")
+        and mode != "ask"
+    ):
+        lines.extend(
+            [
+                "<details>",
+                "<summary>⚡ Replica VPS Hub Pre-Briefing (Model Bridge + Hindsight)</summary>",
+                "",
+                str(replica_info["reply"]).strip()[:2500],
+                "",
+                "</details>",
+                "",
+            ]
+        )
 
     if auto_solve_summary:
         lines.extend(
@@ -1439,40 +1721,41 @@ def render_markdown_report(
             )
         lines.append("")
 
-    if verified_findings:
-        lines.extend([findings_heading, ""])
-        for idx, item in enumerate(verified_findings, start=1):
-            sev = item.get("severity", "Suggestion")
-            fpath = item.get("file", "")
-            line_no = item.get("line")
-            loc = (
-                f"`{fpath}:{line_no}`"
-                if fpath and line_no
-                else (f"`{fpath}`" if fpath else "`repo`")
+    if mode != "ask":
+        if verified_findings:
+            lines.extend([findings_heading, ""])
+            for idx, item in enumerate(verified_findings, start=1):
+                sev = item.get("severity", "Suggestion")
+                fpath = item.get("file", "")
+                line_no = item.get("line")
+                loc = (
+                    f"`{fpath}:{line_no}`"
+                    if fpath and line_no
+                    else (f"`{fpath}`" if fpath else "`repo`")
+                )
+                lines.append(
+                    f"{idx}. **[{sev}] {item.get('title', 'Finding')}** — {loc} *(by `{item.get('agent', 'swarm')}`)*"
+                )
+                if item.get("evidence"):
+                    lines.append(f"   - **Evidence:** {item['evidence']}")
+                if item.get("suggestion"):
+                    lines.append(f"   - **Suggested fix:** {item['suggestion']}")
+            lines.append("")
+        else:
+            lines.extend(
+                [
+                    findings_heading,
+                    "",
+                    "No confirmed defects or regressions found by the multi-agent swarm.",
+                    "",
+                ]
             )
-            lines.append(
-                f"{idx}. **[{sev}] {item.get('title', 'Finding')}** — {loc} *(by `{item.get('agent', 'swarm')}`)*"
-            )
-            if item.get("evidence"):
-                lines.append(f"   - **Evidence:** {item['evidence']}")
-            if item.get("suggestion"):
-                lines.append(f"   - **Suggested fix:** {item['suggestion']}")
-        lines.append("")
-    else:
-        lines.extend(
-            [
-                findings_heading,
-                "",
-                "No confirmed defects or regressions found by the multi-agent swarm.",
-                "",
-            ]
-        )
 
     if peer_messages:
         lines.extend(
             [
                 "<details>",
-                f"<summary>Inter-Agent Dialogue Bus ({len(peer_messages)} messages)</summary>",
+                f"<summary>💬 Inter-Agent Dialogue Bus ({len(peer_messages)} messages)</summary>",
                 "",
                 "| Phase | From | To | Stance | Message |",
                 "|---|---|---|---|---|",
@@ -1488,7 +1771,7 @@ def render_markdown_report(
     lines.extend(
         [
             "<details>",
-            "<summary>Multi-Agent Execution Trace</summary>",
+            "<summary>🔍 Multi-Agent Execution Trace</summary>",
             "",
             "| Agent | Role | Model | Status | Attempts | Latency | Tokens |",
             "|---|---|---|---|---:|---:|---:|",
@@ -1505,7 +1788,10 @@ def render_markdown_report(
             "",
             "</details>",
             "",
-            f"> Powered by OpenCode Go `{primary_model}` Agentic Multi-Agent Dynamic Workflow",
+            "---",
+            "**Quick commands:** `@deepseek <question>` · `/autoagent <task>` · `/automated` · `/swarm review` · `/debate <topic>` · `/autosolve <fix>`",
+            "",
+            f"> Powered by Replica VPS + OpenCode Go `{primary_model}` Agentic Multi-Agent Dynamic Workflow",
             "",
         ]
     )
@@ -1519,6 +1805,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--mode",
         choices=[
+            "ask",
             "pr-review",
             "multi-agent-task",
             "consensus",
@@ -1528,6 +1815,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ],
         default="pr-review",
         help="Workflow orchestration mode",
+    )
+    parser.add_argument(
+        "--parse-comment",
+        default="",
+        help="Parse a GitHub comment command and print JSON routing info, then exit",
     )
     parser.add_argument(
         "--objective",
@@ -1553,6 +1845,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--base-url",
         default="",
         help="OpenAI-compatible base URL (overrides DEEPSEEK_TASK_BASE_URL)",
+    )
+    parser.add_argument(
+        "--replica-url",
+        default="",
+        help="Primary Replica VPS n8n base URL (overrides REPLICA_N8N_BASE_URL)",
     )
     parser.add_argument(
         "--model",
@@ -1623,6 +1920,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.parse_comment:
+        print(json.dumps(parse_github_command(args.parse_comment)))
+        return 0
+
     repo_root = pathlib.Path(args.repo_root).resolve()
     extra_paths = [p.strip() for p in args.paths.split(",") if p.strip()]
 
@@ -1645,6 +1946,15 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.get("DEEPSEEK_TASK_API_KEY", "").strip()
         or os.environ.get("OPENCODE_API_KEY", "").strip()
     )
+    replica_enabled = os.environ.get(
+        "REPLICA_PRIMARY_ENABLED", "true"
+    ).strip().lower() not in {"0", "false", "no", "off"}
+    replica_url = (
+        args.replica_url.strip() or os.environ.get("REPLICA_N8N_BASE_URL", "").strip()
+    )
+    replica_token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
+    replica_vscode_url = os.environ.get("REPLICA_VSCODE_URL", "").strip()
+
     max_parallel = max(1, min(args.max_parallel, 8))
     max_agents = max(1, min(args.max_agents, 6))
 
@@ -1659,21 +1969,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         complexity, specs = build_default_specialist_plan(
-            args.mode,
+            "multi-agent-task" if args.mode == "ask" else args.mode,
             primary_model=primary_model,
             cleaner_model=cleaner_model,
             changed_files=diff_info["changed_files"],
             extra_paths=extra_paths,
-            max_agents=max_agents,
+            max_agents=1 if args.mode == "ask" else max_agents,
         )
         preview = {
             "mode": args.mode,
-            "complexity": complexity,
+            "complexity": "simple" if args.mode == "ask" else complexity,
             "primary_model": primary_model,
             "cleaner_model": cleaner_model,
             "base_url": base_url,
+            "replica_hub_configured": bool(
+                replica_enabled and replica_url and replica_token
+            ),
             "max_parallel": max_parallel,
-            "peer_dialogue_enabled": not args.no_peer_dialogue,
+            "peer_dialogue_enabled": False
+            if args.mode == "ask"
+            else (not args.no_peer_dialogue),
             "changed_files_count": len(diff_info["changed_files"]),
             "base": diff_info["base"],
             "planned_agents": [
@@ -1692,10 +2007,161 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     all_runs: list[AgentRunResult] = []
     all_peer_messages: list[SwarmMessage] = []
+    replica_info: dict[str, Any] | None = None
+
+    # Fast direct `@deepseek` ask mode: hit Replica VPS primary hub first, fallback to direct proxy.
+    if args.mode == "ask":
+        ctx_paths = (
+            extra_paths
+            or diff_info.get("changed_files")[:8]
+            or ["README.md", "AGENTS.md"]
+        )
+        ctx_text, _ = collect_safe_files(repo_root, ctx_paths, max_chars=5500)
+        prompt_text = args.objective or "Summarize the current PR/issue and next steps."
+        full_ctx = (
+            f"Diff stat:\n{diff_info.get('diff_stat', '(none)')[:1200]}\n\n{ctx_text}"
+            if diff_info.get("diff_stat")
+            else ctx_text
+        )
+        answer_text = ""
+        if replica_enabled and replica_url and replica_token:
+            replica_info = query_replica_vps_hub(
+                replica_base_url=replica_url,
+                replica_token=replica_token,
+                mode="ask",
+                prompt=prompt_text,
+                context=full_ctx,
+                model=primary_model,
+                timeout_seconds=min(args.timeout, 60),
+            )
+            if replica_info.get("ok") and str(replica_info.get("reply") or "").strip():
+                answer_text = str(replica_info["reply"]).strip()
+                all_runs.append(
+                    AgentRunResult(
+                        agent_id="replica-deepseek",
+                        role="Replica VPS @deepseek Primary",
+                        model=str(replica_info.get("model") or primary_model),
+                        status="ok",
+                        elapsed_ms=float(replica_info.get("elapsed_ms") or 0.0),
+                        raw_text=answer_text,
+                    )
+                )
+        if not answer_text:
+            ask_run = _run_single_agent(
+                agent_id="deepseek-direct",
+                role="@deepseek Direct Specialist",
+                model=primary_model,
+                system_prompt=(
+                    "You are @deepseek, a concise, evidence-first software engineering assistant. "
+                    "Cite exact repo paths/lines when relevant and provide actionable answers."
+                ),
+                user_prompt=f"Question:\n{prompt_text}\n\nRepository context:\n{full_ctx}",
+                base_url=base_url,
+                api_key=api_key,
+                max_tokens=DEFAULT_SYNTH_MAX_TOKENS,
+                timeout_seconds=args.timeout,
+                fallback_model=cleaner_model,
+                expect_json=False,
+            )
+            all_runs.append(ask_run)
+            answer_text = (
+                ask_run.raw_text
+                if ask_run.status == "ok"
+                else f"Error: {ask_run.error}"
+            )
+
+        wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        report = render_markdown_report(
+            mode="ask",
+            complexity="simple",
+            objective=args.objective,
+            primary_model=primary_model,
+            cleaner_model=cleaner_model,
+            diff_info=diff_info,
+            all_runs=all_runs,
+            verified_findings=[],
+            dropped_count=0,
+            wall_ms=wall_ms,
+            synthesis_text=answer_text,
+            verifier_status="skipped",
+            replica_info=replica_info,
+            replica_vscode_url=replica_vscode_url,
+        )
+        if args.output:
+            out_path = pathlib.Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(report, encoding="utf-8")
+        if args.json_out:
+            json_path = pathlib.Path(args.json_out)
+            json_path.parent.mkdir(parents=True, exist_ok=True)
+            json_path.write_text(
+                json.dumps(
+                    {
+                        "mode": "ask",
+                        "wall_ms": wall_ms,
+                        "replica_hub": replica_info,
+                        "agents": [
+                            {
+                                "id": r.agent_id,
+                                "role": r.role,
+                                "model": r.model,
+                                "status": r.status,
+                                "elapsed_ms": r.elapsed_ms,
+                            }
+                            for r in all_runs
+                        ],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        print(report)
+        return 0 if any(r.status == "ok" for r in all_runs) else 1
+
+    # For multi-agent modes, pull a fast primary briefing from Replica VPS (Bridge + Hindsight) when configured.
+    effective_objective = args.objective
+    if replica_enabled and replica_url and replica_token:
+        brief_ctx = (
+            f"Changed files ({len(diff_info.get('changed_files', []))}): "
+            + ", ".join(diff_info.get("changed_files", [])[:20])
+            + f"\nDiff stat:\n{diff_info.get('diff_stat', '')[:1500]}"
+        )
+        replica_info = query_replica_vps_hub(
+            replica_base_url=replica_url,
+            replica_token=replica_token,
+            mode="brief",
+            prompt=(
+                f"Provide a 3-bullet high-signal risk & focus briefing for mode `{args.mode}` "
+                f"with objective: {args.objective or 'Review the current pull request.'}"
+            ),
+            context=brief_ctx,
+            model=primary_model,
+            timeout_seconds=25,
+        )
+        if replica_info.get("ok") and str(replica_info.get("reply") or "").strip():
+            all_runs.append(
+                AgentRunResult(
+                    agent_id="replica-vps-hub",
+                    role="Replica VPS Primary Briefing (Bridge + Hindsight)",
+                    model=str(replica_info.get("model") or primary_model),
+                    status="ok",
+                    elapsed_ms=float(replica_info.get("elapsed_ms") or 0.0),
+                    raw_text=str(replica_info["reply"]).strip(),
+                )
+            )
+            all_peer_messages.append(
+                SwarmMessage(
+                    phase="replica-hub",
+                    from_agent="replica-vps-hub",
+                    to_agent="planner",
+                    stance="handoff",
+                    message=str(replica_info["reply"]).strip()[:280],
+                )
+            )
 
     complexity, specs, planner_run = plan_with_agent(
         mode=args.mode,
-        objective=args.objective,
+        objective=effective_objective,
         diff_info=diff_info,
         repo_root=repo_root,
         primary_model=primary_model,
@@ -1855,6 +2321,8 @@ def main(argv: list[str] | None = None) -> int:
         verifier_status=verifier_status,
         peer_messages=all_peer_messages,
         auto_solve_summary=auto_solve_summary,
+        replica_info=replica_info,
+        replica_vscode_url=replica_vscode_url,
     )
 
     if args.output:
@@ -1870,6 +2338,7 @@ def main(argv: list[str] | None = None) -> int:
             "complexity": complexity,
             "wall_ms": wall_ms,
             "verifier_status": verifier_status,
+            "replica_hub": replica_info,
             "verified_findings": verified_findings,
             "dropped_count": dropped_count,
             "peer_messages": [

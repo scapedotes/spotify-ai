@@ -1,0 +1,31 @@
+name: automated-ci-healer
+title: "Automated CI, MR & Lockfile Healer (GitLab Duo + Replica VPS)"
+description: >
+  Hands-free maintenance flow that diagnoses failing GitLab CI gates
+  (ruff-format, ruff-check, pytest, e2e), checks CI parity contract and
+  documentation freshness, applies minimal fixes, and verifies green runs.
+triggers:
+  - "/automated"
+  - "/auto"
+  - "/triage-ci"
+primary_backend:
+  host: cloud-server-replica-main
+  mcp_url: "http://127.0.0.1:4098/mcp"
+  hindsight_url: "http://127.0.0.1:8888/mcp/hermes/"
+steps:
+  - id: diagnose
+    description: "Inspect failing pipeline logs, git diff, and Hindsight Known Landmines."
+    commands:
+      - "uv run python scripts/ci_gate_contract.py"
+      - "uv run python scripts/check_doc_refs.py"
+  - id: repair
+    description: "Apply minimal targeted fix + regression test via auto-coder / GLM cleaner."
+    commands:
+      - "uv run ruff format"
+      - "uv run ruff check --fix"
+  - id: verify
+    description: "Re-run all offline quality gates before posting the MR repair report."
+    commands:
+      - "uv run ruff format --check"
+      - "uv run ruff check"
+      - "uv run pytest -q --tb=short --ignore=tests/e2e --ignore=smoke"

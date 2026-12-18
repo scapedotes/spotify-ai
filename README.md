@@ -1,12 +1,76 @@
 # Spotify AI Analytics
 
-Personal Spotify analytics, listening-memory (PostgreSQL + `pgvector`), and natural-language music assistant — paired with a self-sufficient **VS Code Copilot + DeepSeek v4.1 Flash + Multi-Agent Dynamic Workflow** automation stack.
+Personal Spotify analytics, listening-memory (PostgreSQL + `pgvector`), and natural-language music assistant — integrated with a self-sufficient **Replica VPS + GitHub Copilot + DeepSeek v4.1 Flash Multi-Agent** automation stack.
 
-**Stack:** Python 3.14 · FastAPI · PostgreSQL 17 + `pgvector` · SQLAlchemy 2.0 · HTMX · `uv` · OpenCode · GitHub Agentic Workflows (`gh-aw`)
+**Stack:** Python 3.14 · FastAPI · PostgreSQL 17 + `pgvector` · SQLAlchemy 2.0 · HTMX · `uv` · OpenCode · GitHub Agentic Workflows (`gh-aw`) · Replica VPS (`cloud-server-replica-main`)
 
 ---
 
-## 1. Repository Setup & Quick Start
+## 1. Talk to AI Directly in GitHub & Copilot (Quick Reference)
+
+You can talk to the models and trigger autonomous multi-agent coding directly from **any GitHub PR, Issue comment, or VS Code Copilot Chat** — routed primarily through your always-on **Replica VPS (`cloud-server-replica-main`)** with automatic OpenCode Go fallback.
+
+| Command (GitHub Comment or Copilot Chat) | What It Does | Execution Rail |
+|---|---|---|
+| **`@deepseek <question>`** | Fast direct DeepSeek v4.1 answer, code explanation, or diff critique | Replica VPS Bridge + Hindsight (primary) |
+| **`@deepseek fix <task>`** | Direct escalation from mention to autonomous coding + Draft PR | Replica VPS Hub + OpenCode |
+| **`/autoagent <task>`** *(aliases: `/auoagent`, `/auto-agent`)* | Full autonomous **Plan → Peer Debate → Code → Ruff/Pytest → Draft PR** | Replica VPS Hub + OpenCode |
+| **`/automated [scope]`** *(alias: `/auto`)* | Hands-free CI/review repair, lockfile check, and verification (`review`/`audit` for read-only) | Replica VPS Hub + OpenCode |
+| **`/autosolve <objective>`** | Iterative **Coder ↔ Adversarial Reviewer ↔ Test** solve loop | Replica VPS + DeepSeek v4.1 |
+| **`/swarm [review\|task\|debate\|consensus\|audit]`** | 5-phase concurrent specialist swarm with inter-agent peer dialogue bus | Replica VPS + DeepSeek v4.1 / GLM 5.3 |
+| **`/debate <topic>`** | Architect vs Risk Challenger vs Pragmatist peer rebuttal & verdict | Replica VPS + DeepSeek v4.1 |
+| **`/triage-ci [details]`** | Diagnose failing CI checks and propose minimal verified fixes | Replica VPS + DeepSeek v4.1 |
+| **`/deepseek-task <name>`** | Run a configured task from [`.github/deepseek-tasks.yml`](.github/deepseek-tasks.yml) (`cleaner-pass`, `spotify-health-audit`, …) | DeepSeek v4.1 / GLM 5.3 |
+
+**GitHub UI Experience:**
+- **Instant feedback:** Every PR/Issue command gets an immediate `👀` reaction on pickup and `🚀` when finished.
+- **Rich PR reports:** Verdict badges (`✅ Ready` / `⚠️ Review Suggestions` / `❌ Action Required`), Replica VPS primary backend telemetry, collapsible **Inter-Agent Dialogue Bus** and **Execution Trace**, plus a quick-command bar in every comment.
+- **Structured templates:** Use the **"🤖 AutoAgent / @deepseek Task"** Issue Form (`.github/ISSUE_TEMPLATE/ai-autoagent-task.yml`) or the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with direct links to Replica VS Code Web & n8n Agent Hub.
+
+---
+
+## 2. Replica VPS (`cloud-server-replica-main`) — Primary Integrated AI Hub
+
+The always-on **Replica VPS (`164.37.124.101`, `cloud-server-replica-main`)** acts as the primary AI control plane behind GitHub Actions, Copilot, and cloud VS Code:
+
+```text
+GitHub PR / Issue (@deepseek, /autoagent, /automated, /swarm)  ──┐
+VS Code Web & Copilot Chat (https://vscode.domenode.cloud)     ──┼──► Replica VPS (cloud-server-replica-main)
+Local Workstation / CLI / Tailscale Tailnet                    ──┘      ├── n8n GitHub Agent Hub (:5678 / HTTPS)
+                                                                        │     ├── POST /webhook/github-agent-hub  (auth X-Replica-Token)
+                                                                        │     ├── POST /webhook/multi-agent-swarm
+                                                                        │     ├── POST /webhook/copilot-maintainer
+                                                                        │     ├── GET  /webhook/ai-stack-health
+                                                                        │     └── Instance-level MCP Server (enabled)
+                                                                        ├── Copilot Model Bridge  (:4097) ──► 8 providers / 30 models
+                                                                        ├── Dynamic Workflow MCP  (:4098) ──► fanout / pipeline / DAG / MoA
+                                                                        ├── Hindsight Memory      (:8888 / :9999) ──► pgvector repo memory
+                                                                        ├── OpenCode v2.5.1       (:4096) · LiteLLM (:8000) · 9Router (:20128)
+                                                                        ├── Hermes Agent          (:8642) · T3 Code (:3773) · Antigravity (agy)
+                                                                        └── VS Code Web Server    (:8458 -> Traefik HTTPS + Tailscale)
+```
+
+### Cloud & Remote Access Endpoints
+
+| Service | URL / Access | Notes |
+|---|---|---|
+| **Replica VS Code Web (Primary HTTPS)** | `https://vscode.domenode.cloud` *(also `https://vscode.spotrecap.com` & `https://vscode-164-37-124-101.sslip.io`)* | Token-protected (`?tkn=...` from `~/.config/ai/vscode-web.token` on replica); built-in Copilot Chat + MCP + Python/Ruff |
+| **Replica VS Code Web (Tailnet)** | `https://cloud-server-10763069.tailb9956.ts.net:8458` | Private Tailscale HTTPS |
+| **Desktop VS Code Remote-SSH** | `vscode://vscode-remote/ssh-remote+onecom-vps/home/ubuntu/repos/my-repo` | Opens full repo or `github-repos.code-workspace` |
+| **Replica n8n Agent Hub** | `https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io` | Authenticated multi-agent & Copilot webhooks + Instance-level MCP |
+| **Replica Hermes Dashboard** | `https://hermescs2456083r8n0dm-hermes-19c1be-164-37-124-101.sslip.io` | Hermes runtime & gateway status |
+| **T3 Code & Hindsight UI (Tailnet)** | `https://cloud-server-10763069.tailb9956.ts.net:8446` · `:8448` | Private Tailscale HTTPS |
+
+### GitHub Actions ↔ Replica VPS Wiring
+Set once at the repository level (`gh variable set` / `gh secret set`):
+- `vars.REPLICA_N8N_BASE_URL` — Replica VPS n8n base URL
+- `vars.REPLICA_VSCODE_URL` — `https://vscode.domenode.cloud`
+- `vars.REPLICA_PRIMARY_ENABLED` — `true` (falls back automatically to GitHub Actions OpenCode Go proxy if the VPS is offline)
+- `secrets.REPLICA_WEBHOOK_TOKEN` — shared `X-Replica-Token` authenticating GitHub Actions → Replica VPS n8n Hub
+
+---
+
+## 3. Repository Setup & Quick Start
 
 ### Local Dev Stack (Zero Secrets / Throwaway Docker DB)
 
@@ -30,155 +94,62 @@ uv run ruff format --check && uv run ruff check
 uv run pytest -v --tb=short --ignore=tests/e2e --ignore=smoke
 ```
 
-> Always invoke Python via `uv run` (never bare `python`/`pytest`). Do not use `from __future__ import annotations` or `# type: ignore`. See [AGENTS.md](AGENTS.md) for the full rulebook and [docs/dataset-and-operations.md](docs/dataset-and-operations.md) for dataset counts, migrations, and deployment details.
-
-### Layout at a Glance
-
-```text
-.github/
-  agents/       # Copilot custom agents (orchestrator, coder, reviewer, cleaner, bridge, analyst)
-  prompts/      # Slash-command prompt actors (/dynamic-workflow, /pr-autopilot, /deepseek-task, /cleaner)
-  scripts/      # DeepSeek v4.1 multi-agent engine, task runner, OpenCode Go proxy, repo migrator
-  workflows/    # GitHub Actions + gh-aw Copilot BYOK autonomous workflows
-  deepseek-tasks.yml
-.opencode/
-  agent/        # OpenCode subagents (orchestrator, security-sentinel, test-smith, cleaner, ...)
-  workflows/    # TypeScript dynamic workflows (agentic-deepseek-swarm, review-diff, model-consensus, qa-smoke)
-.vscode/        # Copilot Chat settings, MCP servers (mcp.json), one-click tasks (tasks.json)
-src/spotify_ai/ # FastAPI app, analytics, AI router, runtime LLM rails, pgvector memory, HTMX web UI
-tests/          # Offline unit, property-based (Hypothesis), workflow contract, and Playwright E2E tests
-```
+> Always invoke Python via `uv run` (never bare `python`/`pytest`). Do not use `from __future__ import annotations` or `# type: ignore`. If you edit `.github/workflows/aw-*.md` or any imported `.github/agents/*.agent.md`, recompile lockfiles with `gh aw compile`. See [AGENTS.md](AGENTS.md) for the full rulebook and [docs/dataset-and-operations.md](docs/dataset-and-operations.md) for dataset counts, migrations, and deployment details.
 
 ---
 
-## 2. How Copilot, Dynamic Workflows & Concurrent Auto Tasks Are Wired
-
-The automation layer works both **locally inside VS Code** and **autonomously in GitHub Actions** using the same agents, prompts, and OpenCode Go **DeepSeek v4.1 Flash** (`deepseek-v4.1-flash`) + **GLM 5.3 Flash** (`glm-5.3-flash`) cleaner tier.
-
-```text
-VS Code / Copilot Chat (.vscode/settings.json + .github/agents + .github/prompts)
-   ├── MCP: dynamic-workflow (127.0.0.1:4098/mcp) ──► fanout / pipeline / DAG / MoA / Headroom
-   ├── MCP: hindsight        (127.0.0.1:8888)     ──► repo memory & knowledge pages
-   ├── MCP: codegraph        (stdio)              ──► call-graph & blast-radius search
-   ├── MCP: github & ado-remote-mcp               ──► PRs, issues, Azure DevOps work items
-   └── Model Bridge          (127.0.0.1:4097)
-         ├── /smart/v1     ──► hermes-auto | hermes-fast | hermes-deep | hermes-review | hermes-local
-         ├── /opencode/v1  ──► OpenCode Go (deepseek-v4.1-flash, glm-5.3-flash)
-         └── /litellm | /9router | /azure | /hermes | /ollama | /agy
-
-GitHub Actions & gh-aw (.github/workflows/)
-   ├── deepseek-dynamic-workflow.yml ──► 4-phase Multi-Agent Swarm (Plan -> Parallel -> Critic -> Synthesize)
-   ├── deepseek-task.yml             ──► Configured DeepSeek tasks (.github/deepseek-tasks.yml)
-   ├── opencode.yml & opencode-variants.yml ──► PR review, /oc replies, analysis & autonomous coding PRs
-   ├── deepseek-harness.yml & deepseek-cr.yml ──► DeepSeek Harness + Code Review Marketplace actions
-   └── aw-{dynamic-orchestrator,coding,review,analysis,ui-audit}.md ──► gh-aw Copilot BYOK sandboxes
-```
-
-### Component & Capability Matrix
+## 4. Copilot, Dynamic Workflows & Multi-Agent Architecture
 
 | Layer | Files / Endpoint | Primary Model(s) | Capabilities |
 |---|---|---|---|
-| **Copilot Custom Agents** | `.github/agents/*.agent.md` | VS Code Copilot / BYOK Bridge | Self-sufficient coding (`auto-coder`), adversarial review (`code-reviewer`), multi-slice orchestration (`workflow-orchestrator`), multi-agent swarm & debate (`swarm-coordinator`), evidence-first auditing (`codebase-auditor`), cheap tidy-ups (`cleaner`), rail diagnostics (`hermes-bridge`), cross-repo ops (`multi-repo-ops`), architecture audit (`repo-analyst`). |
-| **Copilot Prompt Actors (Slash Commands)** | `.github/prompts/*.prompt.md` | Bound to specialist agents | `/swarm`, `/autosolve`, `/agent-debate`, `/swarm-review`, `/ci-autofix`, `/dynamic-workflow`, `/pr-autopilot`, `/permanent-task-actor`, `/deepseek-task`, `/cleaner`, `/model-router-check`, `/repo-switch-audit`. |
-| **DeepSeek v4.1 Agentic Dynamic Workflow** | `.github/workflows/deepseek-dynamic-workflow.yml`<br>`.github/scripts/deepseek_dynamic_agent.py` | `deepseek-v4.1-flash` + `glm-5.3-flash` | **Auto-attaches to every PR.** Runs a **5-phase** concurrent swarm: Planner → parallel specialists (with retry + GLM fallback) → **Inter-Agent Peer Dialogue bus** → Adversarial Critic (honest verified/unverified tracking) → **Coder ↔ Reviewer ↔ Verify Auto-Solve** & Synthesizer. |
+| **Copilot Custom Agents** | `.github/agents/*.agent.md` | Replica Bridge / Copilot | `@deepseek` (`deepseek`), `swarm-coordinator`, `workflow-orchestrator`, `auto-coder`, `code-reviewer`, `codebase-auditor`, `cleaner`, `hermes-bridge`, `multi-repo-ops`, `repo-analyst`. |
+| **Copilot Slash Prompts** | `.github/prompts/*.prompt.md` | Bound to specialist agents | `/deepseek`, `/autoagent`, `/automated`, `/swarm`, `/autosolve`, `/agent-debate`, `/swarm-review`, `/ci-autofix`, `/dynamic-workflow`, `/pr-autopilot`, `/deepseek-task`, `/cleaner`, `/model-router-check`. |
+| **DeepSeek v4.1 Agentic Dynamic Workflow** | `.github/workflows/deepseek-dynamic-workflow.yml`<br>`.github/scripts/deepseek_dynamic_agent.py` | Replica VPS Hub + `deepseek-v4.1-flash` + `glm-5.3-flash` | Auto-reviews every PR and handles `@deepseek`, `/autoagent`, `/automated`, `/autosolve`, `/swarm`, `/debate`, and `/triage-ci` with instant `👀`/`🚀` reactions, Replica VPS primary briefing, 5-phase peer dialogue, adversarial verification, and autonomous draft PR coding. |
 | **Configured DeepSeek Tasks** | `.github/deepseek-tasks.yml`<br>`.github/scripts/run_deepseek_task.py` | `deepseek-v4.1-flash` / `glm-5.3-flash` | Secret-safe bounded context assembly + one-shot audits (`spotify-health-audit`, `repo-health-audit`, `analytics-query-review`, `ui-chat-review`, `ci-test-triage`, `docs-consistency`, `cleaner-pass`, `custom`). |
-| **OpenCode Dynamic Workflows** | `.opencode/workflows/ai-tools/*.ts`<br>`.opencode/agent/*.md` | `opencode-go/deepseek-v4.1-flash` + `glm-5.3-flash` | TypeScript multi-phase swarms: `agentic-deepseek-swarm.ts` (5-phase swarm with peer dialogue), `swarm-autosolve.ts` (Coder ↔ Reviewer ↔ Test loop), `review-diff.ts`, `model-consensus.ts`, `qa-smoke.ts`. |
-| **GitHub Agentic Workflows (`gh-aw`)** | `.github/workflows/aw-*.md` + `.lock.yml` | Copilot BYOK → `deepseek-v4.1-flash` | Sandboxed AWF workflows for multi-agent orchestration (`aw-dynamic-orchestrator`), autonomous coding (`aw-coding`), PR review (`aw-review`), weekly repo analysis (`aw-analysis`), and Playwright UI audit (`aw-ui-audit`). |
-| **Local Dynamic Workflow MCP & Bridge** | `127.0.0.1:4098/mcp` & `127.0.0.1:4097` | Multi-provider failover | Exposes `workflow_fanout`, `workflow_pipeline`, `workflow_dag`, `workflow_moa`, Headroom compression, Graphify, and 8 OpenAI-compatible provider routes with zero secrets in repo files. |
+| **OpenCode Dynamic Workflows** | `.opencode/workflows/ai-tools/*.ts`<br>`.opencode/agent/*.md` | `opencode-go/deepseek-v4.1-flash` + `glm-5.3-flash` | TypeScript multi-phase swarms: `agentic-deepseek-swarm.ts`, `swarm-autosolve.ts`, `review-diff.ts`, `model-consensus.ts`, `qa-smoke.ts`. |
+| **GitHub Agentic Workflows (`gh-aw`)** | `.github/workflows/aw-*.md` + `.lock.yml` | Copilot BYOK → `deepseek-v4.1-flash` | Sandboxed AWF workflows (`aw-dynamic-orchestrator`, `aw-coding`, `aw-review`, `aw-analysis`, `aw-ui-audit`). |
+| **GitHub UI Templates** | `.github/ISSUE_TEMPLATE/*`<br>`.github/PULL_REQUEST_TEMPLATE.md` | — | Structured AutoAgent Issue Form, Replica VPS quick-launch links, and PR command cheat-sheet. |
+| **GitLab Duo (Advanced Cross-Vendor)** | `.gitlab/duo/chat-rules.md`<br>`.gitlab/duo/mcp.json`<br>`.gitlab/duo/agent-config.yml`<br>`.gitlab/duo/flows/*.yml` | GitLab Duo + DeepSeek v4.1 + GLM 5.3 | Native Duo Chat custom rules, Duo Agent Platform sandbox, MCP wiring (`dynamic-workflow`, `hindsight`, `codegraph`, `memory`, `context7`), and 3 multi-phase cross-vendor flows (`autoagent-swarm`, `automated-ci-healer`, `deepseek-cross-review`) using the exact same `@deepseek`, `/autoagent`, `/automated`, `/swarm`, and `/debate` commands. |
 | **Runtime App LLM Rails** | `src/spotify_ai/ai/runtime_llm.py`<br>`src/spotify_ai/api/llm_routes.py` | 12 provider rails | Live chat/model picker supporting `opencode_go`, `opencode`, `hermes`, `ollama`, `litellm`, `9router`, `deepseek`, `vertex_ai`, `openai`, `anthropic`, `xai`, and `openrouter`. |
-| **Cross-Repo Pack Migrator** | `.github/scripts/migrate_ai_config.py` | Stack-aware (Python/Node/Android/Web) | Clones this entire Copilot / OpenCode / DeepSeek workflow pack into any other repo with stack-tailored tasks, instructions, and VS Code configs. |
+| **Cross-Repo Pack Migrator** | `.github/scripts/migrate_ai_config.py` | Stack-aware | Clones this Copilot / OpenCode / DeepSeek workflow pack into any other repo. |
 
----
-
-## 3. Direct Usage Guide
-
-### A. Inside VS Code Copilot Chat
-
-1. Open the repo in VS Code — `.vscode/settings.json` automatically loads `.github/agents/`, `.github/prompts/`, `.github/instructions/`, and auto-starts the MCP servers in `.vscode/mcp.json`.
-2. Pick an agent (`swarm-coordinator`, `workflow-orchestrator`, `auto-coder`, `code-reviewer`, `codebase-auditor`, `cleaner`, `hermes-bridge`) or type a slash command directly in Copilot Chat:
-   - `/swarm <objective>` — concurrent multi-agent swarm with inter-agent peer dialogue & verification
-   - `/autosolve <objective>` — closed Plan → Code → Adversarial Review → Auto-Fix → Test loop until green
-   - `/agent-debate <question>` — Architect vs Risk Challenger vs Pragmatist peer rebuttal & verdict
-   - `/swarm-review [origin/master]` — 5-phase parallel PR review with peer cross-check & fix handoff
-   - `/ci-autofix [PR or test]` — parallel CI failure diagnosis, minimal fix, and local verification
-   - `/dynamic-workflow <objective>` — sweep → plan → parallel specialist fan-out → verify → report
-   - `/pr-autopilot <PR>` — review diff, diagnose CI, apply minimal fixes, verify merge readiness
-   - `/deepseek-task spotify-health-audit` — run a configured DeepSeek v4.1 audit
-   - `/cleaner` — cheap GLM 5.3 Flash mechanical formatting/lint/dead-code pass
-   - `/model-router-check` — probe local Bridge (`:4097`), Dynamic Workflow MCP (`:4098`), LiteLLM, 9Router, and OpenCode Go
-
-### B. One-Click VS Code Tasks
-
-Press **`Ctrl+Shift+P` → `Tasks: Run Task`** and choose from `.vscode/tasks.json`:
-- **`DeepSeek Dynamic Swarm: Multi-Agent PR Review (v4.1 Flash)`**
-- **`DeepSeek Dynamic Swarm: Custom Multi-Agent Objective (v4.1 Flash)`**
-- **`DeepSeek: Spotify Health Audit`** / **`Repo Health Audit`** / **`CI & Test Triage`**
-- **`Cleaner: Repo Cleanup Pass (GLM 5.3 Flash)`**
-- **`AI Rails: Check Bridge (4097) & Dynamic Workflow MCP (4098)`**
-- **`Quality Gate: Ruff + Offline Pytest`**
-
-### C. Direct CLI Execution (Local Bridge `127.0.0.1:4097`)
+### Direct CLI Examples (Replica VPS or Local Bridge `127.0.0.1:4097`)
 
 ```bash
-# 1. Verify local bridge & dynamic workflow MCP health
-curl -sf http://127.0.0.1:4097/health
-curl -sf http://127.0.0.1:4098/health
+# 1. Fast @deepseek question routed through Replica VPS (or local bridge fallback)
+DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
+  uv run python .github/scripts/deepseek_dynamic_agent.py \
+  --mode ask --objective "Explain how runtime_llm.py selects fallback providers"
 
-# 2. Run the 4-phase DeepSeek v4.1 Multi-Agent Dynamic Workflow on your current branch
+# 2. Full 5-phase PR review with inter-agent peer dialogue
 DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
   uv run python .github/scripts/deepseek_dynamic_agent.py \
   --mode pr-review --base origin/master
 
-# 3. Run a complex multi-agent objective or multi-model consensus locally
-DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
-  uv run python .github/scripts/deepseek_dynamic_agent.py \
-  --mode multi-agent-task --objective "Design caching improvements for /api/insights"
+# 3. Trigger GitHub Actions manually for any mode
+gh workflow run deepseek-dynamic-workflow.yml -f mode=ask -f objective="Audit OAuth routes"
+gh workflow run deepseek-dynamic-workflow.yml -f mode=autonomous-code -f objective="Add unit test for health endpoint"
 
 # 4. Run any configured DeepSeek / GLM cleaner task
 uv run python .github/scripts/run_deepseek_task.py --list
 DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
   uv run python .github/scripts/run_deepseek_task.py --task cleaner-pass
-
-# 5. Migrate this entire AI workflow pack to another repository
-uv run python .github/scripts/migrate_ai_config.py --target /path/to/other-repo --dry-run
 ```
-
-### D. Triggering on GitHub PRs, Issues & Actions
-
-- **Automatic on every PR:** `DeepSeek v4.1 Agentic Dynamic Workflow`, `OpenCode PR workflow`, `DeepSeek Harness`, `DeepSeek CR`, and `AW: DeepSeek v4.1 PR Review` run automatically.
-- **PR / Issue Comments (maintainers):**
-  - `/swarm review` or `/dynamic-workflow review` — run the 5-phase DeepSeek v4.1 multi-agent review (with peer dialogue) on the real PR head & update sticky comment
-  - `/swarm task <objective>` or `/dynamic-workflow task <objective>` — multi-agent decomposition & peer discussion
-  - `/debate <topic>` or `/swarm debate <topic>` — Architect vs Challenger vs Pragmatist adversarial debate & verdict
-  - `/triage-ci [details]` — diagnose failing CI checks and propose minimal fixes
-  - `/autosolve <objective>` or `/swarm fix <objective>` or `/dynamic-workflow code <objective>` — autonomous multi-agent coding & lint/test verification loop opening a draft PR
-  - `/deepseek-task <task-name> [extra focus]` — run any named task from `.github/deepseek-tasks.yml`
-  - `/oc analyze <focus>` or `/oc fix <task>` — OpenCode CLI variant runner
-  - `@dsh` — DeepSeek Harness review/diagnose
-- **Issue Labels:** Add `aw-code` (`aw-coding.md`) or `aw-orchestrate` (`aw-dynamic-orchestrator.md`) to trigger sandboxed `gh-aw` Copilot BYOK draft PRs.
-- **Manual Workflow Dispatch:**
-  ```bash
-  gh workflow run deepseek-dynamic-workflow.yml -f mode=multi-agent-task -f objective="Audit OAuth routes"
-  gh workflow run deepseek-task.yml -f task=spotify-health-audit
-  ```
 
 ---
 
-## 4. Setting Up Your Own Tasks & Workflows
+## 5. Setting Up Your Own Tasks & Workflows
 
-1. **Add a configured DeepSeek / GLM task:** Append an entry under `tasks:` in [`.github/deepseek-tasks.yml`](.github/deepseek-tasks.yml) with `description`, `model`, `max_tokens`, `paths` (globs; secrets like `.env` and `*.key` are automatically blocked), and `prompt`. Validate with:
-   ```bash
-   uv run python .github/scripts/run_deepseek_task.py --task <your-task> --dry-run
-   ```
-2. **Add a Copilot custom agent or slash prompt:** Create `.github/agents/<name>.agent.md` or `.github/prompts/<name>.prompt.md` with YAML frontmatter (`name`, `description`, `tools`, optional `agent`/`handoffs`), then verify contracts:
+1. **Add a configured DeepSeek / GLM task:** Append an entry under `tasks:` in [`.github/deepseek-tasks.yml`](.github/deepseek-tasks.yml) and verify with `uv run python .github/scripts/run_deepseek_task.py --task <your-task> --dry-run`.
+2. **Add a Copilot custom agent or slash prompt:** Create `.github/agents/<name>.agent.md` or `.github/prompts/<name>.prompt.md` with YAML frontmatter (`name`, `description`, `tools`, optional `agent`/`handoffs`), then run:
    ```bash
    uv run pytest -q tests/test_github_agents_workflows.py tests/test_deepseek_task.py tests/test_deepseek_dynamic_agent.py
    ```
-3. **Modify or add a `gh-aw` agentic workflow:** Edit `.github/workflows/aw-*.md` and recompile its lockfile with `gh aw compile <workflow-name>`.
+3. **Modify a `gh-aw` workflow or imported `.agent.md`:** Always run `gh aw compile` so `.github/workflows/aw-*.lock.yml` hashes stay in sync.
 
 ---
 
-## 5. Further Documentation
+## 6. Further Documentation
 
 - [docs/dataset-and-operations.md](docs/dataset-and-operations.md) — Full dataset inventory, migration commands, deployment topology, and coverage details
 - [docs/running-locally.md](docs/running-locally.md) — Local environment setup and migration flags
