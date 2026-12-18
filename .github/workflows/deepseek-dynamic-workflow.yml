@@ -60,43 +60,93 @@ on:
 permissions: {}
 
 jobs:
-  multi-agent-workflow:
+  route:
     if: >-
       (github.event_name == 'pull_request'
         && !github.event.pull_request.draft
         && github.event.pull_request.user.type != 'Bot')
-      || (github.event_name == 'workflow_dispatch'
-        && inputs.mode != 'autonomous-code')
+      || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'issue_comment'
-        && github.event.comment.user.type != 'Bot'
-        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-        && (contains(github.event.comment.body, '@deepseek')
-            || contains(github.event.comment.body, '@replica')
-            || contains(github.event.comment.body, '/dynamic-workflow')
-            || contains(github.event.comment.body, '@dynamic-workflow')
-            || contains(github.event.comment.body, '/swarm')
-            || contains(github.event.comment.body, '/debate')
-            || contains(github.event.comment.body, '/triage-ci')
-            || contains(github.event.comment.body, '/automated review')
-            || contains(github.event.comment.body, '/automated audit')
-            || contains(github.event.comment.body, '/auto review')
-            || contains(github.event.comment.body, '/auto audit'))
-        && !contains(github.event.comment.body, '@deepseek fix')
-        && !contains(github.event.comment.body, '@deepseek code')
-        && !contains(github.event.comment.body, '@deepseek solve')
-        && !contains(github.event.comment.body, '@deepseek repair')
-        && !contains(github.event.comment.body, '@deepseek implement')
-        && !contains(github.event.comment.body, '/dynamic-workflow code')
-        && !contains(github.event.comment.body, '@dynamic-workflow code')
-        && !contains(github.event.comment.body, '/dynamic-workflow fix')
-        && !contains(github.event.comment.body, '@dynamic-workflow fix')
-        && !contains(github.event.comment.body, '/swarm code')
-        && !contains(github.event.comment.body, '/swarm fix')
-        && !contains(github.event.comment.body, '/autosolve')
-        && !contains(github.event.comment.body, '/autoagent')
-        && !contains(github.event.comment.body, '/auoagent')
-        && !contains(github.event.comment.body, '/auoagemt')
-        && !contains(github.event.comment.body, '/auto-agent'))
+          && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && (contains(github.event.comment.body, '@deepseek')
+              || contains(github.event.comment.body, '@replica')
+              || contains(github.event.comment.body, '/dynamic-workflow')
+              || contains(github.event.comment.body, '@dynamic-workflow')
+              || contains(github.event.comment.body, '/swarm')
+              || contains(github.event.comment.body, '/debate')
+              || contains(github.event.comment.body, '/triage-ci')
+              || contains(github.event.comment.body, '/autoagent')
+              || contains(github.event.comment.body, '/auoagent')
+              || contains(github.event.comment.body, '/auoagemt')
+              || contains(github.event.comment.body, '/auto-agent')
+              || contains(github.event.comment.body, '/autosolve')
+              || contains(github.event.comment.body, '/automated')
+              || contains(github.event.comment.body, '/auto'))
+          && (!contains(github.event.comment.body, '@deepseek-cr')
+              || contains(github.event.comment.body, '@replica')
+              || contains(github.event.comment.body, '/dynamic-workflow')
+              || contains(github.event.comment.body, '@dynamic-workflow')
+              || contains(github.event.comment.body, '/swarm')
+              || contains(github.event.comment.body, '/debate')
+              || contains(github.event.comment.body, '/triage-ci')
+              || contains(github.event.comment.body, '/auto')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      job: ${{ steps.classify.outputs.job }}
+      mode: ${{ steps.classify.outputs.mode }}
+      trigger: ${{ steps.classify.outputs.trigger }}
+    steps:
+      - name: Checkout command parser
+        if: ${{ github.event_name == 'issue_comment' }}
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            .github/scripts/deepseek_dynamic_agent.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Classify workflow route via deepseek_dynamic_agent.py
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode || 'pr-review' }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "job=multi-agent-workflow" >> "$GITHUB_OUTPUT"
+            echo "mode=pr-review" >> "$GITHUB_OUTPUT"
+            echo "trigger=pull_request" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_MODE" = "autonomous-code" ]; then
+              echo "job=autonomous-code" >> "$GITHUB_OUTPUT"
+              echo "mode=auto-solve" >> "$GITHUB_OUTPUT"
+            else
+              echo "job=multi-agent-workflow" >> "$GITHUB_OUTPUT"
+              echo "mode=${INPUT_MODE}" >> "$GITHUB_OUTPUT"
+            fi
+            echo "trigger=workflow_dispatch" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
+            PARSED_JSON="$(python3 .github/scripts/deepseek_dynamic_agent.py --parse-comment "$COMMENT_BODY")"
+            JOB="$(printf '%s' "$PARSED_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("job","none"))')"
+            MODE="$(printf '%s' "$PARSED_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("mode","pr-review"))')"
+            TRIGGER="$(printf '%s' "$PARSED_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("trigger",""))')"
+            echo "job=${JOB}" >> "$GITHUB_OUTPUT"
+            echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+            echo "trigger=${TRIGGER}" >> "$GITHUB_OUTPUT"
+          else
+            echo "job=none" >> "$GITHUB_OUTPUT"
+            echo "mode=pr-review" >> "$GITHUB_OUTPUT"
+            echo "trigger=" >> "$GITHUB_OUTPUT"
+          fi
+
+  multi-agent-workflow:
+    needs: route
+    if: ${{ needs.route.outputs.job == 'multi-agent-workflow' }}
     concurrency:
       group: deepseek-dynamic-workflow-target-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -320,32 +370,8 @@ jobs:
           fi
 
   autonomous-code:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.mode == 'autonomous-code')
-      || (github.event_name == 'issue_comment'
-          && github.event.comment.user.type != 'Bot'
-          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-          && (contains(github.event.comment.body, '/autoagent')
-              || contains(github.event.comment.body, '/auoagent')
-              || contains(github.event.comment.body, '/auoagemt')
-              || contains(github.event.comment.body, '/auto-agent')
-              || contains(github.event.comment.body, '/autosolve')
-              || ((contains(github.event.comment.body, '/automated') || contains(github.event.comment.body, '/auto'))
-                  && !contains(github.event.comment.body, '/automated review')
-                  && !contains(github.event.comment.body, '/automated audit')
-                  && !contains(github.event.comment.body, '/auto review')
-                  && !contains(github.event.comment.body, '/auto audit'))
-              || contains(github.event.comment.body, '@deepseek fix')
-              || contains(github.event.comment.body, '@deepseek code')
-              || contains(github.event.comment.body, '@deepseek solve')
-              || contains(github.event.comment.body, '@deepseek repair')
-              || contains(github.event.comment.body, '@deepseek implement')
-              || contains(github.event.comment.body, '/dynamic-workflow code')
-              || contains(github.event.comment.body, '@dynamic-workflow code')
-              || contains(github.event.comment.body, '/dynamic-workflow fix')
-              || contains(github.event.comment.body, '@dynamic-workflow fix')
-              || contains(github.event.comment.body, '/swarm code')
-              || contains(github.event.comment.body, '/swarm fix')))
+    needs: route
+    if: ${{ needs.route.outputs.job == 'autonomous-code' }}
     concurrency:
       group: deepseek-dynamic-workflow-code-${{ github.event.issue.number || inputs.pr_number || github.run_id }}
       cancel-in-progress: false

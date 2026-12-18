@@ -368,7 +368,7 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
 
     # 1. Explicit autonomous coding commands (including common typo aliases)
     m_auto = re.search(
-        r"(?i)(?:@copilot\s+)?(?P<cmd>/autoagent|/auoagent|/auoagemt|/auto-agent|/autosolve)\b\s*(?P<rest>.*)",
+        r"(?i)(?:@copilot\s+)?(?P<cmd>/autoagent|/auoagent|/auoagemt|/auto-agent|/autosolve)(?![-\w])\s*(?P<rest>.*)",
         body,
         re.S,
     )
@@ -385,7 +385,7 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
 
     # 2. /automated or /auto (or @copilot /auto)
     m_automated = re.search(
-        r"(?i)(?:@copilot\s+)?(?P<cmd>/automated|/auto)\b\s*(?P<rest>.*)",
+        r"(?i)(?:@copilot\s+)?(?P<cmd>/automated|/auto)(?![-\w])\s*(?P<rest>.*)",
         body,
         re.S,
     )
@@ -415,9 +415,9 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
             or "Run automated triage, repair any issues or failing checks, and verify.",
         }
 
-    # 3. Direct @deepseek / @deepseek-v4 / @replica mention
+    # 3. Direct @deepseek / @deepseek-v4 / @replica mention (disjoint from @deepseek-cr)
     m_mention = re.search(
-        r"(?i)(?P<cmd>@deepseek-v4|@deepseek|@replica)\b\s*(?P<rest>.*)",
+        r"(?i)(?P<cmd>@deepseek-v4|@deepseek|@replica)(?![-\w])[:,]?\s*(?P<rest>.*)",
         body,
         re.S,
     )
@@ -456,7 +456,7 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
         }
 
     # 4. /debate & /triage-ci
-    m_debate = re.search(r"(?i)/debate\b\s*(.*)", body, re.S)
+    m_debate = re.search(r"(?i)/debate(?![-\w])\s*(.*)", body, re.S)
     if m_debate:
         return {
             "trigger": "/debate",
@@ -465,7 +465,7 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
             "objective": m_debate.group(1).strip(),
         }
 
-    m_triage = re.search(r"(?i)/triage-ci\b\s*(.*)", body, re.S)
+    m_triage = re.search(r"(?i)/triage-ci(?![-\w])\s*(.*)", body, re.S)
     if m_triage:
         extra = m_triage.group(1).strip()
         return {
@@ -478,14 +478,16 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
 
     # 5. /dynamic-workflow, @dynamic-workflow, /swarm
     m_cmd = re.search(
-        r"(?i)(?P<cmd>/dynamic-workflow|@dynamic-workflow|/swarm)\b\s*([a-z-]+)?\s*(.*)",
+        r"(?i)(?P<cmd>/dynamic-workflow|@dynamic-workflow|/swarm)(?![-\w])\s*(?P<rest>.*)",
         body,
         re.S,
     )
     if m_cmd:
         cmd = m_cmd.group("cmd").lower()
-        token = (m_cmd.group(2) or "").strip().lower()
-        rest = (m_cmd.group(3) or "").strip()
+        rest_full = (m_cmd.group("rest") or "").strip()
+        parts = rest_full.split(None, 1)
+        token = parts[0].lower().strip(".,:;!?") if parts else ""
+        rest = parts[1].strip() if len(parts) > 1 else ""
         if token in _CODE_ACTION_WORDS:
             return {
                 "trigger": f"{cmd} {token}",
@@ -511,12 +513,11 @@ def parse_github_command(comment_body: str) -> dict[str, str]:
                 "mode": mode_map[token],
                 "objective": rest,
             }
-        combined = f"{token} {rest}".strip()
         return {
             "trigger": cmd,
             "job": "multi-agent-workflow",
-            "mode": "multi-agent-task" if combined else "pr-review",
-            "objective": combined,
+            "mode": "multi-agent-task" if rest_full else "pr-review",
+            "objective": rest_full,
         }
 
     return {"trigger": "", "job": "none", "mode": "pr-review", "objective": ""}

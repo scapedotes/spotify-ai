@@ -563,6 +563,18 @@ def test_dynamic_workflow_github_actions_contract() -> None:
 
     job_conc = data["jobs"]["multi-agent-workflow"]["concurrency"]
     assert "github.event_name" not in job_conc["group"]
+    assert "route" in data["jobs"]
+    assert data["jobs"]["multi-agent-workflow"].get("needs") == "route"
+    assert data["jobs"]["autonomous-code"].get("needs") == "route"
+    assert (
+        "needs.route.outputs.job == 'multi-agent-workflow'"
+        in data["jobs"]["multi-agent-workflow"]["if"]
+    )
+    assert (
+        "needs.route.outputs.job == 'autonomous-code'"
+        in data["jobs"]["autonomous-code"]["if"]
+    )
+    assert "@deepseek-cr" in data["jobs"]["route"]["if"]
     assert "pull/${PR_TO_CHECKOUT}/head" in raw
     assert "@deepseek" in raw
     assert "/autoagent" in raw
@@ -615,6 +627,46 @@ def test_parse_github_command_handles_mentions_slash_commands_and_typos() -> Non
 
     r_none = mod.parse_github_command("Just a normal human comment with no trigger.")
     assert r_none["job"] == "none"
+
+
+def test_parse_github_command_disjoint_from_deepseek_cr_and_routes_all_code_words() -> (
+    None
+):
+    mod = _load_dynamic_module()
+
+    # Disjoint from @deepseek-cr and unrelated /auto-* commands
+    for ignored in (
+        "@deepseek-cr review this PR",
+        "@deepseek-cr",
+        "/auto-deploy staging",
+        "/automated-backup run",
+    ):
+        res = mod.parse_github_command(ignored)
+        assert res["job"] == "none", f"Expected job='none' for {ignored!r}, got {res}"
+
+    # Every word in _CODE_ACTION_WORDS routes to autonomous-code across mentions & slash commands
+    for word in sorted(mod._CODE_ACTION_WORDS):
+        for sample in (
+            f"@deepseek {word} the parser edge case",
+            f"@DeepSeek: {word.upper()} the parser edge case",
+            f"@deepseek-v4 {word} the parser edge case",
+            f"@replica {word} the parser edge case",
+            f"/swarm {word} the parser edge case",
+            f"/SWARM {word.upper()} the parser edge case",
+            f"/dynamic-workflow {word} the parser edge case",
+            f"@dynamic-workflow {word} the parser edge case",
+        ):
+            res = mod.parse_github_command(sample)
+            assert res["job"] == "autonomous-code", (
+                f"Expected autonomous-code for {sample!r}, got {res}"
+            )
+            assert res["mode"] == "auto-solve"
+
+    # File paths after /swarm stay intact
+    r_path = mod.parse_github_command("/swarm src/spotify_ai/api/main.py check auth")
+    assert r_path["job"] == "multi-agent-workflow"
+    assert r_path["mode"] == "multi-agent-task"
+    assert r_path["objective"] == "src/spotify_ai/api/main.py check auth"
 
 
 def test_ask_mode_uses_replica_vps_hub_primary_and_renders_github_ui(
