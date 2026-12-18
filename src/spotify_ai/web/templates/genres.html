@@ -128,8 +128,8 @@
   {% endif %}
 </section>
 
-<p class="ui-text-muted" data-testid="genre-roadmap-item">
-  Genre exploration is roadmap item <strong>{{ entry.item }}</strong>; the exclusion
-  count above is <strong>KI-011</strong>, and F-13's second genre source is what shrinks it.
-</p>
+<details class="ui-text-muted" data-testid="genre-roadmap-item" data-feature="{{ entry.item }}">
+  <summary>About this view</summary>
+  <p>Genre exploration ({{ entry.item }}). The exclusion count above lists tracks whose artist has no genre tag yet; adding more genre sources reduces it.</p>
+</details>
 {% endblock %}

@@ -418,7 +418,7 @@
         " — re-consent in Settings to enable this.";
     }
     if (reason === "unknown_action" || reason === "bad_parameters") return payload.detail || "The command was not valid.";
-    if (reason === "read_failed" || reason === "command_failed") return payload.detail || "Spotify did not answer.";
+    if (reason === "read_failed" || reason === "command_failed" || reason === "rate_limited") return payload.detail || "Spotify did not answer.";
     return (REASONS[reason] || payload.detail) || "The player could not be reached.";
   }
 
@@ -565,8 +565,8 @@
       setText(repeat, "Repeat: " + mode);
     }
 
-    if (state && !state.available && state.error) {
-      showReason(state.error);
+    if (state && !state.available && (state.error || state.detail)) {
+      showReason(state.error || state.detail);
     } else if (state && state.available && !state.device) {
       showReason(REASONS.no_device);
     } else {
@@ -774,9 +774,23 @@
       }
       if (result.ok) {
         if (result.etag) lastStateEtag = result.etag;
-        applyState(result.data, "poll");
-        hide($("pd-reason"));
-        if (drawerOpen) refreshDevices();
+        var payload = result.data;
+        if (payload && payload.available === false) {
+          var notice = payload.detail || payload.error || reasonText(payload);
+          var localActive = Boolean(
+            lastState &&
+            (lastState.source === "preview" || isSdkActiveDevice())
+          );
+          if (!localActive) {
+            applyState(payload, "poll");
+          }
+          if (drawerOpen && notice) showReason(notice);
+          log("state unavailable", payload);
+        } else {
+          applyState(payload, "poll");
+          hide($("pd-reason"));
+          if (drawerOpen) refreshDevices();
+        }
       } else {
         lastStateEtag = null;
         var unavailable = { available: false, is_playing: false, controls: [], track: null, device: null };

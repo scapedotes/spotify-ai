@@ -14,17 +14,29 @@
     if (typeof value === "object") return Object.keys(value).sort(function (a, b) { return Number(value[b] || 0) - Number(value[a] || 0); }).slice(0, 3);
     return [String(value)];
   }
+  function topMoods(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+    var ignored = { dominant: true, confidence: true, total: true, count: true, tracks: true, plays: true };
+    return Object.keys(value)
+      .filter(function (key) {
+        if (ignored[key]) return false;
+        var num = Number(value[key]);
+        return isFinite(num) && num > 0;
+      })
+      .sort(function (a, b) { return Number(value[b] || 0) - Number(value[a] || 0); })
+      .slice(0, 3);
+  }
   function render(data) {
     var profile = data.profile || {};
     var forYou = data.forYou || {};
     if (narrativeEl) narrativeEl.textContent = forYou.narrative || profile.narrative || "Discovery learns from your listening, saved songs, audio features and memory.";
     if (metaEl) {
       var chips = [];
-      if (profile.version != null) chips.push(`<span class="discover-taste-chip">Profile v${esc(profile.version)}</span>`);
-      if (profile.confidence != null) chips.push(`<span class="discover-taste-chip">Confidence ${esc(Number(profile.confidence).toFixed(2))}</span>`);
+      if (profile.version != null) chips.push(`<span class="discover-taste-chip">Taste profile</span>`);
+      if (profile.confidence != null) chips.push(`<span class="discover-taste-chip">Confidence ${esc(Math.round(Number(profile.confidence) * 100))}%</span>`);
       var genres = topPairs(profile.genre_affinity).join(" · ");
       if (genres) chips.push(`<span class="discover-taste-chip">Top genres: ${esc(genres)}</span>`);
-      var moods = topPairs(profile.mood_mix).join(" · ");
+      var moods = topMoods(profile.mood_mix).join(" · ");
       if (moods) chips.push(`<span class="discover-taste-chip">Mood: ${esc(moods)}</span>`);
       metaEl.innerHTML = chips.join("");
     }

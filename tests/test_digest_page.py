@@ -145,7 +145,7 @@ class TestTheOwnerCanReadIt:
 
         assert "telegram" in html
         assert "telegram:42" in html
-        assert "delivery: delivered" in html
+        assert "Delivered" in html
         assert "Needs the owner" not in html
 
     def test_an_undelivered_digest_says_so_and_names_the_open_decision(self) -> None:
@@ -293,4 +293,4 @@ class TestTheLiveRoundTrip:
         assert f"{payload['hours']:.1f}" in html
         assert f"{payload['plays']} plays" in html
         assert payload["top_artists"][0]["name"] in html
-        assert "delivery:" in html
+        assert "Delivered" in html or "delivery" in html.lower()

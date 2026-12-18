@@ -96,9 +96,8 @@
     {% endfor %}
   </ul>
   {% endif %}
-  <p class="ui-text-muted">
-    Only tracks the library holds audio features for can seed a list; every row
-    here has them. The ranked screen is roadmap item <strong>E-2</strong>.
+<p class="ui-text-muted" data-feature="E-2">
+    Only tracks with audio features can seed a list; every row here has them.
   </p>
 </section>
 {% endif %}
@@ -112,7 +111,7 @@
   </div>
   <p class="ui-text-muted" data-testid="similar-seed-facts">
     {{ similar.seed.artist_name }} ·
-    {% if similar.seed.has_vibe %}the seed has a 128-d vibe vector, so the vibe term applies{% else %}the seed has no vibe vector, so its list is ranked on the 12-d features alone (roadmap B-10 backfills them){% endif %}
+    {% if similar.seed.has_vibe %}the seed has a sound-vibe profile, so vibe similarity applies{% else %}the seed has no sound-vibe profile yet, so this list is ranked on audio features alone{% endif %}
     · <a href="/track/{{ similar.seed.track_id }}">Open context</a>
   </p>
 </section>

@@ -56,6 +56,7 @@ from spotify_ai.services import (
     playback,
     playlist_creation,
     prompt_playlist,
+    spotify_rate_limit,
     spotify_scopes,
 )
 from spotify_ai.services.playback import ConnectPlaybackClient, PlaybackState
@@ -289,6 +290,36 @@ async def player_state(
         return _conditional_json(request, cached_state[2])
     state = await run_in_threadpool(client.read_state)
     if not state.available:
+        remaining = spotify_rate_limit.is_quota_blocked("read") or 0
+        rate_limited = remaining > 0 or "429" in str(state.error or "")
+        if rate_limited:
+            # A Spotify quota pause is a temporary, expected state — not an
+            # internal error.  Answer 200 with available=false so the player
+            # draws its calm "unavailable" state without a failed-request
+            # console error on every page load.
+            detail = (
+                "Spotify playback is temporarily paused by a rate limit. "
+                "Try again shortly."
+            )
+            payload = {
+                "available": False,
+                "is_playing": False,
+                "progress_ms": 0,
+                "duration_ms": 0,
+                "progress_percent": 0,
+                "shuffle": False,
+                "repeat": "off",
+                "device": None,
+                "devices": [],
+                "track": None,
+                "controls": [],
+                "read_at": datetime.now(UTC).isoformat(),
+                "reason": "rate_limited",
+                "detail": detail,
+                "error": detail,
+                "retry_after_seconds": int(remaining) if remaining else None,
+            }
+            return _conditional_json(request, payload)
         return _error(
             502,
             f"the player state could not be read: {state.error}",

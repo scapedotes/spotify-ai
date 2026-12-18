@@ -367,10 +367,8 @@ def explain(
 
 #: The scope sentence: what the list is, and the one thing it cannot show.
 SCOPE_STATEMENT = (
-    "Fetched from Spotify for the artists this account follows — the only surface "
-    "here whose rows come from a live call, which is why its freshness is stated "
-    "above it. Album art is not rendered: no table in this schema holds an image "
-    "URL."
+    "Fetched from Spotify for the artists this account follows; freshness is "
+    "stated above so you can see how recent this list is."
 )
 
 #: Why a release is withheld from the list (the ``tracks`` dedup, in words).
@@ -487,8 +485,14 @@ def ingest_sentence(
             "each followed artist's newest albums and singles."
         )
     if stale:
+        if last_success_label == "never":
+            return (
+                f"The {label} sync has not completed successfully yet and runs "
+                f"{interval_label}. {overdue_label.capitalize()}, so releases since "
+                "then may be missing from this list."
+            )
         return (
-            f"The {label} ingest last succeeded {last_success_label} and runs "
+            f"The {label} sync last succeeded {last_success_label} and runs "
             f"{interval_label}, so it is {overdue_label} — releases since then may "
             "be missing from this list."
         )

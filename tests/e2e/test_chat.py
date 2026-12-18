@@ -36,7 +36,7 @@ class TestChatPage:
         welcome = page.locator(".chat-welcome")
         expect(welcome).to_be_visible()
         expect(welcome.locator("h2")).to_have_text("Ask about your music")
-        expect(welcome.locator("p")).to_be_visible()
+        expect(welcome.locator(".chat-welcome-copy")).to_be_visible()
 
     def test_suggestion_chips(self, page: Page, server: None) -> None:
         """Suggestion chips for common queries should be present."""
@@ -76,9 +76,9 @@ class TestChatPage:
         page.goto(f"{BASE_URL}/chat", wait_until="domcontentloaded")
         textarea = page.locator("#chat-input")
         placeholder = textarea.get_attribute("placeholder")
-        assert placeholder and "Ask about" in placeholder, (
-            f"Unexpected placeholder: {placeholder!r}"
-        )
+        assert placeholder and (
+            "Ask about" in placeholder or placeholder.startswith("Ask: ")
+        ), f"Unexpected placeholder: {placeholder!r}"
 
     def test_chat_form_exists(self, page: Page, server: None) -> None:
         """The chat form element should be present."""

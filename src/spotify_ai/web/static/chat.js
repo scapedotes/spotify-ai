@@ -3897,7 +3897,9 @@
       // to put them.  Each activation re-asks so two opens differ (the server
       // rotates), but a second in-flight request is pointless.
       if (!messagesEl.querySelector(".chat-welcome")) return Promise.resolve(null);
-      if (state.suggestionsLoading) return Promise.resolve(null);
+      if (state.suggestionsLoading) {
+        return state.suggestionsPromise || Promise.resolve(null);
+      }
       state.suggestionsLoading = true;
       var seq = ++state.suggestionsSeq;
       var surface = root.getAttribute("data-chat-surface") || "page";
@@ -3916,7 +3918,10 @@
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
         "?" +
         params.join("&");
-      return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
+      var request = fetch(url, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
           return response.json();
@@ -3924,6 +3929,7 @@
         .then(function (payload) {
           if (seq !== state.suggestionsSeq) return null;
           state.suggestionsLoading = false;
+          state.suggestionsPromise = null;
           var rendered = renderSuggestions(payload);
           // Deterministic chips land immediately; upgrade them with the LLM
           // pass on open/clear so the welcome is fresh and context-aware.
@@ -3943,6 +3949,7 @@
         .catch(function () {
           if (seq !== state.suggestionsSeq) return null;
           state.suggestionsLoading = false;
+          state.suggestionsPromise = null;
           // Keep the server-rendered set; say why it is generic.
           suggestionsEl.setAttribute("data-suggestions-state", "fallback");
           if (suggestionsNote && !suggestionsNote.textContent) {
@@ -3952,6 +3959,8 @@
           }
           return null;
         });
+      state.suggestionsPromise = request;
+      return request;
     }
 
     /**
@@ -5076,9 +5085,29 @@
         if (!suggestionsEl) return;
         if (messagesEl.querySelector(".chat-welcome")) {
           suggestionsRefresh.disabled = true;
-          loadSuggestions(false, false)
+          var chipSignature = function () {
+            return Array.prototype.map
+              .call(suggestionsEl.querySelectorAll(".suggestion-chip"), function (el) {
+                return (el.textContent || "").trim();
+              })
+              .join("|");
+          };
+          var before = chipSignature();
+          var inFlight =
+            state.suggestionsPromise && typeof state.suggestionsPromise.then === "function"
+              ? state.suggestionsPromise.catch(function () { return null; })
+              : Promise.resolve(null);
+          inFlight
             .then(function () {
-              return loadSuggestions(true, false);
+              return loadSuggestions(false, false);
+            })
+            .then(function () {
+              // A deterministic rotation usually changes the set immediately.
+              // If the pool happens to land on the same chips, ask the LLM
+              // rail for a fresh grounded set instead of leaving the button
+              // looking dead.
+              if (chipSignature() === before) return loadSuggestions(true, false);
+              return null;
             })
             .then(function () {
               suggestionsRefresh.disabled = false;

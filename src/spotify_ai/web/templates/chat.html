@@ -114,8 +114,9 @@
           data-chat-role="settings-toggle"
           aria-expanded="false"
           aria-controls="chat-settings-panel"
+          aria-label="Chat settings"
           title="Chat settings: performance, response style, memory and hindsight"
-        >⚙ Settings</button>
+        ><span class="chat-tool-glyph" aria-hidden="true">⚙</span><span class="chat-tool-label"> Settings</span></button>
         <button
           type="button"
           class="chat-tool-btn chat-clear-btn"
@@ -129,8 +130,9 @@
           id="chat-verbose-btn"
           data-chat-role="verbose-toggle"
           aria-pressed="false"
+          aria-label="Verbose diagnostics"
           title="Verbose: show provider, model, timings and errors for each turn"
-        >Verbose</button>
+        ><span class="chat-tool-label chat-tool-label--full">Verbose</span><span class="chat-tool-label chat-tool-label--compact">Log</span></button>
         <button
           type="button"
           class="chat-tool-btn chat-tool-btn-icon"

@@ -269,8 +269,8 @@
 </section>
 {% endif %}
 
-<p class="discography-provenance" data-discography-item>
-  Roadmap item {{ entry.item }} · <a href="{{ entry.href }}">Artist discography</a> ·
+<p class="discography-provenance" data-discography-item data-feature="{{ entry.item }}">
+  <a href="{{ entry.href }}">Artist discography</a> ·
   <a href="{{ hub_path }}">Back to Discover</a>
 </p>
 {% endif %}

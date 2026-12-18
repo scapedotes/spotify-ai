@@ -17,8 +17,18 @@
 @media (max-width: 768px) {
   .spotify-connect-mobile {
     display: inline-flex;
+    align-self: flex-start;
     margin-bottom: var(--space-sm);
   }
+}
+
+.spotify-connect-mobile[hidden],
+html[data-spotify-connected="true"] .spotify-connect-mobile {
+  display: none !important;
+}
+
+.sidebar-link.is-connected {
+  color: var(--color-accent);
 }
 
 /* ── Buttons (≥44px tap targets) ─────────────────────────────────────── */

@@ -5049,6 +5049,11 @@ body[data-chat-page="true"] .chat-tool-btn.is-active {
 }
 
 body[data-chat-page="true"] #chat-verbose-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chat-tool-label--compact {
   display: none;
 }
 
@@ -5730,6 +5735,14 @@ body[data-chat-page="true"] .chat-composer {
     padding: 0;
   }
 
+  body[data-chat-page="true"] .chat-debug-clear {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   body[data-chat-page="true"] .chat-messages {
     padding: 14px 2px 8px;
     gap: 16px;
@@ -5844,6 +5857,25 @@ body[data-chat-page="true"] .chat-composer {
     background: transparent;
     color: var(--color-text-secondary);
     font-size: var(--font-size-xs);
+    padding-inline: 6px;
+  }
+
+  body[data-chat-page="true"] #chat-settings-btn {
+    min-width: var(--tap-min);
+    padding: 0;
+    justify-content: center;
+  }
+
+  body[data-chat-page="true"] #chat-settings-btn .chat-tool-label {
+    display: none;
+  }
+
+  body[data-chat-page="true"] #chat-verbose-btn .chat-tool-label--full {
+    display: none;
+  }
+
+  body[data-chat-page="true"] #chat-verbose-btn .chat-tool-label--compact {
+    display: inline;
   }
 
   body[data-chat-page="true"] .chat-tool-btn.chat-clear-btn {

@@ -1188,7 +1188,7 @@ class TestTheStaleBanner:
     def test_a_partial_run_names_the_artists_that_failed(self) -> None:
         page = _page(ingest=_ingest(error_count=2))
         body = _flat(client(page=page).get(pages.RELEASES_PATH).text)
-        assert "2 artist(s) failing" in body
+        assert "2 artists failing" in body
 
 
 class TestTheStatesThePageMustNotConfuse:

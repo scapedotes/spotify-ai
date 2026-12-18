@@ -769,6 +769,38 @@ async def _taste_vector(session: Any) -> list[float]:
     return _parse_vector(raw)
 
 
+async def _live_unknown_artist_id(session: Any) -> int | None:
+    """Pick an artist that still has unplayed, featured tracks.
+
+    The live database is a real listening history, so a fixed artist id rots as
+    soon as that artist's catalogue is played out.  Choosing dynamically keeps
+    the E-5 clauses honest without depending on one hard-coded fixture id; when
+    the database no longer has such an artist the tests skip instead of failing
+    on the state of the owner's listening.
+    """
+    row = (
+        await session.execute(
+            text(
+                """
+                SELECT a.id
+                FROM artists a
+                JOIN tracks t ON t.artist_id = a.id
+                JOIN track_features tf ON tf.track_id = t.id
+                WHERE tf.feature_vector_norm IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM listening_history lh WHERE lh.track_id = t.id
+                  )
+                GROUP BY a.id
+                HAVING count(*) >= 3
+                ORDER BY count(*) DESC, a.id ASC
+                LIMIT 1
+                """
+            )
+        )
+    ).first()
+    return int(row[0]) if row is not None else None
+
+
 class TestLiveDatabase:
     """E-5's clauses, measured against the campaign's own 271k plays."""
 
@@ -776,7 +808,10 @@ class TestLiveDatabase:
         """Guards the rest of this class against passing vacuously."""
 
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
-            page = await service.unknown_tracks(FIXTURE_ARTIST_ID)
+            artist_id = await _live_unknown_artist_id(session)
+            if artist_id is None:
+                pytest.skip("no artist with unplayed featured tracks in this database")
+            page = await service.unknown_tracks(artist_id)
             return {"page": page}
 
         result = _live(check)
@@ -790,7 +825,10 @@ class TestLiveDatabase:
         """The acceptance criterion, asserted: every row has zero plays."""
 
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
-            page = await service.unknown_tracks(FIXTURE_ARTIST_ID, limit=MAX_LIMIT)
+            artist_id = await _live_unknown_artist_id(session)
+            if artist_id is None:
+                pytest.skip("no artist with unplayed featured tracks in this database")
+            page = await service.unknown_tracks(artist_id, limit=MAX_LIMIT)
             ids = [row.track_id for row in page.rows]
             return {
                 "ids": ids,
@@ -806,7 +844,10 @@ class TestLiveDatabase:
         self,
     ) -> None:
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
-            page = await service.unknown_tracks(FIXTURE_ARTIST_ID, limit=MAX_LIMIT)
+            artist_id = await _live_unknown_artist_id(session)
+            if artist_id is None:
+                pytest.skip("no artist with unplayed featured tracks in this database")
+            page = await service.unknown_tracks(artist_id, limit=MAX_LIMIT)
             return {"page": page}
 
         result = _live(check)
@@ -821,7 +862,10 @@ class TestLiveDatabase:
         """The ranking recomputed in Python from the raw 12-d vectors."""
 
         async def check(service: AnalyticsService, session: Any) -> dict[str, Any]:
-            page = await service.unknown_tracks(FIXTURE_ARTIST_ID, limit=10)
+            artist_id = await _live_unknown_artist_id(session)
+            if artist_id is None:
+                pytest.skip("no artist with unplayed featured tracks in this database")
+            page = await service.unknown_tracks(artist_id, limit=10)
             ids = [row.track_id for row in page.rows]
             vectors = {
                 int(row[0]): _parse_vector(row[1])
@@ -853,7 +897,14 @@ class TestLiveDatabase:
 
     def test_the_order_is_not_a_popularity_order(self) -> None:
         """Every row has 0 plays, so a popularity order would be a tie."""
-        page = _live(lambda service, session: service.unknown_tracks(FIXTURE_ARTIST_ID))
+
+        async def check(service: AnalyticsService, session: Any) -> Any:
+            artist_id = await _live_unknown_artist_id(session)
+            if artist_id is None:
+                pytest.skip("no artist with unplayed featured tracks in this database")
+            return await service.unknown_tracks(artist_id)
+
+        page = _live(check)
         assert page.rows, page.empty_reason
         # The similarity strictly orders at least part of the list while every
         # row's own play count is zero — popularity has nothing to rank by.

@@ -411,6 +411,13 @@
           window.SpotifyAIDevMode.toggle();
         }
       });
+      document.addEventListener("click", (ev) => {
+        const target = ev.target instanceof Element ? ev.target : null;
+        const toggle = target ? target.closest("[data-dev-mode-toggle]") : null;
+        if (!toggle) return;
+        ev.preventDefault();
+        window.SpotifyAIDevMode.toggle();
+      });
     }
   };
 

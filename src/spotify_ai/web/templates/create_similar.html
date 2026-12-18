@@ -27,16 +27,15 @@
 </header>
 
 {% if stage == "pick" %}
-<section class="ui-card" aria-labelledby="create-similar-pick-heading" data-testid="create-similar-picker">
+<section class="ui-card" aria-labelledby="create-similar-pick-heading" data-testid="create-similar-picker" data-feature="D-3">
   <h2 class="ui-card-title" id="create-similar-pick-heading">Choose a source</h2>
   <p class="ui-text-muted">
-    The item behind this screen is <strong>D-3</strong>: from a playlist or one track, generate a new
-    playlist from the taste model and the vibe vectors. Nothing is created here — the list below
-    the source is a preview, and D-9 owns the write to Spotify.
+    Pick a track or playlist to preview a new playlist built from your taste model and sound profile.
+    Nothing is created here until you save it to Spotify.
   </p>
   <div class="ui-stack ui-stack-gap-xs">
     <a class="ui-btn ui-btn-secondary" data-testid="create-similar-from-track" href="{{ chooser_path }}">Start from one track</a>
-    <span class="ui-text-muted">E-2's seed chooser — its <em>Create playlist</em> button arrives here with the track and mood already chosen.</span>
+    <span class="ui-text-muted">Or start from a similar song and bring its track and mood straight here.</span>
     <a class="ui-btn ui-btn-secondary" data-testid="create-similar-from-playlist" href="/library">Start from a playlist</a>
     <span class="ui-text-muted">Every playlist's own page carries a <em>Create similar</em> link, so the source is the playlist you are looking at.</span>
   </div>
@@ -75,21 +74,19 @@
   </ol>
   {% if plan and plan.rows %}
   <p class="ui-text-muted" data-testid="create-similar-coverage">
-    Vibe vectors cover {{ plan.coverage.with_vectors }} of {{ plan.coverage.tracks }} tracks
-    ({{ plan.coverage.percentage }} %) — roadmap B-10's backfill raises that; a row with no vector is
-    ranked on the 12-d feature distance alone, and says so.
+    Sound-vibe vectors cover {{ plan.coverage.with_vectors }} of {{ plan.coverage.tracks }} tracks
+    ({{ plan.coverage.percentage }} %); rows without one are ranked on audio-feature distance alone and say so.
   </p>
   <p class="ui-text-muted" data-testid="create-similar-taste">
     The taste term carries a weight of {{ plan.taste_weight }} and was read from
-    {% if plan.profile_version is not none %}taste profile version {{ plan.profile_version }}{% else %}no stored profile{% endif %}.
+    {% if plan.profile_version is not none %}your taste profile{% else %}no stored profile{% endif %}.
     {% if plan.profile_note %}{{ plan.profile_note }}{% else %}It is added to the source's own similarity, so a row the model favours moves up by at most that much.{% endif %}
   </p>
   <div class="ui-stack ui-stack-gap-xs" data-testid="create-similar-create">
     <button class="ui-btn ui-btn-primary" type="button" disabled aria-disabled="true"
             data-create-similar-playlist>Create this playlist</button>
     <span class="ui-text-muted" data-testid="create-similar-create-blocked">
-      Writing a playlist to Spotify is roadmap item <strong>D-9</strong>'s job, behind A-11's scope check.
-      This screen is the preview that must precede it — nothing has been created, in the app or on Spotify.
+      Preview only — nothing has been created in the app or on Spotify yet. Saving to Spotify (feature <strong>D-9</strong>) runs from the playlist screen when your account has permission.
     </span>
   </div>
   {% endif %}
@@ -108,11 +105,10 @@
   </div>
   <p class="ui-text-muted" data-testid="create-similar-source-facts">
     {% if plan.source.kind == "playlist" %}
-    {{ plan.source.track_count }} of this playlist's rows could be measured
-    ({{ plan.source.with_features }} with a 12-d feature vector, {{ plan.source.with_vibe }} with a 128-d vibe vector).
+    {{ plan.source.track_count }} tracks could be measured
+    ({{ plan.source.with_features }} with audio features, {{ plan.source.with_vibe }} with sound-vibe profiles).
     {% else %}
-    {{ plan.source.artist_name }} · the seed's own 12-d feature vector is the centroid every row was
-    measured against{% if plan.source.has_vibe %}, and its 128-d vibe vector widens the score{% else %}; it carries no 128-d vibe vector, so the vibe term does not apply to any row{% endif %}.
+    {{ plan.source.artist_name }} · ranked against this track's audio features{% if plan.source.has_vibe %}, with sound-vibe similarity included{% else %}; no sound-vibe profile exists yet, so vibe similarity is not applied{% endif %}.
     {% endif %}
   </p>
   {% if plan.source.truncated %}
@@ -124,7 +120,7 @@
   {% endif %}
   {% if plan.handed_note %}
   <p class="ui-text-muted" data-testid="create-similar-handed">
-    E-2 handed over {{ plan.handed_tracks }} ranked track{{ '' if plan.handed_tracks == 1 else 's' }}.
+    Similar songs handed over {{ plan.handed_tracks }} ranked track{{ '' if plan.handed_tracks == 1 else 's' }}.
     {{ plan.handed_note }}
   </p>
   {% endif %}

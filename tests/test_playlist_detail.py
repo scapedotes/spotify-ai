@@ -394,8 +394,8 @@ class TestTheHeader:
         detail.first_added_at = None
         detail.last_added_at = None
         body = build_client(service=StubPlaylist(detail)).get("/playlist/7").text
-        assert re.search(r'data-testid="playlist-first-added">unknown<', body)
-        assert re.search(r'data-testid="playlist-last-added">unknown<', body)
+        assert re.search(r'data-testid="playlist-first-added">—<', body)
+        assert re.search(r'data-testid="playlist-last-added">—<', body)
 
     def test_the_feature_averages_state_what_they_cover(self) -> None:
         body = build_client().get("/playlist/7").text
@@ -425,7 +425,8 @@ class TestTheTrackList:
         assert 'href="/track/500"' in body
         assert 'href="/track/501"' in body
         assert f'href="https://open.spotify.com/track/{_track_spotify_id(0)}"' in body
-        assert body.count('data-spotify-uri="spotify:track:') == 2
+        # One Save button + one Open-on-Spotify link per row.
+        assert body.count('data-spotify-uri="spotify:track:') == 4
 
     def test_a_row_with_a_synthetic_id_falls_back_to_spotify_search(self) -> None:
         """KI-027: a ``local:`` identity has no page to open, only a search."""

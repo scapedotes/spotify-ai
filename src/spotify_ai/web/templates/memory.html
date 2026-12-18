@@ -230,7 +230,7 @@
             {% endif %}
             {% if ins.sentiment_score is not none %}
             <span class="mem-sep" aria-hidden="true">•</span>
-            <span class="mem-sentiment-badge">Score {{ '%.2f'|format(ins.sentiment_score) }}</span>
+            <span class="mem-sentiment-badge">Sentiment {{ '%.2f'|format(ins.sentiment_score) }}</span>
             {% endif %}
           </div>
           <div class="mem-drawer" id="mem-drawer-{{ ins.id }}" hidden>
@@ -561,20 +561,27 @@
   }
 
   function confidenceText(value) {
-    return (value === null || value === undefined) ? 'confidence unknown' : Number(value).toFixed(2) + ' conf';
+    return (value === null || value === undefined) ? 'Confidence unknown' : Math.round(Number(value) * 100) + '% confidence';
   }
 
   // Where the memory came from.  A retired row says when, because "retired" is
   // the one state that changes what the app will do with the row.
   function provenanceHtml(m) {
     const bits = [];
-    if (m.session_id) bits.push('from session ' + Mem.esc(String(m.session_id).substring(0, 14)));
+    const session = m.session_id ? String(m.session_id) : '';
+    const internalSession =
+      session === 'global' ||
+      session === 'default' ||
+      session.indexOf('default-') === 0;
+    if (session && !internalSession) {
+      bits.push('session ' + Mem.esc(session.substring(0, 14)));
+    }
     if (m.retired_at) {
       bits.push('retired ' + Mem.abs(m.retired_at));
     } else if (m.last_recalled_at) {
       bits.push('last recalled ' + Mem.rel(m.last_recalled_at));
     } else {
-      bits.push('never recalled');
+      bits.push('not recalled yet');
     }
     return bits.join(' · ');
   }
@@ -714,7 +721,7 @@
       m.created_at ? '<time class="mem-ago" datetime="' + Mem.esc(m.created_at) + '" title="' + Mem.esc(Mem.abs(m.created_at)) + '">' + Mem.esc(Mem.ago(m.created_at)) + '</time>' : '',
       '<span class="mem-sep" aria-hidden="true">•</span><span class="mem-conf">' + Mem.esc(confidenceText(conf)) + '</span>',
       (m.sentiment_score !== null && m.sentiment_score !== undefined)
-        ? '<span class="mem-sep" aria-hidden="true">•</span><span class="mem-sentiment-badge">Score ' + Number(m.sentiment_score).toFixed(2) + '</span>'
+        ? '<span class="mem-sep" aria-hidden="true">•</span><span class="mem-sentiment-badge">Sentiment ' + Number(m.sentiment_score).toFixed(2) + '</span>'
         : '',
       '</div>',
       '<p class="mem-prov">' + provenanceHtml(m) + '</p>',

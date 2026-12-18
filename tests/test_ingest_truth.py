@@ -477,6 +477,6 @@ def test_mood_rail_renders_four_chips_disabled_until_the_player_answers():
     html = env.get_template("partials/_mood_queue_rail.html").render()
     for label in ("Late night", "Focus", "Commute", "Gym"):
         assert f">{label}</button>" in html
-    assert html.count("player API not ready") >= 4
+    assert html.count("Connect Spotify to queue a mood") >= 4
     assert html.count(" disabled") >= 4
     assert "/static/js/mood-queue.js" in html
