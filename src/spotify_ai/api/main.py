@@ -20,6 +20,9 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from spotify_ai.api.security import AuthRateLimitMiddleware
 from spotify_ai.api.session import SessionAuthMiddleware
@@ -59,6 +62,71 @@ from spotify_ai.web.setlist_routes import router as setlist_router
 #: uvicorn does not bind its socket until the lifespan yields — so without a bound
 #: a hanging connection means the app never serves at all.
 STARTUP_DB_PROBE_TIMEOUT = 10.0
+
+#: Responses smaller than this are not worth the CPU of compressing.
+GZIP_MINIMUM_SIZE = 500
+
+#: Paths whose responses are (or may be) ``text/event-stream``.  Compressing a
+#: stream buffers it, so the chat tokens would arrive in one lump at the end.
+_NEVER_COMPRESS_PATHS = ("/api/chat/stream", "/api/chat/query")
+
+#: ``/static/*`` is fingerprint-free but changes only on deploy; an hour keeps
+#: repeat page loads off the network without pinning a stale asset for long.
+STATIC_CACHE_CONTROL = "public, max-age=3600"
+
+
+class SSESafeGZipMiddleware:
+    """Starlette's gzip, with a bypass so server-sent events are never buffered.
+
+    ``GZipMiddleware`` already leaves a ``text/event-stream`` *response* alone;
+    this wrapper additionally skips the chat endpoints by path and any request
+    that asks for an event stream, so a stream is passed through untouched even
+    if a handler forgets to set its content type before the first byte.
+    """
+
+    def __init__(self, app: ASGIApp, minimum_size: int = GZIP_MINIMUM_SIZE) -> None:
+        self.app = app
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        accept = Headers(scope=scope).get("accept", "")
+        if path.startswith(_NEVER_COMPRESS_PATHS) or "text/event-stream" in accept:
+            await self.app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
+
+
+class StaticCacheControlMiddleware:
+    """Add ``Cache-Control: public, max-age=3600`` to ``/static/*`` responses.
+
+    An explicit ``Cache-Control`` set by the handler is never overridden, and
+    only successful (200/304) answers are cached — an error page must not be.
+    """
+
+    def __init__(self, app: ASGIApp, value: str = STATIC_CACHE_CONTROL) -> None:
+        self.app = app
+        self._value = value
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/static/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_cache(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] in (
+                200,
+                304,
+            ):
+                headers = MutableHeaders(scope=message)
+                if "cache-control" not in headers:
+                    headers["Cache-Control"] = self._value
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache)
 
 
 @asynccontextmanager
@@ -333,6 +401,11 @@ def create_app() -> FastAPI:
 
     configure_structured_logging()
     add_request_observability(app)
+
+    # Outermost: compress anything >= 500 bytes for gzip-capable clients (never
+    # an SSE stream) and let browsers cache /static/* for an hour.
+    app.add_middleware(StaticCacheControlMiddleware)
+    app.add_middleware(SSESafeGZipMiddleware)
 
     # ── Static files ──────────────────────────────────────────────────────
     _static_dir = Path(__file__).resolve().parent.parent / "web" / "static"

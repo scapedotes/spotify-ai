@@ -39,7 +39,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -49,7 +49,7 @@ from spotify_ai.api.session import (
     session_spotify_account,
 )
 from spotify_ai.config.settings import Settings
-from spotify_ai.db.models import PkceState, SpotifyToken
+from spotify_ai.db.models import ListeningHistory, PkceState, SpotifyToken
 from spotify_ai.db.session import get_db
 from spotify_ai.services import spotify_connection, spotify_scopes
 from spotify_ai.services.appwrite_broker import AppwriteSpotifyBroker
@@ -1186,6 +1186,17 @@ async def export_playlist_endpoint(
     }
 
 
+async def _count_listening_history(db: AsyncSession) -> int:
+    """``COUNT(*)`` of ``listening_history``; 0 when the database cannot answer."""
+    try:
+        result = await db.execute(select(func.count()).select_from(ListeningHistory))
+        total = result.scalar()
+    except Exception as exc:  # noqa: BLE001 — the status page must still render
+        logger.warning("sync-status could not count listening_history (%s).", exc)
+        return 0
+    return total if isinstance(total, int) else 0
+
+
 @router.get("/sync-status", summary="Get Spotify sync status")
 @router.get("/playlists/sync-status", summary="Get scheduled auto-sync status")
 async def get_playlist_sync_status(
@@ -1202,7 +1213,7 @@ async def get_playlist_sync_status(
 
     return {
         "status": "ok",
-        "total_plays": 0,
+        "total_plays": await _count_listening_history(db),
         "auto_sync_enabled": True,
         "sync_frequency": "daily",
         "has_token": has_token,
