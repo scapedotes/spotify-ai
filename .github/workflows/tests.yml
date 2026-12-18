@@ -42,8 +42,8 @@ jobs:
     runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       # Not a bare `uv sync`: the suite covers every cloud provider adapter and
       # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
       # import their SDKs (KI-013).  Not `--all-extras` either: that includes
@@ -57,8 +57,8 @@ jobs:
     runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       # Not a bare `uv sync`: the suite covers every cloud provider adapter and
       # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
       # import their SDKs (KI-013).  Not `--all-extras` either: that includes
@@ -91,10 +91,10 @@ jobs:
       # the history for secrets — so a shallow checkout turns those gates red for
       # a defect that is not in the code.  The GitLab job sets GIT_DEPTH: "0" for
       # the same reason, and scripts/ci_gate_contract.py fails if either drifts.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@v7
       # Not a bare `uv sync`: the suite covers every cloud provider adapter and
       # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
       # import their SDKs (KI-013).  Not `--all-extras` either: that includes
@@ -134,7 +134,7 @@ jobs:
             echo
             uv run coverage report --format=markdown || echo '_coverage data unavailable_'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: coverage
@@ -161,8 +161,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       # Not a bare `uv sync`: the suite covers every cloud provider adapter and
       # the sentiment stack, so a bare sync leaves ~115 of its tests unable to
       # import their SDKs (KI-013).  Not `--all-extras` either: that includes
@@ -202,7 +202,7 @@ jobs:
       # `git log -p --all` and looks for credentials in it; the default shallow
       # checkout would reduce that to the last commit and pass while saying
       # nothing about the history the leaked-secret task is about.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # Trivy is pinned by version on purpose (the scan is a security control
@@ -232,7 +232,7 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: image-scan
