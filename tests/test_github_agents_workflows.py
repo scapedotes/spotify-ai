@@ -209,6 +209,25 @@ def test_multi_repo_ops_declares_handoffs() -> None:
     assert isinstance(handoffs, list) and handoffs
 
 
+@pytest.mark.parametrize("path", AGENT_FILES, ids=lambda path: path.name)
+def test_agent_handoff_targets_exist(path: Path) -> None:
+    data = _parse_frontmatter(path)
+    handoffs = data.get("handoffs")
+    if not handoffs:
+        return
+    assert isinstance(handoffs, list)
+    known_agents = {
+        _require_non_empty_string(_parse_frontmatter(p), "name", p) for p in AGENT_FILES
+    }
+    for handoff in handoffs:
+        assert isinstance(handoff, dict)
+        target = handoff.get("agent")
+        assert isinstance(target, str) and target.strip()
+        assert target in known_agents, (
+            f"{path}: handoff target {target!r} is not defined in .github/agents/"
+        )
+
+
 @pytest.mark.parametrize("path", PROMPT_FILES, ids=lambda path: path.name)
 def test_prompt_frontmatter_valid(path: Path) -> None:
     data = _parse_frontmatter(path)
