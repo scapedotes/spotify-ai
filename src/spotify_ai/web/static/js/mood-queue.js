@@ -1,11 +1,10 @@
 /* S5 · mood-queue chips on Discover.
  *
  * The rail is honest by construction: every chip starts disabled with the
- * tooltip "player API not ready".  Only a 2xx from GET /api/spotify/player/state
- * enables them — the endpoint is the player rail's (S2), and until it exists a
- * press would have nowhere to go.  Nothing here fabricates a queue, a track or
- * a success: a non-2xx leaves the chips disabled and says which status came
- * back; a press reports the player's own answer (or its own HTTP failure).
+ * tooltip "Connect Spotify to queue a mood".  Only a 2xx from
+ * GET /api/spotify/player/state enables them.  Nothing here fabricates a queue,
+ * a track or a success: a non-2xx leaves the chips disabled and says queueing
+ * is unavailable; a press reports the player's own answer (or its failure).
  */
 (function () {
   "use strict";
@@ -32,9 +31,9 @@
     var toast = rail.querySelector("[data-testid='mood-queue-toast']");
     var toastTimer = null;
 
-    function say(message, kind) {
+    function say(message, kind, showToast) {
       if (status) status.textContent = message;
-      if (!toast) return;
+      if (showToast === false || !toast) return;
       toast.textContent = message;
       toast.hidden = false;
       toast.classList.remove("toast-success", "toast-error", "toast-info");
@@ -48,7 +47,7 @@
     function setEnabled(enabled) {
       chips.forEach(function (chip) {
         chip.disabled = !enabled;
-        chip.title = enabled ? "Queue this mood" : "player API not ready";
+        chip.title = enabled ? "Queue this mood" : "Connect Spotify to queue a mood";
       });
     }
 
@@ -90,7 +89,7 @@
             var tracks = Array.isArray(plan.tracks) ? plan.tracks : [];
             if (!tracks.length) {
               // The catalogue answered honestly: there is nothing to queue.
-              throw new Error(plan.reason || "no tracks matched");
+              throw new Error("no tracks matched");
             }
             return tracks
               .reduce(function (chain, track) {
@@ -103,10 +102,21 @@
               });
           })
           .then(function (queued) {
-            say("Queued " + queued + " tracks for " + label + ".", "success");
+            say(
+              "Queued " + queued + " track" + (queued === 1 ? "" : "s") +
+                " for " + label + ".",
+              "success"
+            );
           })
           .catch(function (error) {
-            say("Could not queue " + label + ": " + error.message, "error");
+            var message = String(error && error.message ? error.message : "");
+            if (/^HTTP \d+/.test(message)) {
+              say("Could not queue " + label + " — playback is unavailable right now.", "error");
+            } else if (message === "no tracks matched") {
+              say("No matching tracks found for " + label + ".", "error");
+            } else {
+              say("Could not queue " + label + ".", "error");
+            }
           })
           .then(function () {
             setEnabled(true);
@@ -123,11 +133,11 @@
       })
       .then(function () {
         setEnabled(true);
-        say("Pick a mood to queue it.", "info");
+        say("Pick a mood to queue it.", "info", false);
       })
-      .catch(function (error) {
+      .catch(function () {
         setEnabled(false);
-        say("Queueing is unavailable: player API not ready (" + error.message + ")", "error");
+        say("Connect Spotify to queue a mood.", "error", false);
       });
   });
 })();

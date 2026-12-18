@@ -418,7 +418,7 @@
         " — re-consent in Settings to enable this.";
     }
     if (reason === "unknown_action" || reason === "bad_parameters") return payload.detail || "The command was not valid.";
-    if (reason === "read_failed" || reason === "command_failed") return payload.detail || "Spotify did not answer.";
+    if (reason === "read_failed" || reason === "command_failed" || reason === "rate_limited") return payload.detail || "Spotify did not answer.";
     return (REASONS[reason] || payload.detail) || "The player could not be reached.";
   }
 

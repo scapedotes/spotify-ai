@@ -776,14 +776,50 @@
     return thread === "default" ? "" : thread;
   }
 
+  var SURFACE_LABELS = {
+    "/": "Home",
+    "/dashboard": "Home",
+    "/chat": "Chat",
+    "/library": "Library",
+    "/library/liked": "Liked Songs",
+    "/insights": "Insights",
+    "/year-in-review": "Year in Review",
+    "/explore": "Explore",
+    "/visualizer": "Visualizer",
+    "/history": "History",
+    "/time-machine": "Time Machine",
+    "/discover": "Discover",
+    "/discover/similar": "Similar songs",
+    "/discover/discography": "Artist discography",
+    "/discover/genres": "Explore genres",
+    "/discover/unknown": "Discover unknown",
+    "/discover/releases": "Releases",
+    "/recommend": "Recommendations",
+    "/recommend/similar": "Create similar",
+    "/cultural": "Cultural",
+    "/quiz": "Vibe Quiz",
+    "/memory": "Memory",
+    "/compatibility": "Blend",
+    "/system-status": "Status",
+    "/digest": "Weekly digest",
+    "/jobs": "Job history",
+    "/settings": "Settings"
+  };
+
+  function surfaceLabel(path) {
+    if (SURFACE_LABELS[path]) return SURFACE_LABELS[path];
+    if (path.indexOf("/playlist/") === 0) return "Playlist";
+    if (path.indexOf("/track/") === 0) return "Track";
+    if (path.indexOf("/artist/") === 0) return "Artist";
+    return path ? path.replace(/^\//, "") : "page";
+  }
+
   function initSession() {
     var host = one("[data-settings-resume]");
     var store = window.Store;
     if (!store || typeof store.set !== "function") {
       if (host) {
-        host.textContent =
-          "The shell Store did not load, so this page cannot record where you " +
-          "were — and it will not invent an answer.";
+        host.textContent = "Could not read browser storage, so there is no saved place to resume.";
       }
       return;
     }
@@ -803,27 +839,24 @@
 
     if (!previousSurface) {
       host.appendChild(document.createTextNode(
-        "This is the first page the shell has seen in this browser, so there " +
-        "is no earlier surface to point back to."
+        "Nothing to resume yet — browse a few pages and your last page will appear here."
       ));
       return;
     }
 
-    host.appendChild(document.createTextNode(
-      previousSurface === window.location.pathname
-        ? "You reloaded this page. "
-        : "Last surface: "
-    ));
-    if (previousSurface !== window.location.pathname) {
-      var link = el("a", null, previousSurface);
+    if (previousSurface === window.location.pathname) {
+      host.appendChild(document.createTextNode("You're on this page. "));
+    } else {
+      host.appendChild(document.createTextNode("Last page: "));
+      var link = el("a", null, surfaceLabel(previousSurface));
       link.setAttribute("href", previousSurface);
       host.appendChild(link);
       host.appendChild(document.createTextNode(". "));
     }
     host.appendChild(document.createTextNode(
       current
-        ? "Chat thread " + current + " is the one the chat surface will reopen."
-        : "No chat thread was recorded, so Chat will start on its default thread."
+        ? "Chat will reopen your last thread."
+        : "Chat will start a new thread."
     ));
   }
 

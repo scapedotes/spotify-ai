@@ -84,8 +84,8 @@
        means for editing.  Owned playlists are where D-9's write-back acts, from
        its own screen — this page makes no write affordance of its own. #}
     <p class="ui-text-muted" data-testid="playlist-writability">
-      {% if playlist.is_owned %}You own this playlist{% if playlist.account %} ({{ playlist.account }}){% endif %}<span data-testid="playlist-writable-flag"> — writable</span> through the write-back screen whenever the token carries the <code>playlist-modify</code> scopes; when it does not, that screen hides its controls and offers the export path instead.
-      {% else %}You follow this playlist — it is curated by someone else, so no write actions are offered.{% endif %}
+      {% if playlist.is_owned %}You own this playlist{% if playlist.account %} ({{ playlist.account }}){% endif %}<span data-testid="playlist-writable-flag"> — writable</span>. Edit it here or write changes back to Spotify; if Spotify reconnection is needed, write actions are hidden and export is offered instead.
+      {% else %}You follow this playlist — it is curated by someone else, so write actions are not offered.{% endif %}
     </p>
   </div>
   <div class="page-header-right">
@@ -128,7 +128,7 @@
       <div class="playlist-meta">
         <div class="playlist-meta-item">
           <span class="playlist-meta-label">Owner</span>
-          <span class="playlist-meta-value" data-testid="playlist-owner">{{ playlist.owner or "unknown" }}{% if playlist.is_owned and playlist.account %} (you){% endif %}</span>
+          <span class="playlist-meta-value" data-testid="playlist-owner">{% if playlist.owner %}{{ playlist.owner }}{% if playlist.is_owned and playlist.account %} (you){% endif %}{% elif playlist.is_owned %}You{% else %}unknown{% endif %}</span>
         </div>
         <div class="playlist-meta-item">
           <span class="playlist-meta-label">Tracks</span>
@@ -136,20 +136,20 @@
         </div>
         <div class="playlist-meta-item">
           <span class="playlist-meta-label">Total duration</span>
-          <span class="playlist-meta-value" data-testid="playlist-total-duration">{{ playlist.total_duration_ms | library_duration or "unknown" }}</span>
+          <span class="playlist-meta-value" data-testid="playlist-total-duration">{{ playlist.total_duration_ms | library_duration or "—" }}</span>
         </div>
         <div class="playlist-meta-item">
           <span class="playlist-meta-label">First added</span>
-          <span class="playlist-meta-value" data-testid="playlist-first-added">{{ playlist.first_added_at.date().isoformat() if playlist.first_added_at else "unknown" }}</span>
+          <span class="playlist-meta-value" data-testid="playlist-first-added">{{ playlist.first_added_at.date().isoformat() if playlist.first_added_at else "—" }}</span>
         </div>
         <div class="playlist-meta-item">
           <span class="playlist-meta-label">Last added</span>
-          <span class="playlist-meta-value" data-testid="playlist-last-added">{{ playlist.last_added_at.date().isoformat() if playlist.last_added_at else "unknown" }}</span>
+          <span class="playlist-meta-value" data-testid="playlist-last-added">{{ playlist.last_added_at.date().isoformat() if playlist.last_added_at else "—" }}</span>
         </div>
         {% if playlist.last_modified %}
         <div class="playlist-meta-item">
           <span class="playlist-meta-label">Last modified</span>
-          <span class="playlist-meta-value">{{ playlist.last_modified.isoformat() }}</span>
+          <span class="playlist-meta-value">{{ playlist.last_modified.strftime('%Y-%m-%d %H:%M UTC') }}</span>
         </div>
         {% endif %}
       </div>

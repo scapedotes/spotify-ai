@@ -183,6 +183,26 @@ class TestTheGatesStateTheirReason:
         assert response.json()["reason"] == "scopes_unmeasured"
         assert response.json()["missing_scopes"] == []
 
+    def test_a_quota_pause_is_a_calm_unavailable_state(
+        self, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A temporary Spotify rate limit is not a 502 console error."""
+        client, fake = client_for(app)
+        fake.read_status = 429
+        monkeypatch.setattr(
+            player_api.spotify_rate_limit,
+            "is_quota_blocked",
+            lambda scope="read": 120.0,
+        )
+        response = client.get(STATE_URL)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["available"] is False
+        assert payload["reason"] == "rate_limited"
+        assert payload["track"] is None
+        assert payload["retry_after_seconds"] == 120
+        assert "rate limit" in payload["detail"].lower()
+
     def test_no_active_device_is_a_409(self, app: FastAPI) -> None:
         client, fake = client_for(
             app,

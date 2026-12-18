@@ -442,15 +442,16 @@ class WeeklyDigestJob:
         runs = int(week["runs"] or 0)
         costed = int(week["costed_runs"] or 0)
         errored = int(week["errored_runs"] or 0)
+        run_noun = "run" if runs == 1 else "runs"
         if costed == 0:
             line = (
-                f"no costed runs this week; {runs} background run(s) recorded, "
+                f"no costed runs this week; {runs} background {run_noun} recorded, "
                 f"none carrying a cost_usd figure (month to date ${month_usd:.4f})"
             )
         else:
             line = (
                 f"background work cost ${week_usd:.4f} this week across {runs} "
-                f"run(s), {costed} of them costed "
+                f"{run_noun}, {costed} of them costed "
                 f"(month to date ${month_usd:.4f})"
             )
         return {

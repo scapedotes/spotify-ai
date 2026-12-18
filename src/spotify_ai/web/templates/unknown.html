@@ -102,10 +102,10 @@
   </div>
 </section>
 
-<p class="unknown-provenance">
-  Discover unknown is roadmap item <strong>{{ entry.item }}</strong> · {{ ranking_rule }} ·
-  <a href="{{ hub_path | default('/discover') }}">Back to Discover</a>
-</p>
+<details class="unknown-provenance ui-text-muted" data-feature="{{ entry.item }}">
+  <summary>How this list is ranked</summary>
+  <p>{{ ranking_rule }} · <a href="{{ hub_path | default('/discover') }}">Back to Discover</a></p>
+</details>
 {% else %}
 
 <section class="dashboard-section" id="unknown-artist" aria-labelledby="unknown-artist-heading"
@@ -164,10 +164,12 @@
 </section>
 {% endif %}
 
-<p class="unknown-provenance">
-  Discover unknown is roadmap item <strong>{{ entry.item }}</strong> · {{ ranking_rule }}
-  {% if tracks and tracks.query %}· read from <code>{{ tracks.query }}</code>{% endif %} ·
-  <a href="{{ surface_path }}">Pick another artist</a>
-</p>
+<details class="unknown-provenance ui-text-muted" data-feature="{{ entry.item }}">
+  <summary>How this list is ranked</summary>
+  <p>{{ ranking_rule }}
+    {% if tracks and tracks.query %}· source: <code>{{ tracks.query }}</code>{% endif %} ·
+    <a href="{{ surface_path }}">Pick another artist</a>
+  </p>
+</details>
 {% endif %}
 {% endblock %}

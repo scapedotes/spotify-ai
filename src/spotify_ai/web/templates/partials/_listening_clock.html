@@ -39,7 +39,7 @@
     <p class="listening-clock-meta"
        data-testid="listening-clock-meta"
        style="font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0;">
-      Peak volume: <strong class="listening-clock-peak-count" style="color: var(--text-primary);">{{ '{:,}'.format(clock.peak_plays) }}</strong> plays at <span class="listening-clock-peak-hour">{{ '%02d:00'|format(peak_h) }}</span>
+      Peak hour: <span class="listening-clock-peak-hour">{{ '%02d:00'|format(peak_h) }}</span> · <strong class="listening-clock-peak-count" style="color: var(--text-primary);">{{ '{:,}'.format(clock.peak_plays) }}</strong> plays
       <span class="listening-clock-tz" data-testid="listening-clock-tz">({{ clock.timezone }})</span>
     </p>
   </div>

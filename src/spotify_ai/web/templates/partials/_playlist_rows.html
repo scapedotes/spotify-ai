@@ -48,7 +48,7 @@
 {% if not playlist.rows %}
 <li class="ui-empty playlist-empty" data-testid="playlist-empty">
   <span class="ui-empty-title">{{ playlist_empty_title if playlist_empty_title is defined else "No tracks to show" }}</span>
-  <span class="ui-text-muted">{{ playlist_empty_message if playlist_empty_message is defined else "This playlist has no tracks the catalogue can resolve, or the page asked for a cursor past the end of the list." }}</span>
+  <span class="ui-text-muted">{{ playlist_empty_message if playlist_empty_message is defined else "No tracks in this playlist match the catalogue yet." }}</span>
 </li>
 {% endif %}
 <li class="playlist-more" id="playlist-more">

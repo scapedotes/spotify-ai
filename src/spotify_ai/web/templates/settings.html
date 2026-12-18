@@ -68,8 +68,7 @@
 <p class="settings-resume" data-testid="settings-resume" aria-live="polite">
   <span class="settings-resume-label">Where you left off</span>
   <span class="settings-resume-body" data-settings-resume>
-    The shell has not recorded a surface yet — this is the first page it has
-    seen in this browser.
+    Nothing to resume yet — browse a few pages and your last page will appear here.
   </span>
 </p>
 
@@ -79,11 +78,9 @@
     <div class="settings-section-head">
       <h3 class="card-title">Language model rails</h3>
       <p class="settings-section-lede">
-        The three rails the chat surface can talk to. <strong>Test</strong> asks
-        the rail for its model list right now; <strong>Use</strong> makes it the
-        rail the next chat turn goes out on. Nothing is probed on page load, so
-        every rail starts out <em>not checked</em> — a state this page states
-        rather than guesses at.
+        Choose which model provider chat uses. <strong>Test</strong> checks a
+        provider now; <strong>Use</strong> makes it active for the next chat turn.
+        Nothing is checked until you press Test.
       </p>
     </div>
     <button class="ui-btn ui-btn-secondary" type="button"
@@ -104,9 +101,8 @@
     <div class="settings-picker" data-testid="settings-picker">
       <h3 class="settings-subtitle">Provider and model</h3>
       <p class="settings-section-lede">
-        Any provider in the registry, not just the three rails above. Changing
-        the provider applies that provider's default model; changing the model
-        applies the model in the box.
+        Pick any configured provider and model. Changing the provider selects its
+        default model; changing the model uses the model shown.
       </p>
       <div class="settings-picker-grid">
         <div class="ui-field">
@@ -196,10 +192,8 @@
     <div class="settings-section-head">
       <h3 class="card-title">Spotify connection</h3>
       <p class="settings-section-lede">
-        Read from the token broker when this page rendered — a measurement of
-        the token that exists right now, not a cached flag. The shell's
-        “Connected — live data” mark above is about the app's link to Spotify
-        data; this is about the token it rests on.
+        Check that your Spotify account is connected, see when the token
+        expires, and reconnect if needed.
       </p>
     </div>
   </div>
@@ -219,8 +213,7 @@
         <div class="settings-account-id">
           <h4 class="settings-subtitle" data-account-name>Reading the connection…</h4>
           <p class="settings-hint" data-account-line>
-            Asking <code>GET /api/spotify/connection</code> for who this token
-            belongs to.
+            Checking your Spotify connection…
           </p>
         </div>
       </div>
@@ -271,11 +264,10 @@
         </button>
       </div>
       <p class="settings-hint" data-account-note>
-        Re-verify asks Spotify <code>/v1/me</code> whether the stored token still
-        works. Re-consent reopens Spotify's consent screen (it is the only way to
-        ask for a scope a token does not carry). Disconnect deletes the stored
-        token for the active account — the app keeps working, the Spotify-backed
-        features stop until you sign in again.
+        Re-verify checks with Spotify that your connection is still valid.
+        Re-consent reopens Spotify to renew access or add permissions. Disconnect
+        removes the stored token for this account; Spotify features stop until
+        you reconnect.
       </p>
       <p class="settings-hint" data-account-error hidden role="alert"></p>
     </div>
@@ -486,17 +478,13 @@
     <div class="settings-scope" data-testid="settings-scope-section">
       <h3 class="settings-subtitle">Scopes on the token</h3>
       <p class="settings-section-lede">
-        Read from <code>GET /api/spotify/me</code> (who the token belongs to)
-        and <code>GET /api/spotify/capabilities</code> (the measured scope
-        report) when this page loads. A scope the token lacks is listed with
-        the feature it belongs to, because “missing scope” and “feature hidden”
-        are the same fact.
+        These are the permissions your Spotify account has granted. A missing
+        permission is listed with the feature it enables.
       </p>
       <div class="settings-scope-body" data-settings-scope-table
            data-testid="settings-scope-table" aria-live="polite">
         <p class="settings-hint" data-settings-scope-note>
-          Not read yet — the table is built from the API's answer, never from
-          this template.
+          Loading permissions…
         </p>
       </div>
       <div class="settings-scope-actions">
@@ -505,10 +493,12 @@
           Re-consent on Spotify
         </a>
         <p class="settings-hint">
-          This is the one route that starts consent again: it goes to the
-          Appwrite broker's consent page, and redirects to the app's own PKCE
-          login (<code>/api/spotify/login</code>) when no broker is configured.
+          Reconnect your Spotify account to renew access or request missing permissions.
         </p>
+        <details class="ui-text-muted">
+          <summary>Technical details</summary>
+          <p>Read from <code>GET /api/spotify/me</code> (account) and <code>GET /api/spotify/capabilities</code> (permissions). Consent uses the Appwrite broker and falls back to <code>/api/spotify/login</code> when no broker is configured.</p>
+        </details>
       </div>
     </div>
   </div>
@@ -520,10 +510,9 @@
     <div class="settings-section-head">
       <h3 class="card-title">Memory &amp; retention</h3>
       <p class="settings-section-lede">
-        These windows are <strong>read-only here</strong>. They are deployment
-        constants — <code>{{ retention.source }}</code> — that the sweeps and
-        the export bucket's lifecycle rule read, so this page shows them and
-        does not pretend to change them. There is no switch for them on purpose.
+        These retention windows are read-only here — fixed by deployment settings
+        and not changeable from this page. There is no switch for them. They apply
+        to chat memories, job history, stored exports and erasure records.
       </p>
     </div>
   </div>
@@ -550,19 +539,21 @@
       </p>
       {% else %}
       <p class="settings-summary" data-testid="memory-counts">
-        The memory totals could not be read
-        {%- if db_offline %} — the database is unreachable{% else %} — the query failed{% endif %};
-        nothing is invented for it here.
+        Memory totals could not be read
+        {%- if db_offline %} — the database is unreachable{% else %} — the query failed{% endif %}.
       </p>
       {% endif %}
     </div>
 
     <p class="settings-hint">
-      To review, edit or retire an individual memory, use
-      <a href="/memory">Memory</a> — retiring one stops it being recalled and
-      keeps it readable, which is a reversible act this page cannot perform for
-      you.
+      To review, edit, retire or delete a memory, open
+      <a href="/memory">Memory</a>. Retiring a memory stops it from being recalled
+      while keeping it readable, and can be reversed.
     </p>
+    <details class="ui-text-muted">
+      <summary>Technical details</summary>
+      <p>Source: <code>{{ retention.source }}</code></p>
+    </details>
   </div>
 </section>
 
@@ -572,10 +563,7 @@
     <div class="settings-section-head">
       <h3 class="card-title">Appearance</h3>
       <p class="settings-section-lede">
-        The same B-7 control the sidebar carries, stated once more where the
-        rest of the settings are. The choice is a plain link — <code>?theme=</code>
-        is what the server resolves before the first paint — and
-        <code>theme.js</code> stores it for later pages.
+        Choose a theme for this device. Auto follows your device's colour scheme.
       </p>
     </div>
   </div>
@@ -619,12 +607,9 @@
     <div class="settings-section-head">
       <h3 class="card-title">Debug &amp; verbose</h3>
       <p class="settings-section-lede">
-        The live debug console records what the shell actually sent and
-        received — fetch and EventSource traffic, the AI intent/SQL events of a
-        chat turn, Spotify player syncs, Hindsight recalls and every failure —
-        in a panel that floats over every page. It is <strong>off by default</strong>
-        and records nothing at all while off; there is no background sampling to
-        switch away from.
+        Record network requests, AI events, Spotify player syncs and memory
+        recalls in a floating debugging panel that survives page changes.
+        It is <strong>off by default</strong> and records nothing while off.
       </p>
     </div>
   </div>
@@ -640,7 +625,6 @@
       <button class="settings-switch" type="button" role="switch"
               aria-checked="false" aria-labelledby="settings-devmode-label"
               data-dev-mode-toggle data-testid="settings-devmode-switch"
-              onclick="window.SpotifyAIDevMode && window.SpotifyAIDevMode.toggle()"
               data-state="off">
         <span class="settings-switch-track" aria-hidden="true">
           <span class="settings-switch-thumb"></span>
@@ -653,15 +637,13 @@
       <div class="settings-switch-copy">
         <p class="settings-switch-label" id="settings-debug-label">Live debug console</p>
         <p class="settings-hint">
-          The same switch as the header's bug button: both faces read one value
-          (<code>debugEnabled</code>) from the shell's Store, so they cannot
-          disagree.
+          Same switch as the debug button in the header — both stay in sync.
         </p>
       </div>
       <button class="settings-switch" type="button" role="switch"
               aria-checked="false" aria-labelledby="settings-debug-label"
               data-settings-debug-enabled data-testid="settings-debug-switch"
-              data-state="off">
+              data-setting-key="debugEnabled" data-state="off">
         <span class="settings-switch-track" aria-hidden="true">
           <span class="settings-switch-thumb"></span>
         </span>
@@ -683,19 +665,14 @@
         </select>
       </div>
       <p class="settings-hint">
-        The tab the console opens on. Switching a tab never discards rows — the
-        panel keeps the newest 400 and drops the oldest. <strong>Pause</strong>
-        in the panel buffers new entries instead of dropping them, and
-        <strong>Clear</strong> starts the log over.
+        The tab the console opens on. Switching tabs keeps the newest 400 entries;
+        <strong>Pause</strong> buffers new entries and <strong>Clear</strong> starts over.
       </p>
     </div>
 
     <p class="settings-hint" data-testid="settings-debug-persistence">
-      The console is mounted outside the page shell, so it survives page
-      changes: open it here, navigate to Chat or Library, and it is still open
-      with its rows intact. Its position and filter are stored as
-      <code>debugPosition</code> and <code>debugFilter</code>. Press
-      <kbd>d</kbd> anywhere to toggle it and <kbd>Esc</kbd> to collapse it.
+      The console survives page changes and remembers its position and filter.
+      Press <kbd>d</kbd> anywhere to toggle it and <kbd>Esc</kbd> to collapse it.
     </p>
     <p class="settings-hint settings-debug-error" data-settings-debug-error
        role="alert" data-testid="settings-debug-error"></p>
@@ -708,9 +685,8 @@
     <div class="settings-section-head">
       <h3 class="card-title">Keyboard shortcuts</h3>
       <p class="settings-section-lede">
-        The player and shell keys that work without a mouse. They are ignored
-        while you are typing in a text field, so a message that contains
-        <kbd>s</kbd> is a message and not a shuffle.
+        Keyboard shortcuts for playback and the debug console. They are ignored
+        while you are typing in a text field.
       </p>
     </div>
   </div>
@@ -751,9 +727,8 @@
       </tbody>
     </table>
     <p class="settings-hint">
-      Player keys act on the mini player only when Spotify reports a device it
-      can control; when it does not, the player says so rather than pretending
-      the key did something.
+      Player shortcuts work when Spotify reports a controllable device; otherwise
+      the player tells you playback is unavailable.
     </p>
   </div>
 </section>

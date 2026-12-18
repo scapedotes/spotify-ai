@@ -26,15 +26,16 @@
 {% block title %}{{ entry.label }} — Spotify AI Analytics{% endblock %}
 
 {% block content %}
-<header class="page-header">
+<header class="page-header" data-feature="{{ entry.item }}">
   <div class="page-header-left">
     <h1 class="page-title">{{ entry.label }}</h1>
     <p class="page-subtitle">{{ entry.summary }}</p>
-    <p class="ui-text-muted" data-testid="releases-scope">
-      {{ scope_statement }} Roadmap item <strong>{{ entry.item }}</strong>.
-    </p>
     <p class="ui-text-muted" data-testid="releases-window-sentence">{{ window_sentence }}</p>
-    <p class="ui-text-muted" data-testid="releases-order">{{ order_words }}</p>
+    <details class="ui-text-muted">
+      <summary>How this list is built</summary>
+      <p data-testid="releases-scope">{{ scope_statement }}</p>
+      <p data-testid="releases-order">{{ order_words }}</p>
+    </details>
   </div>
 </header>
 
@@ -107,7 +108,7 @@
     artists, fetched {{ releases.ingest.fetched }} releases and stored
     {{ releases.ingest.stored_releases }} records
     {%- if releases.ingest.error_count %}, with {{ releases.ingest.error_count }}
-    artist(s) failing (the rest were kept){% endif %}.
+    artist{{ '' if releases.ingest.error_count == 1 else 's' }} failing (the rest were kept){% endif %}.
     {%- endif %}
   </p>
   {% endif %}

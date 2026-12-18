@@ -57,15 +57,14 @@
   </dl>
 
   <p class="settings-hint">
-    The token lives in the app's token broker — this app has no Spotify
-    sign-in page of its own, so reconnection is a broker-side re-consent. The
-    live probes (owner profile, playback and scope coverage) are on
+    Your Spotify token is stored securely by the app. Use Re-consent below if
+    you need to reconnect or grant more permissions. Live connection checks are on
     <a href="/system-status">Status</a>.
   </p>
 
   {% if spotify.error %}
   <p class="settings-hint" data-testid="spotify-error">
-    The reader's own words: <code>{{ spotify.error }}</code>
+    Connection error: <code>{{ spotify.error }}</code>
   </p>
   {% endif %}
 

@@ -21,6 +21,14 @@ def test_connect_link_present_on_desktop_and_mobile() -> None:
     assert template.count('href="/api/spotify/connect"') == 2
 
 
+def test_connect_links_reflect_connected_state_without_overclaiming() -> None:
+    template = BASE.read_text()
+    assert "/static/js/spotify-link.js" in template
+    partial = (BASE.parent / "partials" / "_connection_status.html").read_text()
+    assert "Connected to Spotify" not in partial
+    assert "Connected" in partial
+
+
 def test_connect_redirects_to_configured_broker(monkeypatch) -> None:
     monkeypatch.delenv("SESSION_SECRET", raising=False)
     monkeypatch.delenv("SESSION_PASSWORD", raising=False)

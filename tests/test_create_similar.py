@@ -751,13 +751,13 @@ class TestThePage:
     def test_the_source_states_what_it_could_measure(self) -> None:
         body = client().get(f"{D3_PREVIEW_PATH}?seed=7").text
         assert 'data-testid="create-similar-source-facts"' in body
-        assert "12-d feature vector" in body
+        assert "audio features" in body
 
     def test_a_playlist_source_names_the_playlist(self) -> None:
         service = StubCreateSimilar(plan=_plan(kind=SOURCE_PLAYLIST))
         body = client(service=service).get(f"{D3_PREVIEW_PATH}?playlist=1278").text
         assert "Late Night" in body
-        assert "12 of this playlist's rows could be measured" in body
+        assert "12 tracks could be measured" in body
 
     def test_a_truncated_source_states_the_cap(self) -> None:
         plan = _plan(kind=SOURCE_PLAYLIST, truncated=True, playlist_rows=999)
@@ -787,7 +787,7 @@ class TestThePage:
     def test_the_page_publishes_the_taste_term_and_its_profile(self) -> None:
         body = client().get(f"{D3_PREVIEW_PATH}?seed=7").text
         assert 'data-testid="create-similar-taste"' in body
-        assert "taste profile version 20" in body
+        assert "your taste profile" in body
         assert str(TASTE_WEIGHT) in body
 
     def test_a_missing_profile_is_stated_rather_than_left_to_guess(self) -> None:

@@ -19,13 +19,12 @@
   </div>
 </header>
 
-<div class="ui-card">
+<div class="ui-card" data-feature="{{ entry.item }}">
   <div class="ui-empty">
     <p class="ui-empty-title">Results are not built yet</p>
     <p>
-      {{ entry.label }} is a named discovery surface. Its ranked results appear
-      here when roadmap item <code>{{ entry.item }}</code> is delivered; what is
-      live today is this entry point and the one-line explanation above.
+      {{ entry.label }} is a discovery view. Ranked results will appear here
+      once this feature is available; for now, this page explains what it does.
     </p>
     <a class="ui-btn ui-btn-secondary" href="{{ hub_path }}">Back to Discover</a>
   </div>

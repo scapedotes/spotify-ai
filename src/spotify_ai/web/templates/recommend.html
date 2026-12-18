@@ -870,8 +870,8 @@
     syncForYouControls(data && data.controls);
 
     if (data && data.profile_version != null && data.confidence != null) {
-      note.textContent = "Profile v" + data.profile_version + " · confidence " +
-        (data.confidence * 100).toFixed(1) + "% · every pick is ranked against it";
+      note.textContent = "Taste profile · " +
+        Math.round(data.confidence * 100) + "% confidence · every pick is ranked against it";
     }
     if (data && data.narration) {
       note.textContent = data.narration;

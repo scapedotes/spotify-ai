@@ -52,7 +52,7 @@
   {% if _state == "error" %}
   {{ surface_state_block("error", "Playback history is unavailable while the database cannot be read.", surface="history", title="Unavailable") }}
   {% else %}
-  {{ surface_state_block("empty", history_empty_message if history_empty_message is defined else "Nothing has been listened to yet, or the page asked for a cursor past the end of the history.", surface="history", title="No plays to show") }}
+  {{ surface_state_block("empty", history_empty_message if history_empty_message is defined else "Nothing has been listened to yet.", surface="history", title="No plays to show") }}
   {% endif %}
 </li>
 {% endif %}

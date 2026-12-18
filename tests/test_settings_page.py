@@ -233,7 +233,12 @@ class TestTheLLMRails:
         assert "not checked yet" in html
         assert "reachable" not in html
 
-    def test_no_selection_means_no_rail_claims_to_be_in_use(self) -> None:
+    def test_no_selection_means_no_rail_claims_to_be_in_use(
+        self, monkeypatch: Any
+    ) -> None:
+        import spotify_ai.ai.runtime_llm as runtime_llm
+
+        monkeypatch.setattr(runtime_llm, "get_selection", lambda settings: None)
         html = _get(_make_app())
         rails = html.split('data-testid="settings-rails"', 1)[1].split("</section>", 1)[
             0

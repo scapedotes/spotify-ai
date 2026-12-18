@@ -49,7 +49,7 @@
   <p class="ui-text-muted" data-testid="mood-dj-length-note">
     The session length is configurable: the picker offers
     {% for choice in length_choices %}{{ choice }}{% if not loop.last %}, {% endif %}{% endfor %}
-    picks and anything typed is clamped to {{ min_length }}–{{ max_length }} (roadmap item E-7).
+    picks and anything typed is clamped to {{ min_length }}–{{ max_length }} characters.
   </p>
   <ul class="ui-stack ui-stack-gap-xs" data-testid="mood-dj-lengths">
     {% for choice in length_choices %}

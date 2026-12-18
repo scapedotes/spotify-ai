@@ -12,7 +12,7 @@
   <div class="page-header-right">
     {% if digest %}
     <span class="ui-badge {% if digest.delivery and digest.delivery.verified %}ui-badge-accent{% else %}ui-badge-warning{% endif %}">
-      delivery: {{ digest.delivery.status if digest.delivery else 'unknown' }}
+      {% if digest.delivery and digest.delivery.verified %}Delivered{% else %}{{ digest.delivery.status|capitalize if digest.delivery else 'No delivery' }}{% endif %}
     </span>
     {% endif %}
   </div>
@@ -48,8 +48,8 @@
     </div>
     <div class="ui-card">
       <span class="ui-text-muted">Produced</span>
-      <div class="stat-value">{{ digest.generated_at[:16] if digest.generated_at else 'unknown' }}</div>
-      <span class="stat-detail">status: {{ digest.status }}</span>
+      <div class="stat-value">{% if digest.generated_at %}{{ digest.generated_at[:10] }} at {{ digest.generated_at[11:16] }} UTC{% else %}unknown{% endif %}</div>
+      <span class="stat-detail">status: {{ digest.status or 'unknown' }}</span>
     </div>
   </div>
 </section>
@@ -109,9 +109,9 @@
       <p>{{ digest.cost.line if digest.cost else 'not computed' }}</p>
       {% if digest.cost %}
       <p class="ui-text-muted">
-        {{ digest.cost.runs }} run(s) this week,
-        {{ digest.cost.costed_runs }} costed,
-        {{ digest.cost.errored_runs }} errored
+        {{ digest.cost.runs }} run{{ '' if digest.cost.runs == 1 else 's' }} this week
+        · {{ digest.cost.costed_runs }} with recorded cost
+        · {{ digest.cost.errored_runs }} error{{ '' if digest.cost.errored_runs == 1 else 's' }}
       </p>
       {% endif %}
     </div>
@@ -124,8 +124,8 @@
     {% if digest.delivery and digest.delivery.verified %}
     <p>
       Delivered via <strong>{{ digest.delivery.channel }}</strong>
-      — receipt <code>{{ digest.delivery.receipt }}</code>
-      at {{ digest.delivery.attempted_at[:19] }}.
+      at {{ digest.delivery.attempted_at[:10] }} {{ digest.delivery.attempted_at[11:16] }} UTC
+      — receipt <code>{{ digest.delivery.receipt }}</code>.
     </p>
     {% elif digest.delivery %}
     <p class="ui-text-secondary">

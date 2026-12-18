@@ -843,6 +843,13 @@
     }
     return [String(value)];
   }
+  function topMoods(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+    return ["happy", "calm", "intense", "melancholy"]
+      .filter(function (key) { return Number(value[key] || 0) > 0; })
+      .sort(function (a, b) { return Number(value[b] || 0) - Number(value[a] || 0); })
+      .slice(0, 3);
+  }
   function render(data) {
     var mem = data.mem || {};
     var memories = Array.isArray(mem.memories) ? mem.memories : Array.isArray(mem.items) ? mem.items : [];
@@ -865,7 +872,7 @@
     var confidence = taste && taste.confidence != null ? Number(taste.confidence).toFixed(2) : "—";
     var samplePlays = taste && taste.sample_plays != null ? String(taste.sample_plays) : "—";
     var genres = topPairs(taste && taste.genre_affinity).join(" · ") || "building with every play";
-    var moods = topPairs(taste && taste.mood_mix).join(" · ") || "not enough mood data yet";
+    var moods = topMoods(taste && taste.mood_mix).join(" · ") || "not enough mood data yet";
     var suggestions = (data.sugg && Array.isArray(data.sugg.suggestions)) ? data.sugg.suggestions : [];
     var chips = suggestions.map(function (s) {
       var q = String((s && s.query) || ""); var label = String((s && s.label) || q);

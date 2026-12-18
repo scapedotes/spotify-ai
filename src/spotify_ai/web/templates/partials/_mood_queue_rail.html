@@ -24,7 +24,7 @@
   <div class="mood-queue-head">
     <h2 class="card-title" id="mood-queue-title">Queue a mood</h2>
     <p class="ui-text-muted mood-queue-status" data-testid="mood-queue-status">
-      Checking the player…
+      Checking your player…
     </p>
   </div>
   <div class="mood-queue-chips" role="group" aria-label="Mood queues">
@@ -34,7 +34,7 @@
             data-label="{{ chip.label }}"
             data-testid="mood-chip-{{ chip.slug }}"
             disabled
-            title="player API not ready">{{ chip.label }}</button>
+            title="Connect Spotify to queue a mood">{{ chip.label }}</button>
     {% endfor %}
   </div>
   <p class="toast mood-queue-toast" role="status" aria-live="polite" hidden
