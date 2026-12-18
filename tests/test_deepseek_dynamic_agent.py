@@ -563,16 +563,176 @@ def test_dynamic_workflow_github_actions_contract() -> None:
 
     job_conc = data["jobs"]["multi-agent-workflow"]["concurrency"]
     assert "github.event_name" not in job_conc["group"]
+    assert "route" in data["jobs"]
+    assert data["jobs"]["multi-agent-workflow"].get("needs") == "route"
+    assert data["jobs"]["autonomous-code"].get("needs") == "route"
+    assert (
+        "needs.route.outputs.job == 'multi-agent-workflow'"
+        in data["jobs"]["multi-agent-workflow"]["if"]
+    )
+    assert (
+        "needs.route.outputs.job == 'autonomous-code'"
+        in data["jobs"]["autonomous-code"]["if"]
+    )
+    assert "@deepseek-cr" in data["jobs"]["route"]["if"]
     assert "pull/${PR_TO_CHECKOUT}/head" in raw
+    assert "@deepseek" in raw
+    assert "/autoagent" in raw
+    assert "/auoagent" in raw
+    assert "/automated" in raw
     assert "/swarm" in raw
     assert "/autosolve" in raw
     assert "/debate" in raw
     assert "/triage-ci" in raw
+    assert "REPLICA_N8N_BASE_URL" in raw
+    assert "REPLICA_WEBHOOK_TOKEN" in raw
+    assert "/reactions" in raw
     assert 'OPENCODE_PROXY_HOST: "127.0.0.1"' in raw
     assert "<!-- deepseek-dynamic-workflow:v1 -->" in raw
     assert "author_association" in raw
     assert "set -euo pipefail" in raw
     assert "ghp_" not in raw
+
+
+def test_parse_github_command_handles_mentions_slash_commands_and_typos() -> None:
+    mod = _load_dynamic_module()
+
+    r_ask = mod.parse_github_command("@deepseek why does /api/chat retry?")
+    assert r_ask["job"] == "multi-agent-workflow"
+    assert r_ask["mode"] == "ask"
+    assert "why does /api/chat retry?" in r_ask["objective"]
+
+    r_fix = mod.parse_github_command("@deepseek fix the stale lockfile issue")
+    assert r_fix["job"] == "autonomous-code"
+    assert r_fix["mode"] == "auto-solve"
+
+    for cmd in (
+        "/autoagent add caching",
+        "/auoagent add caching",
+        "/auoagemt add caching",
+    ):
+        r_auto = mod.parse_github_command(cmd)
+        assert r_auto["job"] == "autonomous-code"
+        assert r_auto["mode"] == "auto-solve"
+        assert r_auto["objective"] == "add caching"
+
+    r_auto_ci = mod.parse_github_command("@copilot /auto")
+    assert r_auto_ci["job"] == "autonomous-code"
+    assert r_auto_ci["mode"] == "auto-solve"
+
+    r_auto_rev = mod.parse_github_command("/automated review focus on oauth")
+    assert r_auto_rev["job"] == "multi-agent-workflow"
+    assert r_auto_rev["mode"] == "pr-review"
+    assert r_auto_rev["objective"] == "focus on oauth"
+
+    r_none = mod.parse_github_command("Just a normal human comment with no trigger.")
+    assert r_none["job"] == "none"
+
+
+def test_parse_github_command_disjoint_from_deepseek_cr_and_routes_all_code_words() -> (
+    None
+):
+    mod = _load_dynamic_module()
+
+    # Disjoint from @deepseek-cr and unrelated /auto-* commands
+    for ignored in (
+        "@deepseek-cr review this PR",
+        "@deepseek-cr",
+        "/auto-deploy staging",
+        "/automated-backup run",
+    ):
+        res = mod.parse_github_command(ignored)
+        assert res["job"] == "none", f"Expected job='none' for {ignored!r}, got {res}"
+
+    # Every word in _CODE_ACTION_WORDS routes to autonomous-code across mentions & slash commands
+    for word in sorted(mod._CODE_ACTION_WORDS):
+        for sample in (
+            f"@deepseek {word} the parser edge case",
+            f"@DeepSeek: {word.upper()} the parser edge case",
+            f"@deepseek-v4 {word} the parser edge case",
+            f"@replica {word} the parser edge case",
+            f"/swarm {word} the parser edge case",
+            f"/SWARM {word.upper()} the parser edge case",
+            f"/dynamic-workflow {word} the parser edge case",
+            f"@dynamic-workflow {word} the parser edge case",
+        ):
+            res = mod.parse_github_command(sample)
+            assert res["job"] == "autonomous-code", (
+                f"Expected autonomous-code for {sample!r}, got {res}"
+            )
+            assert res["mode"] == "auto-solve"
+
+    # File paths after /swarm stay intact
+    r_path = mod.parse_github_command("/swarm src/spotify_ai/api/main.py check auth")
+    assert r_path["job"] == "multi-agent-workflow"
+    assert r_path["mode"] == "multi-agent-task"
+    assert r_path["objective"] == "src/spotify_ai/api/main.py check auth"
+
+
+def test_ask_mode_uses_replica_vps_hub_primary_and_renders_github_ui(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mod = _load_dynamic_module()
+    out_md = tmp_path / "ask.md"
+    out_json = tmp_path / "ask.json"
+
+    monkeypatch.setenv("REPLICA_N8N_BASE_URL", "https://replica-n8n.example")
+    monkeypatch.setenv("REPLICA_WEBHOOK_TOKEN", "test-replica-tok")
+    monkeypatch.setenv("REPLICA_VSCODE_URL", "https://vscode.domenode.cloud")
+    monkeypatch.setenv("REPLICA_PRIMARY_ENABLED", "true")
+
+    fake_hub = {
+        "ok": True,
+        "replica_host": "cloud-server-replica-main (164.37.124.101)",
+        "hindsight_status": "healthy",
+        "model": "deepseek-v4.1-flash",
+        "reply": "The OAuth flow validates state and PKCE verifier cleanly.",
+        "elapsed_ms": 420.5,
+    }
+    with patch.object(mod, "query_replica_vps_hub", return_value=fake_hub) as hub_mock:
+        rc = mod.main(
+            [
+                "--repo-root",
+                str(REPO_ROOT),
+                "--mode",
+                "ask",
+                "--objective",
+                "Explain how OAuth state is checked.",
+                "--paths",
+                "AGENTS.md",
+                "--output",
+                str(out_md),
+                "--json-out",
+                str(out_json),
+            ]
+        )
+
+    assert rc == 0
+    assert hub_mock.called
+    stdout = capsys.readouterr().out
+    assert "Replica VPS" in stdout
+    assert "cloud-server-replica-main" in stdout
+    assert "https://vscode.domenode.cloud" in stdout
+    assert "The OAuth flow validates state and PKCE verifier cleanly." in stdout
+    assert "**Quick commands:**" in stdout
+
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["mode"] == "ask"
+    assert payload["replica_hub"]["ok"] is True
+
+
+def test_query_replica_vps_hub_graceful_when_unconfigured() -> None:
+    mod = _load_dynamic_module()
+    res = mod.query_replica_vps_hub(
+        replica_base_url="",
+        replica_token="",
+        mode="ask",
+        prompt="hello",
+    )
+    assert res["ok"] is False
+    assert "not configured" in res["error"].lower()
 
 
 def test_opencode_swarm_and_ghaw_orchestrator_exist() -> None:

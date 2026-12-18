@@ -41,6 +41,7 @@ EXPECTED_AGENT_FILES = frozenset(
         "cleaner.agent.md",
         "code-reviewer.agent.md",
         "codebase-auditor.agent.md",
+        "deepseek.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
         "my-agent.agent.md",
@@ -56,6 +57,7 @@ NEW_AGENT_FILES = frozenset(
         "cleaner.agent.md",
         "code-reviewer.agent.md",
         "codebase-auditor.agent.md",
+        "deepseek.agent.md",
         "hermes-bridge.agent.md",
         "multi-repo-ops.agent.md",
         "repo-analyst.agent.md",
@@ -69,10 +71,13 @@ EXPECTED_PROMPT_FILES = frozenset(
         "ado-work-item-triage.prompt.md",
         "ado-work-item-update.prompt.md",
         "agent-debate.prompt.md",
+        "autoagent.prompt.md",
+        "automated.prompt.md",
         "autosolve.prompt.md",
         "ci-autofix.prompt.md",
         "cleaner.prompt.md",
         "deepseek-task.prompt.md",
+        "deepseek.prompt.md",
         "dynamic-workflow.prompt.md",
         "model-router-check.prompt.md",
         "permanent-task-actor.prompt.md",
@@ -86,8 +91,11 @@ EXPECTED_PROMPT_FILES = frozenset(
 NEW_PROMPT_FILES = frozenset(
     {
         "agent-debate.prompt.md",
+        "autoagent.prompt.md",
+        "automated.prompt.md",
         "autosolve.prompt.md",
         "ci-autofix.prompt.md",
+        "deepseek.prompt.md",
         "dynamic-workflow.prompt.md",
         "model-router-check.prompt.md",
         "permanent-task-actor.prompt.md",
@@ -452,3 +460,89 @@ def test_opencode_variants_workflow_parses_and_uses_strict_shell() -> None:
                 f"run step {step.get('name')!r} missing 'set -euo pipefail'"
             )
     assert run_count > 0
+
+
+def test_github_issue_and_pr_templates_valid_and_wire_replica_commands() -> None:
+    issue_form = GITHUB_DIR / "ISSUE_TEMPLATE" / "ai-autoagent-task.yml"
+    issue_cfg = GITHUB_DIR / "ISSUE_TEMPLATE" / "config.yml"
+    pr_template = GITHUB_DIR / "PULL_REQUEST_TEMPLATE.md"
+
+    assert issue_form.is_file()
+    assert issue_cfg.is_file()
+    assert pr_template.is_file()
+
+    form_raw = issue_form.read_text(encoding="utf-8")
+    form_data = yaml.safe_load(form_raw)
+    assert isinstance(form_data, dict)
+    assert isinstance(form_data.get("body"), list) and form_data["body"]
+    _assert_no_secrets(form_raw, issue_form)
+    _assert_no_user_paths(form_raw, issue_form)
+    assert (
+        "@deepseek" in form_raw
+        and "/autoagent" in form_raw
+        and "/automated" in form_raw
+    )
+
+    cfg_raw = issue_cfg.read_text(encoding="utf-8")
+    cfg_data = yaml.safe_load(cfg_raw)
+    assert isinstance(cfg_data, dict)
+    links = cfg_data.get("contact_links")
+    assert isinstance(links, list) and len(links) >= 2
+    assert any("vscode.domenode.cloud" in str(item.get("url", "")) for item in links)
+    _assert_no_secrets(cfg_raw, issue_cfg)
+
+    pr_raw = pr_template.read_text(encoding="utf-8")
+    _assert_no_secrets(pr_raw, pr_template)
+    assert "@deepseek" in pr_raw and "/autoagent" in pr_raw and "/automated" in pr_raw
+
+
+def test_gitlab_duo_config_mcp_flows_and_templates_valid() -> None:
+    gitlab_dir = ROOT / ".gitlab"
+    duo_dir = gitlab_dir / "duo"
+    chat_rules = duo_dir / "chat-rules.md"
+    duo_mcp = duo_dir / "mcp.json"
+    agent_cfg = duo_dir / "agent-config.yml"
+    flows_dir = duo_dir / "flows"
+    mr_tpl = gitlab_dir / "merge_request_templates" / "default.md"
+    issue_tpl = gitlab_dir / "issue_templates" / "ai-autoagent-task.md"
+
+    for p in (chat_rules, duo_mcp, agent_cfg, mr_tpl, issue_tpl):
+        assert p.is_file(), f"Missing GitLab Duo asset: {p}"
+        raw = p.read_text(encoding="utf-8")
+        _assert_no_secrets(raw, p)
+        _assert_no_user_paths(raw, p)
+
+    rules_text = chat_rules.read_text(encoding="utf-8")
+    for token in (
+        "@deepseek",
+        "/autoagent",
+        "/automated",
+        "/swarm",
+        "/debate",
+        "hindsight",
+    ):
+        assert token in rules_text
+
+    mcp_data = json.loads(duo_mcp.read_text(encoding="utf-8"))
+    assert isinstance(mcp_data, dict)
+    servers = mcp_data.get("mcpServers")
+    assert isinstance(servers, dict)
+    assert {"dynamic-workflow", "hindsight", "codegraph"}.issubset(servers.keys())
+
+    cfg_data = yaml.safe_load(agent_cfg.read_text(encoding="utf-8"))
+    assert isinstance(cfg_data, dict) and isinstance(cfg_data.get("setup"), list)
+
+    flow_files = sorted(flows_dir.glob("*.yml"))
+    assert {f.name for f in flow_files} >= {
+        "autoagent-swarm.yml",
+        "automated-ci-healer.yml",
+        "deepseek-cross-review.yml",
+    }
+    for flow in flow_files:
+        raw = flow.read_text(encoding="utf-8")
+        _assert_no_secrets(raw, flow)
+        _assert_no_user_paths(raw, flow)
+        parsed = yaml.safe_load(raw)
+        assert (
+            isinstance(parsed, dict) and parsed.get("name") and parsed.get("triggers")
+        )

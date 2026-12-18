@@ -1,0 +1,16 @@
+# GitLab Duo Agent Platform environment configuration
+# Pre-warms Python 3.14, uv, all cloud/AI extras, ruff, and pytest so
+# Duo Agentic Chat, Issue-to-MR, and Pipeline-Fix flows start fast.
+image: python:3.14-slim-bookworm
+
+setup:
+  - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl
+  - pip install --quiet --disable-pip-version-check uv
+  - uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+  - uv run ruff --version
+  - uv run pytest --version
+
+cache:
+  paths:
+    - .uv-cache/
+    - .venv/

@@ -1,0 +1,19 @@
+name: deepseek-cross-review
+title: "Cross-Vendor Duo + @deepseek v4.1 MR Review & Advisor"
+description: >
+  Fast direct @deepseek Q&A and cross-vendor Merge Request review combining
+  GitLab Duo with Replica VPS DeepSeek v4.1 Flash + GLM 5.3 Flash + Hindsight.
+triggers:
+  - "@deepseek"
+  - "@deepseek-v4"
+  - "@replica"
+  - "/deepseek"
+  - "/debate"
+primary_backend:
+  host: cloud-server-replica-main
+  bridge_url: "http://127.0.0.1:4097/opencode/v1"
+  mcp_url: "http://127.0.0.1:4098/mcp"
+  hindsight_url: "http://127.0.0.1:8888/mcp/hermes/"
+cli_runner:
+  command: "uv run python .github/scripts/deepseek_dynamic_agent.py"
+  modes: ["ask", "pr-review", "debate", "consensus", "repo-audit"]

@@ -1,0 +1,54 @@
+name: "🤖 AutoAgent / @deepseek Task"
+description: "Kick off an autonomous DeepSeek v4.1 multi-agent task, PR fix, or @deepseek question powered primarily by the Replica VPS."
+title: "[AI Task] "
+labels: ["automation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Trigger AI Agents Directly from GitHub
+        After creating this issue, comment any of these commands to run the **Replica VPS + DeepSeek v4.1 Multi-Agent Stack**:
+        - **`@deepseek <question>`** — fast direct answer backed by Replica VPS Model Bridge & Hindsight Memory
+        - **`/autoagent <objective>`** — full autonomous Plan → Peer Debate → Code → Test → Draft PR loop
+        - **`/automated`** — hands-free triage, repair, and verification
+        - **`/swarm review`** or **`/debate <topic>`** — 5-phase parallel specialist swarm
+
+        You can also open the workspace directly in **Replica VS Code Web**: https://vscode.domenode.cloud
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Execution Mode
+      description: Choose how the multi-agent workflow should handle this task.
+      options:
+        - "/autoagent — Autonomous Plan -> Debate -> Code -> Verify -> Draft PR"
+        - "/automated — Automated triage, repair & CI verification"
+        - "@deepseek — Fast direct Q&A, diagnosis, or patch suggestion"
+        - "/swarm — 5-phase multi-agent analysis & peer dialogue"
+        - "/debate — Architect vs Challenger vs Pragmatist design debate"
+    validations:
+      required: true
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective & Acceptance Criteria
+      description: Describe what you want built, fixed, or analyzed.
+      placeholder: "Example: Fix failing test X, add regression test, and verify uv run ruff + pytest pass."
+    validations:
+      required: true
+  - type: input
+    id: paths
+    attributes:
+      label: Target Files / Directories (optional)
+      description: Comma-separated paths or globs to focus the specialist swarm.
+      placeholder: "src/spotify_ai/api/, tests/test_chat.py"
+    validations:
+      required: false
+  - type: checkboxes
+    id: rails
+    attributes:
+      label: Execution & Verification Options
+      options:
+        - label: Route primarily through Replica VPS (`cloud-server-replica-main` n8n + Bridge + Hindsight + MCP)
+          required: false
+        - label: Require `uv run ruff format --check && uv run ruff check && uv run pytest` before opening PR
+          required: false
