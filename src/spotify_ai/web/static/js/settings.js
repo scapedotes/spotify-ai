@@ -292,7 +292,10 @@
       })
       .filter(Boolean);
 
+    var lastCurrentId = null;
+    var spyRaf = 0;
     function mark() {
+      spyRaf = 0;
       /* The section whose box covers the reading line — one line below the
          sticky nav — owns the mark.  Straight rectangle arithmetic, so the
          result is the same whether the scroll came from a wheel, a jump or an
@@ -305,17 +308,25 @@
           current = section;
         }
       });
+      var currentId = current ? current.id : null;
+      if (currentId === lastCurrentId) return;
+      lastCurrentId = currentId;
       links.forEach(function (link) {
         link.classList.toggle(
           'is-current',
-          !!current && link.getAttribute('href') === '#' + current.id
+          !!currentId && link.getAttribute('href') === '#' + currentId
         );
       });
     }
 
+    function scheduleMark() {
+      if (spyRaf) return;
+      spyRaf = window.requestAnimationFrame(mark);
+    }
+
     mark();
-    window.addEventListener('scroll', mark, { passive: true });
-    window.addEventListener('resize', mark, { passive: true });
+    window.addEventListener('scroll', scheduleMark, { passive: true });
+    window.addEventListener('resize', scheduleMark, { passive: true });
   }
 
   /* ── wiring ────────────────────────────────────────────────────────── */

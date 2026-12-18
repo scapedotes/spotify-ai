@@ -188,28 +188,21 @@
   color: var(--color-text-muted);
 }
 
-/* The shared dual-action row stays on the track row it acts on, as one
-   horizontally scrollable strip: it never pushes the name/metrics column and it
-   can never be clipped at the card's edge. */
+/* The shared dual-action row stays on the track row it acts on and wraps
+   cleanly inside narrow cards so no action button is ever clipped at the edge. */
 .ranked-item .ui-track-actions {
   display: flex;
-  flex-wrap: nowrap;
-  gap: var(--space-3xs);
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
   margin-block-start: var(--space-2xs);
   max-inline-size: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-
-.ranked-item .ui-track-actions::-webkit-scrollbar {
-  display: none;
+  overflow: visible;
 }
 
 .ranked-item .ui-track-actions .ui-btn {
   flex: 0 0 auto;
   padding-inline: var(--space-xs);
-  font-size: var(--font-size-2xs);
+  font-size: var(--font-size-xs);
   white-space: nowrap;
 }
 

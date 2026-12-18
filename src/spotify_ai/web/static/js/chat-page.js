@@ -147,11 +147,18 @@
     else hideTyping();
   }
 
-  if (messages) {
-    new MutationObserver(function () {
+  var messagesSyncRaf = 0;
+  function scheduleMessagesSync() {
+    if (messagesSyncRaf) return;
+    messagesSyncRaf = window.requestAnimationFrame(function () {
+      messagesSyncRaf = 0;
       stampBubbles();
       syncStreamingState();
-    }).observe(messages, { childList: true, subtree: true });
+    });
+  }
+
+  if (messages) {
+    new MutationObserver(scheduleMessagesSync).observe(messages, { childList: true });
   }
 
   new MutationObserver(syncStreamingState).observe(root, {
@@ -171,10 +178,10 @@
   function syncTabs() {
     var tabs = root.querySelectorAll(".chat-tab");
     Array.prototype.forEach.call(tabs, function (tab) {
-      tab.setAttribute(
-        "aria-pressed",
-        tab.classList.contains("is-active") ? "true" : "false"
-      );
+      var next = tab.classList.contains("is-active") ? "true" : "false";
+      if (tab.getAttribute("aria-pressed") !== next) {
+        tab.setAttribute("aria-pressed", next);
+      }
     });
   }
 
@@ -190,26 +197,56 @@
       var on = activeChip
         ? chip === activeChip
         : Boolean(provider) && chip.getAttribute("data-rail") === provider;
-      chip.setAttribute("aria-pressed", on ? "true" : "false");
+      var pressed = on ? "true" : "false";
+      if (chip.getAttribute("aria-pressed") !== pressed) {
+        chip.setAttribute("aria-pressed", pressed);
+      }
       var dot = chip.querySelector('[data-chat-role="rail-dot"]');
       var state = dot ? dot.getAttribute("data-state") : "unknown";
       var label = chip.querySelector(".chat-rail-label");
       var name = label ? label.textContent.trim() : chip.getAttribute("data-rail");
-      chip.title = name + " — " + (RAIL_STATE_TEXT[state] || state);
+      var nextTitle = name + " — " + (RAIL_STATE_TEXT[state] || state);
+      if (chip.title !== nextTitle) chip.title = nextTitle;
     });
   }
 
-  new MutationObserver(syncTabs).observe(root, {
-    attributes: true,
-    subtree: true,
-    attributeFilter: ["class"],
-    childList: false,
-  });
+  var tabsRaf = 0;
+  function scheduleTabsSync() {
+    if (tabsRaf) return;
+    tabsRaf = window.requestAnimationFrame(function () {
+      tabsRaf = 0;
+      syncTabs();
+    });
+  }
 
-  new MutationObserver(syncRails).observe(root, {
+  var railsRaf = 0;
+  function scheduleRailsSync() {
+    if (railsRaf) return;
+    railsRaf = window.requestAnimationFrame(function () {
+      railsRaf = 0;
+      syncRails();
+    });
+  }
+
+  var tabBar = root.querySelector(".chat-tabs, .chat-tab-bar") || root.querySelector(".chat-header");
+  if (tabBar) {
+    new MutationObserver(scheduleTabsSync).observe(tabBar, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["class"],
+    });
+  }
+
+  if (railbar) {
+    new MutationObserver(scheduleRailsSync).observe(railbar, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["data-state", "class"],
+    });
+  }
+  new MutationObserver(scheduleRailsSync).observe(root, {
     attributes: true,
-    subtree: true,
-    attributeFilter: ["data-state", "class", "data-chat-model"],
+    attributeFilter: ["data-chat-model"],
   });
 
   // The caption says "loading…" until /api/system/llm answers.  If it still
@@ -768,6 +805,7 @@
   }
 
   // Track turns for context usage pill & Hindsight memory citations
+  var lastCtxText = "";
   function updateContextPill() {
     var ctxPill = document.getElementById("chat-ctx-pill");
     if (!ctxPill || !messages) return;
@@ -775,10 +813,14 @@
     var turns = Math.floor(msgNodes.length / 2);
     var estChars = 0;
     Array.prototype.forEach.call(msgNodes, function (el) {
-      estChars += (el.innerText || "").length;
+      estChars += (el.textContent || "").length;
     });
     var pct = msgNodes.length ? Math.min(100, Math.round((estChars / 24000) * 100)) : 0;
-    ctxPill.textContent = "Context: " + pct + "% (" + turns + "t)" + (turns > 8 ? " · Auto-compact" : "");
+    var nextText = "Context: " + pct + "% (" + turns + "t)" + (turns > 8 ? " · Auto-compact" : "");
+    if (nextText !== lastCtxText) {
+      lastCtxText = nextText;
+      ctxPill.textContent = nextText;
+    }
     // Capture any memory pills rendered in assistant bubbles into Live Log
     var pills = messages.querySelectorAll('[data-memory-used-item], .memory-pill-item');
     if (pills.length && pills.length !== liveLogEntries.length) {
@@ -797,8 +839,18 @@
     }
   }
 
+  var ctxPillTimer = 0;
+  function scheduleContextPill() {
+    if (ctxPillTimer) return;
+    ctxPillTimer = window.setTimeout(function () {
+      ctxPillTimer = 0;
+      updateContextPill();
+    }, 250);
+  }
+
   if (messages) {
-    new MutationObserver(updateContextPill).observe(messages, { childList: true, subtree: true });
+    new MutationObserver(scheduleContextPill).observe(messages, { childList: true });
+    updateContextPill();
   }
 })();
 /* 2026-12-15 AI Lab: live Memory / Learning / Prediction / Pipeline dashboard */

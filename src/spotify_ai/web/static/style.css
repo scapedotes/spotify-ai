@@ -182,7 +182,12 @@ button {
   color: var(--text-secondary);
   font-size: 0.95rem;
   font-weight: 500;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
 }
 
 .sidebar-link:hover {
@@ -284,7 +289,12 @@ button {
   height: 36px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
 }
 
 .btn-icon:hover {
@@ -327,7 +337,12 @@ button {
   display: flex;
   align-items: center;
   gap: 14px;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
 }
 
 .stat-card:hover {
@@ -489,7 +504,12 @@ button {
   font-weight: 500;
   color: var(--text-secondary);
   border-radius: 4px;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
 }
 
 .period-btn:hover {
@@ -813,7 +833,12 @@ button {
   background: rgba(29, 185, 84, calc(var(--heat, 0) * 0.7));
   border: 1px solid rgba(255, 255, 255, calc(var(--heat, 0) * 0.08));
   cursor: default;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   min-height: 48px;
 }
 
@@ -984,7 +1009,12 @@ button {
   background: linear-gradient(135deg, rgba(255, 69, 0, 0.12), rgba(255, 165, 0, 0.08));
   border: 1px solid rgba(255, 69, 0, 0.25);
   border-radius: var(--radius);
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
 }
 
 .streak-card:hover {
@@ -1091,7 +1121,12 @@ button {
   color: var(--color-text-inverse);
   background: #1DB954;
   border-radius: 24px;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   text-decoration: none;
   margin-top: 4px;
 }
@@ -1200,7 +1235,12 @@ button {
   border: 1px solid var(--border-color);
   border-radius: 20px;
   color: var(--text-secondary);
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   cursor: pointer;
 }
 
@@ -1739,7 +1779,12 @@ button {
   border-radius: var(--radius);
   background: var(--accent);
   color: var(--color-text-inverse);
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   flex-shrink: 0;
 }
 
@@ -1919,7 +1964,12 @@ button {
   font-weight: 600;
   font-size: 0.95rem;
   border-radius: 24px;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   text-decoration: none;
 }
 
@@ -2409,7 +2459,12 @@ button {
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   white-space: nowrap;
 }
 
@@ -2498,7 +2553,7 @@ button {
   align-items: center;
   gap: 12px;
   padding: 12px 18px;
-  transition: all 0.2s ease;
+  transition: background-color var(--transition), border-color var(--transition), transform var(--transition), opacity var(--transition);
   border-bottom: 1px solid var(--border-color);
   user-select: none;
   cursor: default;
@@ -2614,7 +2669,7 @@ button {
   width: 32px;
   height: 32px;
   border-radius: 6px;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition), color var(--transition), transform var(--transition), opacity var(--transition);
 }
 
 .queue-card-actions .btn-icon:hover {
@@ -2766,7 +2821,12 @@ button {
   border-radius: 6px;
   font-size: 1.4rem;
   color: var(--text-secondary);
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
 }
 
 .modal-close:hover {
@@ -3081,7 +3141,12 @@ button {
   font-weight: 500;
   color: var(--text-secondary);
   border-radius: 4px;
-  transition: all var(--transition);
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    opacity var(--transition);
   cursor: pointer;
   border: none;
   background: none;

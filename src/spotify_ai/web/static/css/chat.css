@@ -221,7 +221,7 @@
   flex-direction: column;
   gap: var(--space-md);
   padding: var(--space-md) 0 var(--space-sm);
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   /* The welcome shrinks a tier at a time when the transcript is short (a
      phone whose shell banner is taking the height), instead of pushing the
      starter chips under the fold.  The tier rules themselves live at the end
@@ -425,13 +425,16 @@
   border-bottom-right-radius: var(--radius-sm);
 }
 
+.chat-msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
 .chat-msg.assistant .chat-msg-content {
   border: var(--hairline) solid var(--glass-border);
-  background: var(--glass-bg);
+  background: var(--color-surface-card);
   color: var(--color-text);
   border-bottom-left-radius: var(--radius-sm);
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
 }
 
 /* Code the engine returns (text/sql blocks) stays inside the bubble and keeps
@@ -2578,7 +2581,7 @@ body[data-chat-page="true"] .chat-memory {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   padding: var(--space-sm) var(--space-sm) calc(var(--tabbar-height, 64px) + var(--space-xl));
 }
 
@@ -5362,6 +5365,20 @@ body[data-chat-page="true"] .ui-chat-action {
   border-radius: 999px;
   color: var(--color-text-muted);
   font-size: 11px;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  body[data-chat-page="true"] .chat-msg .ui-chat-msg-actions {
+    gap: var(--space-2xs);
+    opacity: 0.85;
+  }
+
+  body[data-chat-page="true"] .ui-chat-action {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+    padding: 0 var(--space-sm);
+    font-size: var(--font-size-xs);
+  }
 }
 
 body[data-chat-page="true"] .chat-msg:hover .ui-chat-msg-actions,
