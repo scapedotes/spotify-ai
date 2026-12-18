@@ -1,0 +1,70 @@
+version: 2
+
+# Dependency updates for Spotify AI Analytics.
+#
+# GitHub Actions is billing-blocked on this account (KI-013), but Dependabot
+# runs on GitHub's own infrastructure and does not consume Actions minutes, so
+# these updates keep working without fixing the Actions budget.
+#
+# Manual install: Dependabot vulnerability alerts and automated security fixes
+# were enabled via the repository API on 2026-12-18; this file adds version
+# updates for Python (uv), GitHub Actions and both Dockerfiles.
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(py)"
+    groups:
+      python-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(actions)"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(docker)"
+    groups:
+      docker-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "docker"
+    directory: "/deploy/gcp"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(docker-gcp)"
+    groups:
+      gcp-docker-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
