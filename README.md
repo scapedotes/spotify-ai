@@ -159,9 +159,17 @@ DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
 
 ---
 
-## 7. New Replica VPS (`cloudy`, `164.37.124.45`) — Mobile Copilot + Local Model Stack (2026-12-18)
+## 7. Replica VPS Fleet (`cloudy` + `cloud-server-10763069`) — verified 2026-12-18
 
-The newer one.com Cloud Server `10764095` (`cloudy`, `164.37.124.45`, Tailscale `cloudy.tailb9956.ts.net`) is now the full automation replica for n8n, local LLM tooling, VS Code, T3 Code and Copilot-compatible BYOK. The older `164.37.124.101` (`cloud-server-10763069`) still serves the public domain routes (`spotrecap.com`, `spotrecap.cloud`, `domenode.cloud`, `vscode.domenode.cloud`) because DNS currently points there.
+Two one.com Cloud Server M instances share the workload:
+
+- **`cloud-server-10763069`** (`164.37.124.101`, Tailscale `100.79.12.88`) — **public edge**. Traefik owns `:80/:443` and proxies `spotrecap.com`, `spotrecap.cloud`, `domenode.cloud` and `vscode.domenode.cloud` to the enabled systemd user unit `spotify-ai.service` on `0.0.0.0:8770`. The WSL reverse-SSH relay (`spotrecap-cloud-relay.service`) is stopped and disabled, so production no longer depends on the local WSL machine.
+- **`cloudy`** (`164.37.124.45`, Tailscale `100.74.24.115`, order `10764095`) — **automation replica** for n8n, Hindsight, Hermes, VS Code Web, T3 Code, OpenCode, Copilot Mobile and the Copilot model bridge.
+- **AWS `spotrecap-origin`** (`52.23.169.220`, Amazon Linux 2023) — **warm mirror**; nginx proxies to `https://spotrecap.com`. Legacy broken `:8081` configs are archived under `/etc/nginx/conf.d/backup-origin/`.
+
+`tailscale serve` on `cloudy` binds only `:8446`, `:8447`, `:8452`, `:8458`; port `:443` stays
+free for Dokploy Traefik (binding Tailscale Serve on `:443` makes Traefik exit with
+`address already in use` on reboot).
 
 ### Tailnet endpoints (phone-friendly, no public exposure)
 
@@ -176,12 +184,19 @@ The newer one.com Cloud Server `10764095` (`cloudy`, `164.37.124.45`, Tailscale 
 
 ### Local model stack & defaults
 
-- **Default model:** Hermes Auto / DeepSeek v4.1 Flash (`hermes-auto`, `deepseek-v4.1-flash`) through the local bridge at `http://127.0.0.1:4097`.
+- **Default model:** Hermes Auto / DeepSeek v4.1 Flash (`hermes-auto`, `deepseek-v4.1-flash`) through the local bridge at `http://127.0.0.1:4097` (also on both VPSes; `POST /opencode/v1/chat/completions` verified on local, onecom and cloudy).
 - **Bridge routes:** `/smart/v1` (Hermes auto/fast/deep/review), `/opencode/v1` (DeepSeek v4.1 Flash, GLM 5.3, MiMo 2.6), `/hermes/v1`, `/litellm/v1`, `/9router/v1`, `/azure/v1`.
 - **Copilot Mobile PWA:** `scripts/copilot_mobile/` (stdlib Python proxy + mobile-first single-file UI, voice input via Web Speech, PWA manifest/service worker, model picker for Auto/DeepSeek/Hermes/Fast/Deep/Review). Runs as user systemd service `copilot-mobile.service` on `127.0.0.1:8099`, exposed only via Tailscale Serve.
-- **VS Code:** `~/.vscode-server/data/User/chatLanguageModels.json` registers local BYOK providers (Hermes Smart Router, OpenCode Go, LiteLLM Proxy, 9Router, Azure Foundry Direct, Hermes Agent, Antigravity, Ollama); ACP agents for Hermes, OpenCode, Antigravity and Copilot CLI are configured in `settings.json`; n8n MCP is added to both OpenCode and Copilot MCP configs. VS Code Web serves `~/repos/my-repo` on `127.0.0.1:8444` (Tailscale 8458), without connection token.
-- **n8n:** 28 credentials and 10 active workflows, including `[H] GitHub Repo Inspector`, `[H] Phone Notify (Telegram)`, the Universal Self-Hosted LLM API, multi-model smart router, Copilot PR Maintainer, Hermes Agent Chat, Multi-Agent Swarm, GitHub Agent Hub and Replica Health Monitor. Local model credentials use `hermes-auto` / `deepseek-v4.1-flash`. All workflows use the local bridge or real Hermes tokens; no GitHub Copilot subscription is required.
-- **Spotify domain config:** `~/repos/my-repo/.env` on new-vps has the same 84-key schema as the onecom production host, including `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI=https://spotrecap.com/api/spotify/callback` and Appwrite settings. DNS and public Traefik for `spotrecap.com` / `spotrecap.cloud` remain on `164.37.124.101`; new-vps is ready for cutover after DNS is moved.
+- **VS Code:** `~/.vscode-server/data/User/chatLanguageModels.json` registers local BYOK providers (Hermes Smart Router, OpenCode Go, LiteLLM Proxy, 9Router, Azure Foundry Direct, Hermes Agent, Antigravity, Ollama); ACP agents for Hermes, OpenCode, Antigravity and Copilot CLI are configured in `settings.json`; n8n MCP is added to both OpenCode and Copilot MCP configs. VS Code Web serves `~/repos/my-repo` on `127.0.0.1:8444` (Tailscale 8458), without connection token; local workbench loads with 0 console errors.
+- **n8n:** 28 credentials and 10 active workflows on each node, including `[H] GitHub Repo Inspector`, `[H] Phone Notify (Telegram)`, the Universal Self-Hosted LLM API, multi-model smart router, Copilot PR Maintainer, Hermes Agent Chat, Multi-Agent Swarm, GitHub Agent Hub and Replica Health Monitor. Local model credentials use `hermes-auto` / `deepseek-v4.1-flash`. Both public `/healthz` URLs return 200.
+- **Spotify domain config:** `~/repos/my-repo/.env` on cloudy has the same 84-key schema as the onecom production host, including `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI=https://spotrecap.com/api/spotify/callback` and Appwrite settings. DNS and public Traefik for `spotrecap.com` / `spotrecap.cloud` remain on `164.37.124.101`; cloudy is ready for cutover after DNS is moved.
+
+### Fleet reliability & limits (applied 2026-12-18)
+
+- **Swap:** both one.com VPSes have 12 GB total (`/swapfile` 4 GB + `/swapfile2` 8 GB, persisted in `/etc/fstab`). This prevents the memory-pressure SSH freezes seen before the fix.
+- **Memory limits:** systemd user services are capped (`vscode-web` 1.5G, `opencode-serve` 1.5G, `t3code` 1.2G, `hermes-gateway` 700M, `litellm` 700M, `9router` 400M, `copilot-model-bridge` 768M, `hermes-workflow-mcp` 512M, `copilot-host` 512M, `copilot-mobile` 256M, `tunnel-onecom` 128M). Docker limits are persisted in Dokploy compose and enforced with `docker update`: n8n 1536M / 2560M swap, postgres 512M / 1024M, Hermes 1G / 1.5G, Hindsight 2G–2.5G, Dokploy 512M / 1G.
+- **SSH hardening:** fail2ban sshd jail active, UFW `22/tcp` ALLOW (do not add UFW `limit 22/tcp` — legitimate automation hits the 6-connections/30s rate and gets refused), sshd drop-in `/etc/ssh/sshd_config.d/00-vps-hardening.conf` (`PasswordAuthentication no`, `MaxAuthTries 3`, `LoginGraceTime 20`, `MaxStartups 10:30:60`), and `ssh.service.d/99-oom.conf` (`OOMScoreAdjust=-1000`).
+- **Secrets hygiene:** Hindsight compose files on the VPSes contain inline API keys and n8n encryption keys live in Dokploy `.env`; keep them mode-600 and rotate before sharing the hosts.
 
 Mobile-friendly Android usage:
 1. Install Tailscale on Android, join the tailnet and open any `cloudy.tailb9956.ts.net` URL above.
@@ -189,4 +204,4 @@ Mobile-friendly Android usage:
 3. In VS Code Web choose a local BYOK model in Chat, or use an ACP agent (Hermes / OpenCode / Copilot CLI) from the agent picker. No GitHub Copilot subscription is needed for local models.
 4. Approve T3 Connect once from a device link; then the `cloudy` environment appears in the T3 Code Android app.
 5. n8n webhooks for phone automation: `POST /webhook/ai-chat` (`{"prompt":"...","provider":"auto"}`), `POST /webhook/phone-notify` (`{"message":"..."}`), `POST /webhook/github-repo-lookup` (`{"repo":"owner/name"}`), `GET /webhook/ai-stack-health`.
-6. Set up 4 GB swap on new-vps was added for stability (`/swapfile`); avoid running recursive `code --extensions-dir ... ext list` CLI commands (VS Code CLI bug observed on 1.151).
+6. Avoid recursive `code --extensions-dir ... ext list` CLI commands (VS Code CLI bug observed on 1.151); swap and memory limits above keep the stack responsive.
