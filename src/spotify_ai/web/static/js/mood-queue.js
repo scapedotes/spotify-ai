@@ -131,7 +131,18 @@
         }
         return response.json();
       })
-      .then(function () {
+      .then(function (payload) {
+        if (payload && payload.available === false) {
+          setEnabled(false);
+          say(
+            payload.detail ||
+              payload.error ||
+              "Spotify playback is temporarily unavailable.",
+            "info",
+            false
+          );
+          return;
+        }
         setEnabled(true);
         say("Pick a mood to queue it.", "info", false);
       })

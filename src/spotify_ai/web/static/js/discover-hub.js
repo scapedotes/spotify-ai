@@ -16,8 +16,13 @@
   }
   function topMoods(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-    return ["happy", "calm", "intense", "melancholy"]
-      .filter(function (key) { return Number(value[key] || 0) > 0; })
+    var ignored = { dominant: true, confidence: true, total: true, count: true, tracks: true, plays: true };
+    return Object.keys(value)
+      .filter(function (key) {
+        if (ignored[key]) return false;
+        var num = Number(value[key]);
+        return isFinite(num) && num > 0;
+      })
       .sort(function (a, b) { return Number(value[b] || 0) - Number(value[a] || 0); })
       .slice(0, 3);
   }

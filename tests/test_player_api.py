@@ -20,6 +20,7 @@ the two halves of F-3/S2 cannot drift into two different fakes.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -189,19 +190,45 @@ class TestTheGatesStateTheirReason:
         """A temporary Spotify rate limit is not a 502 console error."""
         client, fake = client_for(app)
         fake.read_status = 429
+        seen_scopes: list[str] = []
+
+        def _blocked(scope: str = "read") -> float:
+            seen_scopes.append(scope)
+            return 120.0
+
         monkeypatch.setattr(
             player_api.spotify_rate_limit,
             "is_quota_blocked",
-            lambda scope="read": 120.0,
+            _blocked,
         )
         response = client.get(STATE_URL)
         assert response.status_code == 200
         payload = response.json()
+        assert seen_scopes == ["read"]
         assert payload["available"] is False
         assert payload["reason"] == "rate_limited"
         assert payload["track"] is None
         assert payload["retry_after_seconds"] == 120
         assert "rate limit" in payload["detail"].lower()
+        assert payload["error"] == payload["detail"]
+
+    def test_frontend_rate_limit_200_contract_preserves_local_state_and_disables_mood_queue(
+        self,
+    ) -> None:
+        """Regression guard for 200 {available:false, reason:'rate_limited'} polls."""
+        root = Path(__file__).resolve().parent.parent
+        mood_js = (
+            root / "src" / "spotify_ai" / "web" / "static" / "js" / "mood-queue.js"
+        ).read_text(encoding="utf-8")
+        assert "payload.available === false" in mood_js
+        assert "setEnabled(false)" in mood_js
+
+        player_js = (
+            root / "src" / "spotify_ai" / "web" / "static" / "js" / "player.js"
+        ).read_text(encoding="utf-8")
+        assert "payload.available === false" in player_js
+        assert 'lastState.source === "preview" || isSdkActiveDevice()' in player_js
+        assert "state.error || state.detail" in player_js
 
     def test_no_active_device_is_a_409(self, app: FastAPI) -> None:
         client, fake = client_for(
