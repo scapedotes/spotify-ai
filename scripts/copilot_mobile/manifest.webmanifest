@@ -1,7 +1,7 @@
 {
-  "name": "Copilot Mobile · Local AI Hub",
+  "name": "Copilot Mobile · VS Code & Local AI Hub",
   "short_name": "Copilot",
-  "description": "Mobile chat for the Replica VPS local multi-agent LLM bridge (DeepSeek / Hermes / Auto).",
+  "description": "Mobile chat and VS Code/Copilot BYOK launchpad for the Replica VPS local multi-agent LLM bridge.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
@@ -9,5 +9,24 @@
   "theme_color": "#0b1020",
   "icons": [
     {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+  ],
+  "shortcuts": [
+    {
+      "name": "VS Code Web",
+      "short_name": "VS Code",
+      "url": "/?tab=vscode",
+      "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+    },
+    {
+      "name": "New Chat",
+      "short_name": "Chat",
+      "url": "/?new=1",
+      "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+    },
+    {
+      "name": "Open Workspace",
+      "short_name": "Workspace",
+      "url": "https://cloudy.tailb9956.ts.net:8458/?folder=/home/ubuntu/repos/my-repo"
+    }
   ]
 }

@@ -17,12 +17,13 @@
 html,body{height:100%;margin:0}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 header{display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:var(--panel);border-bottom:1px solid var(--border);flex:0 0 auto}
-.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;white-space:nowrap}
-.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
-.brand small{display:block;font-weight:500;color:var(--muted);font-size:10px;line-height:1.1}
-.controls{margin-left:auto;display:flex;align-items:center;gap:6px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;white-space:nowrap;min-width:0;flex:1 1 auto;overflow:hidden}
+.brand>span:last-child{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);flex:0 0 auto}
+.brand small{display:block;font-weight:500;color:var(--muted);font-size:10px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.controls{margin-left:auto;display:flex;align-items:center;gap:6px;flex:0 0 auto}
 select,button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:10px}
-select{padding:7px 9px;font-size:12px;max-width:42vw;height:36px}
+select{padding:7px 9px;font-size:12px;max-width:34vw;height:36px}
 .iconbtn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer;flex:0 0 auto}
 .iconbtn:active{transform:scale(.96)}
 #chat{flex:1 1 auto;overflow-y:auto;padding:14px 12px 18px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
@@ -50,7 +51,32 @@ textarea:focus{border-color:var(--accent)}
 #mic.show{display:inline-flex}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:#111827;color:#fff;padding:9px 14px;border-radius:999px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
 .toast.show{opacity:.95}
-@media (min-width:900px){#chat{padding:20px 18vw}.msg{max-width:75%}.composer{padding-left:18vw;padding-right:18vw}}
+@media (min-width:900px){#chat{padding:20px 18vw}.msg{max-width:75%}.composer{padding-left:18vw;padding-right:18vw}#vscode .hub{padding:24px 18vw}}
+[hidden]{display:none!important}
+.tabbar{flex:0 0 auto;display:flex;gap:6px;background:var(--panel);border-top:1px solid var(--border);padding:6px 10px calc(6px + env(safe-area-inset-bottom))}
+.tabbtn{flex:1;min-height:44px;min-width:44px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.tabbtn.active{background:var(--panel2);border-color:var(--border);color:var(--text)}
+#vscode{flex:1 1 auto;overflow-y:auto;padding:14px 12px 18px}
+#vscode .hub{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+#vscode h1{font-size:21px;margin:0}
+#vscode .lede{margin:0;color:var(--muted);font-size:13px;line-height:1.45}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.card{display:flex;flex-direction:column;gap:5px;min-height:74px;padding:12px 14px;border-radius:14px;border:1px solid var(--border);background:var(--panel);color:var(--text);text-decoration:none}
+.card:active{transform:scale(.99)}
+.card strong{font-size:14px}
+.card span{font-size:12px;color:var(--muted);line-height:1.35}
+.card .go{margin-top:auto;font-size:12px;color:var(--accent);font-weight:600}
+.panel{border:1px solid var(--border);background:var(--panel);border-radius:14px;padding:12px 14px}
+.panel h2{font-size:15px;margin:0 0 6px}
+.panel .guide{margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.4}
+.byok{display:flex;flex-direction:column;gap:8px}
+.byok-item{border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--panel2)}
+.byok-item .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.byok-item strong{font-size:13px}
+.byok-item .vendor{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.byok-item .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.byok-item .chip2{font-size:11px;border:1px solid var(--border);border-radius:999px;padding:3px 7px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
+.muted{color:var(--muted);font-size:12px;margin:0}
 </style>
 </head>
 <body>
@@ -62,11 +88,73 @@ textarea:focus{border-color:var(--accent)}
   </div>
 </header>
 <main id="chat" aria-live="polite"></main>
+<section id="vscode" hidden aria-label="VS Code and Copilot hub">
+  <div class="hub">
+    <h1>VS Code + Copilot</h1>
+    <p class="lede">Open the full native Copilot + BYOK workspace, or jump straight to a repo on your Replica VPS tailnet.</p>
+    <div class="cards" id="linkCards">
+      <a class="card" data-link="vscode_cloudy" href="https://cloudy.tailb9956.ts.net:8458/" target="_blank" rel="noopener">
+        <strong>VS Code Web · Cloudy</strong>
+        <span>Tailnet-only workspace with native Copilot Chat + BYOK models.</span>
+        <span class="go">Open VS Code Web →</span>
+      </a>
+      <a class="card" data-link="vscode_workspace" href="https://cloudy.tailb9956.ts.net:8458/?folder=/home/ubuntu/repos/my-repo" target="_blank" rel="noopener">
+        <strong>Open Workspace</strong>
+        <span>Jump directly into the my-repo folder on cloudy.</span>
+        <span class="go">Open workspace →</span>
+      </a>
+      <a class="card" data-link="vscode_public" href="https://vscode.domenode.cloud/" target="_blank" rel="noopener">
+        <strong>VS Code Web · Public</strong>
+        <span>Public HTTPS edge (onecom) when Tailscale is unavailable.</span>
+        <span class="go">Open public edge →</span>
+      </a>
+      <a class="card" data-link="t3" href="https://cloudy.tailb9956.ts.net:8446/" target="_blank" rel="noopener">
+        <strong>T3 Code</strong>
+        <span>Cloudy environment for T3 Code Mobile pairing.</span>
+        <span class="go">Open T3 Code →</span>
+      </a>
+      <a class="card" data-link="opencode" href="https://cloudy.tailb9956.ts.net:8447/" target="_blank" rel="noopener">
+        <strong>OpenCode 2.5.1</strong>
+        <span>Agent server and coding session surface on cloudy.</span>
+        <span class="go">Open OpenCode →</span>
+      </a>
+      <a class="card" data-link="n8n_cloudy" href="https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io/" target="_blank" rel="noopener">
+        <strong>n8n Hub · Cloudy</strong>
+        <span>Primary automation engine: GitHub router, fleet watchdog, MCP tools.</span>
+        <span class="go">Open Cloudy n8n →</span>
+      </a>
+      <a class="card" data-link="n8n_onecom" href="https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/" target="_blank" rel="noopener">
+        <strong>n8n Hub · One.com</strong>
+        <span>Secondary failover n8n automation hub on cloud-server-10763069.</span>
+        <span class="go">Open One.com n8n →</span>
+      </a>
+    </div>
+    <div class="panel">
+      <h2>⚡ n8n Quick Automations</h2>
+      <p class="guide">Trigger live webhooks on cloudy n8n directly from your phone.</p>
+      <div class="suggestions" style="justify-content:flex-start;margin-bottom:8px">
+        <button class="chip" id="btnN8nFleet" type="button">🩺 Fleet Status</button>
+        <button class="chip" id="btnN8nHealth" type="button">🧠 AI Stack Health</button>
+        <button class="chip" id="btnN8nRepo" type="button">📦 Inspect Repo</button>
+      </div>
+      <pre id="n8nOut" class="muted" style="white-space:pre-wrap;word-break:break-word;margin:0;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--panel2);font-size:11px">Tap a button to run an n8n webhook…</pre>
+    </div>
+    <div class="panel">
+      <h2>Native BYOK models</h2>
+      <p class="guide">VS Code Web → Copilot Chat → model picker → Manage Models</p>
+      <div id="byokList" class="byok"><p class="muted">Loading providers…</p></div>
+    </div>
+  </div>
+</section>
 <div class="composer">
   <textarea id="input" rows="1" placeholder="Ask Copilot… (DeepSeek / Hermes)" autocomplete="off"></textarea>
   <button id="mic" title="Voice input" aria-label="Voice input">🎙</button>
   <button id="send" title="Send" aria-label="Send">➤</button>
 </div>
+<nav class="tabbar" role="tablist" aria-label="Sections">
+  <button class="tabbtn active" id="tabChat" role="tab" aria-selected="true" aria-controls="chat">💬 Chat</button>
+  <button class="tabbtn" id="tabVscode" role="tab" aria-selected="false" aria-controls="vscode">🧩 VS Code</button>
+</nav>
 <div class="toast" id="toast"></div>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -178,6 +266,92 @@ if(SR){
 // PWA install prompt
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt=e; toast('Install app: menu → Add to Home screen'); });
 if('serviceWorker' in navigator){ window.addEventListener('load', ()=>navigator.serviceWorker.register('/sw.js').catch(()=>{})); }
+async function loadLinks(){
+  try{
+    const r = await fetch('/api/links'); const data = await r.json();
+    if(!data || !data.ok || !data.links) return;
+    document.querySelectorAll('[data-link]').forEach(a => {
+      const key = a.getAttribute('data-link');
+      if(typeof data.links[key] === 'string') a.href = data.links[key];
+    });
+  }catch(e){ /* static fallback hrefs stay in place */ }
+}
+function renderByok(data){
+  const box = $('#byokList'); if(!box) return; box.innerHTML = '';
+  const providers = (data && Array.isArray(data.providers)) ? data.providers : [];
+  if(!providers.length){
+    const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No BYOK providers reported yet.'; box.appendChild(p); return;
+  }
+  for(const provider of providers){
+    const item = document.createElement('div'); item.className = 'byok-item';
+    const top = document.createElement('div'); top.className = 'top';
+    const name = document.createElement('strong'); name.textContent = String(provider.name || 'Provider');
+    const vendor = document.createElement('span'); vendor.className = 'vendor'; vendor.textContent = String(provider.vendor || '');
+    top.appendChild(name); top.appendChild(vendor); item.appendChild(top);
+    const models = Array.isArray(provider.models) ? provider.models : [];
+    const chips = document.createElement('div'); chips.className = 'chips';
+    if(models.length){
+      for(const model of models.slice(0, 12)){
+        const chip = document.createElement('span'); chip.className = 'chip2'; chip.textContent = String(model); chips.appendChild(chip);
+      }
+    } else {
+      const chip = document.createElement('span'); chip.className = 'chip2'; chip.textContent = 'configured in VS Code'; chips.appendChild(chip);
+    }
+    item.appendChild(chips); box.appendChild(item);
+  }
+  if(data && data.source === 'fallback'){
+    const note = document.createElement('p'); note.className = 'muted'; note.textContent = 'Local fallback list (VS Code config file not readable from this host).'; box.appendChild(note);
+  }
+}
+async function runN8n(webhook, payload){
+  const out = $('#n8nOut'); if(!out) return;
+  out.textContent = 'Running n8n /webhook/' + webhook + '…';
+  try{
+    const r = await fetch('/api/n8n/trigger', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({webhook, payload: payload || {}})
+    });
+    const data = await r.json();
+    out.textContent = JSON.stringify(data.ok ? data.data : data, null, 2);
+    toast(data.ok ? ('n8n ' + webhook + ' OK') : 'n8n error');
+  }catch(e){
+    out.textContent = 'Error: ' + (e.message || e);
+  }
+}
+if($('#btnN8nFleet')) $('#btnN8nFleet').onclick = () => runN8n('fleet-status');
+if($('#btnN8nHealth')) $('#btnN8nHealth').onclick = () => runN8n('ai-stack-health');
+if($('#btnN8nRepo')) $('#btnN8nRepo').onclick = () => runN8n('github-repo-lookup', {repo:'phoenixclever69550/spotify-ai'});
+async function loadByok(){
+  try{
+    const r = await fetch('/api/byok'); const data = await r.json(); renderByok(data);
+  }catch(e){
+    const box = $('#byokList'); if(box){ box.innerHTML = ''; const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Could not load BYOK providers.'; box.appendChild(p); }
+  }
+}
+function activateTab(name){
+  const isVscode = name === 'vscode';
+  const vscodeEl = $('#vscode'), composer = document.querySelector('.composer');
+  if(vscodeEl) vscodeEl.hidden = !isVscode;
+  chatEl.hidden = isVscode;
+  if(composer) composer.hidden = isVscode;
+  const tabChat = $('#tabChat'), tabVscode = $('#tabVscode');
+  if(tabChat){ tabChat.classList.toggle('active', !isVscode); tabChat.setAttribute('aria-selected', String(!isVscode)); }
+  if(tabVscode){ tabVscode.classList.toggle('active', isVscode); tabVscode.setAttribute('aria-selected', String(isVscode)); }
+  document.body.dataset.tab = isVscode ? 'vscode' : 'chat';
+  try{ localStorage.setItem(STORE + '_tab', isVscode ? 'vscode' : 'chat'); }catch(e){}
+  if(isVscode){ loadLinks(); loadByok(); }
+}
+const params = new URLSearchParams(location.search);
+if(params.get('new') === '1'){ messages = []; save(); }
+$('#tabChat').onclick = () => activateTab('chat');
+$('#tabVscode').onclick = () => activateTab('vscode');
+let initialTab = params.get('tab');
+if(initialTab !== 'vscode' && initialTab !== 'chat'){
+  try{ initialTab = localStorage.getItem(STORE + '_tab') || 'chat'; }catch(e){ initialTab = 'chat'; }
+}
+activateTab(initialTab === 'vscode' ? 'vscode' : 'chat');
+loadLinks();
 renderAll(); autosize(); scrollDown(true);
 </script>
 </body>

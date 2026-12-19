@@ -1,4 +1,4 @@
-const CACHE = 'copilot-mobile-v1';
+const CACHE = 'copilot-mobile-v2';
 const SHELL = ['/', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));
