@@ -44,6 +44,14 @@ HTTP_PROBES: tuple[HttpProbe, ...] = (
         "cloudy n8n healthz",
         "https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io/healthz",
     ),
+    HttpProbe(
+        "cloudy n8n fleet-status",
+        "https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io/webhook/fleet-status",
+    ),
+    HttpProbe(
+        "cloudy n8n ai-stack-health",
+        "https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io/webhook/ai-stack-health",
+    ),
     HttpProbe("ec2-origin mirror health", "http://52.23.169.220/health"),
     HttpProbe("local spotrecap health", "http://127.0.0.1:8770/health"),
     HttpProbe("local vscode web", "http://127.0.0.1:8458/"),
@@ -58,7 +66,7 @@ SSH_PROBES: tuple[tuple[str, str], ...] = (
     (
         "new-vps",
         "systemctl --user is-active copilot-mobile copilot-model-bridge hermes-gateway "
-        "opencode-serve t3code vscode-web && systemctl is-active docker",
+        "litellm opencode-serve t3code vscode-web && systemctl is-active docker",
     ),
 )
 

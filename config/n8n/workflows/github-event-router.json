@@ -1,0 +1,189 @@
+{
+  "name": "GitHub CI & PR Event Router (Auto-Triage + Hindsight)",
+  "nodes": [
+    {
+      "id": "gh-evt-wh",
+      "name": "GitHub Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "cloudy-github-events",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "github-events",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "gh-evt-auth",
+      "name": "Validate Token & Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst headers = item.headers || {};\nconst got = String(headers['x-replica-token'] || headers['X-Replica-Token'] || '').trim();\nconst expected = '__REPLICA_WEBHOOK_TOKEN__';\nif (!expected || expected.startsWith('__') || got !== expected) {\n  return [{ json: { authorized: false, status: 401, error: 'Unauthorized: invalid X-Replica-Token' } }];\n}\nconst body = item.body || {};\nconst event = String(body.event || 'unknown');\nconst action = String(body.action || '');\nconst repo = String(body.repo || 'phoenixclever69550/spotify-ai');\nconst actor = String(body.actor || 'unknown');\nconst ref = String(body.ref || '');\nconst pr = body.pr || {};\nconst issue = body.issue || {};\nconst wf = body.workflow_run || {};\nconst objective = String(body.objective || '');\nconst summaryLines = [\n  `Repository: ${repo}`,\n  `Event: ${event}${action ? ' (' + action + ')' : ''}`,\n  `Actor: ${actor} | Ref: ${ref || '-'}`,\n];\nif (pr.number) summaryLines.push(`PR #${pr.number}: ${pr.title || ''} (merged=${Boolean(pr.merged)}) ${pr.url || ''}`);\nif (issue.number) summaryLines.push(`Issue #${issue.number}: ${issue.title || ''} ${issue.url || ''}`);\nif (wf.name) summaryLines.push(`Workflow: ${wf.name} -> ${wf.conclusion || ''} ${wf.url || ''}`);\nif (objective) summaryLines.push(`Objective: ${objective}`);\nreturn [{\n  json: {\n    authorized: true,\n    event,\n    action,\n    repo,\n    notify_telegram: Boolean(body.notify_telegram),\n    event_summary: summaryLines.join('\\n'),\n    llm_payload: {\n      model: 'hermes-auto',\n      max_tokens: 220,\n      temperature: 0.2,\n      messages: [\n        { role: 'system', content: 'You are the Dual-VPS GitHub/n8n Operations Triager. Reply in 3 concise markdown bullets: Status, Risk/Impact, Recommended Next Step.' },\n        { role: 'user', content: summaryLines.join('\\n') }\n      ]\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "gh-evt-if",
+      "name": "Is Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "auth-check",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "gh-evt-unauth",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 480],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "gh-evt-llm",
+      "name": "Triage via Copilot Smart Router",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 220],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4097/smart/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llm_payload) }}",
+        "options": {
+          "timeout": 25000
+        }
+      }
+    },
+    {
+      "id": "gh-evt-format",
+      "name": "Format Triage Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 220],
+      "parameters": {
+        "jsCode": "const meta = $('Validate Token & Build Prompt').first().json;\nconst llm = $input.first().json || {};\nconst choice = (llm.choices && llm.choices[0] && llm.choices[0].message && llm.choices[0].message.content) || 'Triage recorded (LLM skipped/timeout).';\nreturn [{\n  json: {\n    ok: true,\n    host: '__N8N_HOST_LABEL__',\n    event: meta.event,\n    action: meta.action,\n    repo: meta.repo,\n    model: llm.model || 'hermes-auto',\n    triage: String(choice).trim(),\n    notify_telegram: meta.notify_telegram,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "gh-evt-ok",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1400, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "GitHub Events Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Token & Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Token & Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Is Authorized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Authorized?": {
+      "main": [
+        [
+          {
+            "node": "Triage via Copilot Smart Router",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Triage via Copilot Smart Router": {
+      "main": [
+        [
+          {
+            "node": "Format Triage Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Triage Response": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

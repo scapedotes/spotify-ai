@@ -1,0 +1,202 @@
+{
+  "name": "Dual-VPS Fleet & LLM Watchdog (Cloudy + Onecom)",
+  "nodes": [
+    {
+      "id": "fleet-wh",
+      "name": "Fleet Status Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 240],
+      "webhookId": "cloudy-fleet-status",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "fleet-status",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "fleet-cron",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 440],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fleet-bridge",
+      "name": "Probe Copilot Bridge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 320],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:4097/health",
+        "options": {
+          "timeout": 8000
+        }
+      }
+    },
+    {
+      "id": "fleet-mcp",
+      "name": "Probe Workflow MCP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 320],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:4098/health",
+        "options": {
+          "timeout": 6000
+        }
+      }
+    },
+    {
+      "id": "fleet-hindsight",
+      "name": "Probe Hindsight Memory",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 320],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "http://hindsight:8888/health",
+        "options": {
+          "timeout": 6000
+        }
+      }
+    },
+    {
+      "id": "fleet-peer",
+      "name": "Probe Peer n8n",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 320],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/healthz",
+        "options": {
+          "timeout": 8000
+        }
+      }
+    },
+    {
+      "id": "fleet-agg",
+      "name": "Aggregate Fleet Matrix",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 320],
+      "parameters": {
+        "jsCode": "const bridge = $('Probe Copilot Bridge').first().json || {};\nconst mcp = $('Probe Workflow MCP').first().json || {};\nconst hs = $('Probe Hindsight Memory').first().json || {};\nconst peer = $('Probe Peer n8n').first().json || {};\nconst backends = bridge.backends || {};\nconst services = {\n  bridge: bridge.status === 'ok',\n  litellm: Boolean(backends.litellm && backends.litellm.ok),\n  router9: Boolean(backends['9router'] && backends['9router'].ok),\n  azure: Boolean(backends.azure && backends.azure.ok),\n  hermes: Boolean(backends.hermes && backends.hermes.ok),\n  workflow_mcp: mcp.status === 'ok',\n  hindsight: hs.status === 'healthy',\n  peer_n8n: peer.status === 'ok'\n};\nconst degraded = Object.entries(services).filter(([, ok]) => !ok).map(([k]) => k);\nreturn [{\n  json: {\n    ok: degraded.length === 0,\n    host: '__N8N_HOST_LABEL__',\n    timestamp: new Date().toISOString(),\n    services,\n    degraded\n  }\n}];"
+      }
+    },
+    {
+      "id": "fleet-resp",
+      "name": "Respond Fleet JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1660, 320],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Fleet Status Webhook": {
+      "main": [
+        [
+          {
+            "node": "Probe Copilot Bridge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Probe Copilot Bridge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe Copilot Bridge": {
+      "main": [
+        [
+          {
+            "node": "Probe Workflow MCP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe Workflow MCP": {
+      "main": [
+        [
+          {
+            "node": "Probe Hindsight Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe Hindsight Memory": {
+      "main": [
+        [
+          {
+            "node": "Probe Peer n8n",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe Peer n8n": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Fleet Matrix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Fleet Matrix": {
+      "main": [
+        [
+          {
+            "node": "Respond Fleet JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

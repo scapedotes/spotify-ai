@@ -39,3 +39,8 @@ def test_run_checks_uses_injected_probes() -> None:
     assert results
     assert all(result.ok for result in results)
     assert any(result.name.startswith("ssh ") for result in results)
+    names = {result.name for result in results}
+    assert "cloudy n8n fleet-status" in names
+    assert "cloudy n8n ai-stack-health" in names
+    ssh_map = dict(verify_vps_fleet.SSH_PROBES)
+    assert "litellm" in ssh_map["new-vps"]
