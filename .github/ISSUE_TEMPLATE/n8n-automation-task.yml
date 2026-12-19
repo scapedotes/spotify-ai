@@ -1,0 +1,45 @@
+name: "⚡ n8n Automation & Fleet Workflow Task"
+description: "Request a new n8n workflow, webhook integration, or dual-VPS automation upgrade"
+title: "[n8n]: "
+labels: ["automation", "n8n"]
+body:
+  - type: dropdown
+    id: target_vps
+    attributes:
+      label: Target n8n Host(s)
+      options:
+        - Both (cloudy primary + onecom failover)
+        - Cloudy (new-vps primary)
+        - One.com (cloud-server-10763069 replica)
+    validations:
+      required: true
+  - type: dropdown
+    id: trigger_type
+    attributes:
+      label: Trigger Type
+      options:
+        - GitHub Actions / Event Bridge (/webhook/github-events)
+        - Webhook (POST/GET)
+        - Schedule / Watchdog Cron
+        - MCP Tool (VS Code / Copilot / Hermes)
+        - Chat / Telegram
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Workflow Objective
+      description: Describe inputs, LLM/bridge calls, Hindsight memory retention, and outputs/notifications.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Delivery Requirements
+      options:
+        - label: Export sanitized JSON blueprint to config/n8n/workflows/
+          required: false
+        - label: Authenticate webhooks with X-Replica-Token when write-capable
+          required: false
+        - label: Add probe/test coverage in scripts/verify_vps_fleet.py or tests/
+          required: false

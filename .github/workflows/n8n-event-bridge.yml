@@ -1,0 +1,179 @@
+name: n8n Dual-VPS Event Bridge
+
+# Forwards key GitHub repository events (PRs, issues, CI workflow_run failures,
+# master pushes, and manual dispatches) into the dual-VPS n8n Automation Hub
+# (cloudy primary -> onecom failover) on the self-hosted VPS runner.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+  issues:
+    types: [opened, labeled, closed]
+  workflow_run:
+    workflows: ["tests", "DeepSeek v4.1 Agentic Dynamic Workflow"]
+    types: [completed]
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      webhook_path:
+        description: "n8n webhook path to invoke"
+        required: true
+        default: github-events
+        type: choice
+        options:
+          - github-events
+          - fleet-status
+          - ai-stack-health
+          - vscode-dispatch
+      objective:
+        description: "Optional objective / task payload"
+        required: false
+        default: "Manual dispatch health and automation check"
+        type: string
+      notify_telegram:
+        description: "Send Telegram summary notification via n8n"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n8n-bridge-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch-to-n8n:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    env:
+      CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
+      REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+      REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}
+      EVENT_NAME: ${{ github.event_name }}
+      EVENT_ACTION: ${{ github.event.action || '' }}
+      REPO_NAME: ${{ github.repository }}
+      ACTOR: ${{ github.actor }}
+      REF_NAME: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      PR_TITLE: ${{ github.event.pull_request.title || '' }}
+      PR_MERGED: ${{ github.event.pull_request.merged || false }}
+      PR_URL: ${{ github.event.pull_request.html_url || '' }}
+      ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
+      ISSUE_TITLE: ${{ github.event.issue.title || '' }}
+      ISSUE_URL: ${{ github.event.issue.html_url || '' }}
+      WF_NAME: ${{ github.event.workflow_run.name || '' }}
+      WF_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
+      WF_URL: ${{ github.event.workflow_run.html_url || '' }}
+      INPUT_WEBHOOK: ${{ inputs.webhook_path || 'github-events' }}
+      INPUT_OBJECTIVE: ${{ inputs.objective || '' }}
+      INPUT_NOTIFY: ${{ inputs.notify_telegram || false }}
+    steps:
+      - name: Dispatch event to n8n (cloudy primary -> onecom failover)
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          event_name = os.environ["EVENT_NAME"]
+          wf_conclusion = os.environ.get("WF_CONCLUSION", "")
+          # Only notify on workflow_run failures to avoid noisy success loops
+          if event_name == "workflow_run" and wf_conclusion == "success":
+              print("Skipping successful workflow_run event.")
+              sys.exit(0)
+
+          bases = [
+              u.strip().rstrip("/")
+              for u in (
+                  os.environ.get("CLOUDY_N8N_BASE_URL", ""),
+                  os.environ.get("REPLICA_N8N_BASE_URL", ""),
+              )
+              if u.strip()
+          ]
+          if not bases:
+              print("::warning::Neither CLOUDY_N8N_BASE_URL nor REPLICA_N8N_BASE_URL is configured.")
+              sys.exit(0)
+
+          webhook_path = (
+              os.environ.get("INPUT_WEBHOOK", "github-events").strip("/")
+              if event_name == "workflow_dispatch"
+              else "github-events"
+          )
+          is_get = webhook_path in {"fleet-status", "ai-stack-health"}
+          token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
+
+          payload = {
+              "source": "github-actions",
+              "event": event_name,
+              "action": os.environ.get("EVENT_ACTION", ""),
+              "repo": os.environ.get("REPO_NAME", ""),
+              "actor": os.environ.get("ACTOR", ""),
+              "ref": os.environ.get("REF_NAME", ""),
+              "sha": os.environ.get("SHA", "")[:12],
+              "pr": {
+                  "number": os.environ.get("PR_NUMBER", ""),
+                  "title": os.environ.get("PR_TITLE", ""),
+                  "merged": os.environ.get("PR_MERGED", "") == "true",
+                  "url": os.environ.get("PR_URL", ""),
+              },
+              "issue": {
+                  "number": os.environ.get("ISSUE_NUMBER", ""),
+                  "title": os.environ.get("ISSUE_TITLE", ""),
+                  "url": os.environ.get("ISSUE_URL", ""),
+              },
+              "workflow_run": {
+                  "name": os.environ.get("WF_NAME", ""),
+                  "conclusion": wf_conclusion,
+                  "url": os.environ.get("WF_URL", ""),
+              },
+              "objective": os.environ.get("INPUT_OBJECTIVE", ""),
+              "notify_telegram": (
+                  os.environ.get("INPUT_NOTIFY", "false").lower() == "true"
+                  or (event_name == "workflow_run" and wf_conclusion == "failure")
+              ),
+          }
+
+          headers = {
+              "Accept": "application/json",
+              "User-Agent": "spotify-ai-n8n-bridge/1.0",
+          }
+          if token:
+              headers["X-Replica-Token"] = token
+          data_bytes = None
+          if not is_get:
+              headers["Content-Type"] = "application/json"
+              data_bytes = json.dumps(payload).encode("utf-8")
+
+          errors = []
+          for base in bases:
+              url = f"{base}/webhook/{webhook_path}"
+              req = urllib.request.Request(
+                  url,
+                  data=data_bytes,
+                  headers=headers,
+                  method="GET" if is_get else "POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as resp:
+                      body = resp.read().decode("utf-8", errors="replace")
+                      print(f"n8n dispatch succeeded via {url} (HTTP {resp.status})")
+                      summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+                      if summary_path:
+                          with open(summary_path, "a", encoding="utf-8") as fh:
+                              fh.write(f"### ⚡ n8n Event Bridge (`{webhook_path}`)\n\n")
+                              fh.write(f"- **Endpoint:** `{url}`\n")
+                              fh.write(f"- **HTTP Status:** `{resp.status}`\n")
+                              fh.write(f"- **Event:** `{event_name}` (`{os.environ.get('EVENT_ACTION', '-')}`)\n\n")
+                              fh.write("```json\n" + body[:2000] + "\n```\n")
+                      sys.exit(0)
+              except Exception as exc:
+                  errors.append(f"{url}: {exc}")
+
+          print("::warning::All n8n endpoints failed: " + " | ".join(errors))
+          sys.exit(0)
+          PY
