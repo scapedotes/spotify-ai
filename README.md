@@ -155,6 +155,8 @@ DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
 - [docs/running-locally.md](docs/running-locally.md) — Local environment setup and migration flags
 - [docs/architecture.md](docs/architecture.md) — Backend architecture, data flow, and Cloud Run Jobs
 - [docs/deployment-status.md](docs/deployment-status.md) — Live deployment notes and Spotify broker wiring
+- [docs/vscode-copilot-byok.md](docs/vscode-copilot-byok.md) — Fresh VS Code + Native Copilot BYOK + Mobile Hub setup
+- [docs/github-and-n8n-architecture.md](docs/github-and-n8n-architecture.md) — GitHub layout, self-hosted VPS runners, and dual-VPS n8n integration
 - [AGENTS.md](AGENTS.md) — Enforced coding conventions, testing patterns, and workflows
 
 ---

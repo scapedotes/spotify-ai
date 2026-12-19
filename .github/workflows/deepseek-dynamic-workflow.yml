@@ -252,6 +252,7 @@ jobs:
           DEEPSEEK_TASK_MODEL: "deepseek-v4.1-flash"
           DEEPSEEK_CLEANER_MODEL: "glm-5.3-flash"
           REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+          CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
           REPLICA_VSCODE_URL: ${{ vars.REPLICA_VSCODE_URL || '' }}
           REPLICA_PRIMARY_ENABLED: ${{ vars.REPLICA_PRIMARY_ENABLED || 'true' }}
           REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}
@@ -416,6 +417,7 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+          CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
           REPLICA_VSCODE_URL: ${{ vars.REPLICA_VSCODE_URL || '' }}
           REPLICA_PRIMARY_ENABLED: ${{ vars.REPLICA_PRIMARY_ENABLED || 'true' }}
           REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}

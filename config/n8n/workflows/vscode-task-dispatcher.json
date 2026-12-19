@@ -1,0 +1,189 @@
+{
+  "name": "VS Code & Coding Task Dispatcher (Smart Router)",
+  "nodes": [
+    {
+      "id": "vsc-wh",
+      "name": "VS Code Dispatch Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "cloudy-vscode-dispatch",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vscode-dispatch",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "vsc-prep",
+      "name": "Validate & Prepare Task",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst headers = item.headers || {};\nconst got = String(headers['x-replica-token'] || headers['X-Replica-Token'] || '').trim();\nconst expected = '__REPLICA_WEBHOOK_TOKEN__';\nif (!expected || expected.startsWith('__') || got !== expected) {\n  return [{ json: { authorized: false, status: 401, error: 'Unauthorized: invalid X-Replica-Token' } }];\n}\nconst body = item.body || {};\nconst objective = String(body.objective || body.task || body.prompt || 'Summarize repo readiness and next coding actions.');\nconst repo = String(body.repo || 'phoenixclever69550/spotify-ai');\nconst mode = String(body.mode || 'hermes-auto');\nconst allowedModels = new Set(['hermes-auto', 'hermes-fast', 'hermes-deep', 'hermes-review']);\nconst model = allowedModels.has(mode) ? mode : 'hermes-auto';\nreturn [{\n  json: {\n    authorized: true,\n    repo,\n    model,\n    objective,\n    workspace_url: 'https://cloudy.tailb9956.ts.net:8458/?folder=/home/ubuntu/repos/my-repo',\n    llm_payload: {\n      model,\n      max_tokens: 450,\n      temperature: 0.2,\n      messages: [\n        { role: 'system', content: 'You are the Cloudy VS Code Coding Planner. Produce a concise execution plan: target files, exact commands (using uv run), and verification checks.' },\n        { role: 'user', content: `Repo: ${repo}\\nTask: ${objective}` }\n      ]\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "vsc-if",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "vsc-auth",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "vsc-unauth",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 480],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "vsc-llm",
+      "name": "Plan via Copilot Smart Router",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 220],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4097/smart/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llm_payload) }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "vsc-fmt",
+      "name": "Build Dispatch Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 220],
+      "parameters": {
+        "jsCode": "const meta = $('Validate & Prepare Task').first().json;\nconst llm = $input.first().json || {};\nconst plan = (llm.choices && llm.choices[0] && llm.choices[0].message && llm.choices[0].message.content) || 'Planner unavailable; open workspace directly.';\nreturn [{\n  json: {\n    ok: true,\n    host: '__N8N_HOST_LABEL__',\n    repo: meta.repo,\n    model: llm.model || meta.model,\n    workspace_url: meta.workspace_url,\n    plan: String(plan).trim(),\n    timestamp: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "vsc-ok",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1400, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "VS Code Dispatch Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate & Prepare Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Prepare Task": {
+      "main": [
+        [
+          {
+            "node": "Authorized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorized?": {
+      "main": [
+        [
+          {
+            "node": "Plan via Copilot Smart Router",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan via Copilot Smart Router": {
+      "main": [
+        [
+          {
+            "node": "Build Dispatch Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Dispatch Result": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

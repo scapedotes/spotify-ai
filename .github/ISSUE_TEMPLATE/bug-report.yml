@@ -1,0 +1,37 @@
+name: "🐛 Bug Report"
+description: "Report a bug in SpotRecap, the AI/LLM stack, VS Code BYOK, or VPS/n8n automation"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected Surface
+      options:
+        - SpotRecap Web / API (FastAPI)
+        - AI Chat / LLM Router / Hindsight Memory
+        - VS Code Web / Copilot BYOK / Mobile PWA
+        - n8n Automation Hub / Webhooks
+        - GitHub Actions / Self-Hosted VPS Runners
+        - VPS Infrastructure (cloudy / onecom / aws-ec2)
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce / Failing Endpoint or Command
+      placeholder: |
+        1. Hit ...
+        2. Observe ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Health Output (redacted)
+      render: shell

@@ -533,21 +533,24 @@ def query_replica_vps_hub(
     context: str = "",
     model: str = DEFAULT_MODEL,
     timeout_seconds: int = 45,
+    fallback_base_urls: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Dispatch a request to the primary Replica VPS n8n GitHub Agent Hub.
+    """Dispatch a request to the Replica VPS n8n GitHub Agent Hub with dual-VPS failover.
 
+    Tries ``replica_base_url`` first, then any ``fallback_base_urls`` (or
+    ``CLOUDY_N8N_BASE_URL`` from env when not already in the candidate list).
     Returns a dict with ``ok: True`` and ``reply``/``replica_host``/``hindsight_status``
     when reachable, or ``ok: False`` + ``error`` so callers can fall back cleanly.
     """
-    base = replica_base_url.strip().rstrip("/")
-    if not base or not replica_token.strip():
+    candidates: list[str] = []
+    env_cloudy = os.environ.get("CLOUDY_N8N_BASE_URL", "").strip().rstrip("/")
+    for raw in (replica_base_url, *fallback_base_urls, env_cloudy):
+        cleaned = raw.strip().rstrip("/")
+        if cleaned and cleaned not in candidates:
+            candidates.append(cleaned)
+    if not candidates or not replica_token.strip():
         return {"ok": False, "error": "Replica VPS Hub not configured"}
 
-    endpoint = (
-        base
-        if base.endswith("/webhook/github-agent-hub")
-        else f"{base}/webhook/github-agent-hub"
-    )
     payload = {
         "mode": mode,
         "prompt": prompt,
@@ -559,29 +562,50 @@ def query_replica_vps_hub(
         "Content-Type": "application/json",
         "Accept": "application/json",
         "X-Replica-Token": replica_token.strip(),
-        "User-Agent": "spotify-ai-dynamic-agent/2.1",
+        "User-Agent": "spotify-ai-dynamic-agent/2.2",
     }
+    errors: list[str] = []
     t0 = time.perf_counter()
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw.strip() else {}
-            if not isinstance(data, dict):
-                return {"ok": False, "error": "Unexpected non-dict hub response"}
-            data["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
-            return data
-    except (urllib.error.HTTPError, urllib.error.URLError, ValueError, OSError) as exc:
-        return {
-            "ok": False,
-            "error": str(exc)[:300],
-            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-        }
+    for base in candidates:
+        endpoint = (
+            base
+            if base.endswith("/webhook/github-agent-hub")
+            else f"{base}/webhook/github-agent-hub"
+        )
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                raw_body = resp.read().decode("utf-8", errors="replace")
+                data = json.loads(raw_body) if raw_body.strip() else {}
+                if not isinstance(data, dict):
+                    errors.append(f"{endpoint}: non-dict response")
+                    continue
+                if data.get("ok") is False:
+                    errors.append(
+                        f"{endpoint}: {data.get('error', 'hub returned ok=false')}"
+                    )
+                    continue
+                data["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
+                data.setdefault("hub_endpoint", endpoint)
+                return data
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            ValueError,
+            OSError,
+        ) as exc:
+            errors.append(f"{endpoint}: {str(exc)[:200]}")
+
+    return {
+        "ok": False,
+        "error": " | ".join(errors)[:300] or "Replica VPS Hub unreachable",
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+    }
 
 
 def _run_single_agent(
