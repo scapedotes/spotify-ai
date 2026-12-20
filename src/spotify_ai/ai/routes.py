@@ -79,6 +79,7 @@ from spotify_ai.ai.surface_context import SurfaceContext, resolve_question
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.ai import runtime_llm
 from spotify_ai.config.settings import Settings
+from spotify_ai.config.validation import ConfigError
 from spotify_ai.api.streaming import (
     CLOUD_RUN_MAX_REQUEST_SECONDS,
     REASON_CLIENT_ABORT,
@@ -1056,6 +1057,31 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
             lifecycle.record_message()
             global_telemetry.track_sse_message()
             yield _sse_event("done", lifecycle.deadline_content())
+
+        except ConfigError as exc:
+            close_reason = REASON_ERROR
+            turn.set_status(STATUS_ERROR)
+            turn.set_attribute("error", type(exc).__name__)
+            logger.error("Configuration error in chat query stream: %s", exc)
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
+            # The variable name is the one piece of the fault a person can act
+            # on, and it is a name, never a value: the message is built here
+            # rather than echoed from the exception (I-5).
+            if exc.variable:
+                content = (
+                    f"The assistant is not configured: {exc.variable} is "
+                    "missing or invalid. Set it and try again."
+                )
+            else:
+                content = (
+                    "The assistant is not configured. Check the server's "
+                    "environment and try again."
+                )
+            yield _sse_event("error", content)
+            lifecycle.record_message()
+            global_telemetry.track_sse_message()
+            yield _sse_event("done")
 
         except Exception as exc:
             close_reason = REASON_ERROR
