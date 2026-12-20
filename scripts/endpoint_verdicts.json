@@ -198,6 +198,20 @@
     "POST"
    ],
    "reason": "R1 manual ingest trigger for operators and scripts: key-only on purpose because the same-origin page exemption covers GET/HEAD only; the UI's Sync now button posts to /ingest-health/sync-now instead."
+  },
+  {
+   "path": "/api/platforms/families",
+   "methods": [
+    "GET"
+   ],
+   "reason": "Platform usage grouped into device families for the explore page's platform split; probed by scripts/qa_api_probe.py and carried by the generated client. Key-only because no page calls it directly."
+  },
+  {
+   "path": "/api/system/build",
+   "methods": [
+    "GET"
+   ],
+   "reason": "Operator read: build date, roadmap progress and the critic gate. Probed by scripts/qa_api_probe.py and scripts/qa_compare_origins.py. Key-only because no page calls it."
   }
  ]
 }
