@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from spotify_ai.orchestration.analyzer import investigate_pull_request
+from spotify_ai.orchestration.config import OrchestratorSettings
 from spotify_ai.orchestration.github import GitHubClient
 from spotify_ai.orchestration.mcp_bridge import (
     McpStdioProxy,
@@ -541,3 +542,55 @@ def test_store_trigger_state_defaults_and_audit(tmp_path: Path) -> None:
     audit = store.list_audit()
     assert audit[0]["action"] == "trigger_disabled"
     store.close()
+
+
+def test_settings_from_env_defaults_are_concrete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "ORCHESTRATOR_DB_PATH",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GITHUB_WEBHOOK_SECRET",
+        "ORCHESTRATOR_WORKER_TOKEN",
+        "VSCODE_MCP_BRIDGE_TOKEN",
+        "VSCODE_MCP_COMMAND",
+        "ORCHESTRATOR_REPO_CONCURRENCY",
+        "ORCHESTRATOR_MAX_CONCURRENT_JOBS",
+        "ORCHESTRATOR_LEASE_SECONDS",
+        "ORCHESTRATOR_RETRY_BACKOFF_SECONDS",
+        "ORCHESTRATOR_COST_BUDGET_UNITS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    settings = OrchestratorSettings.from_env()
+    assert settings.db_path == "data/orchestrator/orchestrator.db"
+    assert settings.github_token == ""
+    assert settings.github_webhook_secret == ""
+    assert settings.worker_token == ""
+    assert settings.mcp_bridge_token == ""
+    assert settings.mcp_command == (
+        "npx",
+        "-y",
+        "@microsoft/copilot-studio-mcp@latest",
+    )
+    assert settings.repo_concurrency == 1
+    assert settings.max_concurrent_jobs == 2
+    assert settings.lease_seconds == 300
+    assert settings.retry_backoff_seconds == 60
+    assert settings.cost_budget_units == 50.0
+
+
+def test_orchestrator_settings_from_env_applies_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ORCHESTRATOR_DB_PATH", "/tmp/orch.db")
+    monkeypatch.setenv("ORCHESTRATOR_WORKER_TOKEN", "tok")
+    monkeypatch.setenv("ORCHESTRATOR_REPO_CONCURRENCY", "4")
+    monkeypatch.setenv("ORCHESTRATOR_COST_BUDGET_UNITS", "12.5")
+    monkeypatch.setenv("VSCODE_MCP_COMMAND", "npx demo-mcp --flag")
+    settings = OrchestratorSettings.from_env()
+    assert settings.db_path == "/tmp/orch.db"
+    assert settings.worker_token == "tok"
+    assert settings.repo_concurrency == 4
+    assert settings.cost_budget_units == 12.5
+    assert settings.mcp_command == ("npx", "demo-mcp", "--flag")

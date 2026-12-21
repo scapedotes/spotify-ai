@@ -1,0 +1,74 @@
+name: "🤖 Microsoft Copilot Orchestrator"
+description: "Run the Microsoft Copilot Studio Codebase Orchestrator agent across repository/database files, pull requests, issues, checks, and Actions workflows."
+title: "[Copilot Orchestrator] "
+labels: ["automation", "copilot-orchestrator"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### 🤖 Microsoft Copilot Orchestrator
+        This issue selects the **Microsoft Copilot Studio — Codebase Orchestrator** agent
+        (`aede5f47-a2c4-42e3-a134-290b583b8d4e`, environment `lunaclone.me (default)`).
+
+        Verified GitHub MCP coverage: repository/database files (including `migrations/`),
+        branches, pull requests, issues, checks, and Actions workflow files. Read-only by
+        default; writes require explicit approval. Live database access and Actions run/log
+        APIs are not currently exposed by the connector and are reported as gaps.
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Verification Scope
+      description: What should the Microsoft Copilot agent inspect?
+      options:
+        - "Everything — whole repository/database + all open PRs + all open issues + checks + workflows"
+        - "Pull requests — open and recent PRs"
+        - "Issues — all open issues"
+        - "Codebase & database files — repo tree, migrations/schema, configs"
+        - "Checks & workflow files — PR checks and .github/workflows"
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Copilot Microsoft Agent
+      options:
+        - "🤖 Microsoft Copilot Orchestrator — Codebase Orchestrator (Copilot Studio)"
+        - "🤖 Microsoft Copilot Orchestrator — Copilot MCP Dev Assistant"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Write Mode
+      options:
+        - "Read-only investigation (default)"
+        - "Approval-gated implementation"
+    validations:
+      required: true
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective & Evidence Required
+      description: Describe what the Microsoft Copilot agent should verify, investigate, or change.
+      placeholder: "Verify the whole repository/database, PRs, issues, checks, and workflows; report concrete evidence and blockers."
+    validations:
+      required: true
+  - type: input
+    id: paths
+    attributes:
+      label: Target Paths / Repos (optional)
+      description: Comma-separated paths, globs, or repos to focus on.
+      placeholder: "src/spotify_ai/, migrations/, .github/workflows/"
+    validations:
+      required: false
+  - type: checkboxes
+    id: rails
+    attributes:
+      label: Execution Options
+      options:
+        - label: "Run read-only first and require explicit approval before any write"
+          required: false
+        - label: "Include all open PRs and issues in the report"
+          required: false
+        - label: "Use Microsoft Copilot Studio MCP (lunaclone.me default environment)"
+          required: false

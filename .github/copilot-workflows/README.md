@@ -206,6 +206,7 @@ CI/CD + Quality Gates
 | `.github/copilot-workflows/copilot-mesh.json` | Editable multi-agent mesh workflow (plan → architect → explore → implement gate → review → studio) |
 | `.github/copilot-workflows/microsoft-copilot-studio.json` | Copilot Studio environment/agent/workflow metadata and editable workflow steps |
 | `.github/copilot-workflows/run_copilot_mesh.py` | Local runner for the Copilot Mesh workflow |
+| `.github/ISSUE_TEMPLATE/microsoft-copilot-orchestrator.yml` | New-issue form option for the Microsoft Copilot Orchestrator (Copilot Studio Codebase Orchestrator) |
 | `.github/agents/*.agent.md` | Custom Copilot agents (planner, architect, code-explorer, custom-dev, code-reviewer, copilot-mesh, copilot-studio, microsoft-*) |
 | `.github/prompts/*.prompt.md` | Reusable prompts |
 | `.github/skills/copilot-studio/SKILL.md` | Copilot Studio MCP usage skill |
