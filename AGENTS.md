@@ -20,13 +20,17 @@ uv run pytest -v --tb=short
 uv run uvicorn spotify_ai.api.main:create_app --factory --host 0.0.0.0 --port 8765
 ```
 
-**Task Master** (active task list for this project):
+**Work queue**: GitHub issues, PRs, and checks are the authority for active work — see [tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and `ROADMAP.md`. Task Master is an optional local mirror only:
+
 ```bash
+# Optional local mirror (not authoritative)
 task-master list          # see all tasks
 task-master next          # what to do next
 task-master show <id>     # full task details
 task-master set-status --id=<id> --status=done
 ```
+
+At claim, scope change, blockage, review and merge, record owner, UTC timestamp, base/head SHA, owned paths, blocker, next action, checks and merge evidence in the work issue.
 
 ---
 
@@ -185,13 +189,13 @@ uv run pytest -v --tb=short smoke/ -m live                    # live smoke (need
 
 - **Data ends March 2026** — use `--period 365` or explicit date ranges; relative short periods return empty
 - **Web search is simulated** — `WebSearchHandler` uses LLM knowledge only, no real HTTP fetch
-- **Genius scraping is fragile** — regex on `data-lyrics-container`; may break if Genius changes HTML
+- **Lyrics come from LRCLIB (F-4)** — key-less, but its terms require a descriptive `User-Agent` on every request and honouring `Retry-After` on a 429; the Genius scraper and its `data-lyrics-container` regex were retired by F-4
 - **Vector dims are hardcoded** — `feature_vector`=12d, `semantic_vibe_vector`=128d, `memory_vector`=256d; changing requires model + query + service updates
 - **Migration semicolon split** — multi-statement functions must use `$$` dollar-quoting
 - **Spotify OAuth (PKCE)** — `/api/spotify/*` routes implement PKCE OAuth flow; requires `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` in env
 - **Spotify OAuth broker** — `https://auth.lunaclone.me` (Appwrite Function `spotify-oauth`, project `69e55525003b3a548682`, DB `lunaclone`) owns the Spotify credentials and the registered redirect URI `https://auth.lunaclone.me/callback`. Set `SPOTIFY_BROKER_URL` + `APPWRITE_*` to read tokens from it via `GET /api/spotify/connect`; leaving `SPOTIFY_BROKER_URL` empty falls back to the in-app PKCE flow
 - **API otherwise open** — Non-Spotify endpoints are `CORS: *` with no auth. Personal tool — don't expose publicly.
-- **Enrichment keys optional** — `GENIUS_API_KEY`, `NEWSAPI_API_KEY` missing → graceful degradation
+- **Enrichment keys optional** — `NEWSAPI_API_KEY` missing → graceful degradation (lyrics need no key at all)
 
 ---
 
@@ -206,8 +210,8 @@ uv run pytest -v --tb=short smoke/ -m live                    # live smoke (need
 | `LLM_PROVIDER` | LLM to use: `proxy` / `bedrock` / `oracle_genai` / `alibaba_tongyi` / `azure_openai` / `google_vertexai` |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | LiteLLM proxy auth |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` | Spotify OAuth (required for /api/spotify endpoints) |
-| `GENIUS_API_KEY` | Lyrics enrichment (optional) |
 | `NEWSAPI_API_KEY` | Cultural enrichment (optional) |
+| `LYRICS_USER_AGENT` | Client identity LRCLIB's terms require on every lyrics request (has a default) |
 | `S3_BUCKET` | Cloud export via S3 (optional) |
 | `ORACLE_NAMESPACE`, `ORACLE_BUCKET` | Cloud export via Oracle Object Storage (optional) |
 | `CLOUD_STORAGE_PROVIDER` | Override storage provider (defaults to CLOUD_PROVIDER) |
@@ -256,9 +260,11 @@ The project uses `.mcp.json` at the root with two MCP servers:
 
 See `.mcp.json` for connection details.
 
-## Task Master Integration
+## Work Tracking
 
-**Import Task Master's workflow commands:**
+**GitHub issues, pull requests and checks are the authority** for what to work on; see [tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and [`ROADMAP.md`](ROADMAP.md). Claim scope in the issue with owner, UTC timestamp, base/head SHA and owned paths; update at scope change, blockage, review and merge with checks and merge evidence. Task Master is an optional local mirror only.
+
+**Import Task Master's workflow commands when the optional mirror is in use:**
 @./.taskmaster/CLAUDE.md
 
 ## graphify

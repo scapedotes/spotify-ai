@@ -1,5 +1,7 @@
 # Roadmap v3.1 — a phone-first personal listening companion
 
+> **Live execution block (2026-12-21):** GitHub issues, PRs and checks are the authoritative work queue — see tracker [#58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and PR [#52](https://github.com/phoenixclever69550/spotify-ai/pull/52). PR #52 is tracked on GitHub (merged as `19696ff`; verify checks/tests before treating every roadmap item as shipped). Record owner, UTC timestamp, base/head SHA, owned paths, blocker, next action, checks and merge evidence in the work issue at claim, scope change, blockage, review and merge. This roadmap remains the strategic context; GitHub state wins when they disagree.
+
 Status: **2026-09-26**. Revision **v3.1** incorporates the independent adversarial review of v3
 (score **6.2/10** — five high-severity defects found; all fixed here) plus both owner decisions of
 2026-09-26. Supersedes v2, preserved verbatim in `docs/roadmap-history.md`.
