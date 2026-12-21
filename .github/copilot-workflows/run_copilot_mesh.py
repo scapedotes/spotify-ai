@@ -6,6 +6,7 @@ Usage:
   python3 .github/copilot-workflows/run_copilot_mesh.py "objective" --approve-implement
   python3 .github/copilot-workflows/run_copilot_mesh.py "objective" --with-studio
 """
+
 import argparse
 import json
 import subprocess
@@ -56,7 +57,9 @@ def main() -> int:
             results[sid] = {"status": "skipped_requires_with_studio", "agent": agent}
             continue
         if step.get("approval_required") and not args.approve_implement:
-            print(f"--- {sid}: BLOCKED at approval gate (use --approve-implement to proceed)")
+            print(
+                f"--- {sid}: BLOCKED at approval gate (use --approve-implement to proceed)"
+            )
             results[sid] = {"status": "blocked_by_approval_gate", "agent": agent}
             continue
         deps = step.get("depends_on", [])
@@ -79,7 +82,9 @@ def main() -> int:
         lines = [
             line
             for line in (proc.stdout or "").splitlines()
-            if not line.strip().startswith(("Changes", "Duration", "Tokens", "Resume", "MCP servers"))
+            if not line.strip().startswith(
+                ("Changes", "Duration", "Tokens", "Resume", "MCP servers")
+            )
         ]
         clean = "\n".join(lines[-25:]).strip()
         status = "ok" if proc.returncode == 0 else f"rc{proc.returncode}"
