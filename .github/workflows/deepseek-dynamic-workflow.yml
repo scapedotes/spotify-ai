@@ -104,9 +104,6 @@ jobs:
         if: ${{ github.event_name == 'issue_comment' }}
         uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/scripts/deepseek_dynamic_agent.py
-          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Classify workflow route via deepseek_dynamic_agent.py

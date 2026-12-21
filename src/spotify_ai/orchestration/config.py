@@ -54,16 +54,27 @@ class OrchestratorSettings:
 
     @classmethod
     def from_env(cls) -> "OrchestratorSettings":
+        defaults = cls()
         return cls(
-            db_path=os.getenv("ORCHESTRATOR_DB_PATH", cls.db_path),
-            github_token=os.getenv("GITHUB_TOKEN", os.getenv("GH_TOKEN", "")),
-            github_webhook_secret=os.getenv("GITHUB_WEBHOOK_SECRET", ""),
-            worker_token=os.getenv("ORCHESTRATOR_WORKER_TOKEN", ""),
-            mcp_bridge_token=os.getenv("VSCODE_MCP_BRIDGE_TOKEN", ""),
-            mcp_command=_env_command("VSCODE_MCP_COMMAND", cls.mcp_command),
-            repo_concurrency=_env_int("ORCHESTRATOR_REPO_CONCURRENCY", 1),
-            max_concurrent_jobs=_env_int("ORCHESTRATOR_MAX_CONCURRENT_JOBS", 2),
-            lease_seconds=_env_int("ORCHESTRATOR_LEASE_SECONDS", 300),
-            retry_backoff_seconds=_env_int("ORCHESTRATOR_RETRY_BACKOFF_SECONDS", 60),
-            cost_budget_units=_env_float("ORCHESTRATOR_COST_BUDGET_UNITS", 50.0),
+            db_path=os.getenv("ORCHESTRATOR_DB_PATH") or defaults.db_path,
+            github_token=(os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or ""),
+            github_webhook_secret=os.getenv("GITHUB_WEBHOOK_SECRET") or "",
+            worker_token=os.getenv("ORCHESTRATOR_WORKER_TOKEN") or "",
+            mcp_bridge_token=os.getenv("VSCODE_MCP_BRIDGE_TOKEN") or "",
+            mcp_command=_env_command("VSCODE_MCP_COMMAND", defaults.mcp_command),
+            repo_concurrency=_env_int(
+                "ORCHESTRATOR_REPO_CONCURRENCY", defaults.repo_concurrency
+            ),
+            max_concurrent_jobs=_env_int(
+                "ORCHESTRATOR_MAX_CONCURRENT_JOBS", defaults.max_concurrent_jobs
+            ),
+            lease_seconds=_env_int(
+                "ORCHESTRATOR_LEASE_SECONDS", defaults.lease_seconds
+            ),
+            retry_backoff_seconds=_env_int(
+                "ORCHESTRATOR_RETRY_BACKOFF_SECONDS", defaults.retry_backoff_seconds
+            ),
+            cost_budget_units=_env_float(
+                "ORCHESTRATOR_COST_BUDGET_UNITS", defaults.cost_budget_units
+            ),
         )

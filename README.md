@@ -27,7 +27,7 @@ You can talk to the models and trigger autonomous multi-agent coding directly fr
 **GitHub UI Experience:**
 - **Instant feedback:** Every PR/Issue command gets an immediate `👀` reaction on pickup and `🚀` when finished.
 - **Rich PR reports:** Verdict badges (`✅ Ready` / `⚠️ Review Suggestions` / `❌ Action Required`), Replica VPS primary backend telemetry, collapsible **Inter-Agent Dialogue Bus** and **Execution Trace**, plus a quick-command bar in every comment.
-- **Structured templates:** Use the **"🤖 AutoAgent / @deepseek Task"** Issue Form (`.github/ISSUE_TEMPLATE/ai-autoagent-task.yml`) or the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with direct links to Replica VS Code Web & n8n Agent Hub.
+- **Structured templates:** Use the **"🤖 AutoAgent / @deepseek Task"** Issue Form (`.github/ISSUE_TEMPLATE/ai-autoagent-task.yml`), the **"🤖 Microsoft Copilot Orchestrator"** Issue Form (`.github/ISSUE_TEMPLATE/microsoft-copilot-orchestrator.yml`), or the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with direct links to Replica VS Code Web & n8n Agent Hub. Select **Microsoft Copilot Orchestrator** when creating a new issue to run the Copilot Studio Codebase Orchestrator across repository/database files, PRs, issues, checks, and Actions workflows.
 
 ---
 

@@ -66,8 +66,25 @@ jobs:
           REPOSITORY: '${{ github.repository }}'
           ADDITIONAL_CONTEXT: '${{ inputs.additional_context }}'
 
+      - name: 'Ensure Node.js and npm on PATH'
+        shell: 'bash'
+        run: |-
+          for dir in "$HOME/.local/bin" "$HOME/.npm-global/bin"; do
+            if [ -d "$dir" ]; then
+              echo "$dir" >> "$GITHUB_PATH"
+            fi
+          done
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          if ! command -v npm >/dev/null 2>&1; then
+            echo "::error::npm is required to install the Gemini CLI"
+            exit 1
+          fi
+          node --version
+          npm --version
+
       - name: 'Authenticate to Google Cloud'
         id: 'google_auth'
+        if: ${{ vars.GOOGLE_GENAI_USE_VERTEXAI == 'true' }}
         uses: 'google-github-actions/auth@v3'
         with:
           credentials_json: '${{ secrets.GEMINI_SA_KEY }}'

@@ -12,6 +12,7 @@ body:
         - **`/autoagent <objective>`** — full autonomous Plan → Peer Debate → Code → Test → Draft PR loop
         - **`/automated`** — hands-free triage, repair, and verification
         - **`/swarm review`** or **`/debate <topic>`** — 5-phase parallel specialist swarm
+        - **🤖 Microsoft Copilot Orchestrator** — select this Execution Mode to run the Microsoft Copilot Studio **Codebase Orchestrator** agent (GitHub MCP: repository/database files, branches, PRs, issues, checks, and Actions workflows; read-only first, approval-gated writes).
 
         You can also open the workspace directly in **Replica VS Code Web**: https://vscode.domenode.cloud
   - type: dropdown
@@ -20,6 +21,7 @@ body:
       label: Execution Mode
       description: Choose how the multi-agent workflow should handle this task.
       options:
+        - "🤖 Microsoft Copilot Orchestrator — Copilot Studio Codebase Orchestrator (repos/database, PRs, issues, checks & all)"
         - "/autoagent — Autonomous Plan -> Debate -> Code -> Verify -> Draft PR"
         - "/automated — Automated triage, repair & CI verification"
         - "@deepseek — Fast direct Q&A, diagnosis, or patch suggestion"
@@ -48,6 +50,8 @@ body:
     attributes:
       label: Execution & Verification Options
       options:
+        - label: Run Microsoft Copilot Studio Codebase Orchestrator (Copilot Microsoft agent; full repository/database, PRs, issues, checks & Actions workflows)
+          required: false
         - label: Route primarily through Replica VPS (`cloud-server-replica-main` n8n + Bridge + Hindsight + MCP)
           required: false
         - label: Require `uv run ruff format --check && uv run ruff check && uv run pytest` before opening PR
