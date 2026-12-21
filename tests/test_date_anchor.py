@@ -353,11 +353,11 @@ class TestTheAnchorReachesTheService:
     """Every construction site passes the *effective* anchor, not the raw field."""
 
     def test_the_pages_dependency_passes_the_effective_anchor(self) -> None:
-        from spotify_ai.web import pages
+        from spotify_ai.web import rendering
 
-        with patch.object(pages, "_settings") as settings:
+        with patch.object(rendering, "_settings") as settings:
             settings.effective_data_anchor_date.return_value = date(2026, 3, 31)
-            service = pages.get_service(MagicMock(spec=AsyncSession))
+            service = rendering.get_service(MagicMock(spec=AsyncSession))
         assert service._data_anchor_date == date(2026, 3, 31)
 
     def test_the_api_dependency_passes_the_effective_anchor(self) -> None:

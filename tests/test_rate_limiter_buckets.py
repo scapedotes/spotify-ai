@@ -37,6 +37,7 @@ from spotify_ai.config.settings import Settings
 
 CHAT_PATH = "/api/chat/query"
 ENRICH_PATH = "/api/enrich/status"
+CULTURAL_PATH = "/api/cultural/references"
 ANALYTICS_PATH = "/api/system/status"
 
 
@@ -78,6 +79,10 @@ def _app(settings: Settings) -> TestClient:
     def enrich():
         return {"ok": "enrich"}
 
+    @app.get(CULTURAL_PATH)
+    def cultural():
+        return {"ok": "cultural"}
+
     @app.get(ANALYTICS_PATH)
     def analytics():
         return {"ok": "analytics"}
@@ -95,7 +100,7 @@ class TestCategoryResolution:
     def test_each_surface_lands_in_its_own_category(self):
         assert _resolve_category(CHAT_PATH) == CATEGORY_CHAT
         assert _resolve_category(ENRICH_PATH) == CATEGORY_ENRICHMENT
-        assert _resolve_category("/api/cultural/news") == CATEGORY_ENRICHMENT
+        assert _resolve_category(CULTURAL_PATH) == CATEGORY_ENRICHMENT
         assert _resolve_category(ANALYTICS_PATH) == CATEGORY_ANALYTICS
 
     def test_limit_follows_the_category_not_the_path(self):
@@ -106,7 +111,7 @@ class TestCategoryResolution:
         assert _resolve_limit(ENRICH_PATH, settings) == 10
         assert _resolve_limit(ANALYTICS_PATH, settings) == 60
         # Two paths in one category share the budget by definition.
-        assert _resolve_limit("/api/cultural/news", settings) == _resolve_limit(
+        assert _resolve_limit(CULTURAL_PATH, settings) == _resolve_limit(
             "/api/enrich/status", settings
         )
 
@@ -152,7 +157,7 @@ class TestBudgetsAreIndependent:
         )
         assert client.get(ENRICH_PATH).status_code == 200
         # /api/cultural/* is the same category, so it must be refused now.
-        assert client.get("/api/cultural/news").status_code == 429
+        assert client.get(CULTURAL_PATH).status_code == 429
 
     def test_two_clients_have_independent_budgets(self):
         store = BucketStore(max_entries=100)

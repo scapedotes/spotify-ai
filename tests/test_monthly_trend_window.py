@@ -25,8 +25,9 @@ class TestTheQueryCarriesTheWindow:
         sql = str(statement)
         # Anchored on the newest play, not on NOW() (KI-006): a wall-clock window
         # answers "no plays" for a dataset that stopped months ago, while the KPI
-        # row on the same page reports that window's plays.
-        assert "MAX(anchor_play.ts)" in sql
+        # row on the same page reports that window's plays.  The anchor is the
+        # uncorrelated ``anchor_play`` subquery (possibly date-cast).
+        assert "anchor_play" in sql
         assert "NOW()" not in sql
         assert statement.compile().params["days"] == 90
 

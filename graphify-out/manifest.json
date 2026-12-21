@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   ".github/scripts/deepseek_dynamic_agent.py": {
-    "mtime": 1797592561.955113,
-    "seen": 1797592636.1198812,
-    "ast_hash": "eedfdf3d5a223e3ea9f65e6f0c544c32",
+    "mtime": 1797672528.0428977,
+    "seen": 1797672643.6998687,
+    "ast_hash": "bb8edc3119dbe1b2f8098332bb536a19",
     "semantic_hash": ""
   },
   ".github/scripts/migrate_ai_config.py": {
@@ -35,124 +35,118 @@
     "ast_hash": "43be465baf85f859f09421cc5489d99a",
     "semantic_hash": ""
   },
-  ".github/workflows/Workflow.yaml": {
-    "mtime": 1797506508.9300492,
-    "seen": 1797592636.1198876,
-    "ast_hash": "2d037d0f085910e49cf70a167030b6d4",
-    "semantic_hash": ""
-  },
   ".github/workflows/aw-analysis.lock.yml": {
-    "mtime": 1797510453.3118324,
-    "seen": 1797592636.1198885,
-    "ast_hash": "7ffa6dd0b70987a49616f49c2b59a6d0",
+    "mtime": 1797634908.2930763,
+    "seen": 1797672643.6999216,
+    "ast_hash": "aac6059f0513ad0b2602c4a2373ceef0",
     "semantic_hash": ""
   },
   ".github/workflows/aw-coding.lock.yml": {
-    "mtime": 1797510453.3118324,
-    "seen": 1797592636.11989,
-    "ast_hash": "c5fb0fb4b763a811c7576694a73b08d1",
+    "mtime": 1797634908.295795,
+    "seen": 1797672643.6999235,
+    "ast_hash": "8a7c6b7efc6bd99cd3e3e1903fb55fbf",
     "semantic_hash": ""
   },
   ".github/workflows/aw-dynamic-orchestrator.lock.yml": {
-    "mtime": 1797592561.9591436,
-    "seen": 1797592636.119891,
-    "ast_hash": "235444f43d4e5cc08f60b34dc6963a95",
+    "mtime": 1797634908.2984722,
+    "seen": 1797672643.6999247,
+    "ast_hash": "a5e0256a8dcc6d9d6200de2915df4320",
     "semantic_hash": ""
   },
   ".github/workflows/aw-review.lock.yml": {
-    "mtime": 1797592561.9597194,
-    "seen": 1797592636.1198921,
-    "ast_hash": "f9df43904c3e49bd2078b74d694e860a",
+    "mtime": 1797634908.300326,
+    "seen": 1797672643.6999254,
+    "ast_hash": "49b32b4d59980804d9d8270fc501387a",
     "semantic_hash": ""
   },
   ".github/workflows/aw-ui-audit.lock.yml": {
-    "mtime": 1797592561.9620454,
-    "seen": 1797592636.1198947,
-    "ast_hash": "b168103b27a82fbd5e76b8d637944eee",
+    "mtime": 1797634908.3021898,
+    "seen": 1797672643.6999269,
+    "ast_hash": "6bf8dc1f5aa612f184cb73328a897832",
     "semantic_hash": ""
   },
   ".github/workflows/copilot-setup-steps.yml": {
-    "mtime": 1797553945.1218393,
-    "seen": 1797592636.1198962,
-    "ast_hash": "f4651ddfe68768b1ee64944c36d20ad5",
+    "mtime": 1797672209.9658208,
+    "seen": 1797672643.699928,
+    "ast_hash": "9c9b4f5498ccf87ed1e501e13a9d6d75",
     "semantic_hash": ""
   },
   ".github/workflows/deepseek-cr.yml": {
-    "mtime": 1797553945.1222947,
-    "seen": 1797592636.1198983,
-    "ast_hash": "316f49eab9296a96e429cc1f11e9dc5f",
+    "mtime": 1797672209.9631069,
+    "seen": 1797672643.6999292,
+    "ast_hash": "c15e178455db27f7fa480a509358b249",
     "semantic_hash": ""
   },
   ".github/workflows/deepseek-dynamic-workflow.yml": {
-    "mtime": 1797592561.9624197,
-    "seen": 1797592636.1199,
-    "ast_hash": "2a0f12bb606427bf00141c05f4718f96",
+    "mtime": 1797672275.8466032,
+    "seen": 1797672643.6999304,
+    "ast_hash": "8afd3846de8d96a6fdfdb2dd69371cff",
     "semantic_hash": ""
   },
   ".github/workflows/deepseek-harness.yml": {
-    "mtime": 1797510453.3118324,
-    "seen": 1797592636.1199012,
-    "ast_hash": "54d815f74c905a3e4bb1b7aa3093d5bc",
+    "mtime": 1797672209.963921,
+    "seen": 1797672643.6999319,
+    "ast_hash": "78abc7274ba3fd0fa543412c57ae6d8d",
     "semantic_hash": ""
   },
   ".github/workflows/deepseek-task.yml": {
-    "mtime": 1797592561.9628983,
-    "seen": 1797592636.1199024,
-    "ast_hash": "8eb8deb4b120771cdd69dc66a73aa93c",
+    "mtime": 1797672209.9648674,
+    "seen": 1797672643.6999333,
+    "ast_hash": "c9bbeae7cd59459c0dd8d70791e340ab",
     "semantic_hash": ""
   },
   ".github/workflows/gemini-dispatch.yml": {
-    "mtime": 1790726468.9464407,
-    "seen": 1797592636.1199038,
-    "ast_hash": "4b5c9b3cb7215cd83581bbb709447a96",
+    "mtime": 1797672209.966429,
+    "seen": 1797672643.699934,
+    "ast_hash": "6a772eb5c60eb3cb9ec39768caf6e46f",
     "semantic_hash": ""
   },
   ".github/workflows/gemini-invoke.yml": {
-    "mtime": 1794248738.4533632,
-    "seen": 1797592636.1199048,
-    "ast_hash": "f44cfa7067bc34c192bbce5644bcfff9",
+    "mtime": 1797672209.9667473,
+    "seen": 1797672643.699935,
+    "ast_hash": "6db0d1cf9f553e65bf1935c00b895b40",
     "semantic_hash": ""
   },
   ".github/workflows/gemini-plan-execute.yml": {
-    "mtime": 1794247595.299355,
-    "seen": 1797592636.1199055,
-    "ast_hash": "39005c9bf27e960a6fa54c71c5b00014",
+    "mtime": 1797672209.9675143,
+    "seen": 1797672643.6999357,
+    "ast_hash": "d66d9e21059ece6d2b354f4d8a135690",
     "semantic_hash": ""
   },
   ".github/workflows/gemini-review.yml": {
-    "mtime": 1794247595.299355,
-    "seen": 1797592636.1199067,
-    "ast_hash": "f8e8cb843880d5671e288645c9adbdde",
+    "mtime": 1797672209.9676898,
+    "seen": 1797672643.6999366,
+    "ast_hash": "db15a0db7ac03f37e1d04df9ae31653d",
     "semantic_hash": ""
   },
   ".github/workflows/gemini-triage.yml": {
-    "mtime": 1794247595.299355,
-    "seen": 1797592636.1199076,
-    "ast_hash": "570bdb7be88c11eaa2069493c5a346a0",
+    "mtime": 1797672209.9687,
+    "seen": 1797672643.6999376,
+    "ast_hash": "2e3fbb26908120fc2c4581ca48cf36f6",
     "semantic_hash": ""
   },
   ".github/workflows/opencode-variants.yml": {
-    "mtime": 1797553945.1234338,
-    "seen": 1797592636.119909,
-    "ast_hash": "8892d9b6380121a9e1447038cec6651b",
+    "mtime": 1797672209.9653225,
+    "seen": 1797672643.699941,
+    "ast_hash": "d87222c1e1673b50260a01fbc848dc71",
     "semantic_hash": ""
   },
   ".github/workflows/opencode.yml": {
-    "mtime": 1797510453.3158329,
-    "seen": 1797592636.11991,
-    "ast_hash": "a3f18636dc9df8b4d656a79353fd39c4",
+    "mtime": 1797672209.9689424,
+    "seen": 1797672643.6999419,
+    "ast_hash": "a082bd0d5ac60d9b3ef44fa455331b15",
     "semantic_hash": ""
   },
   ".github/workflows/tests.yml": {
-    "mtime": 1797506508.9303696,
-    "seen": 1797592636.1199114,
-    "ast_hash": "29e1d26904eac5d6921d48c9d3a85f16",
+    "mtime": 1797672209.962162,
+    "seen": 1797672643.6999428,
+    "ast_hash": "8fe317d1c09e9216a3cd93a1883b3f80",
     "semantic_hash": ""
   },
   ".github/workflows/validate-ado-mcp-config.yml": {
-    "mtime": 1797592561.9628983,
-    "seen": 1797592636.1199126,
-    "ast_hash": "6939ea24d9571fc95fc24962a2b1e384",
+    "mtime": 1797672209.9655294,
+    "seen": 1797672643.699944,
+    "ast_hash": "15a31c7fe73f305cb7ce38c8ce3b59c2",
     "semantic_hash": ""
   },
   ".gitlab-ci.yml": {
@@ -207,12 +201,6 @@
     "mtime": 1797335598.3548334,
     "seen": 1797592636.1199245,
     "ast_hash": "d0fba812ec7284dffbcf00cdd9f3b9bf",
-    "semantic_hash": ""
-  },
-  ".tmp_chk.py": {
-    "mtime": 1797592527.7802062,
-    "seen": 1797592636.1199257,
-    "ast_hash": "0ce5d7e55cb012ba8b7ffd275972d88a",
     "semantic_hash": ""
   },
   ".vscode/settings.json": {
@@ -1308,8 +1296,8 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/ai/routes.py": {
-    "mtime": 1797592561.9663181,
-    "seen": 1797592636.1201615,
+    "mtime": 1797672002.4358094,
+    "seen": 1797672643.702911,
     "ast_hash": "3b84bc77389c57dcf6ddb2b51c7a05d6",
     "semantic_hash": ""
   },
@@ -1476,14 +1464,14 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/api/main.py": {
-    "mtime": 1797531590.7559092,
-    "seen": 1797592636.120192,
+    "mtime": 1797672002.4358094,
+    "seen": 1797672643.7034073,
     "ast_hash": "0f510a7e6fcb26da2ffef9e2e682dd8e",
     "semantic_hash": ""
   },
   "src/spotify_ai/api/player_api.py": {
-    "mtime": 1797592561.9693666,
-    "seen": 1797592636.1201932,
+    "mtime": 1797672002.4358094,
+    "seen": 1797672643.7034085,
     "ast_hash": "32ff2a456d80ddf7482dd5354185fabe",
     "semantic_hash": ""
   },
@@ -1512,8 +1500,8 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/api/spotify_routes.py": {
-    "mtime": 1797348055.1534972,
-    "seen": 1797592636.120199,
+    "mtime": 1797672002.4398096,
+    "seen": 1797672643.7034714,
     "ast_hash": "980a4f7175c795ce0b7052c39b4f08d8",
     "semantic_hash": ""
   },
@@ -2436,8 +2424,8 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/web/pages.py": {
-    "mtime": 1797592561.974156,
-    "seen": 1797592636.1203709,
+    "mtime": 1797672002.4438097,
+    "seen": 1797672643.7063744,
     "ast_hash": "196c3e8f72ef218a148698273d7d3f16",
     "semantic_hash": ""
   },
@@ -2466,15 +2454,15 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/chat.js": {
-    "mtime": 1797592561.9786718,
-    "seen": 1797592636.1203773,
-    "ast_hash": "befd74ea7fa62dd47558e3ece551dae9",
+    "mtime": 1797672002.4438097,
+    "seen": 1797672643.7064385,
+    "ast_hash": "e90aaa27b78c35982fd256196662e37a",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/chat-page.js": {
-    "mtime": 1797592561.9806635,
-    "seen": 1797592636.120379,
-    "ast_hash": "f5cddad81081a8268119b01971814e8a",
+    "mtime": 1797612689.4579532,
+    "seen": 1797672643.70644,
+    "ast_hash": "483ed4ccf0edf5bfa121b2101799c4db",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/chat-player.js": {
@@ -2490,9 +2478,9 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/chat-sheet.js": {
-    "mtime": 1797301242.646901,
-    "seen": 1797592636.1203825,
-    "ast_hash": "ac94f192267ced3d39e0830cd55a0d27",
+    "mtime": 1797612689.5339594,
+    "seen": 1797672643.7064857,
+    "ast_hash": "7484267f71620844f85b474075b5f039",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/clock.js": {
@@ -2550,9 +2538,9 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/memory-pill.js": {
-    "mtime": 1797301242.646901,
-    "seen": 1797592636.1203952,
-    "ast_hash": "03222c758da88e8cc7f804ba1a457b5f",
+    "mtime": 1797612689.5979645,
+    "seen": 1797672643.7066607,
+    "ast_hash": "5e4cb4f2470524d9f9ac838a5fe7ab7b",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/memory.js": {
@@ -2592,15 +2580,15 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/settings.js": {
-    "mtime": 1797592561.9071083,
-    "seen": 1797592636.1204045,
-    "ast_hash": "2ada38bff9ff0ccac8f6450103e748a0",
+    "mtime": 1797612689.66597,
+    "seen": 1797672643.7067728,
+    "ast_hash": "4a7ff6a2545b16bddfad9082a203728d",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/shell.js": {
-    "mtime": 1797592561.9072688,
-    "seen": 1797592636.1204052,
-    "ast_hash": "04f40daca13db012f37329f2ab531da2",
+    "mtime": 1797612689.321942,
+    "seen": 1797672643.7067742,
+    "ast_hash": "dc6864beb31b8e2f537d79c51a042236",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/static/js/spotify-link.js": {
@@ -3252,9 +3240,9 @@
     "semantic_hash": ""
   },
   "tests/test_deepseek_dynamic_agent.py": {
-    "mtime": 1797592561.9850233,
-    "seen": 1797592636.1204953,
-    "ast_hash": "6717d0962df1fd391f4ab67bd762c93e",
+    "mtime": 1797598352.5356345,
+    "seen": 1797672643.708587,
+    "ast_hash": "1ac72810e5c51f7aae7f558f61c9ec0a",
     "semantic_hash": ""
   },
   "tests/test_deepseek_task.py": {
@@ -3426,9 +3414,9 @@
     "semantic_hash": ""
   },
   "tests/test_github_agents_workflows.py": {
-    "mtime": 1797592561.9860342,
-    "seen": 1797592636.1205182,
-    "ast_hash": "4c33be4ae16c45d6243204f985615541",
+    "mtime": 1797598352.5358584,
+    "seen": 1797672643.7089546,
+    "ast_hash": "e9fac53e53139273a77b8a2e52ec89c2",
     "semantic_hash": ""
   },
   "tests/test_handlers.py": {
@@ -4590,9 +4578,9 @@
     "semantic_hash": ""
   },
   ".gitlab/merge_request_templates/default.md": {
-    "mtime": 1794247595.3049777,
-    "seen": 1797592636.120694,
-    "ast_hash": "9e5708be5e2592ffd6fe33e5f4a10471",
+    "mtime": 1797598352.238714,
+    "seen": 1797672643.7127547,
+    "ast_hash": "78b594996668e589cb6f7cd9fc005fe4",
     "semantic_hash": ""
   },
   ".opencode/agent/ai-ops.md": {
@@ -4710,9 +4698,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1797592561.9651892,
-    "seen": 1797592636.1207108,
-    "ast_hash": "55d650c6e55f106c9dd1a66778352ae5",
+    "mtime": 1797672503.4617047,
+    "seen": 1797672643.7130523,
+    "ast_hash": "a8d3e4777d93523ee6a0d1e850f7faac",
     "semantic_hash": ""
   },
   "ROADMAP.md": {
@@ -4728,9 +4716,9 @@
     "semantic_hash": ""
   },
   "TODO.md": {
-    "mtime": 1797301242.6228993,
-    "seen": 1797592636.1207135,
-    "ast_hash": "5813ad742ce8bf2a65563a855ffe5968",
+    "mtime": 1797612839.925506,
+    "seen": 1797672643.7130792,
+    "ast_hash": "98e4454353fcc6e536ca8c9bd89e1040",
     "semantic_hash": ""
   },
   "TODO.previous-pass.md": {
@@ -4986,9 +4974,9 @@
     "semantic_hash": ""
   },
   "docs/deployment-status.md": {
-    "mtime": 1797531590.7416968,
-    "seen": 1797592636.1207469,
-    "ast_hash": "54a69243f8ed2a04a8f077cee4e7facb",
+    "mtime": 1797619562.7887537,
+    "seen": 1797672643.713857,
+    "ast_hash": "f43ff67254a86ee0977b1fa344362669",
     "semantic_hash": ""
   },
   "docs/failure-drills.md": {
@@ -6030,9 +6018,9 @@
     "semantic_hash": ""
   },
   "src/spotify_ai/web/templates/base.html": {
-    "mtime": 1797592561.9821568,
-    "seen": 1797592636.1209106,
-    "ast_hash": "532b33e95d6ca98c0c437bf53231a245",
+    "mtime": 1797672002.4438097,
+    "seen": 1797672643.7170537,
+    "ast_hash": "66f3342ced9dc6817874ef229ecd5066",
     "semantic_hash": ""
   },
   "src/spotify_ai/web/templates/chat.html": {
@@ -6891,6 +6879,240 @@
     "mtime": 1797531590.7696998,
     "seen": 1797592636.1210268,
     "ast_hash": "e904ba2ebb6100de10dfbee2728cda02",
+    "semantic_hash": ""
+  },
+  ".github/ISSUE_TEMPLATE/ai-autoagent-task.yml": {
+    "mtime": 1797598352.2258098,
+    "seen": 1797672643.699723,
+    "ast_hash": "6a8dec5a9d9e3fedb8dfc84aa065c947",
+    "semantic_hash": ""
+  },
+  ".github/ISSUE_TEMPLATE/bug-report.yml": {
+    "mtime": 1797672210.0756955,
+    "seen": 1797672643.6997337,
+    "ast_hash": "4ffb553bad01042c9b571041779261c9",
+    "semantic_hash": ""
+  },
+  ".github/ISSUE_TEMPLATE/config.yml": {
+    "mtime": 1797672210.047694,
+    "seen": 1797672643.6997366,
+    "ast_hash": "a770720cff22b90d33c036c90dd4732c",
+    "semantic_hash": ""
+  },
+  ".github/ISSUE_TEMPLATE/n8n-automation-task.yml": {
+    "mtime": 1797672210.1116974,
+    "seen": 1797672643.699738,
+    "ast_hash": "05d10c38296496924c19e90086c7e474",
+    "semantic_hash": ""
+  },
+  ".github/dependabot.yml": {
+    "mtime": 1797607246.7265582,
+    "seen": 1797672643.6998665,
+    "ast_hash": "08a4b97eb0d3a1c3f39a185490de4b7f",
+    "semantic_hash": ""
+  },
+  ".github/workflows/n8n-event-bridge.yml": {
+    "mtime": 1797672259.2009504,
+    "seen": 1797672643.6999395,
+    "ast_hash": "da89aa91eaa18e23e29843a4c29d286a",
+    "semantic_hash": ""
+  },
+  ".gitlab/duo/agent-config.yml": {
+    "mtime": 1797598352.2362752,
+    "seen": 1797672643.699961,
+    "ast_hash": "e360bfd93cb5c67f4297552199bde056",
+    "semantic_hash": ""
+  },
+  ".gitlab/duo/flows/autoagent-swarm.yml": {
+    "mtime": 1797598352.2369273,
+    "seen": 1797672643.6999624,
+    "ast_hash": "119d17c2c3ba6a78824bfadc83c9c955",
+    "semantic_hash": ""
+  },
+  ".gitlab/duo/flows/automated-ci-healer.yml": {
+    "mtime": 1797598352.2370794,
+    "seen": 1797672643.6999636,
+    "ast_hash": "ec0cd87ff3f0c6e410d1a13948830e43",
+    "semantic_hash": ""
+  },
+  ".gitlab/duo/flows/deepseek-cross-review.yml": {
+    "mtime": 1797598352.2370794,
+    "seen": 1797672643.6999648,
+    "ast_hash": "b086e652d525c5f9ce5761b1576f6a1c",
+    "semantic_hash": ""
+  },
+  ".gitlab/duo/mcp.json": {
+    "mtime": 1797598352.2370794,
+    "seen": 1797672643.699966,
+    "ast_hash": "2d8ced242e6978b29a7a3d3fbb5a22e0",
+    "semantic_hash": ""
+  },
+  "config/n8n/workflows/github-event-router.json": {
+    "mtime": 1797672555.0195613,
+    "seen": 1797672643.7004058,
+    "ast_hash": "fc331635b105d49329bc1366140fac86",
+    "semantic_hash": ""
+  },
+  "config/n8n/workflows/vps-fleet-watchdog.json": {
+    "mtime": 1797672432.8946974,
+    "seen": 1797672643.7004073,
+    "ast_hash": "27b356a0fbfb4b8c0d83349be213704b",
+    "semantic_hash": ""
+  },
+  "config/n8n/workflows/vscode-task-dispatcher.json": {
+    "mtime": 1797672555.0675638,
+    "seen": 1797672643.7004085,
+    "ast_hash": "e901e287062ae7086883bb29b3394542",
+    "semantic_hash": ""
+  },
+  "config/vscode/settings.json": {
+    "mtime": 1797672002.4749153,
+    "seen": 1797672643.7004101,
+    "ast_hash": "d4aeb65c27135cb50dc376ab21cd7260",
+    "semantic_hash": ""
+  },
+  "scripts/configure_vscode_stack.py": {
+    "mtime": 1797672093.961773,
+    "seen": 1797672643.7010808,
+    "ast_hash": "63b01776f8618d510ad1cfe4bf73aae4",
+    "semantic_hash": ""
+  },
+  "scripts/copilot_mobile/server.py": {
+    "mtime": 1797672528.0348973,
+    "seen": 1797672643.7010827,
+    "ast_hash": "969572ca9c4f2d5b4349c39a70d80b98",
+    "semantic_hash": ""
+  },
+  "scripts/copilot_mobile/sw.js": {
+    "mtime": 1797672002.488819,
+    "seen": 1797672643.7010841,
+    "ast_hash": "ef8becd98127315701c256806df879fb",
+    "semantic_hash": ""
+  },
+  "scripts/verify_vps_fleet.py": {
+    "mtime": 1797672503.4177024,
+    "seen": 1797672643.7017746,
+    "ast_hash": "6f2a0c30d01a7833a0424765ff7b0f40",
+    "semantic_hash": ""
+  },
+  "tests/test_configure_vscode_stack.py": {
+    "mtime": 1797672528.0348973,
+    "seen": 1797672643.7084088,
+    "ast_hash": "3146d1919753e14e8bd109341e4cc191",
+    "semantic_hash": ""
+  },
+  "tests/test_copilot_mobile.py": {
+    "mtime": 1797672404.6333714,
+    "seen": 1797672643.7084332,
+    "ast_hash": "28f77edb5f32297751a06a3a593a158b",
+    "semantic_hash": ""
+  },
+  "tests/test_n8n_and_github_layout.py": {
+    "mtime": 1797672487.5008664,
+    "seen": 1797672643.7096875,
+    "ast_hash": "5dfde006b90ba2206bb4e0f52cc4ca73",
+    "semantic_hash": ""
+  },
+  "tests/test_ui_smooth_perf_no_clipping.py": {
+    "mtime": 1797612795.0821185,
+    "seen": 1797672643.711394,
+    "ast_hash": "3d9f9046c7b5baf8d2654f3410022b53",
+    "semantic_hash": ""
+  },
+  "tests/test_verify_vps_fleet.py": {
+    "mtime": 1797618358.0705688,
+    "seen": 1797672643.711561,
+    "ast_hash": "2900a9b638d15636b36a4fa407474bcd",
+    "semantic_hash": ""
+  },
+  ".github/PULL_REQUEST_TEMPLATE.md": {
+    "mtime": 1797598352.2281837,
+    "seen": 1797672643.7120414,
+    "ast_hash": "83bb2c4d4ce048e0797efc4c44e1a1cf",
+    "semantic_hash": ""
+  },
+  ".github/agents/deepseek.agent.md": {
+    "mtime": 1797598352.2289639,
+    "seen": 1797672643.7121253,
+    "ast_hash": "0ac7e0e592f4f28681554074595472e8",
+    "semantic_hash": ""
+  },
+  ".github/agents/n8n-orchestrator.agent.md": {
+    "mtime": 1797672259.1289463,
+    "seen": 1797672643.7121713,
+    "ast_hash": "f3750617c8a6c7e5fb996a705412e197",
+    "semantic_hash": ""
+  },
+  ".github/aw/imports/github/gh-aw/9f93801e2083765bd1cc979580c46d4bad23a69c/.github_workflows_shared_opencode.md": {
+    "mtime": 1797598352.2297888,
+    "seen": 1797672643.7122262,
+    "ast_hash": "811a4aa724f65df1b57070281a60de5d",
+    "semantic_hash": ""
+  },
+  ".github/prompts/autoagent.prompt.md": {
+    "mtime": 1797598352.2297888,
+    "seen": 1797672643.7123954,
+    "ast_hash": "085a63a08365328c44f64217439741e7",
+    "semantic_hash": ""
+  },
+  ".github/prompts/automated.prompt.md": {
+    "mtime": 1797598352.2297888,
+    "seen": 1797672643.7123969,
+    "ast_hash": "99a3620f3dc76ce1d618f6bbc65974fc",
+    "semantic_hash": ""
+  },
+  ".github/prompts/deepseek.prompt.md": {
+    "mtime": 1797598352.2297888,
+    "seen": 1797672643.7124627,
+    "ast_hash": "c13402459c0f2791c849be09ca0f9841",
+    "semantic_hash": ""
+  },
+  ".github/prompts/n8n-workflow.prompt.md": {
+    "mtime": 1797672259.1689487,
+    "seen": 1797672643.7125072,
+    "ast_hash": "3d523a4253f5a30c2470e707a416732c",
+    "semantic_hash": ""
+  },
+  ".gitlab/duo/chat-rules.md": {
+    "mtime": 1797598352.2367406,
+    "seen": 1797672643.7127492,
+    "ast_hash": "6eee8a409d777e1c3c47478089cfb969",
+    "semantic_hash": ""
+  },
+  ".gitlab/issue_templates/ai-autoagent-task.md": {
+    "mtime": 1797598352.2370794,
+    "seen": 1797672643.7127512,
+    "ast_hash": "5d09343b0a993bff35bb33c99b192084",
+    "semantic_hash": ""
+  },
+  "docs/github-and-n8n-architecture.md": {
+    "mtime": 1797672487.5368683,
+    "seen": 1797672643.7139137,
+    "ast_hash": "ba86422faa7529d4bd836706d86c577b",
+    "semantic_hash": ""
+  },
+  "docs/github-apps.md": {
+    "mtime": 1797607246.7265582,
+    "seen": 1797672643.7139156,
+    "ast_hash": "e486eaed90f4814629c415fd265008f7",
+    "semantic_hash": ""
+  },
+  "docs/vscode-copilot-byok.md": {
+    "mtime": 1797672622.9015505,
+    "seen": 1797672643.7143283,
+    "ast_hash": "0307bc7b8ff9cf14dac06d7625581bb2",
+    "semantic_hash": ""
+  },
+  "scripts/copilot_mobile/index.html": {
+    "mtime": 1797672404.521365,
+    "seen": 1797672643.716988,
+    "ast_hash": "d35b2849d37d57a146b7ea7e88e32e09",
+    "semantic_hash": ""
+  },
+  "scripts/copilot_mobile/icon.svg": {
+    "mtime": 1797611751.4671175,
+    "seen": 1797672643.7200747,
+    "ast_hash": "bdf51a5c52929b68810dd79a357f5775",
     "semantic_hash": ""
   }
 }
