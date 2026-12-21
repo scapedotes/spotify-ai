@@ -1,6 +1,6 @@
 ---
 name: permanent-task-actor
-description: "Autonomous task queue actor that selects the next atomic task from task-master, GitHub issues, ROADMAP.md, or open PRs, implements and tests it, and updates task status."
+description: "Select one ready GitHub issue, verify ownership and roadmap gates, implement and test the change, then hand off evidence."
 argument-hint: "[optional source filter or task id]"
 agent: workflow-orchestrator
 tools:
@@ -20,39 +20,22 @@ tools:
 
 # `/permanent-task-actor` — Autonomous Task Queue Actor
 
-Act as the repository's permanent task actor. Pick the next ready atomic task,
-implement it end-to-end with tests and formatting, verify it, and update the
-task's status with evidence.
+## 1. Discover the queue
 
-## 1. Discover the Queue
+Start with [#58](https://github.com/phoenixclever69550/spotify-ai/issues/58), the work issue and latest comments. Inspect current master, overlapping PR diffs, heads, reviews and checks. GitHub owns assignments and state. Use [the execution roadmap](../../ROADMAP.execution.md) for dependencies and [the validation roadmap](../../ROADMAP.validation.md) for test selection. Task Master, TODO and progress files are optional mirrors, never authority to start or close work.
 
-Inspect the sources available in the repository, in this order of authority:
+Honor a source filter or task ID by matching it to a GitHub issue. If none is ready, propose the smallest gap without implementing it. If GitHub is unavailable, return a pending handoff without claiming or writing. Require explicit approval for destructive or production actions.
 
-1. `task-master list` / `task-master next` when Task Master is configured.
-2. Open GitHub issues labeled as ready work (prefer the current repository).
-3. `ROADMAP.md`, `TODO.md`, and progress tracking documents.
-4. Open pull requests with failing checks or requested changes.
+## 2. Select one atomic task
 
-If the user supplied a source filter or task id, honor it. If no ready task
-exists, report that clearly and propose the smallest new task instead of
-inventing work. Never pick a task that requires destructive or production
-actions without explicit approval.
-
-## 2. Select One Atomic Task
-
-- Prefer work that is small, independently mergeable, and blocked on nothing.
-- Read the task description and acceptance criteria in full; inspect the
-  relevant code, tests, and conventions before editing.
-- State the selected task id, source, goal, files in scope, and acceptance check
-  in a short ledger before starting.
+- Prefer small, independently mergeable work with satisfied prerequisites. Read the issue, acceptance criteria, code, tests and conventions in full.
+- Check #59 before overlapping #52. Stop on competing claims or missing dependency evidence. Post owner, UTC, base SHA, paths, goal and acceptance checks in the issue; re-read to confirm no collision before editing. Branch from master. Keep one writer per path, including delegated tasks.
 
 ## 3. Implement
 
-- Make the minimal, focused change required. Follow `AGENTS.md` and
-  `.github/instructions/spotify-ai.instructions.md`.
+- Make the minimal, focused change required. Follow `AGENTS.md` and `.github/instructions/spotify-ai.instructions.md`.
 - Write or update tests alongside behavior changes.
-- Use `uv run` for Python execution. Avoid local imports,
-  `from __future__ import annotations`, and `# type: ignore`.
+- Use `uv run` for Python execution. Avoid local imports, `from __future__ import annotations`, and `# type: ignore`.
 - Do not modify unrelated files or perform opportunistic refactors.
 
 ## 4. Verify
@@ -67,16 +50,9 @@ uv run ruff check
 uv run pytest -v --tb=short
 ```
 
-(Use a scoped pytest target only when the task explicitly limits scope; report
-the exact target.) Capture failures precisely and fix root causes rather than
-weakening checks. Review the diff before closing the task.
+Use a scoped pytest target only when the task explicitly limits scope; report the exact target. Fix root causes rather than weakening checks. Review the diff for scope. Refresh checks after head changes.
 
-## 5. Update Status and Report
+## 5. Update status and report
 
-- Update the task's tracking source according to repository conventions:
-  `task-master set-status --id=<id> --status=done` when using Task Master, or
-  update the relevant issue/roadmap/progress entry with a link to evidence.
-- If the task cannot be completed, mark it blocked with the exact failing
-  command/output and the next action; do not mark it done.
-- Finish with: task id and source, files changed, exact verification commands
-  and results, status update performed, and any follow-up tasks discovered.
+- At scope change, blockage, review and session end, post the validation roadmap handoff in the issue and link the decision in #58. Include exact commands, sanitized failures, skipped checks and reasons, changed files, follow-ups and the next action. If posting fails, return the unsent note explicitly.
+- Update roadmap dependencies or test paths in the same PR when changed. A PR is review, not done. After merge, verify acceptance at the merged SHA, link results in the issue and #58, then release ownership. For analysis only, link the accepted decision and reviewed SHA. Mirror the confirmed state only afterward.
