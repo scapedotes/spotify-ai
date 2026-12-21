@@ -29,6 +29,10 @@ candidate before executing.
   configuration, source, tests, and workflow files.
 - Check `git status --short`, current branch, and recent commits.
 - Record constraints, likely owners, and existing conventions. Do not edit yet.
+- For delegated work in `phoenixclever69550/spotify-ai`, follow the
+  [execution roadmap](../../ROADMAP.execution.md). Use [roadmap refresh](roadmap-refresh.prompt.md)
+  to compare [#58](https://github.com/phoenixclever69550/spotify-ai/issues/58), work issues,
+  live PRs and checks before planning. Local task lists are mirrors, not claims.
 
 ## 2. Plan
 
@@ -38,6 +42,10 @@ candidate before executing.
   the exact verification check.
 - Separate slices that can run in parallel from those that must wait. Keep the
   plan small enough to verify every item.
+- For #58 work, reuse the matching issue or propose a [work packet](../ISSUE_TEMPLATE/agent-work.md).
+  Before dispatch or edits, confirm prerequisites, post the authorized claim and
+  re-read it for competing owners. If access, ownership or evidence is unclear,
+  return the proposed update and pause that slice. Do not infer consent from silence.
 
 ## 3. Execute
 
@@ -46,6 +54,10 @@ candidate before executing.
 - Implement minimal, convention-matching diffs; write tests alongside behavior
   changes.
 - Update the task ledger as each slice completes, fails, or becomes blocked.
+- For #58, record scope changes, blockers, review and session end on the work issue:
+  `UTC | owner | state | base/head | paths | PR/check links | blocker | next owner/action`.
+  Stop shared edits during transfer until the recipient acknowledges the current revision.
+  If posting fails, report the pending note and pause; never report it as published.
 - Use `uv run` for all repository Python tooling. Never use bare `python` or
   `pytest`, `from __future__ import annotations`, or `# type: ignore`.
 
@@ -67,3 +79,8 @@ Return a concise report containing:
 
 Then list the exact commands and results, unresolved blockers, and recommended
 next steps. Do not claim any check passed unless you observed it pass.
+
+For #58, include the latest handoff URL. Propose execution roadmap edits in the
+same PR only for scope, priority or dependency changes. At merge, the coordinator
+verifies acceptance against the merged SHA, updates the issue and #58, then
+releases ownership. For analysis only, link the accepted finding and reviewed SHA.
