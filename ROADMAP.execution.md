@@ -4,15 +4,15 @@
 
 Planning baseline: 2026-12-21, master `6548aad724230b7679f2ca666d5a97f15a98a84c`. GitHub issues own assignment, dependencies and next action. PR diffs, checks and merged commits establish delivery. Treat local queues and progress reports as snapshots, not assignments.
 
-## Start in parallel
+## Parallel reviews before implementation
 
-- [Integration review #59](https://github.com/phoenixclever69550/spotify-ai/issues/59): compare [audit PR #52](https://github.com/phoenixclever69550/spotify-ai/pull/52) with master. Publish a path and test matrix before starting overlapping changes. Its tracks A–D and F are proposals until verified; they are not the product roadmap lettered phases.
-- [Data review #60](https://github.com/phoenixclever69550/spotify-ai/issues/60): map ingestion → database → enrichment. Define coverage using fixtures before proposing backfills. Record missing versus unknown separately.
-- [Agent documentation #61](https://github.com/phoenixclever69550/spotify-ai/issues/61): reconcile the shared rulebooks and link the live tracker. Verify parity before merge.
+- [Integration matrix #59](https://github.com/phoenixclever69550/spotify-ai/issues/59#issuecomment-7910003044): compare current master and [audit PR #52](https://github.com/phoenixclever69550/spotify-ai/pull/52) with the recorded revisions. Refresh changed rows before claiming paths. A (API), C (routes/assets) and D (chat) have proposals; coordinate with #52 rather than duplicating edits. B (accessibility) needs browser evidence. F (runner) needs job evidence. These tracks are not product phases.
+- [Fixture plan #60](https://github.com/phoenixclever69550/spotify-ai/issues/60#issuecomment-7910003107): confirm the history importer key, artwork mapping and date completeness across `src/spotify_ai/{db,bulk_sync,enrichment}`. Distinguish unknown from missing. Approve expected fixture results before assigning tests; no production writes.
+- [Agent documentation #61](https://github.com/phoenixclever69550/spotify-ai/issues/61): reconcile the shared rulebooks and link the live tracker. Verify parity before merge. Check for an actual session or PR before relying on an assignment.
 
 ## Delivery after scope review
 
-Open one linked issue per confirmed gap. Respect the product roadmap dependencies below; the review is a coordination gate, not evidence that a defect remains.
+Open one linked [work packet](.github/ISSUE_TEMPLATE/agent-work.md) per confirmed gap. Respect the product roadmap dependencies below; the review is a coordination gate, not evidence that a defect remains.
 
 | Phase | Scope and dependency | Evidence required |
 | --- | --- | --- |
@@ -30,4 +30,8 @@ Keep operations revert #51 separate for maintainer review. Triage dependency upd
 1. Search issues and PRs, check current master and confirm no competing owner. Claim a bounded task in its issue before editing. Branch from master; serialize shared paths.
 2. At claim, scope change, blockage, review and session end, post `UTC | owner | state | base/head SHA | paths | PR | checks/results | blocker | next action`. Use ready, active, blocked, review or done. If GitHub is unavailable, retain a pending note and do not assume a claim.
 3. Link the issue in the PR. Record failed or skipped checks and reasons. Change this roadmap in the same PR when priorities, scope or dependencies change; otherwise update only the issue.
-4. After merge, verify acceptance on the merged revision, link evidence in the issue, update #58 and release ownership. Reopen for regressions. The coordinator reviews open claims weekly and at handoff; confirm stale ownership before reassigning. Never publish private data in evidence.
+4. After merge, verify acceptance on the merged revision, link evidence in the issue, update #58 and release ownership. For analysis-only work, link the accepted issue comment and reviewed SHA instead of inventing a merge. Reopen for regressions. Never publish private data in evidence.
+
+## Failed runs and weekly review
+
+At each handoff and weekly, the coordinator compares #58 with the latest issue comments, open PR heads and checks. A bot acknowledgement is not a claim. If a session fails, link the failure, record the last verified revision and remaining work, and check for partial PRs. Confirm ownership before retrying or assigning a manual reviewer. Reuse the same issue; do not start a parallel writer. Record the replacement claim and next check in #58. This is a coordinator duty, not a scheduled job.
