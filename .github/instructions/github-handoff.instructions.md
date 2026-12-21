@@ -1,5 +1,5 @@
 ---
-applyTo: "**"
+applyTo: "**/*.py,**/*.md,**/*.yml,**/*.yaml,**/*.json"
 ---
 
 Use [tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and [the execution roadmap](../../ROADMAP.execution.md) for delegated work. Read the current issue, competing PRs and master before claiming paths. GitHub is authoritative; Task Master and local reports are mirrors. Follow the repository's coding and testing rules.

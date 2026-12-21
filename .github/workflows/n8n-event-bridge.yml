@@ -11,6 +11,7 @@ on:
   workflow_run:
     workflows: ["tests", "DeepSeek v4.1 Agentic Dynamic Workflow"]
     types: [completed]
+    branches: [master]
   push:
     branches: [master]
   workflow_dispatch:
@@ -45,6 +46,7 @@ concurrency:
 
 jobs:
   dispatch-to-n8n:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 5
     env:

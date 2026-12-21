@@ -1,4 +1,5 @@
 ---
+name: n8n-workflow
 mode: agent
 agent: n8n-orchestrator
 description: Inspect, trigger, sync, or expand n8n workflows across cloudy (new-vps) and onecom-vps, keeping config/n8n/workflows/ in sync.
