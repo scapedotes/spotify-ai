@@ -7,6 +7,7 @@
 - Work issue / [tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) / phase:
 - Owner, base and reviewed head, owned paths and overlaps:
 - Acceptance evidence, failed or skipped checks and reasons:
+- [Roadmap review](https://github.com/phoenixclever69550/spotify-ai/blob/master/ROADMAP.review.md): prerequisite evidence, affected downstream issues and checks to refresh (or none):
 - Blocker, next owner/action and latest issue handoff link:
 - [ ] Updated the issue and, if scope or order changed, ROADMAP.execution.md. After merge, verify acceptance and update #58.
 
