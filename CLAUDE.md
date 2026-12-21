@@ -2,6 +2,7 @@
 
 > Keep `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` byte-identical — one rulebook, three
 > filenames, so Claude Code and Gemini (Gemini CLI + Gemini Code Assist) read the same rules.
+> 
 
 
 ## ⚡ Quick Start (read this first, skip the rest if context is tight)
