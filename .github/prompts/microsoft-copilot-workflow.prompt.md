@@ -1,11 +1,15 @@
 ---
 name: microsoft-copilot-workflow
 description: "Run the editable Microsoft Copilot Studio dynamic workflow with model-routed agents and approval gates."
-argument-hint: "<objective for the Microsoft Copilot dynamic workflow>"
+argument-hint: "<objective or plan-only: issue number>"
 agent: copilot-workflow-orchestrator
 ---
 
-Run the dynamic workflow in `.github/copilot-workflows/microsoft-copilot-studio.json` for this objective: ${input:objective:Describe the goal}
+Objective: ${input:objective:Describe the goal}
+
+If the objective starts with `plan-only:`, perform only the [queue refresh](../../ROADMAP.validation.md#queue-refresh). Return the proposed work packets and pending updates, then stop. Do not start the workflow, dispatch agents, claim issues, post comments or edit files in this mode.
+
+Otherwise run the dynamic workflow in `.github/copilot-workflows/microsoft-copilot-studio.json` for the objective.
 
 - Print the resolved steps (id, agent, model) before starting. For repository work, read [#58](https://github.com/phoenixclever69550/spotify-ai/issues/58), the work issue, master SHA, relevant PR heads and checks. Use [execution dependencies](../../ROADMAP.execution.md) and [validation guidance](../../ROADMAP.validation.md). GitHub is the live queue; local mirrors cannot authorize work.
 - Delegate each step to its configured agent; stop at approval gates. Pass issue link, base, owned paths, exclusions, acceptance test and stop condition. Before writes, confirm the issue claim and check for overlap. If access, approval or ownership is uncertain, remain read-only and report the blocker.

@@ -4,6 +4,23 @@
 
 This is a test selection guide, not a second backlog. Paths checked against `3eb1c1d23aef246ff649a074f30fef55845a0257` on 2026-12-21. Test existence does not establish coverage or success. Inspect assertions at the current revision, then run `uv run pytest -q tests/<filename>` for each relevant module. Add missing cases to the work issue before implementation.
 
+## Queue refresh
+
+At session start, handoff and weekly review, use the [Copilot workflow prompt](.github/prompts/microsoft-copilot-workflow.prompt.md) with `plan-only: #58`, or follow these steps manually. This pass only reads GitHub. It does not schedule work.
+
+1. Read the index and linked work issues, including latest comments and assignments. Resolve master and relevant PR heads; inspect changed files, reviews, checks and merged revisions. Compare actual code and test assertions, not just titles. Record missing access as unknown.
+2. Compare each claim with open PR paths and the gates below. An active writer means review only. Missing prerequisites or conflicting claims mean hold. A free scope with accepted dependencies is a candidate, not an assignment. Keep independent work moving.
+3. Return one row per issue: `issue | phase | candidate/review/hold | proposed role | base/head | paths and exclusions | evidence URL | acceptance check | stop condition | next action`. List proposed changes since the last handoff separately. Ignore timestamp-only differences; if identical, return `no change` without proposing another comment.
+4. Stop. In a separate authorized execution, re-read the issue and heads before claiming. Replan if either changed. Post only material changes, verify the comment permalink, and link it from #58. Never replace another owner's note.
+
+### Dry-run acceptance cases
+
+- Local queue ready, GitHub blocked: return hold with the issue blocker. No writes or dispatch.
+- GitHub unavailable: return the missing reads and unsent note. Do not infer availability from local files.
+- Interrupted writer with a partial PR: link the diff and hold reassignment until the owner confirms the transfer.
+- New head after green checks: request checks for the new head. A bot verdict is not a substitute for an incomplete check.
+- Identical second pass: same decisions and no duplicate update.
+
 ## First decisions
 
 - Integration reviewer: in [#59](https://github.com/phoenixclever69550/spotify-ai/issues/59), compare [#52](https://github.com/phoenixclever69550/spotify-ai/pull/52) with current master. Record base, head, paths, comparable checks and whether each gap is present, proposed, resolved or unknown. Separate runner failures from product failures. Hold overlapping writers until the decision is recorded.
