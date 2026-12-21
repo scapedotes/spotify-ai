@@ -1,0 +1,4 @@
+{"timestamp": "2026-12-20T08:01:32.427413+00:00", "platform": "local", "mode": "debate", "agent_role": "reviewer", "model_used": "hermes-review", "latency_ms": 0, "critical_count": 1, "warning_count": 0, "nit_count": 0, "status": "ok"}
+{"timestamp": "2026-12-20T08:01:32.428497+00:00", "platform": "local", "mode": "debate", "agent_role": "architect", "model_used": "hermes-deep", "latency_ms": 0, "critical_count": 1, "warning_count": 0, "nit_count": 0, "status": "ok"}
+{"timestamp": "2026-12-20T08:35:43.008861+00:00", "platform": "local", "mode": "debate", "agent_role": "reviewer", "model_used": "hermes-review", "latency_ms": 0, "critical_count": 1, "warning_count": 0, "nit_count": 0, "status": "ok"}
+{"timestamp": "2026-12-20T08:35:43.009091+00:00", "platform": "local", "mode": "debate", "agent_role": "architect", "model_used": "hermes-deep", "latency_ms": 0, "critical_count": 1, "warning_count": 0, "nit_count": 0, "status": "ok"}

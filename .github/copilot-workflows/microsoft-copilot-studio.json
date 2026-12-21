@@ -1,0 +1,162 @@
+{
+  "name": "microsoft-copilot-studio-dynamic-workflow",
+  "version": 1,
+  "editable": true,
+  "description": "Editable dynamic workflow combining Copilot Studio MCP onboarding/authoring with model-routed Microsoft Copilot agents.",
+  "models": {
+    "gpt-5": {
+      "provider": "github-copilot",
+      "model": "GPT-5"
+    },
+    "claude-sonnet-4.5": {
+      "provider": "github-copilot",
+      "model": "Claude Sonnet 4.5"
+    },
+    "claude-sonnet-4": {
+      "provider": "github-copilot",
+      "model": "Claude Sonnet 4"
+    },
+    "copilot-auto": {
+      "provider": "github-copilot",
+      "model": "auto"
+    },
+    "azure-gpt-6-luna": {
+      "provider": "9router",
+      "model": "azure/gpt-6-luna-sc"
+    },
+    "azure-gpt-6-sol": {
+      "provider": "9router",
+      "model": "azure/gpt-6-sol-swedencentral"
+    },
+    "foundry-gpt-5.4-mini": {
+      "provider": "azure-foundry",
+      "model": "gpt-5.4-mini"
+    },
+    "byok-hermes-auto": {
+      "provider": "smart-router",
+      "model": "hermes-auto",
+      "base_url": "http://127.0.0.1:4097/smart/v1"
+    },
+    "byok-hermes-fast": {
+      "provider": "smart-router",
+      "model": "hermes-fast"
+    },
+    "byok-hermes-deep": {
+      "provider": "smart-router",
+      "model": "hermes-deep"
+    },
+    "byok-hermes-review": {
+      "provider": "smart-router",
+      "model": "hermes-review"
+    },
+    "byok-azure-foundry-gpt-5.4-mini": {
+      "provider": "azure-foundry",
+      "model": "gpt-5.4-mini",
+      "note": "rejects >128 tools; use with restricted toolset"
+    },
+    "byok-litellm-gemini-fast": {
+      "provider": "litellm",
+      "model": "gemini-fast"
+    },
+    "byok-opencode-deepseek": {
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash"
+    },
+    "byok-opencode-glm-flash": {
+      "provider": "opencode-go",
+      "model": "glm-5.3-flash"
+    }
+  },
+  "steps": [
+    {
+      "id": "connect",
+      "agent": "copilot-studio",
+      "model": [
+        "byok-hermes-fast",
+        "copilot-auto"
+      ],
+      "task": "Call copilot_studio_status. If signedIn is false, call copilot_studio_connect and tell the user a Microsoft sign-in window is opening. If an environment is not selected, list environments and ask the user to choose before selecting."
+    },
+    {
+      "id": "discover",
+      "depends_on": [
+        "connect"
+      ],
+      "agent": "copilot-studio",
+      "model": [
+        "byok-hermes-auto",
+        "copilot-auto"
+      ],
+      "task": "Inspect the selected Copilot Studio environment: list available agents, tools, and connector setup status. Summarize findings in a table."
+    },
+    {
+      "id": "plan",
+      "depends_on": [
+        "discover"
+      ],
+      "agent": "planner",
+      "model": [
+        "byok-hermes-deep",
+        "byok-azure-foundry-gpt-5.4-mini",
+        "gpt-5",
+        "copilot-auto"
+      ],
+      "task": "Draft the minimal change plan with exact Copilot Studio operations, guardrails, and rollback."
+    },
+    {
+      "id": "review",
+      "depends_on": [
+        "plan"
+      ],
+      "agent": "microsoft-sonnet",
+      "model": [
+        "byok-hermes-review",
+        "claude-sonnet-4.5",
+        "azure-gpt-6-luna",
+        "copilot-auto"
+      ],
+      "task": "Adversarially review the plan for permissions, connector/DLP, and data-loss risks. Return APPROVE or FINDINGS with fixes."
+    },
+    {
+      "id": "apply",
+      "depends_on": [
+        "review"
+      ],
+      "agent": "copilot-studio",
+      "model": [
+        "byok-hermes-fast",
+        "copilot-auto"
+      ],
+      "approval_required": true,
+      "task": "After explicit user approval of the reviewed plan, apply the Copilot Studio changes through the bridge tools and verify each change with a read-back."
+    },
+    {
+      "id": "verify",
+      "depends_on": [
+        "apply"
+      ],
+      "agent": "microsoft-copilot-auto",
+      "model": [
+        "byok-hermes-auto",
+        "copilot-auto"
+      ],
+      "task": "Read back the final state of the created or updated agents/workflows, confirm connections and tools are live, and report evidence."
+    }
+  ],
+  "providers_note": "GitHub-hosted Copilot models are listed as fallbacks; BYOK routes from ~/.copilot/providers.json run when GitHub quota is exhausted.",
+  "copilot_studio_environment": {
+    "displayName": "lunaclone.me (default)",
+    "type": "Default",
+    "id": "Default-8efc1cf3-ca05-4504-8673-3ed801322a0f",
+    "dataverseUrl": "https://org6674cee3.crm.dynamics.com",
+    "dataverseId": "fe206919-f75e-f111-b7ac-6045bd00393d",
+    "ring": "prod",
+    "account": "hoffe@lunaclone.me",
+    "active": true
+  },
+  "copilot_studio_environments": {
+    "lunaclone.me (default)": "Default-8efc1cf3-ca05-4504-8673-3ed801322a0f",
+    "willduo": "4472e957-ef55-ebab-80e1-78f4ad830f01",
+    "ContactCenter Trial": "67720c6e-a943-eb57-a1d4-5cb4f4c5970d"
+  }
+}

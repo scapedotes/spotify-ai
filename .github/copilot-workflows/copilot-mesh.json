@@ -1,0 +1,93 @@
+{
+  "name": "copilot-mesh",
+  "version": 1,
+  "editable": true,
+  "description": "Editable multi-agent Copilot mesh workflow. Agents collaborate through handoffs and can be reordered/changed by editing this JSON.",
+  "environment": "lunaclone.me (default)",
+  "models": {
+    "byok-hermes-auto": {
+      "provider": "smart-router",
+      "model": "hermes-auto"
+    },
+    "byok-hermes-fast": {
+      "provider": "smart-router",
+      "model": "hermes-fast"
+    },
+    "byok-hermes-deep": {
+      "provider": "smart-router",
+      "model": "hermes-deep"
+    },
+    "byok-hermes-review": {
+      "provider": "smart-router",
+      "model": "hermes-review"
+    },
+    "byok-azure-foundry-gpt-5.4-mini": {
+      "provider": "azure-foundry",
+      "model": "gpt-5.4-mini"
+    },
+    "byok-opencode-deepseek": {
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash"
+    },
+    "byok-litellm-gemini-fast": {
+      "provider": "litellm",
+      "model": "gemini-fast"
+    }
+  },
+  "steps": [
+    {
+      "id": "plan",
+      "agent": "planner",
+      "model": "byok-hermes-deep",
+      "task": "Create a concise, concrete plan for the objective with file paths, dependencies, risks, and verification steps."
+    },
+    {
+      "id": "architect",
+      "agent": "architect",
+      "depends_on": [
+        "plan"
+      ],
+      "model": "byok-hermes-deep",
+      "task": "Review the plan for architecture, boundaries, and maintainability. Return APPROVE or FINDINGS with specific fixes."
+    },
+    {
+      "id": "explore",
+      "agent": "code-explorer",
+      "depends_on": [
+        "plan"
+      ],
+      "model": "byok-hermes-fast",
+      "task": "Trace the relevant code paths and cite exact files/symbols needed by the plan."
+    },
+    {
+      "id": "implement",
+      "agent": "custom-dev",
+      "depends_on": [
+        "architect",
+        "explore"
+      ],
+      "model": "byok-hermes-fast",
+      "approval_required": true,
+      "task": "Implement the approved plan minimally, add tests, and run the repository checks. Stop if approval is not granted."
+    },
+    {
+      "id": "review",
+      "agent": "code-reviewer",
+      "depends_on": [
+        "implement"
+      ],
+      "model": "byok-hermes-review",
+      "task": "Review the diff for correctness, security, edge cases, and missing tests. Return APPROVE or FINDINGS."
+    },
+    {
+      "id": "studio",
+      "agent": "copilot-studio",
+      "depends_on": [
+        "plan"
+      ],
+      "model": "byok-hermes-fast",
+      "task": "If the objective touches Microsoft Copilot Studio, call copilot_studio_status first, work in the selected environment, and preview changes before applying them."
+    }
+  ],
+  "run_notes": "Set approval_required steps to false only after explicit user approval. Change agents, models, or order in this JSON; do not hardcode workflow in agent files."
+}

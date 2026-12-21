@@ -209,6 +209,79 @@
         "panel": "shared"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: Enable GitHub Trigger",
+      "type": "shell",
+      "command": "uv run python scripts/codebase_orchestrator.py trigger enable",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: Disable GitHub Trigger",
+      "type": "shell",
+      "command": "uv run python scripts/codebase_orchestrator.py trigger disable",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: GitHub Trigger Status",
+      "type": "shell",
+      "command": "uv run python scripts/codebase_orchestrator.py trigger status",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: Start Webhook Receiver (background)",
+      "type": "shell",
+      "command": "uv run python scripts/codebase_orchestrator.py serve-webhook --host 127.0.0.1 --port 8090",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: Start External Worker",
+      "type": "shell",
+      "command": "uv run python scripts/codebase_orchestrator.py worker --poll-interval 2",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: Start VS Code MCP Bridge",
+      "type": "shell",
+      "command": "uv run python scripts/codebase_orchestrator.py serve-bridge --host 127.0.0.1 --port 8091",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Orchestrator: Investigate PR (read-only)",
+      "type": "shell",
+      "command": "PYTHONPATH=src uv run python scripts/codebase_orchestrator.py investigate --repo \"${input:orchestratorRepo}\" --pr \"${input:orchestratorPr}\" --output /tmp/orchestrator-pr-report.json",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
     }
   ],
   "inputs": [
@@ -221,6 +294,17 @@
       "id": "deepseekSwarmObjective",
       "type": "promptString",
       "description": "Complex multi-agent objective for DeepSeek v4.1 Flash dynamic workflow swarm"
+    },
+    {
+      "id": "orchestratorRepo",
+      "type": "promptString",
+      "description": "GitHub repository owner/name for PR investigation",
+      "default": "phoenixclever69550/spotify-ai"
+    },
+    {
+      "id": "orchestratorPr",
+      "type": "promptString",
+      "description": "Pull request number to investigate read-only"
     }
   ]
 }
