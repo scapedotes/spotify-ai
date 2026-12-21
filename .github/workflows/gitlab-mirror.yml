@@ -1,0 +1,45 @@
+name: Mirror GitHub to GitLab
+
+# Keeps GitLab's protected master branch in sync with GitHub's master.
+# The reverse direction (GitLab -> GitHub) is handled by the project's
+# GitLab push mirror, configured for protected branches only.
+
+on:
+  push:
+    branches: [master]
+    tags:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitlab-mirror-master
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Push master and tags to GitLab
+        env:
+          GITLAB_MIRROR_SSH_KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
+          GITLAB_MIRROR_KNOWN_HOSTS: ${{ secrets.GITLAB_MIRROR_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$GITLAB_MIRROR_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$GITLAB_MIRROR_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          git remote add gitlab git@gitlab.com:n01005459-group1/spotify-ai.git
+          git push gitlab "HEAD:refs/heads/master"
+          git push gitlab --tags
