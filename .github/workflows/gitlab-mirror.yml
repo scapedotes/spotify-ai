@@ -1,18 +1,26 @@
 name: Mirror GitHub to GitLab
 
 # Keeps GitLab's protected master branch in sync with GitHub's master.
-# The reverse direction (GitLab -> GitHub) is handled by the project's
-# GitLab push mirror, configured for protected branches only.
+# The reverse direction (GitLab -> GitHub) is primarily handled by the
+# project's GitLab push mirror, configured for protected branches only.
+# This workflow also fast-forwards GitHub when GitLab is ahead and the push
+# mirror has not delivered the commit yet, and it refuses to overwrite either
+# side if the two masters have genuinely diverged.
 
 on:
   push:
     branches: [master]
     tags:
       - "**"
+  schedule:
+    # Heartbeat: re-check both remotes even when no push event fires, so a
+    # single rejected push (GitLab momentarily ahead) cannot leave them out
+    # of sync. 15 minutes converges quickly without racing GitLab's push mirror.
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: gitlab-mirror-master
@@ -29,7 +37,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Push master and tags to GitLab
+      - name: Configure SSH for GitLab
         env:
           GITLAB_MIRROR_SSH_KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
           GITLAB_MIRROR_KNOWN_HOSTS: ${{ secrets.GITLAB_MIRROR_KNOWN_HOSTS }}
@@ -41,5 +49,29 @@ jobs:
           printf '%s\n' "$GITLAB_MIRROR_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
           git remote add gitlab git@gitlab.com:n01005459-group1/spotify-ai.git
-          git push gitlab "HEAD:refs/heads/master"
+
+      - name: Sync master
+        if: github.ref == 'refs/heads/master' || github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags gitlab master
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            if [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ]; then
+              echo "GitHub and GitLab master are already in sync at $(git rev-parse --short HEAD)."
+            else
+              echo "GitHub master is ahead; pushing to GitLab."
+              git push gitlab "HEAD:refs/heads/master"
+            fi
+          elif git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "GitLab master is ahead; fast-forwarding GitHub to $(git rev-parse --short FETCH_HEAD)."
+            git push origin "FETCH_HEAD:refs/heads/master"
+          else
+            echo "::error::GitHub and GitLab master have diverged; refusing to overwrite either side."
+            exit 1
+          fi
+
+      - name: Push tags to GitLab
+        if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
           git push gitlab --tags
