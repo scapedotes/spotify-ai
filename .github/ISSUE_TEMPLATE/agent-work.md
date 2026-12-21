@@ -4,9 +4,11 @@ about: Claim a bounded piece of the execution roadmap
 title: '[Agent] '
 ---
 
-Parent: #58 · Phase:
+Parent: #58 · Phase / item: · Priority:
 
 ## Outcome and acceptance test
+
+Expected result, reproduction steps and evidence required:
 
 ## Owner, UTC claim time and base SHA
 
@@ -14,8 +16,14 @@ Parent: #58 · Phase:
 
 ## Dependencies and overlapping PRs
 
+Link prerequisite evidence, competing heads and downstream issues:
+
 ## Handoff
 
-State | UTC | head SHA / PR | checks and results | blocker | next action
+Post a new comment at claim, scope change, blockage, review and session end. Use ready, active, blocked, review or done.
 
-Update at every transition. Link merge evidence and update #58 before closing.
+`UTC | owner | state | base/head SHA | paths | PR | checks/results | blocker | next action`
+
+- Sender: last verified revision, failed/skipped checks and reasons, paused paths, proposed next owner and next check.
+- Recipient: link sender comment, confirm current head and accepted paths before editing. Flag conflicts or changed evidence.
+- Closure: link verified merge or accepted analysis, remaining gaps and #58 update. Release paths.
