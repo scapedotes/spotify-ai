@@ -4,6 +4,8 @@ Personal Spotify analytics, listening-memory (PostgreSQL + `pgvector`), and natu
 
 **Stack:** Python 3.14 · FastAPI · PostgreSQL 17 + `pgvector` · SQLAlchemy 2.0 · HTMX · `uv` · OpenCode · GitHub Agentic Workflows (`gh-aw`) · Replica VPS (`cloud-server-replica-main`)
 
+> **Copilot Studio / Codebase Orchestrator:** see [`.github/copilot-workflows/README.md`](.github/copilot-workflows/README.md) for published Copilot Studio agents, the callable Human Review & Extract workflow, VS Code MCP setup, quick-open Copilot Studio links, and the GitHub App / Actions / MCP roadmap.
+
 ---
 
 ## 1. Talk to AI Directly in GitHub & Copilot (Quick Reference)
