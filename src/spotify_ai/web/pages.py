@@ -81,10 +81,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from spotify_ai.web.build_info import build_info
+from spotify_ai.analytics.platforms import normalize_platform_rows
 from spotify_ai.analytics.schemas import (
     DashboardSummary,
     InsightsSummary,
     LibraryGrid,
+    PlatformUsageItem,
     PlaybackHistoryPage,
     TimeMachine,
 )
@@ -181,7 +183,7 @@ from spotify_ai.db.queries import (
     unknown_artist_order_words,
 )
 from spotify_ai.db import playlist_covers
-from spotify_ai.db.session import get_db, sync_session_factory
+from spotify_ai.db.session import async_session_factory, get_db, sync_session_factory
 from spotify_ai.jobs.weekly_digest import DIGEST_KIND
 from spotify_ai.services.insight_service import (
     SESSION_GAP_CEILING,
@@ -1006,6 +1008,30 @@ async def favicon() -> RedirectResponse:
     return RedirectResponse("/static/favicon.svg", status_code=307)
 
 
+def _redirect_with_query(request: Request, target: str) -> RedirectResponse:
+    """Return a 307 redirect to *target*, preserving any query string."""
+    url = f"{target}?{request.url.query}" if request.url.query else target
+    return RedirectResponse(url=url, status_code=307)
+
+
+@router.get("/playlists", response_class=RedirectResponse, include_in_schema=False)
+async def redirect_playlists(request: Request) -> RedirectResponse:
+    """Alias for ``/library`` so natural playlist URLs do not 404."""
+    return _redirect_with_query(request, "/library")
+
+
+@router.get("/year-review", response_class=RedirectResponse, include_in_schema=False)
+async def redirect_year_review(request: Request) -> RedirectResponse:
+    """Alias for ``/year-in-review`` so short review URLs do not 404."""
+    return _redirect_with_query(request, "/year-in-review")
+
+
+@router.get("/blend", response_class=RedirectResponse, include_in_schema=False)
+async def redirect_blend(request: Request) -> RedirectResponse:
+    """Alias for ``/compatibility`` matching the Blend navigation label."""
+    return _redirect_with_query(request, "/compatibility")
+
+
 @router.get("/insights", response_class=HTMLResponse, include_in_schema=False)
 async def page_insights(
     request: Request,
@@ -1394,8 +1420,6 @@ async def page_library(
     # Count Liked Songs from saved_tracks so /library pins a first-class
     # "Liked Songs" card right above the playlist grid.
     async def _count_liked() -> int:
-        from spotify_ai.db.session import async_session_factory
-
         async with async_session_factory() as db_sess:
             val = (
                 await db_sess.execute(text("SELECT COUNT(*) FROM saved_tracks"))
@@ -1446,8 +1470,6 @@ async def page_library_liked(
     offset = (page - 1) * page_size
 
     async def _load_liked() -> tuple[int, list[dict[str, Any]]]:
-        from spotify_ai.db.session import async_session_factory
-
         async with async_session_factory() as db_sess:
             where = ""
             params: dict[str, Any] = {"limit": page_size, "offset": offset}
@@ -3276,6 +3298,32 @@ async def page_memory(
     )
 
 
+def _normalize_explore_platforms(rows: Sequence[Any]) -> list[PlatformUsageItem]:
+    """Normalize raw Spotify platform strings into human families for ``/explore``."""
+    if not rows:
+        return []
+    raw_tuples: list[tuple[str | None, int, float]] = []
+    for row in rows:
+        if isinstance(row, Mapping):
+            platform = row.get("platform")
+            plays = int(row.get("plays") or 0)
+            hours = float(row.get("hours") or 0.0)
+        else:
+            platform = getattr(row, "platform", None)
+            plays = int(getattr(row, "plays", 0) or 0)
+            hours = float(getattr(row, "hours", 0.0) or 0.0)
+        raw_tuples.append((platform, plays, hours))
+    families, _devices = normalize_platform_rows(raw_tuples)
+    return [
+        PlatformUsageItem(
+            platform=group.family,
+            plays=group.plays,
+            hours=round(group.hours, 2),
+        )
+        for group in families
+    ]
+
+
 @router.get("/explore", response_class=HTMLResponse, include_in_schema=False)
 async def page_explore(
     request: Request,
@@ -3286,6 +3334,26 @@ async def page_explore(
     """Interactive explorer: pick a chart type and a trailing period."""
     period_ctx = _period_context(period)
     chart_data = await _chart_data(request, service, chart_type, period_ctx["period"])
+    platform_families = await _safe(
+        request,
+        lambda: service.platform_families(),
+        [],
+        what="explore_platform_families",
+    )
+    if platform_families:
+        normalized_platforms = [
+            PlatformUsageItem(
+                platform=fam.family,
+                plays=fam.plays,
+                hours=round(fam.hours, 2),
+            )
+            for fam in platform_families
+        ]
+    else:
+        raw_platforms = await _safe(
+            request, service.platform_breakdown, [], what="explore_platforms"
+        )
+        normalized_platforms = _normalize_explore_platforms(raw_platforms)
     context: dict[str, Any] = {
         "chart_type": chart_type,
         **period_ctx,
@@ -3309,15 +3377,8 @@ async def page_explore(
             [],
             what="explore_genres",
         ),
-        "platforms": await _safe(
-            request, service.platform_breakdown, [], what="explore_platforms"
-        ),
-        "platform_families": await _safe(
-            request,
-            lambda: service.platform_families(),
-            [],
-            what="explore_platform_families",
-        ),
+        "platforms": normalized_platforms,
+        "platform_families": platform_families,
     }
     return _render(request, "explore.html", context)
 

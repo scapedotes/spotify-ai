@@ -3567,6 +3567,24 @@
         });
     }
 
+    /**
+     * Defer the rail health probe off the critical path so /chat paints and
+     * becomes interactive without waiting on background health checks.  The
+     * tooltip still triggers it immediately when opened.
+     */
+    function scheduleRailHealthProbe() {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(
+          function () {
+            loadRailHealth();
+          },
+          { timeout: 1800 }
+        );
+        return;
+      }
+      window.setTimeout(loadRailHealth, 1500);
+    }
+
     function showRailTooltip(provider) {
       if (!railTooltip) return;
       state.tooltipRail = provider;
@@ -5683,7 +5701,7 @@
         }
         if (railbar && !state.railHealthLoaded) {
           state.railHealthLoaded = true;
-          loadRailHealth();
+          scheduleRailHealthProbe();
         }
         // L2 · every activation refreshes the starters while the welcome is
         // still showing — the endpoint rotates, so two opens differ.  The

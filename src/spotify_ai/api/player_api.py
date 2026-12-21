@@ -37,6 +37,8 @@ from datetime import UTC, datetime
 import hashlib
 import json
 import logging
+import math
+import re
 from typing import Any
 
 import httpx
@@ -243,6 +245,61 @@ def _conditional_json(request: Request, payload: dict[str, Any]) -> Response:
 _PLAYER_STATE_TTL_SECONDS = 5.0
 _SAVED_TRACKS_TTL_SECONDS = 30.0
 
+#: Spotify 429 circuit breaker for playback-state reads.  The cooldown honours
+#: ``Retry-After`` when it is known and is otherwise a short default; it is capped
+#: so a long quota ban cannot silence the player for hours (the quota guard in
+#: ``spotify_rate_limit`` owns that window — this one only stops per-poll probing).
+_RATE_LIMIT_DEFAULT_COOLDOWN_S = 30.0
+_RATE_LIMIT_MAX_COOLDOWN_S = 120.0
+_RETRY_AFTER_RE = re.compile(r"retry[-_ ]after\D{0,3}(\d+)", re.IGNORECASE)
+_BREAKER_STATE_ATTR = "_player_state_breaker_until"
+
+
+def _retry_after_hint(error: object) -> float:
+    """``Retry-After`` seconds found in a read error, else the default cooldown."""
+    match = _RETRY_AFTER_RE.search(str(error or ""))
+    return float(match.group(1)) if match else _RATE_LIMIT_DEFAULT_COOLDOWN_S
+
+
+def _breaker_remaining(request: Request) -> float:
+    """Seconds left on this app's 429 cooldown (0 when closed)."""
+    until = getattr(request.app.state, _BREAKER_STATE_ATTR, 0.0)
+    return max(0.0, float(until) - _time.monotonic())
+
+
+def _trip_breaker(request: Request, seconds: float) -> int:
+    """Open the cooldown for ``seconds`` (clamped to 1..max); return it as an int."""
+    cooldown = min(max(float(seconds), 1.0), _RATE_LIMIT_MAX_COOLDOWN_S)
+    setattr(request.app.state, _BREAKER_STATE_ATTR, _time.monotonic() + cooldown)
+    return math.ceil(cooldown)
+
+
+def _rate_limited_payload(retry_after: int | None) -> dict[str, Any]:
+    """The honest 200 body for a rate-limited read — same schema as a live state."""
+    detail = (
+        "Spotify playback is temporarily paused by a rate limit. Try again shortly."
+    )
+    return {
+        "connected": True,
+        "playing": False,
+        "available": False,
+        "is_playing": False,
+        "progress_ms": 0,
+        "duration_ms": 0,
+        "progress_percent": 0,
+        "shuffle": False,
+        "repeat": "off",
+        "device": None,
+        "devices": [],
+        "track": None,
+        "controls": [],
+        "read_at": datetime.now(UTC).isoformat(),
+        "reason": "rate_limited",
+        "detail": detail,
+        "error": detail,
+        "retry_after_seconds": retry_after,
+    }
+
 
 def _token_cache_key(token: str | None) -> str:
     if not token:
@@ -288,6 +345,9 @@ async def player_state(
         and (now - cached_state[0]) < _PLAYER_STATE_TTL_SECONDS
     ):
         return _conditional_json(request, cached_state[2])
+    breaker_s = _breaker_remaining(request)
+    if breaker_s > 0:
+        return _conditional_json(request, _rate_limited_payload(math.ceil(breaker_s)))
     state = await run_in_threadpool(client.read_state)
     if not state.available:
         remaining = spotify_rate_limit.is_quota_blocked("read") or 0
@@ -296,30 +356,12 @@ async def player_state(
             # A Spotify quota pause is a temporary, expected state — not an
             # internal error.  Answer 200 with available=false so the player
             # draws its calm "unavailable" state without a failed-request
-            # console error on every page load.
-            detail = (
-                "Spotify playback is temporarily paused by a rate limit. "
-                "Try again shortly."
+            # console error on every page load, and open the in-process
+            # breaker so the pause is not re-probed on every poll.
+            retry_after = _trip_breaker(
+                request, remaining or _retry_after_hint(state.error)
             )
-            payload = {
-                "available": False,
-                "is_playing": False,
-                "progress_ms": 0,
-                "duration_ms": 0,
-                "progress_percent": 0,
-                "shuffle": False,
-                "repeat": "off",
-                "device": None,
-                "devices": [],
-                "track": None,
-                "controls": [],
-                "read_at": datetime.now(UTC).isoformat(),
-                "reason": "rate_limited",
-                "detail": detail,
-                "error": detail,
-                "retry_after_seconds": int(remaining) if remaining else None,
-            }
-            return _conditional_json(request, payload)
+            return _conditional_json(request, _rate_limited_payload(retry_after))
         return _error(
             502,
             f"the player state could not be read: {state.error}",

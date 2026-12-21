@@ -95,6 +95,7 @@ from spotify_ai.observability.tracing import (
     STATUS_ERROR,
     SpanHandle,
 )
+from spotify_ai.services.chat_store import ChatStore
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +237,50 @@ def _services(request: Request) -> ChatServices:
             "Check configuration and server logs.",
         )
     return cs
+
+
+async def _record_chat_turn(
+    conversation: ConversationManager,
+    session_id: str,
+    question: str,
+    answer: str,
+    *,
+    intent: str,
+    provider: str | None,
+    model: str | None,
+    latency_ms: int,
+    tool_calls: list[Any],
+    sources: list[Any],
+) -> None:
+    """Record the turn in memory and durably, including its measured latency.
+
+    ``ConversationManager.add_turn_async`` predates the latency column, so the
+    durable write calls ``ChatStore`` directly to persist ``latency_ms`` on the
+    assistant row; a database failure still degrades to the in-memory store.
+    """
+    conversation.add_turn(session_id, question, answer)
+    if not getattr(conversation, "_enable_persistence", True):
+        return
+    try:
+        await ChatStore.ensure_session(session_id)
+        await ChatStore.append_turn(
+            session_id,
+            question,
+            answer,
+            intent=intent,
+            provider=provider,
+            model=model,
+            latency_ms=latency_ms,
+            tool_calls=tool_calls,
+            sources=sources,
+        )
+    except (OperationalError, DBAPIError, Exception) as exc:
+        logger.warning(
+            "Database unavailable for chat turn persistence for session %s (%s); "
+            "degraded to in-memory store",
+            session_id,
+            exc,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -904,13 +949,20 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 # Record the turn in memory (prompt context) and durably (history UI)
                 active_provider = getattr(svc.llm, "_active_provider", None)
                 active_model = getattr(svc.llm, "_active_model", None)
-                await conversation.add_turn_async(
+                elapsed_ms = (
+                    answer_latency_ms
+                    if answer_latency_ms is not None
+                    else round((time.monotonic() - turn_started) * 1000, 1)
+                )
+                await _record_chat_turn(
+                    conversation,
                     body.session_id,
                     body.question,
                     answer,
                     intent=intent_result.intent.value,
                     provider=active_provider,
                     model=active_model,
+                    latency_ms=int(round(elapsed_ms)),
                     tool_calls=handler_result.tool_calls or [],
                     sources=handler_result.memory_entries or [],
                 )
@@ -999,11 +1051,7 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                     provider=active_provider
                     or body.provider
                     or getattr(svc.llm.settings, "llm_provider", ""),
-                    latency_ms=(
-                        answer_latency_ms
-                        if answer_latency_ms is not None
-                        else round((time.monotonic() - turn_started) * 1000, 1)
-                    ),
+                    latency_ms=elapsed_ms,
                     memories_saved=saved_memories,
                     memory_ids=saved_memory_ids,
                     context_usage=ctx_usage,
@@ -1641,10 +1689,49 @@ _ROTATION_MAX_KEYS = 512
 _SUGGESTION_FACTS_TTL_S = 45.0
 _SUGGESTION_FACTS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
+#: Endpoint-level 5-minute TTL cache for the loaded suggestion inputs.  The
+#: rendered chip list is never cached because the endpoint contract requires two
+#: opens to differ (rotation); what is reused is the expensive fact load.
+_SUGGESTIONS_CACHE_TTL_S = 300.0
+_SUGGESTIONS_CACHE_MAX = 128
+_SUGGESTIONS_CACHE: dict[tuple[str, ...], tuple[float, Any, bool, str | None]] = {}
+
+
+def clear_suggestions_cache() -> None:
+    """Drop the TTL cache behind ``GET /api/chat/suggestions``."""
+    _SUGGESTIONS_CACHE.clear()
+
+
+def _get_cached_suggestions(
+    key: tuple[str, ...],
+) -> tuple[Any, bool, str | None] | None:
+    entry = _SUGGESTIONS_CACHE.get(key)
+    if entry is None:
+        return None
+    expires_at, facts, degraded, explanation = entry
+    if expires_at <= time.monotonic():
+        _SUGGESTIONS_CACHE.pop(key, None)
+        return None
+    return facts, degraded, explanation
+
+
+def _store_cached_suggestions(
+    key: tuple[str, ...], facts: Any, degraded: bool, explanation: str | None
+) -> None:
+    if len(_SUGGESTIONS_CACHE) >= _SUGGESTIONS_CACHE_MAX:
+        _SUGGESTIONS_CACHE.clear()
+    _SUGGESTIONS_CACHE[key] = (
+        time.monotonic() + _SUGGESTIONS_CACHE_TTL_S,
+        facts,
+        degraded,
+        explanation,
+    )
+
 
 def clear_suggestion_facts_cache() -> None:
     """Drop the suggestion-fact cache (used by tests and manual invalidation)."""
     _SUGGESTION_FACTS_CACHE.clear()
+    _SUGGESTIONS_CACHE.clear()
 
 
 def _norm_query(value: Any) -> str:
@@ -3065,6 +3152,10 @@ async def chat_suggestions(
         False,
         description="When true, ask the configured LLM for fresh grounded chips (falls back to deterministic).",
     ),
+    refresh: bool = Query(
+        False,
+        description="Bypass and refresh the 5-minute suggestion input cache.",
+    ),
 ) -> JSONResponse:
     """The suggested prompts for a welcome screen, rotated per open.
 
@@ -3077,10 +3168,24 @@ async def chat_suggestions(
     offset = _next_rotation_offset(key)
     excluded = _parse_exclude(exclude)
 
+    cache_key = (
+        surface,
+        str(limit),
+        session_id or "",
+        context_kind or "",
+        context_label or "",
+        context_reference or "",
+        active_track or "",
+        active_artist or "",
+        active_device or "",
+    )
+    cached = None if refresh else _get_cached_suggestions(cache_key)
     degraded = False
     explanation: str | None = None
     facts = SuggestionFacts()
-    if not getattr(request.app.state, "db_available", True):
+    if cached is not None:
+        facts, degraded, explanation = cached
+    elif not getattr(request.app.state, "db_available", True):
         degraded = True
         explanation = (
             "Your database is unreachable right now, so these are generic "
@@ -3165,6 +3270,8 @@ async def chat_suggestions(
                 "Your listening data could not be read just now, so these are "
                 "generic starters rather than prompts about what you played."
             )
+        if not degraded:
+            _store_cached_suggestions(cache_key, facts, degraded, explanation)
 
     if degraded:
         pool = [dict(chip) for chip in FALLBACK_SUGGESTIONS]
