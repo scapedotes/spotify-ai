@@ -3,6 +3,12 @@
 This repository's authoritative rules live in [`AGENTS.md`](../AGENTS.md). Read it
 before making changes; this file is a concise pointer plus the must-know gates.
 
+**Active work tracker:** GitHub issues, PRs, and checks are authoritative — see
+[tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and
+[`ROADMAP.md`](../ROADMAP.md). Task Master is an optional local mirror only. At claim,
+scope change, blockage, review and merge, record owner, UTC timestamp, base/head SHA,
+owned paths, blocker, next action, checks and merge evidence in the work issue.
+
 ## Non-Negotiable Rules
 
 - **Use `uv run` for every Python command.** Always run `uv run pytest`,
@@ -60,8 +66,8 @@ Run these from `.github/prompts/`:
 
 - `/dynamic-workflow` — sweep → plan → parallel execute → verify → report on any
   task or repository.
-- `/permanent-task-actor` — pick and complete the next atomic task from Task
-  Master, GitHub issues, `ROADMAP.md`, or open PRs.
+- `/permanent-task-actor` — pick and complete the next atomic task from GitHub
+  issues, open PRs, `ROADMAP.md` (Task Master is an optional local mirror).
 - `/repo-switch-audit` — switch cross-repo context and produce a health audit.
 - `/model-router-check` — verify LiteLLM, 9Router, OpenCode Go, Hermes, AGY, and
   Copilot model routing safely.
