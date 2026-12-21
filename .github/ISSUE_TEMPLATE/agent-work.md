@@ -1,7 +1,7 @@
 ---
 name: Agent work packet
 about: Claim a bounded piece of the execution roadmap
- title: '[Agent] '
+title: '[Agent] '
 ---
 
 Parent: #58 · Phase:
