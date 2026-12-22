@@ -43,6 +43,7 @@ jobs:
           GITLAB_MIRROR_KNOWN_HOSTS: ${{ secrets.GITLAB_MIRROR_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p ~/.ssh
           printf '%s\n' "$GITLAB_MIRROR_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
