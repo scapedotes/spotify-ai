@@ -1,4 +1,4 @@
-# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"bd323a7c7fc067724aad173144b77eb25b55be1f2870db980b0bccb4d471988c","body_hash":"429774828ab313a843bc64d92b23658150bbf05f71f8480cca0a8cc18b2b27fd","compiler_version":"v1.4.8","strict":true,"engine_base_url_customized":true,"agent_id":"copilot","engine_versions":{"copilot":"1.0.115"},"agent_image_runner":"[\"self-hosted\",\"docker\"]"}
+# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"a34930e2c550555c6dbf7ff682c97368035a1012cd2c64f3b7a28a7aa688bb6a","body_hash":"429774828ab313a843bc64d92b23658150bbf05f71f8480cca0a8cc18b2b27fd","compiler_version":"v1.4.8","strict":true,"engine_base_url_customized":true,"agent_id":"copilot","engine_versions":{"copilot":"1.0.115"},"agent_image_runner":"[\"self-hosted\",\"docker\"]"}
 # gh-aw-manifest: {"version":1,"secrets":["COPILOT_GITHUB_TOKEN","GH_AW_CI_TRIGGER_TOKEN","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN","OPENCODE_API_KEY"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce","version":"v7.2.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"77d9990c6365a3aec005be071518ac236abafce5","version":"v1.4.8"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23","digest":"sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23@sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23","digest":"sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23@sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23","digest":"sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23@sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.17","digest":"sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.17@sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f"},{"image":"ghcr.io/github/github-mcp-server:v2.3.0","digest":"sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6","pinned_image":"ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"}],"mcp_servers":[{"name":"github","tools":["get_commit","get_file_contents","get_latest_release","get_pull_request","get_pull_request_comments","get_pull_request_diff","get_pull_request_files","get_pull_request_review_comments","get_pull_request_reviews","get_pull_request_status","get_release_by_tag","get_tag","issue_read","list_branches","list_commits","list_issue_types","list_issues","list_pull_requests","list_releases","list_starred_repositories","list_tags","pull_request_read","search_code","search_issues","search_pull_requests","search_repositories"]},{"name":"safeoutputs","tools":["add_comment","create_issue","create_pull_request","noop","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"1f4e973e0488a7782825":{"name":"auto-coder","tools":["search","codebase","edit","runCommands","runTasks","problems","usages","changes","fetch","githubRepo"]},"21e305b7e4628561dce8":{"name":"custom-dev","tools":["read","search","edit","shell","codebase","usages","problems","changes","runCommands","copilot-studio-mcp"]},"24fb8a18e84ce9048a62":{"name":"cleaner","tools":["search","codebase","runCommands","runTasks","edit","problems"]},"275e801786bb6b10fc46":{"name":"swarm-coordinator","tools":["search","codebase","edit","runCommands","runTasks","problems","usages","changes","fetch","githubRepo","agent","dynamic-workflow/*","codegraph/*","hindsight/*"]},"357c3c26f6e7912fb81c":{"name":"copilot-workflow-orchestrator"},"405440e42b0c06d7cf77":{"name":"copilot-studio"},"445e0a54ecb3d61204c1":{"name":"microsoft-gpt5"},"4805853b9ec75c0db7d3":{"name":"deepseek","tools":["search","codebase","edit","runCommands","problems","usages","changes","fetch","githubRepo","dynamic-workflow/*","codegraph/*","hindsight/*"]},"628f5ace1b3ca259ce2f":{"name":"microsoft-sonnet"},"6832b5c87a16f110ebf5":{"name":"repo-analyst","tools":["search","codebase","runCommands","problems","githubRepo"]},"7fa1670f856b30e6079d":{"name":"code-reviewer","tools":["search","codebase","runCommands","problems","usages","changes","githubRepo"]},"82cf7b6f7d2e6ce03021":{"name":"workflow-orchestrator","tools":["search","codebase","edit","runCommands","runTasks","problems","usages","changes","fetch","githubRepo","agent"]},"8be004d23c64c70e9545":{"name":"copilot-mesh","tools":["read","search","edit","shell","codebase","usages","problems","changes","copilot-studio-mcp"]},"91229984bc6283bac46c":{"name":"multi-repo-ops","tools":["search","codebase","fetch","runCommands","githubRepo","github/*","problems","changes","agent"]},"99ac68ef8b2ea800bd93":{"name":"hermes-bridge","tools":["search","codebase","fetch","runCommands","edit","githubRepo","problems","hindsight/*","codegraph/*","dynamic-workflow/*"]},"9d72f603d2ecf7b26262":{"name":"code-architect","tools":["read","search","shell","codebase","usages","problems"]},"b1b1486324c7f0eb1992":{"name":"azure-devops"},"bfe2bc66e9e46445b692":{"name":"microsoft-copilot-auto"},"c20124787e1292443e4f":{"name":"n8n-orchestrator","tools":["read","edit","search","execute"]},"d0f8094183775f25f79f":{"name":"codebase-auditor","tools":["search","codebase","runCommands","problems","usages","githubRepo"]},"d57329587be4f4eb7156":{"name":"architect","tools":["read","search","codebase","usages","problems"]},"d75d3d419170bc6137fe":{"name":"code-explorer","tools":["read","search","codebase","usages","problems"]},"fb5871b101fdb68f1957":{"name":"codebase-auditor"},"fea20ad105f8b6a3af70":{"name":"planner","tools":["read","search","codebase","usages","problems"]}}}
 # This file was automatically generated by gh-aw (v1.4.8). DO NOT EDIT. To debug this workflow, load the skill at https://github.com/github/gh-aw/blob/main/debug.md
 #
@@ -31,6 +31,7 @@
 #
 # Frontmatter env variables:
 #   - AWF_HOST_HOME: (main workflow)
+#   - HOME: (main workflow)
 #
 # Secrets used:
 #   - COPILOT_GITHUB_TOKEN
@@ -94,6 +95,7 @@ run-name: "AW: DeepSeek v4.1 Dynamic Multi-Agent Orchestrator"
 
 env:
   AWF_HOST_HOME: /tmp/gh-aw/home
+  HOME: /tmp/gh-aw/home
   OTEL_EXPORTER_OTLP_ENDPOINT: ${{ secrets.GH_AW_DEFAULT_OTLP_ENDPOINT || vars.GH_AW_DEFAULT_OTLP_ENDPOINT }}
   OTEL_EXPORTER_OTLP_PROTOCOL: ${{ vars.OTEL_EXPORTER_OTLP_PROTOCOL }}
   GH_AW_OTEL_METRICS: ${{ vars.GH_AW_OTEL_METRICS || 'true' }}
@@ -363,6 +365,7 @@ jobs:
             {{#runtime-import .github/agents/workflow-orchestrator.agent.md}}
           GH_AW_PROMPT_ENV: "[\"GH_AW_ACTIONS_DIR\",\"GH_AW_EXPR_0FB38B2A\",\"GH_AW_EXPR_64B2B750\",\"GH_AW_EXPR_76DF9333\",\"GH_AW_EXPR_77C1A4D2\",\"GH_AW_EXPR_7C248226\",\"GH_AW_EXPR_C19C384F\",\"GH_AW_EXPR_D3601CBF\",\"GH_AW_GITHUB_ACTOR\",\"GH_AW_GITHUB_REPOSITORY\",\"GH_AW_GITHUB_RUN_ID\",\"GH_AW_GITHUB_WORKSPACE\",\"GH_AW_INPUTS_MODE\",\"GH_AW_INPUTS_OBJECTIVE\",\"GH_AW_PROMPT\",\"GH_AW_PROMPT_CONFIG\",\"GH_AW_PROMPT_CONTENT_0000\",\"GH_AW_PROMPT_CONTENT_0001\",\"GH_AW_PROMPT_CONTENT_0002\",\"GH_AW_PROMPT_CONTENT_0003\",\"GH_AW_PROMPT_CONTENT_0004\",\"GH_AW_PROMPT_CONTENT_0005\",\"GH_AW_SAFE_OUTPUTS\"]"
           GH_AW_SAFE_OUTPUTS: ${{ runner.temp }}/gh-aw/safeoutputs/outputs.jsonl
+          HOME: ""
           OTEL_EXPORTER_OTLP_ENDPOINT: ""
           OTEL_EXPORTER_OTLP_HEADERS: ""
           OTEL_EXPORTER_OTLP_PROTOCOL: ""
@@ -409,6 +412,7 @@ jobs:
           GH_AW_SKILL_EXT: /SKILL.md
           GH_AW_SUB_AGENT_DIR: .github/agents
           GH_AW_SUB_AGENT_EXT: .agent.md
+          HOME: ""
           OTEL_EXPORTER_OTLP_ENDPOINT: ""
           OTEL_EXPORTER_OTLP_HEADERS: ""
           OTEL_EXPORTER_OTLP_PROTOCOL: ""
@@ -472,6 +476,7 @@ jobs:
           GH_AW_OTLP_LOGS_MAX_BYTES: ""
           GH_AW_PROMPT: ${{ runner.temp }}/gh-aw/aw-prompts/prompt.txt
           GH_AW_PROMPT_ENV: "[\"GH_AW_EXPR_0FB38B2A\",\"GH_AW_EXPR_64B2B750\",\"GH_AW_EXPR_76DF9333\",\"GH_AW_EXPR_77C1A4D2\",\"GH_AW_EXPR_7C248226\",\"GH_AW_EXPR_C19C384F\",\"GH_AW_EXPR_D3601CBF\",\"GH_AW_GITHUB_ACTOR\",\"GH_AW_GITHUB_REPOSITORY\",\"GH_AW_GITHUB_RUN_ID\",\"GH_AW_GITHUB_WORKSPACE\",\"GH_AW_INPUTS_MODE\",\"GH_AW_INPUTS_OBJECTIVE\",\"GH_AW_MCP_CLI_SERVERS_LIST\",\"GH_AW_NEEDS_PRE_ACTIVATION_OUTPUTS_ACTIVATED\",\"GH_AW_PROMPT\"]"
+          HOME: ""
           OTEL_EXPORTER_OTLP_ENDPOINT: ""
           OTEL_EXPORTER_OTLP_HEADERS: ""
           OTEL_EXPORTER_OTLP_PROTOCOL: ""
@@ -488,6 +493,7 @@ jobs:
           GH_AW_OTLP_LOGS_ENABLED: ""
           GH_AW_OTLP_LOGS_MAX_BYTES: ""
           GH_AW_PROMPT: ${{ runner.temp }}/gh-aw/aw-prompts/prompt.txt
+          HOME: ""
           OTEL_EXPORTER_OTLP_ENDPOINT: ""
           OTEL_EXPORTER_OTLP_HEADERS: ""
           OTEL_EXPORTER_OTLP_PROTOCOL: ""
@@ -504,6 +510,7 @@ jobs:
           GH_AW_OTLP_LOGS_ENABLED: ""
           GH_AW_OTLP_LOGS_MAX_BYTES: ""
           GH_AW_PROMPT: ${{ runner.temp }}/gh-aw/aw-prompts/prompt.txt
+          HOME: ""
           OTEL_EXPORTER_OTLP_ENDPOINT: ""
           OTEL_EXPORTER_OTLP_HEADERS: ""
           OTEL_EXPORTER_OTLP_PROTOCOL: ""

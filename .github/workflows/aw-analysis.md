@@ -14,6 +14,7 @@ concurrency:
   job-discriminator: "${{ github.run_id }}"
 env:
   AWF_HOST_HOME: /tmp/gh-aw/home
+  HOME: /tmp/gh-aw/home
 permissions:
   contents: read
   issues: read
