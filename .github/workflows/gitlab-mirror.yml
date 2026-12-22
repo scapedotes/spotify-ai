@@ -49,6 +49,7 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$GITLAB_MIRROR_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
+          git remote remove gitlab 2>/dev/null || true
           git remote add gitlab git@gitlab.com:n01005459-group1/spotify-ai.git
 
       - name: Sync master
