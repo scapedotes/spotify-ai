@@ -26,8 +26,8 @@ permissions:
   issues: read
   pull-requests: read
   copilot-requests: none
-runs-on: vps-runner
-runs-on-slim: vps-runner
+runs-on: [self-hosted, docker]
+runs-on-slim: [self-hosted, docker]
 engine:
   id: copilot
   bare: true
@@ -73,7 +73,7 @@ network:
     - host.docker.internal
 safe-outputs:
   threat-detection:
-    runs-on: vps-runner
+    runs-on: [self-hosted, docker]
   create-pull-request:
     title-prefix: "[AW Dynamic] "
     labels: [automation, dynamic-workflow]

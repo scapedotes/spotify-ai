@@ -17,8 +17,8 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
-runs-on: vps-runner
-runs-on-slim: vps-runner
+runs-on: [self-hosted, docker]
+runs-on-slim: [self-hosted, docker]
 engine:
   id: opencode
   env:
