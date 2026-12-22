@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   mirror:
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: [self-hosted, docker]
     timeout-minutes: 10
     env:
       GIT_SSH_COMMAND: "ssh -i $HOME/.ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes"
