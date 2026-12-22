@@ -75,10 +75,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # actions/setup-python has no Debian 13 (trixie) build, which is the
+      # default OS of the gggf self-hosted runner, so it failed before the
+      # task could run.  The runner already ships a working python3/pip pair;
+      # use it and only install PyYAML when it is missing.
       - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
 
       - name: Install PyYAML for task registry parsing
         run: |

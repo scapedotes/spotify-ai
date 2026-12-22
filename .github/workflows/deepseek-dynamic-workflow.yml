@@ -212,9 +212,10 @@ jobs:
           echo "base_sha=${BASE_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
 
       - name: Start OpenCode Go fallback proxy (127.0.0.1:4141)
         if: ${{ !inputs.dry_run }}
