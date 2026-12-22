@@ -37,7 +37,7 @@ concurrency:
 jobs:
   review:
     if: github.event_name == 'workflow_dispatch' && inputs.variant == 'review'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     permissions:
       contents: read
       pull-requests: write
@@ -110,7 +110,7 @@ jobs:
           && github.event.comment.user.type != 'Bot'
           && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
           && (contains(github.event.comment.body, '/oc analyze') || contains(github.event.comment.body, '/opencode analyze')))
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     permissions:
       contents: read
       pull-requests: write
@@ -176,7 +176,7 @@ jobs:
               || contains(github.event.comment.body, '/oc fix')
               || contains(github.event.comment.body, '/opencode code')
               || contains(github.event.comment.body, '/opencode fix')))
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     permissions:
       contents: write
       pull-requests: write

@@ -16,6 +16,8 @@ permissions:
   contents: read
   issues: read
   copilot-requests: none
+runs-on: vps-runner
+runs-on-slim: vps-runner
 engine:
   id: copilot
   bare: true
@@ -63,6 +65,8 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
+  threat-detection:
+    runs-on: vps-runner
   create-issue:
     title-prefix: "[AW Analysis] "
     labels: [automation, analysis]

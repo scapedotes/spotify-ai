@@ -18,7 +18,7 @@ defaults:
 
 jobs:
   invoke:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     permissions:
       contents: 'read'
       id-token: 'write'

@@ -39,7 +39,7 @@ env:
 
 jobs:
   ruff-format:
-    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'docker' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -54,7 +54,7 @@ jobs:
       - run: uv run ruff format --check
 
   ruff-check:
-    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'docker' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -69,7 +69,7 @@ jobs:
       - run: uv run ruff check
 
   pytest:
-    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'docker' }}
     timeout-minutes: 30
     services:
       postgres:
@@ -144,7 +144,7 @@ jobs:
           retention-days: 14
 
   e2e:
-    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'docker' }}
     timeout-minutes: 30
     services:
       postgres:
@@ -191,7 +191,7 @@ jobs:
           exit $status
 
   image-hygiene:
-    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'docker' }}
     timeout-minutes: 30
     env:
       # image_scan.py treats a step it cannot run as a failure when $CI is set:

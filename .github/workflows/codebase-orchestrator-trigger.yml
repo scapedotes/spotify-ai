@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   trigger-control:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     timeout-minutes: 5
     steps:
       - name: Update GitHub PR trigger state

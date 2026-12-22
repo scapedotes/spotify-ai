@@ -18,6 +18,8 @@ permissions:
   issues: read
   pull-requests: read
   copilot-requests: none
+runs-on: vps-runner
+runs-on-slim: vps-runner
 engine:
   id: copilot
   bare: true
@@ -62,6 +64,8 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
+  threat-detection:
+    runs-on: vps-runner
   create-pull-request:
     title-prefix: "[AW Coding] "
     labels: [automation, coding]
