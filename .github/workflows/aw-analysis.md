@@ -12,6 +12,8 @@ on:
   schedule: weekly on monday
 concurrency:
   job-discriminator: "${{ github.run_id }}"
+env:
+  AWF_HOST_HOME: /tmp/gh-aw/home
 permissions:
   contents: read
   issues: read
