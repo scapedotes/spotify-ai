@@ -26,6 +26,8 @@ permissions:
   issues: read
   pull-requests: read
   copilot-requests: none
+runs-on: [self-hosted, docker]
+runs-on-slim: [self-hosted, docker]
 engine:
   id: copilot
   bare: true
@@ -70,6 +72,8 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
+  threat-detection:
+    runs-on: [self-hosted, docker]
   create-pull-request:
     title-prefix: "[AW Dynamic] "
     labels: [automation, dynamic-workflow]

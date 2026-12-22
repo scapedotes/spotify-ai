@@ -18,7 +18,7 @@ defaults:
 
 jobs:
   triage:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     timeout-minutes: 7
     outputs:
       available_labels: '${{ steps.get_labels.outputs.available_labels }}'
@@ -134,7 +134,7 @@ jobs:
           prompt: '/gemini-triage'
 
   label:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     needs:
       - 'triage'
     if: |-

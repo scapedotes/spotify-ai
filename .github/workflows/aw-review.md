@@ -18,6 +18,8 @@ permissions:
   issues: read
   pull-requests: read
   copilot-requests: none
+runs-on: [self-hosted, docker]
+runs-on-slim: [self-hosted, docker]
 engine:
   id: copilot
   bare: true
@@ -65,6 +67,8 @@ network:
     - defaults
     - host.docker.internal
 safe-outputs:
+  threat-detection:
+    runs-on: [self-hosted, docker]
   add-comment:
     target: "*"
     hide-older-comments: true

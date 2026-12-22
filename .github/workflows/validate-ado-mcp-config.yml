@@ -14,12 +14,15 @@ on:
       - ".github/prompts/ado-*.prompt.md"
       - ".github/workflows/validate-ado-mcp-config.yml"
 
+concurrency:
+  group: validate-ado-mcp-config-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 
 jobs:
   validate:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7

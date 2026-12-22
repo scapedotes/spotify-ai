@@ -91,7 +91,7 @@ jobs:
               || contains(github.event.comment.body, '/debate')
               || contains(github.event.comment.body, '/triage-ci')
               || contains(github.event.comment.body, '/auto')))
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -147,7 +147,7 @@ jobs:
     concurrency:
       group: deepseek-dynamic-workflow-target-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -212,9 +212,10 @@ jobs:
           echo "base_sha=${BASE_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
 
       - name: Start OpenCode Go fallback proxy (127.0.0.1:4141)
         if: ${{ !inputs.dry_run }}
@@ -373,7 +374,7 @@ jobs:
     concurrency:
       group: deepseek-dynamic-workflow-code-${{ github.event.issue.number || inputs.pr_number || github.run_id }}
       cancel-in-progress: false
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
     timeout-minutes: 25
     permissions:
       contents: write
