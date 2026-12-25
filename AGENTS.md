@@ -250,15 +250,23 @@ uv sync && cp .env.example .env  # then fill in your provider's values
 
 ## MCP Configuration
 
-The project uses `.mcp.json` at the root with two MCP servers:
+The project uses `.mcp.json` at the root for Claude Code and Codex. Start from the tracked sanitized template and fill real values only in the gitignored local copy:
+
+```bash
+cp .mcp.json.example .mcp.json
+```
 
 | Server | Purpose |
 |--------|---------|
 | `task-master-ai` | Task management (list, show, next, status) |
 | `appwrite-api` | Appwrite Hermes project backend (database, storage) |
-| `appwrite-docs` | Appwrite documentation search |
+| `appwrite-docs` | Appwrite documentation lookup (Context7-backed) |
+| `dynamic-workflow` | VPS dynamic-workflow MCP (`:4098/mcp`) |
+| `hindsight` | VPS Hindsight memory MCP (`:8888/mcp/hermes/`) |
+| `copilot-studio-mcp` | Microsoft Copilot Studio authoring bridge |
+| `github` | GitHub Copilot MCP endpoint |
 
-See `.mcp.json` for connection details.
+See `.mcp.json.example` for connection details. Never commit real tokens or API keys.
 
 ## Work Tracking
 

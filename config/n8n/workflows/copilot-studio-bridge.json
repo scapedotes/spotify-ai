@@ -1,0 +1,146 @@
+{
+  "name": "Microsoft Copilot Studio Bridge (VPS + MCP + Smart Router)",
+  "nodes": [
+    {
+      "id": "cs-wh",
+      "name": "Copilot Studio Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 320],
+      "webhookId": "copilot-studio-bridge",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "copilot-studio-bridge",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "cs-prep",
+      "name": "Validate & Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 320],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst headers = item.headers || {};\nconst got = String(headers['x-replica-token'] || headers['X-Replica-Token'] || headers['x-mcp-api-key'] || '').trim();\nconst expected = '__REPLICA_WEBHOOK_TOKEN__';\nif (!expected || expected.startsWith('__') || got !== expected) {\n  return [{ json: { authorized: false, status: 401, error: 'Unauthorized: invalid X-Replica-Token' } }];\n}\nconst body = item.body || {};\nconst action = String(body.action || 'ask').toLowerCase();\nconst prompt = String(body.prompt || body.message || body.objective || '').trim();\nconst hasArgs = body.arguments && typeof body.arguments === 'object' && !Array.isArray(body.arguments);\nif (!prompt && !hasArgs) {\n  return [{ json: { authorized: false, status: 400, error: 'Missing prompt or arguments' } }];\n}\nconst repo = String(body.repo || 'devtailer/effective-disco');\nconst agent = String(body.agent || 'spotify-copilot-studio-bridge');\nconst requestId = String(body.request_id || body.id || 'cs-' + Date.now());\nconst allowedModels = new Set(['hermes-auto', 'hermes-fast', 'hermes-deep', 'hermes-review', 'deepseek-v4.1-flash', 'glm-5.3-flash']);\nconst model = allowedModels.has(String(body.model || '')) ? String(body.model) : 'hermes-auto';\nconst workspaceFolder = String(body.workspace_folder || '/home/ubuntu/spotify-ai');\nconst workspaceUrl = 'https://cloudy.tailb9956.ts.net:8458/?folder=' + encodeURIComponent(workspaceFolder);\nlet requestUrl = 'http://host.docker.internal:4097/smart/v1/chat/completions';\nlet requestBody = {\n  model,\n  max_tokens: Number(body.max_tokens) > 0 && Number(body.max_tokens) <= 2000 ? Number(body.max_tokens) : 700,\n  temperature: 0.2,\n  messages: [\n    { role: 'system', content: 'You are the Spotify AI Microsoft Copilot bridge. Answer using the supplied context and repository facts. The spotify-ai repo is Python 3.14/FastAPI/SQLAlchemy and uses uv (for example uv run ruff check --quiet, uv run pytest -q tests/test_changelog.py, uv run python scripts/check_doc_refs.py). Do not recommend npm test unless package.json explicitly exists. Never invent file paths, command results or completed actions. State what still needs human approval.' },\n    { role: 'user', content: 'Repo: ' + repo + '\\nTask: ' + prompt }\n  ]\n};\nlet responseKind = 'llm';\nif (['workflow', 'dag', 'fanout', 'moa', 'pipeline'].includes(action)) {\n  const toolMap = { workflow: 'workflow_fanout', dag: 'workflow_dag', fanout: 'workflow_fanout', moa: 'workflow_moa', pipeline: 'workflow_pipeline' };\n  const tool = String(body.tool || toolMap[action] || 'workflow_fanout');\n  let args = hasArgs ? body.arguments : null;\n  if (!args) {\n    if (tool === 'workflow_moa') {\n      args = { prompt };\n    } else if (tool === 'workflow_dag') {\n      args = { nodes: [{ id: 'copilot_plan', kind: 'llm', prompt }] };\n    } else if (tool === 'workflow_pipeline') {\n      args = { items: [prompt], stages: [{ name: 'analyze', instruction: 'Analyze and return concise actionable findings.' }] };\n    } else {\n      const tasks = Array.isArray(body.tasks) && body.tasks.length ? body.tasks : [prompt];\n      const concurrency = Math.min(Math.max(Number(body.concurrency) || 2, 1), 4);\n      args = { tasks, concurrency };\n    }\n  }\n  requestUrl = 'http://host.docker.internal:4098/mcp';\n  requestBody = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } };\n  responseKind = 'mcp';\n}\nreturn [{\n  json: {\n    authorized: true,\n    action,\n    prompt,\n    repo,\n    agent,\n    request_id: requestId,\n    model,\n    workspace_url: workspaceUrl,\n    response_kind: responseKind,\n    request_url: requestUrl,\n    request_body: requestBody\n  }\n}];"
+      }
+    },
+    {
+      "id": "cs-if",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 320],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cs-auth",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "cs-err",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 500],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": "={{ $json.status || 401 }}"
+        }
+      }
+    },
+    {
+      "id": "cs-http",
+      "name": "Call Bridge or Workflow MCP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 220],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.request_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request_body) }}",
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "cs-fmt",
+      "name": "Build Copilot Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1180, 220],
+      "parameters": {
+        "jsCode": "const meta = $('Validate & Prepare').first().json;\nconst raw = $input.first().json || {};\nlet result;\nlet ok = false;\nif (meta.response_kind === 'mcp') {\n  const text = raw.result && raw.result.content && raw.result.content[0] && raw.result.content[0].text;\n  if (text) {\n    try {\n      result = JSON.parse(text);\n    } catch (error) {\n      result = String(text).slice(0, 12000);\n    }\n  } else {\n    result = raw.error || raw;\n  }\n  ok = !raw.error && raw.result !== undefined;\n} else {\n  const content = raw.choices && raw.choices[0] && raw.choices[0].message && raw.choices[0].message.content;\n  result = content ? String(content).trim() : (raw.error && raw.error.message ? raw.error.message : raw.error || 'No response from model bridge.');\n  ok = Boolean(content);\n}\nconst response = {\n  ok,\n  surface: 'microsoft-copilot-studio',\n  agent: meta.agent,\n  action: meta.action,\n  request_id: meta.request_id,\n  host: '__N8N_HOST_LABEL__',\n  repo: meta.repo,\n  model: meta.model,\n  workspace_url: meta.workspace_url,\n  result,\n  timestamp: new Date().toISOString()\n};\nif (meta.response_kind === 'mcp' && typeof result === 'object') {\n  response.response = JSON.stringify(result).slice(0, 12000);\n} else {\n  response.response = String(result).slice(0, 12000);\n}\ndelete response.result;\nreturn [{ json: response }];"
+      }
+    },
+    {
+      "id": "cs-ok",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Copilot Studio Webhook": {
+      "main": [[{ "node": "Validate & Prepare", "type": "main", "index": 0 }]]
+    },
+    "Validate & Prepare": {
+      "main": [[{ "node": "Authorized?", "type": "main", "index": 0 }]]
+    },
+    "Authorized?": {
+      "main": [
+        [{ "node": "Call Bridge or Workflow MCP", "type": "main", "index": 0 }],
+        [{ "node": "Respond Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Call Bridge or Workflow MCP": {
+      "main": [[{ "node": "Build Copilot Response", "type": "main", "index": 0 }]]
+    },
+    "Build Copilot Response": {
+      "main": [[{ "node": "Respond 200", "type": "main", "index": 0 }]]
+    }
+  }
+}

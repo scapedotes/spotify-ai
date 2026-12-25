@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "project": "spotify-ai",
+  "description": "Sanitized Microsoft 365 Copilot, Copilot Studio and Agent 365 integration registry. No credentials are stored here.",
+  "control_plane": {
+    "default_vps": "cloudy",
+    "delegates": ["onecom-vps", "major-vps"],
+    "n8n_primary": "https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io",
+    "n8n_failover": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io",
+    "mcp_workflow_local": "http://127.0.0.1:4098/mcp",
+    "mcp_hindsight_local": "http://127.0.0.1:8888/mcp/hermes/",
+    "llm_bridge_local": "http://127.0.0.1:4097",
+    "vscode_web": "https://cloudy.tailb9956.ts.net:8458/"
+  },
+  "power_platform": {
+    "environment_name": "lunaclone.me",
+    "environment_id": "Default-8efc1cf3-ca05-4504-8673-3ed801322a0f",
+    "tenant_id": "8efc1cf3-ca05-4504-8673-3ed801322a0f",
+    "auth_mode": "signed-in work account from copilot-studio-mcp; never override tenant"
+  },
+  "agents": [
+    {
+      "id": "spotify-codebase-orchestrator",
+      "kind": "copilot-studio-agent",
+      "status": "published",
+      "publish_id": "aede5f47-a2c4-42e3-a134-290b583b8d4e",
+      "surfaces": ["microsoft-365-copilot", "teams"],
+      "tools": [
+        "GitHub MCP Server",
+        "Work IQ MCP Server",
+        "Human Review and Extract workflow",
+        "Adaptive PR Orchestration skill",
+        "VS Code MCP Bridge Handoff skill"
+      ],
+      "approval_gate": "human-review-before-writes"
+    },
+    {
+      "id": "spotify-copilot-mcp-dev-assistant",
+      "kind": "copilot-studio-agent",
+      "status": "published",
+      "publish_id": "db95bdc1-b0a2-419d-ad28-49270bb958f0",
+      "surfaces": ["microsoft-365-copilot", "teams"],
+      "tools": [
+        "GitHub MCP Server",
+        "Work IQ MCP Server",
+        "VS Code and GitHub Delivery skill",
+        "Human Review and Extract workflow"
+      ],
+      "approval_gate": "human-review-before-writes"
+    },
+    {
+      "id": "spotify-human-review-extract",
+      "kind": "copilot-studio-workflow",
+      "status": "published",
+      "publish_id": "17f2a68e-31fd-f111-a2ce-000d3a30a188",
+      "trigger": "Request kind Skills (manual); input content, optional reviewInstructions",
+      "approval_channel": "Outlook advanced approvals",
+      "output_schema": {
+        "result": "string"
+      }
+    },
+    {
+      "id": "spotify-github-copilot-cloud",
+      "kind": "github-copilot-agent",
+      "status": "configured-in-repo",
+      "entry": ".github/workflows/copilot-setup-steps.yml",
+      "agent_files": ".github/agents/*.agent.md",
+      "mcp_configuration": "GitHub Settings -> Copilot -> MCP servers (not .github/copilot-mcp.json)",
+      "approval_gate": "repo review + branch protection before merge"
+    },
+    {
+      "id": "spotify-copilot-cli",
+      "kind": "github-copilot-cli",
+      "status": "local-host-installed",
+      "binary": "/home/ubuntu/.local/bin/copilot",
+      "default_provider": "BYOK smart-router/hermes-auto via ~/.copilot/providers.json",
+      "approval_gate": "explicit --approve-implement for mutating work"
+    },
+    {
+      "id": "spotify-vscode-copilot",
+      "kind": "vscode-copilot-chat",
+      "status": "extensions-installed-authentication-pending",
+      "workspace_url": "https://cloudy.tailb9956.ts.net:8458/",
+      "extensions": [
+        "github.copilot@1.388.0",
+        "built-in github.copilot-chat@0.79.0",
+        "ms-copilotstudio.vscode-copilotstudio@1.12.1",
+        "teamsdevapp.ms-teams-vscode-extension@6.23.2026122500",
+        "ms-vscode.vscode-websearchforcopilot@0.2.2026121701",
+        "ms-azuretools.vscode-azure-mcp-server@3.0.53",
+        "m365-copilot-vscode.m365-copilot-vscode@4.1.0"
+      ]
+    },
+    {
+      "id": "spotify-vps-dynamic-workflow",
+      "kind": "mcp-service",
+      "status": "running",
+      "transport": "streamable-http",
+      "local_endpoint": "http://127.0.0.1:4098/mcp",
+      "tools": [
+        "workflow_fanout",
+        "workflow_pipeline",
+        "workflow_dag",
+        "workflow_moa",
+        "workflow_fleet_dispatch"
+      ],
+      "approval_gate": "remote_ssh and shell nodes require explicit allowlisted hosts/commands"
+    }
+  ],
+  "external_mcp_endpoints": [
+    {
+      "name": "workflow",
+      "public_path": "/mcp/workflow",
+      "upstream": "http://127.0.0.1:4098/mcp",
+      "auth_env": "MCP_API_KEY_WORKFLOW",
+      "auth_header": "X-MCP-API-Key",
+      "exposes": "dynamic-workflow MCP (fanout, pipeline, DAG, MoA, fleet dispatch)"
+    },
+    {
+      "name": "bridge",
+      "public_path": "/mcp/bridge",
+      "upstream": "http://127.0.0.1:4097",
+      "auth_env": "MCP_API_KEY_BRIDGE",
+      "auth_header": "X-MCP-API-Key",
+      "exposes": "LLM smart router and provider bridge"
+    },
+    {
+      "name": "hindsight",
+      "public_path": "/hindsight",
+      "upstream": "http://127.0.0.1:8888",
+      "auth_env": "MCP_API_KEY_HINDSIGHT",
+      "auth_header": "X-MCP-API-Key",
+      "exposes": "Hindsight memory MCP and health"
+    },
+    {
+      "name": "n8n-copilot-bridge",
+      "public_path": "/n8n/copilot-studio-bridge",
+      "upstream": "https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io/webhook/copilot-studio-bridge",
+      "auth_env": "REPLICA_WEBHOOK_TOKEN",
+      "auth_header": "X-Replica-Token",
+      "exposes": "n8n action bridge for ask, workflow, dag, vscode-plan and github-comment actions"
+    }
+  ],
+  "required_env": [
+    "M365_TENANT_ID",
+    "AZURE_APP_CLIENT_ID",
+    "AZURE_APP_CLIENT_SECRET",
+    "MCP_API_KEY_WORKFLOW",
+    "MCP_API_KEY_BRIDGE",
+    "MCP_API_KEY_HINDSIGHT",
+    "REPLICA_WEBHOOK_TOKEN",
+    "DOMAIN",
+    "TEAMS_APP_ID"
+  ],
+  "approval_policy": {
+    "default": "read-only investigation; no writes without explicit human approval",
+    "require_approval_for": [
+      "merging pull requests",
+      "pushing to protected branches",
+      "deploying to production",
+      "changing permissions or credentials",
+      "deleting data or infrastructure",
+      "sending external email or Teams messages"
+    ]
+  }
+}

@@ -1,0 +1,84 @@
+# Example TLS reverse proxy for exposing VPS MCP endpoints to Copilot Studio.
+# Render with envsubst(1) into a site config; do not commit rendered values.
+# Requires: COPILOT_MCP_DOMAIN, MCP_API_KEY_WORKFLOW, MCP_API_KEY_BRIDGE, MCP_API_KEY_HINDSIGHT.
+#
+# Paths:
+#   /mcp/workflow  -> dynamic-workflow Streamable HTTP MCP (fanout/pipeline/DAG/MoA)
+#   /mcp/bridge    -> Hermes/OpenCode/Copilot model bridge (HTTP API)
+#   /hindsight/    -> Hindsight memory service (MCP + health)
+#
+# API-key auth is enforced here; the upstream services stay bound locally.
+
+map $http_x_mcp_api_key $mcp_workflow_ok {
+    default 0;
+    "${MCP_API_KEY_WORKFLOW}" 1;
+}
+
+map $http_x_mcp_api_key $mcp_bridge_ok {
+    default 0;
+    "${MCP_API_KEY_BRIDGE}" 1;
+}
+
+map $http_x_mcp_api_key $mcp_hindsight_ok {
+    default 0;
+    "${MCP_API_KEY_HINDSIGHT}" 1;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name ${COPILOT_MCP_DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${COPILOT_MCP_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${COPILOT_MCP_DOMAIN}/privkey.pem;
+
+    client_max_body_size 2m;
+
+    location = /mcp/workflow {
+        if ($mcp_workflow_ok = 0) { return 401; }
+        proxy_pass http://127.0.0.1:4098/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /mcp/bridge {
+        if ($mcp_bridge_ok = 0) { return 401; }
+        proxy_pass http://127.0.0.1:4097/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+
+    location = /hindsight/health {
+        if ($mcp_hindsight_ok = 0) { return 401; }
+        proxy_pass http://127.0.0.1:8888/health;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+    }
+
+    location /hindsight/ {
+        if ($mcp_hindsight_ok = 0) { return 401; }
+        proxy_pass http://127.0.0.1:8888/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+
+    location / {
+        return 404;
+    }
+}
