@@ -81,8 +81,12 @@ ops/agentic/plan.json
 # Local-only deploy scratch / secrets
 deploy/local/
 
-# Agent / workspace scratch & backup files (never commit)
-.agents/
+# Agent / workspace scratch & backup files (keep tracked Antigravity .agents/ bundle)
+.agents/*
+!.agents/agents/
+!.agents/plugins/
+.agents/plugins/*
+!.agents/plugins/spotrecap-mesh/
 .codegraph/
 .swarm/
 .tmp/

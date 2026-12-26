@@ -43,7 +43,7 @@ jobs:
           && github.event.comment.user.type != 'Bot'
           && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
           && contains(github.event.comment.body, '@dsh'))
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout trusted base or default branch only
         uses: actions/checkout@v7

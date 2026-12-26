@@ -1,0 +1,214 @@
+name: 3-VPS Fleet Mesh Deploy & Sync
+
+# Canonical GitHub-driven deployment pipeline for MCP configs, .agents/
+# Antigravity bundle, VS Code BYOK configs, and n8n workflow blueprints across
+# cloudy (primary), onecom-vps (warm edge/failover), and major-vps (additive AI
+# config only — Nextcloud AIO, MariaDB, Redis, and Dokploy are never touched).
+on:
+  push:
+    branches: [master]
+    paths:
+      - "config/fleet/**"
+      - "config/mcp/**"
+      - "config/n8n/**"
+      - ".agents/**"
+      - ".vscode/mcp.json"
+      - "scripts/sync_mcp_configs.py"
+      - "scripts/agy_mesh_runner.py"
+      - "scripts/agy_mesh_bridge.py"
+      - "scripts/verify_vps_fleet.py"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Target VPS scope"
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - cloudy
+          - onecom-vps
+          - major-vps
+      dry_run:
+        description: "Validate and preview sync without mutating remote n8n instances"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-deploy-mesh-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-mesh:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync uv dependencies
+        run: |
+          set -euo pipefail
+          uv sync
+
+      - name: Validate MCP parity, fleet manifest, .agents bundle, and tests
+        run: |
+          set -euo pipefail
+          uv run ruff check scripts/sync_mcp_configs.py scripts/agy_mesh_runner.py scripts/agy_mesh_bridge.py scripts/verify_vps_fleet.py
+          uv run python scripts/sync_mcp_configs.py --check
+          uv run pytest -v --tb=short tests/test_multi_mesh_platform.py tests/test_github_agents_workflows.py tests/test_verify_vps_fleet.py
+
+  sync-n8n-and-mesh-configs:
+    needs: validate-mesh
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    env:
+      TARGET_SCOPE: ${{ inputs.target || 'all' }}
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
+      REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+      MAJOR_N8N_BASE_URL: ${{ vars.MAJOR_N8N_BASE_URL || '' }}
+      CLOUDY_N8N_API_KEY: ${{ secrets.CLOUDY_N8N_API_KEY }}
+      ONECOM_N8N_API_KEY: ${{ secrets.ONECOM_N8N_API_KEY }}
+      MAJOR_N8N_API_KEY: ${{ secrets.MAJOR_N8N_API_KEY }}
+      REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync Antigravity .agents plugin to runner global config (additive)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gemini/config/plugins"
+          cp -r .agents/plugins/spotrecap-mesh "$HOME/.gemini/config/plugins/"
+          echo "Synced spotrecap-mesh Antigravity plugin to $HOME/.gemini/config/plugins/spotrecap-mesh"
+
+      - name: Upsert n8n workflow blueprints across targeted VPSes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import urllib.request
+
+          scope = os.environ.get("TARGET_SCOPE", "all")
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          webhook_token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
+          manifest = json.loads(Path("config/fleet/vps-fleet.json").read_text(encoding="utf-8"))
+
+          targets = [
+              ("cloudy", os.environ.get("CLOUDY_N8N_BASE_URL", "").strip(), os.environ.get("CLOUDY_N8N_API_KEY", "").strip()),
+              ("onecom-vps", os.environ.get("REPLICA_N8N_BASE_URL", "").strip(), os.environ.get("ONECOM_N8N_API_KEY", "").strip()),
+              ("major-vps", os.environ.get("MAJOR_N8N_BASE_URL", "").strip(), os.environ.get("MAJOR_N8N_API_KEY", "").strip()),
+          ]
+          node_policies = {n["id"]: n.get("sync_policy", "") for n in manifest.get("nodes", [])}
+          blueprints = sorted(Path("config/n8n/workflows").glob("*.json"))
+
+          summary_lines = ["### 3-VPS Fleet Mesh Deploy Summary\n"]
+          for node_id, base_url, api_key in targets:
+              if scope not in ("all", node_id):
+                  continue
+              policy = node_policies.get(node_id, "unknown")
+              if not base_url or not api_key:
+                  summary_lines.append(f"- **{node_id}** (`{policy}`): skipped n8n API upsert (URL or API key secret not configured).")
+                  continue
+              if dry_run:
+                  summary_lines.append(f"- **{node_id}** (`{policy}`): dry-run would upsert {len(blueprints)} workflows to `{base_url}`.")
+                  continue
+
+              base = base_url.rstrip("/")
+              headers = {"X-N8N-API-KEY": api_key, "Content-Type": "application/json", "Accept": "application/json"}
+              req = urllib.request.Request(f"{base}/api/v1/workflows?limit=100", headers=headers, method="GET")
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  existing = {w["name"]: w["id"] for w in json.loads(resp.read().decode("utf-8")).get("data", [])}
+
+              upserted = 0
+              for bp in blueprints:
+                  raw = bp.read_text(encoding="utf-8").replace("__N8N_HOST_LABEL__", node_id)
+                  if webhook_token:
+                      raw = raw.replace("__REPLICA_WEBHOOK_TOKEN__", webhook_token)
+                  wf = json.loads(raw)
+                  name = wf["name"]
+                  body = json.dumps({
+                      "name": name,
+                      "nodes": wf["nodes"],
+                      "connections": wf["connections"],
+                      "settings": wf.get("settings", {}),
+                  }).encode("utf-8")
+                  if name in existing:
+                      u_req = urllib.request.Request(f"{base}/api/v1/workflows/{existing[name]}", data=body, headers=headers, method="PUT")
+                  else:
+                      u_req = urllib.request.Request(f"{base}/api/v1/workflows", data=body, headers=headers, method="POST")
+                  with urllib.request.urlopen(u_req, timeout=20):
+                      upserted += 1
+              summary_lines.append(f"- **{node_id}** (`{policy}`): upserted {upserted} n8n workflows cleanly.")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              Path(summary_path).open("a", encoding="utf-8").write("\n".join(summary_lines) + "\n")
+          print("\n".join(summary_lines))
+          PY
+
+      - name: Trigger remote VPS & VS Code stack sync via n8n HTTPS webhook
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          bases = [
+              u.strip().rstrip("/")
+              for u in (
+                  os.environ.get("CLOUDY_N8N_BASE_URL", ""),
+                  os.environ.get("REPLICA_N8N_BASE_URL", ""),
+                  os.environ.get("MAJOR_N8N_BASE_URL", ""),
+              )
+              if u.strip()
+          ]
+          token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
+          if not bases or not token:
+              print("Skipping /webhook/fleet-sync trigger (n8n URL or REPLICA_WEBHOOK_TOKEN unset).")
+              raise SystemExit(0)
+
+          payload = json.dumps({
+              "target": os.environ.get("TARGET_SCOPE", "all"),
+              "ref": os.environ.get("GITHUB_REF_NAME", "master"),
+              "sha": os.environ.get("GITHUB_SHA", "")[:12],
+              "dry_run": os.environ.get("DRY_RUN", "false").lower() == "true",
+          }).encode("utf-8")
+          headers = {
+              "Content-Type": "application/json",
+              "Accept": "application/json",
+              "X-Replica-Token": token,
+          }
+          for base in bases:
+              url = f"{base}/webhook/fleet-sync"
+              req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as resp:
+                      print(f"fleet-sync succeeded via {url} (HTTP {resp.status})")
+                      raise SystemExit(0)
+              except Exception as exc:
+                  print(f"fleet-sync attempt failed via {url}: {exc}")
+          print("::warning::All fleet-sync webhook endpoints were unreachable.")
+          PY
+
+  verify-fleet:
+    needs: sync-n8n-and-mesh-configs
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Probe 3-VPS fleet HTTP health
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_vps_fleet.py --skip-ssh --json > /tmp/fleet_health.json || true
+          cat /tmp/fleet_health.json

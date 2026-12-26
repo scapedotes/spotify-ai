@@ -1,0 +1,244 @@
+name: Antigravity Multi-Mesh Autopilot
+
+# Unified autonomous engineering workflow:
+# Triggers from slash commands (/mesh, /agy, /autofix), mesh-autopilot issues,
+# mesh-review PRs, failed tests workflow runs, or manual dispatch.
+# Runs Antigravity Pro primary (agy --agent) with automatic multi-agent BYOK
+# failover (Copilot Model Bridge -> DeepSeek v4.1 / OpenCode -> LiteLLM -> 9Router),
+# enforces PRISM checks, pushes a feature branch, and opens a PR against master.
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [labeled]
+  pull_request:
+    types: [labeled]
+  workflow_run:
+    workflows: ["tests"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: "Custom agent from .agents/agents/"
+        required: true
+        default: pr-autopilot
+        type: choice
+        options:
+          - mesh-coordinator
+          - pr-autopilot
+          - ci-autofixer
+          - fleet-deployer
+      mode:
+        description: "Execution mode"
+        required: true
+        default: code
+        type: choice
+        options:
+          - plan
+          - code
+          - review
+          - autofix
+      objective:
+        description: "Objective for the multi-mesh agent"
+        required: true
+        type: string
+      open_pr:
+        description: "Push feature branch and open PR if files changed"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: agy-mesh-${{ github.event_name }}-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  mesh-autopilot:
+    if: >-
+      !endsWith(github.actor, '[bot]') && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'issues' && github.event.label.name == 'mesh-autopilot') ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'mesh-review') ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure') ||
+        (
+          github.event_name == 'issue_comment' &&
+          !contains(github.event.comment.body, '[mesh-bot]') &&
+          (
+            startsWith(github.event.comment.body, '/mesh') ||
+            startsWith(github.event.comment.body, '/agy') ||
+            startsWith(github.event.comment.body, '/autofix')
+          )
+        )
+      )
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_BASE_URL: ${{ vars.OPENCODE_BASE_URL || '' }}
+      COPILOT_BRIDGE_URL: ${{ vars.COPILOT_BRIDGE_URL || 'http://127.0.0.1:4097/smart/v1' }}
+      CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
+      REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+      MAJOR_N8N_BASE_URL: ${{ vars.MAJOR_N8N_BASE_URL || '' }}
+      REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}
+      MESH_AUTO_MERGE: ${{ vars.MESH_AUTO_MERGE || 'false' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync uv environment
+        run: |
+          set -euo pipefail
+          uv sync
+
+      - name: Resolve agent, mode, and objective
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+          ISSUE_NUM: ${{ github.event.issue.number || github.event.pull_request.number || '' }}
+          ISSUE_TITLE: ${{ github.event.issue.title || github.event.pull_request.title || '' }}
+          ISSUE_BODY: ${{ github.event.issue.body || github.event.pull_request.body || '' }}
+          WF_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          WF_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
+          IN_AGENT: ${{ inputs.agent || '' }}
+          IN_MODE: ${{ inputs.mode || '' }}
+          IN_OBJ: ${{ inputs.objective || '' }}
+          IN_OPEN_PR: ${{ inputs.open_pr || 'true' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          event = os.environ["EVENT_NAME"]
+          comment = os.environ.get("COMMENT_BODY", "").strip()
+          issue_num = os.environ.get("ISSUE_NUM", "").strip()
+          issue_title = os.environ.get("ISSUE_TITLE", "").strip()
+          issue_body = os.environ.get("ISSUE_BODY", "").strip()[:3000]
+          wf_run_id = os.environ.get("WF_RUN_ID", "").strip()
+          wf_branch = os.environ.get("WF_HEAD_BRANCH", "").strip()
+
+          if event == "workflow_dispatch":
+              agent = os.environ.get("IN_AGENT") or "pr-autopilot"
+              mode = os.environ.get("IN_MODE") or "code"
+              objective = os.environ.get("IN_OBJ") or "Execute scheduled mesh audit"
+              open_pr = os.environ.get("IN_OPEN_PR", "true").lower() == "true"
+          elif event == "workflow_run":
+              agent = "ci-autofixer"
+              mode = "autofix"
+              objective = f"Diagnose and fix failed tests run #{wf_run_id} on branch {wf_branch}."
+              open_pr = True
+          elif event == "pull_request":
+              agent = "mesh-coordinator"
+              mode = "review"
+              objective = f"Review PR #{issue_num}: {issue_title}\n\n{issue_body}"
+              open_pr = False
+          elif event == "issues":
+              agent = "pr-autopilot"
+              mode = "code"
+              objective = f"Implement Issue #{issue_num}: {issue_title}\n\n{issue_body}"
+              open_pr = True
+          else:
+              if comment.startswith("/autofix"):
+                  agent, mode, open_pr = "ci-autofixer", "autofix", True
+              elif comment.startswith("/agy"):
+                  agent, mode, open_pr = "mesh-coordinator", "plan", True
+              else:
+                  agent, mode, open_pr = "pr-autopilot", "code", True
+              objective = f"Context #{issue_num} ({issue_title}):\n{comment}"
+
+          slug_id = issue_num or wf_run_id or os.environ.get("GITHUB_RUN_ID", "task")
+          branch = f"mesh/{agent}-{slug_id}"
+
+          out = Path(os.environ["GITHUB_OUTPUT"])
+          with out.open("a", encoding="utf-8") as fh:
+              fh.write(f"agent={agent}\n")
+              fh.write(f"mode={mode}\n")
+              fh.write(f"branch={branch}\n")
+              fh.write(f"open_pr={'true' if open_pr else 'false'}\n")
+              fh.write("objective<<EOF_MESH_OBJ\n")
+              fh.write(objective + "\n")
+              fh.write("EOF_MESH_OBJ\n")
+          PY
+
+      - name: Create feature branch
+        run: |
+          set -euo pipefail
+          git config user.name "spotrecap-mesh-bot"
+          git config user.email "bot@spotrecap.onmicrosoft.com"
+          git checkout -B "${{ steps.resolve.outputs.branch }}" origin/master
+
+      - name: Run Antigravity Pro + BYOK mesh worker
+        id: run_mesh
+        run: |
+          set -euo pipefail
+          uv run python scripts/agy_mesh_runner.py \
+            --agent "${{ steps.resolve.outputs.agent }}" \
+            --mode "${{ steps.resolve.outputs.mode }}" \
+            --objective "${{ steps.resolve.outputs.objective }}" \
+            --json > /tmp/mesh_result.json
+          cat /tmp/mesh_result.json >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Verify PRISM gates and open PR when code changed
+        if: steps.resolve.outputs.open_pr == 'true'
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "No repository file diffs produced; skipping PR creation."
+            exit 0
+          fi
+          uv run ruff format --check
+          uv run ruff check
+          uv run python scripts/sync_mcp_configs.py --check
+          uv run python scripts/check_doc_refs.py
+          uv run pytest -q --tb=short tests/test_multi_mesh_platform.py tests/test_github_agents_workflows.py
+
+          git add -A
+          git commit -m "feat(mesh): automated update for ${{ steps.resolve.outputs.branch }}
+
+          Co-Authored-By: Claude <noreply@anthropic.com>"
+          git push -u origin "${{ steps.resolve.outputs.branch }}"
+
+          PR_URL=$(gh pr create \
+            --base master \
+            --head "${{ steps.resolve.outputs.branch }}" \
+            --title "mesh(${{ steps.resolve.outputs.agent }}): automated update (${{ steps.resolve.outputs.branch }})" \
+            --body "[mesh-bot] Automated PR created by **Antigravity Multi-Mesh Autopilot** (\`${{ steps.resolve.outputs.agent }}\`, mode \`${{ steps.resolve.outputs.mode }}\`).
+
+          All PRISM lint, MCP parity, doc-ref, and mesh contract tests passed on self-hosted runner." || true)
+
+          echo "PR created: ${PR_URL}"
+          if [[ "${MESH_AUTO_MERGE}" == "true" && -n "${PR_URL}" ]]; then
+            gh pr merge "${PR_URL}" --auto --squash || true
+          fi
+
+      - name: Post summary comment on issue or PR
+        if: github.event_name == 'issue_comment' || github.event_name == 'issues' || github.event_name == 'pull_request'
+        env:
+          TARGET_NUM: ${{ github.event.issue.number || github.event.pull_request.number || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TARGET_NUM}" || ! -f /tmp/mesh_result.json ]]; then
+            exit 0
+          fi
+          BODY=$(python3 - <<'PY'
+          import json
+          data = json.load(open("/tmp/mesh_result.json", encoding="utf-8"))
+          snippet = str(data.get("output") or "")[:3000]
+          print(
+              f"[mesh-bot] **Antigravity Multi-Mesh Autopilot** (`{data.get('agent')}` · `{data.get('engine_used')}` · `{data.get('model_used')}` · {data.get('elapsed_ms')}ms)\n\n"
+              f"{snippet}"
+          )
+          PY
+          )
+          gh issue comment "${TARGET_NUM}" --body "${BODY}" || true
