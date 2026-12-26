@@ -12,6 +12,19 @@
     "hindsight": {
       "url": "http://127.0.0.1:8888/mcp/hermes/"
     },
+    "n8n-mcp": {
+      "url": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/mcp-server/http",
+      "headers": {
+        "Authorization": "Bearer ${N8N_MCP_TOKEN}"
+      },
+      "variables": [
+        {
+          "name": "N8N_MCP_TOKEN",
+          "title": "n8n MCP Bearer Token",
+          "description": "JWT Bearer token for the onecom-vps n8n Streamable HTTP MCP server (/mcp-server/http)."
+        }
+      ]
+    },
     "codegraph": {
       "command": "codegraph",
       "args": [
