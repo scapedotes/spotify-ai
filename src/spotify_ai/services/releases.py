@@ -54,6 +54,7 @@ category yet, rather than rendering releases it does not have.
 """
 
 import logging
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, fields
 from datetime import UTC, date, datetime
@@ -73,8 +74,10 @@ from spotify_ai.db.queries import (
     NEW_RELEASES_WINDOW_MAX_DAYS,
     new_releases_order_words,
 )
+from spotify_ai.services.spotify_rate_limit import SpotifyQuotaExceeded
 
 logger = logging.getLogger(__name__)
+_RETRY_AFTER_RE = re.compile(r"retry[-_ ]after\D{0,3}(\d+)", re.IGNORECASE)
 
 #: The ingest category this item adds to the rail (``sync_state.source``), and
 #: one of the two halves of the stale-ingest criterion.
@@ -561,6 +564,7 @@ def sync(
     """
     collected: list[Release] = []
     errors: list[dict[str, str]] = []
+    retry_after_seconds: int | None = None
     artists = followed_artists(db, limit=max_artists)
     for artist_id, artist_name, spotify_id in artists:
         url = ARTIST_ALBUMS_URL.format(artist_id=spotify_id)
@@ -569,8 +573,19 @@ def sync(
                 url, {"include_groups": INCLUDE_GROUPS, "limit": max(1, per_artist)}
             )
         except Exception as exc:  # noqa: BLE001 — one artist must not stop the rest
+            err_text = str(exc)
             logger.warning("Releases: %s failed (%s)", artist_name or artist_id, exc)
-            errors.append({"artist": artist_name, "error": str(exc)[:200]})
+            errors.append({"artist": artist_name, "error": err_text[:200]})
+            retry_match = _RETRY_AFTER_RE.search(err_text)
+            if (
+                isinstance(exc, SpotifyQuotaExceeded)
+                or "quota_exceeded" in err_text.lower()
+            ):
+                retry_after_seconds = int(retry_match.group(1)) if retry_match else 3600
+                break
+            if retry_match is not None:
+                retry_after_seconds = int(retry_match.group(1))
+                break
             continue
         collected.extend(
             release_records(
@@ -595,7 +610,7 @@ def sync(
         "errors": errors[:3],
         "fetched_at": (now or datetime.now(UTC)).isoformat(),
     }
-    return {
+    summary: dict[str, Any] = {
         "status": status,
         "artists": len(artists),
         "fetched": len(collected),
@@ -603,6 +618,9 @@ def sync(
         "errors": errors[:3],
         "details": details,
     }
+    if retry_after_seconds is not None:
+        summary["retry_after_seconds"] = retry_after_seconds
+    return summary
 
 
 def records_from_details(details: Any) -> Sequence[dict[str, Any]]:

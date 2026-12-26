@@ -487,6 +487,36 @@ class SpotifyIngestService:
         return row
 
     @staticmethod
+    def _extract_retry_after_seconds(message: str | None) -> int | None:
+        """Extract an explicit Retry-After duration in seconds from an error string."""
+        if not message:
+            return None
+        match = re.search(r"retry[-_ ]after\D{0,3}(\d+)", str(message), re.I)
+        if not match:
+            return None
+        return int(match.group(1))
+
+    @staticmethod
+    def _active_cooldown_until(row: SyncState | None, now: datetime) -> datetime | None:
+        """Return the latest active cooldown timestamp recorded on *row*, if any."""
+        if row is None or not isinstance(row.details, dict):
+            return None
+        latest: datetime | None = None
+        for key in ("quota_blocked_until", "retry_after_until"):
+            raw = row.details.get(key)
+            if not isinstance(raw, str) or not raw:
+                continue
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=UTC)
+            if parsed > now and (latest is None or parsed > latest):
+                latest = parsed
+        return latest
+
+    @staticmethod
     def _finish_state(
         row: SyncState,
         status: str,
@@ -515,21 +545,34 @@ class SpotifyIngestService:
             merged = dict(details if details is not None else (row.details or {}))
             merged["reason"] = diagnosis.reason
             merged["root_cause"] = diagnosis.root_cause
+            retry_s = SpotifyIngestService._extract_retry_after_seconds(error)
             if diagnosis.root_cause == ROOT_CAUSE_QUOTA_EXCEEDED:
-                match = re.search(r"retry_after=(\d+)", str(error), re.I)
-                retry_s = int(match.group(1)) if match else 3600
-                block_until = now + timedelta(seconds=max(retry_s, 60))
+                cooldown_s = max(retry_s if retry_s is not None else 3600, 60)
+                block_until = now + timedelta(seconds=cooldown_s)
                 merged["quota_blocked_until"] = block_until.isoformat()
+                merged["retry_after_until"] = block_until.isoformat()
+            elif diagnosis.root_cause == ROOT_CAUSE_RATE_LIMITED:
+                cooldown_s = max(retry_s if retry_s is not None else 3600, 60)
+                retry_until = now + timedelta(seconds=cooldown_s)
+                merged["retry_after_until"] = retry_until.isoformat()
+                merged.pop("quota_blocked_until", None)
             else:
                 merged.pop("quota_blocked_until", None)
+                merged.pop("retry_after_until", None)
             row.last_error = diagnosis.reason
             row.details = merged
         else:
             row.last_error = error
             if details is not None:
-                row.details = details
+                cleaned = dict(details)
+                if status == "success":
+                    cleaned.pop("quota_blocked_until", None)
+                    cleaned.pop("retry_after_until", None)
+                    cleaned.pop("root_cause", None)
+                row.details = cleaned
             elif isinstance(row.details, dict):
                 row.details.pop("quota_blocked_until", None)
+                row.details.pop("retry_after_until", None)
                 row.details.pop("root_cause", None)
         if items_total is not None:
             row.items_total = items_total
@@ -1541,6 +1584,20 @@ class SpotifyIngestService:
                 "error": "Spotify Development Mode quota is exhausted; skipping releases sync.",
                 "stored": 0,
             }
+        now = datetime.now(UTC)
+        existing_state = db.get(SyncState, releases_service.SOURCE)
+        cooldown_until = cls._active_cooldown_until(existing_state, now)
+        if cooldown_until is not None:
+            return {
+                "status": "rate_limited",
+                "reason": "rate_limited",
+                "retry_after_until": cooldown_until.isoformat(),
+                "error": (
+                    f"Spotify releases sync is cooling down until "
+                    f"{cooldown_until.isoformat()}; skipping run."
+                ),
+                "stored": 0,
+            }
         token = cls.token(db)
         if not token:
             return cls._no_token(db, "new_releases")
@@ -1565,19 +1622,37 @@ class SpotifyIngestService:
             return {"status": status, "error": str(exc)[:500]}
 
         state = cls._state(db, releases_service.SOURCE)
+        errors_list = summary.get("errors") or []
+        error_text: str | None = None
+        if summary["status"] == "error" and errors_list:
+            parts = [
+                f"{e.get('artist', '')}: {e.get('error', '')}".strip(": ")
+                for e in errors_list
+                if isinstance(e, dict) and e.get("error")
+            ]
+            error_text = "; ".join(parts)[:500] if parts else None
+        status = summary["status"]
+        if error_text and "quota_exceeded" in error_text.lower():
+            status = "quota_exceeded"
+        details_payload = dict(summary["details"])
+        retry_after_s = summary.get("retry_after_seconds")
+        if isinstance(retry_after_s, int) and retry_after_s > 0:
+            retry_until = datetime.now(UTC) + timedelta(seconds=max(retry_after_s, 60))
+            details_payload["retry_after_until"] = retry_until.isoformat()
         cls._finish_state(
             state,
-            summary["status"],
+            status,
             items_total=summary["stored"],
-            details=summary["details"],
+            details=details_payload,
+            error=error_text,
         )
         cls._learning_run(
             db,
             "ingest.releases",
-            summary["status"],
+            status,
             summary["fetched"],
             summary["stored"],
-            {"artists": summary["artists"], "errors": summary["errors"]},
+            {"artists": summary["artists"], "errors": errors_list},
         )
         db.commit()
         return summary
@@ -1597,19 +1672,8 @@ class SpotifyIngestService:
         due: list[str] = []
         for source, interval in SOURCE_INTERVALS.items():
             row = db.get(SyncState, source)
-            details = (
-                row.details if row is not None and isinstance(row.details, dict) else {}
-            )
-            qbu = details.get("quota_blocked_until")
-            if isinstance(qbu, str) and qbu:
-                try:
-                    quntil = datetime.fromisoformat(qbu.replace("Z", "+00:00"))
-                    if quntil.tzinfo is None:
-                        quntil = quntil.replace(tzinfo=UTC)
-                    if quntil > now:
-                        continue
-                except ValueError:
-                    pass
+            if cls._active_cooldown_until(row, now) is not None:
+                continue
             if row is None or row.last_run_at is None:
                 due.append(source)
                 continue

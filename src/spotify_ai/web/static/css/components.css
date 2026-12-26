@@ -1403,3 +1403,27 @@ html[data-spotify-connected="true"] .spotify-connect-mobile {
 .chat-memory-delete {
   flex: none;
 }
+
+/* ── Track B · Touch targets (>=44px) & anti-zoom inputs (>=16px) ────── */
+@media (max-width: 768px), (pointer: coarse) {
+  .ui-input,
+  .ui-select,
+  .ui-textarea,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+
+  .ui-btn,
+  .ui-track-ask,
+  .ui-track-save,
+  .ui-track-action-queue,
+  .btn-icon,
+  .mini-player-btn,
+  .chat-player-btn {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+}
+
