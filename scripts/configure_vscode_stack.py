@@ -360,6 +360,7 @@ def build_mcp_config(
 ) -> dict[str, Any]:
     """Build the canonical MCP config with host-local paths and optional n8n MCP."""
     existing_servers = {}
+    existing_inputs = existing.get("inputs") if isinstance(existing, dict) else None
     if isinstance(existing, dict) and isinstance(existing.get("servers"), dict):
         existing_servers = existing["servers"]
 
@@ -377,6 +378,7 @@ def build_mcp_config(
         }
 
     servers: dict[str, Any] = {
+        **existing_servers,
         "dynamic-workflow": {"type": "http", "url": "http://127.0.0.1:4098/mcp"},
         "hindsight": {"type": "http", "url": "http://127.0.0.1:8888/mcp/hermes/"},
         "codegraph": _stdio("codegraph", "codegraph", ["serve", "--mcp"]),
@@ -401,7 +403,12 @@ def build_mcp_config(
         if n8n_mcp_key:
             n8n_entry["headers"] = {"Authorization": f"Bearer {n8n_mcp_key}"}
         servers["n8n"] = n8n_entry
-    return {"servers": servers, "inputs": []}
+    else:
+        servers.pop("n8n", None)
+    return {
+        "servers": servers,
+        "inputs": existing_inputs if isinstance(existing_inputs, list) else [],
+    }
 
 
 def detect_acp_agents(

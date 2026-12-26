@@ -24,5 +24,6 @@
     }
   },
   "ruff.enable": true,
-  "ruff.lint.run": "onSave"
+  "ruff.lint.run": "onSave",
+  "python.terminal.useEnvFile": true
 }

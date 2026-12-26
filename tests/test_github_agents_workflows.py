@@ -289,7 +289,12 @@ def test_new_prompts_define_required_frontmatter(filename: str) -> None:
 def test_instruction_frontmatter_valid(path: Path) -> None:
     data = _parse_frontmatter(path)
     apply_to = _require_non_empty_string(data, "applyTo", path)
-    assert "*.py" in apply_to, f"{path}: 'applyTo' should target Python files"
+    if path.name == "roadmap-review.instructions.md":
+        assert all(
+            pattern.strip().endswith(".md") for pattern in apply_to.split(",")
+        ), f"{path}: 'applyTo' should target only Markdown files"
+    else:
+        assert "*.py" in apply_to, f"{path}: 'applyTo' should target Python files"
 
 
 def test_vscode_mcp_json_schema_and_required_servers() -> None:

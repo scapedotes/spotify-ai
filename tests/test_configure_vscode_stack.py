@@ -95,6 +95,37 @@ def test_build_mcp_config_resolves_host_local_binary(tmp_path: Path) -> None:
     assert "n8n" not in config["servers"]
 
 
+def test_build_mcp_config_preserves_custom_servers_and_inputs(tmp_path: Path) -> None:
+    github = {
+        "type": "http",
+        "url": "https://github-mcp.example.test/",
+        "headers": {"Authorization": "Bearer ${input:github-token}"},
+    }
+    inputs = [{"id": "github-token", "type": "promptString", "password": True}]
+    existing = {"servers": {"github": github}, "inputs": inputs}
+
+    config = configure.build_mcp_config(existing, tmp_path)
+
+    assert config["servers"].get("github") == github
+    assert config["inputs"] == inputs
+    assert "codegraph" in config["servers"]
+
+
+def test_build_mcp_config_removes_n8n_when_url_is_unset(tmp_path: Path) -> None:
+    existing = configure.build_mcp_config(
+        None,
+        tmp_path,
+        {
+            "N8N_MCP_URL": "https://n8n.example.test/mcp-server/http",
+            "N8N_MCP_API_KEY": "test-n8n-jwt",
+        },
+    )
+
+    config = configure.build_mcp_config(existing, tmp_path, {})
+
+    assert "n8n" not in config["servers"]
+
+
 def test_build_mcp_config_wires_n8n_when_env_present(tmp_path: Path) -> None:
     env = {
         "N8N_MCP_URL": "https://n8n.example.test/mcp-server/http",
