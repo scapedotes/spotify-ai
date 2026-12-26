@@ -1,8 +1,8 @@
-# Default code ownership for phoenixclever69550/spotify-ai
-* @phoenixclever69550
+# Default code ownership for spotrecaps/spotify-ai
+* @spotrecaps
 
 # CI/CD, self-hosted VPS runners, Copilot agents, and n8n automation
-/.github/ @phoenixclever69550
-/config/n8n/ @phoenixclever69550
-/config/vscode/ @phoenixclever69550
-/scripts/ @phoenixclever69550
+/.github/ @spotrecaps
+/config/n8n/ @spotrecaps
+/config/vscode/ @spotrecaps
+/scripts/ @spotrecaps

@@ -1,6 +1,6 @@
 # Validation roadmap for delegated work
 
-[Live work index #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) · [Product priorities](ROADMAP.md) · [Execution and handoffs](ROADMAP.execution.md) · [Open PRs](https://github.com/phoenixclever69550/spotify-ai/pulls)
+[Live work index #58](https://github.com/spotrecaps/spotify-ai/issues/58) · [Product priorities](ROADMAP.md) · [Execution and handoffs](ROADMAP.execution.md) · [Open PRs](https://github.com/spotrecaps/spotify-ai/pulls)
 
 This is a test selection guide, not a second backlog. Paths checked against `3eb1c1d23aef246ff649a074f30fef55845a0257` on 2026-12-21. Test existence does not establish coverage or success. Inspect assertions at the current revision, then run `uv run pytest -q tests/<filename>` for each relevant module. Add missing cases to the work issue before implementation.
 
@@ -23,9 +23,9 @@ At session start, handoff and weekly review, use the [Copilot workflow prompt](.
 
 ## First decisions
 
-- Integration reviewer: in [#59](https://github.com/phoenixclever69550/spotify-ai/issues/59), compare [#52](https://github.com/phoenixclever69550/spotify-ai/pull/52) with current master. Record base, head, paths, comparable checks and whether each gap is present, proposed, resolved or unknown. Separate runner failures from product failures. Hold overlapping writers until the decision is recorded.
-- Data reviewer, in parallel: in [#60](https://github.com/phoenixclever69550/spotify-ai/issues/60), compare [#72](https://github.com/phoenixclever69550/spotify-ai/pull/72) with `db`, `bulk_sync` and `enrichment` under `src/spotify_ai`. Check synthetic duplicates, date boundaries and unknown artwork against `test_importer.py`, `test_bulk_sync.py` and `test_enrichment_pipeline.py`. Agree denominators and expected counts first. No production writes.
-- Coordinator: check [#61](https://github.com/phoenixclever69550/spotify-ai/issues/61) for shared instructions and compare proposals [#66](https://github.com/phoenixclever69550/spotify-ai/pull/66), [#67](https://github.com/phoenixclever69550/spotify-ai/pull/67) and [#68](https://github.com/phoenixclever69550/spotify-ai/pull/68) with merged guidance. Never assume a proposed instruction is installed.
+- Integration reviewer: in [#59](https://github.com/spotrecaps/spotify-ai/issues/59), compare [#52](https://github.com/spotrecaps/spotify-ai/pull/52) with current master. Record base, head, paths, comparable checks and whether each gap is present, proposed, resolved or unknown. Separate runner failures from product failures. Hold overlapping writers until the decision is recorded.
+- Data reviewer, in parallel: in [#60](https://github.com/spotrecaps/spotify-ai/issues/60), compare [#72](https://github.com/spotrecaps/spotify-ai/pull/72) with `db`, `bulk_sync` and `enrichment` under `src/spotify_ai`. Check synthetic duplicates, date boundaries and unknown artwork against `test_importer.py`, `test_bulk_sync.py` and `test_enrichment_pipeline.py`. Agree denominators and expected counts first. No production writes.
+- Coordinator: check [#61](https://github.com/spotrecaps/spotify-ai/issues/61) for shared instructions and compare proposals [#66](https://github.com/spotrecaps/spotify-ai/pull/66), [#67](https://github.com/spotrecaps/spotify-ai/pull/67) and [#68](https://github.com/spotrecaps/spotify-ai/pull/68) with merged guidance. Never assume a proposed instruction is installed.
 
 ## Regression map
 

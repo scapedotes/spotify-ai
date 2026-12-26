@@ -29,9 +29,9 @@ candidate before executing.
   configuration, source, tests, and workflow files.
 - Check `git status --short`, current branch, and recent commits.
 - Record constraints, likely owners, and existing conventions. Do not edit yet.
-- For delegated work in `phoenixclever69550/spotify-ai`, follow the
+- For delegated work in `spotrecaps/spotify-ai`, follow the
   [execution roadmap](../../ROADMAP.execution.md). Use [roadmap refresh](roadmap-refresh.prompt.md)
-  to compare [#58](https://github.com/phoenixclever69550/spotify-ai/issues/58), work issues,
+  to compare [#58](https://github.com/spotrecaps/spotify-ai/issues/58), work issues,
   live PRs and checks before planning. Local task lists are mirrors, not claims.
 
 ## 2. Plan

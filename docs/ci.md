@@ -5,7 +5,7 @@ Actions job has ever started** — the account's Actions budget is **$0 with "St
 every run is refused before its first step (`KI-013`). The same four gates were ported to GitLab,
 where they do run. The pipeline is public to the project's members:
 
-<https://gitlab.com/n01005459-group1/spotify-ai/-/pipelines>
+<https://gitlab.com/spotrecaps-group/spotify-ai/-/pipelines>
 
 A push to a branch shows those four named jobs; **green on a branch is a merge precondition** for
 that branch's merge request. The GitHub Actions half is a billing decision for the account owner —
@@ -15,7 +15,7 @@ that branch's merge request. The GitHub Actions half is a billing decision for t
 
 | Runner | State as of 2026-09-28 | Where |
 |---|---|---|
-| **GitLab CI** — the runner of record | The four gates execute: jobs start, install the environment and run on a real runner. The first four-job run is **red** on the selection that needs a live database and a browser — see below. | `gitlab.com/n01005459-group1/spotify-ai`, defined by [`.gitlab-ci.yml`](../.gitlab-ci.yml) |
+| **GitLab CI** — the runner of record | The four gates execute: jobs start, install the environment and run on a real runner. The first four-job run is **red** on the selection that needs a live database and a browser — see below. | `gitlab.com/spotrecaps-group/spotify-ai`, defined by [`.gitlab-ci.yml`](../.gitlab-ci.yml) |
 | **GitHub Actions** | **Blocked before its first step.** All seven runs the repository has ever created were refused: *"The job was not started because recent account payments have failed or your spending limit needs to be increased."* | [`.github/workflows/tests.yml`](../.github/workflows/tests.yml) |
 | **`scripts/ci.sh`** — the local mirror | Runs the same gates on a developer tree, with the same offline-suite budget and coverage floor. | [`scripts/ci.sh`](../scripts/ci.sh) |
 

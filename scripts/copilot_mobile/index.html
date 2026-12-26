@@ -321,7 +321,7 @@ async function runN8n(webhook, payload){
 }
 if($('#btnN8nFleet')) $('#btnN8nFleet').onclick = () => runN8n('fleet-status');
 if($('#btnN8nHealth')) $('#btnN8nHealth').onclick = () => runN8n('ai-stack-health');
-if($('#btnN8nRepo')) $('#btnN8nRepo').onclick = () => runN8n('github-repo-lookup', {repo:'phoenixclever69550/spotify-ai'});
+if($('#btnN8nRepo')) $('#btnN8nRepo').onclick = () => runN8n('github-repo-lookup', {repo:'spotrecaps/spotify-ai'});
 async function loadByok(){
   try{
     const r = await fetch('/api/byok'); const data = await r.json(); renderByok(data);

@@ -299,7 +299,7 @@
       "id": "orchestratorRepo",
       "type": "promptString",
       "description": "GitHub repository owner/name for PR investigation",
-      "default": "phoenixclever69550/spotify-ai"
+      "default": "spotrecaps/spotify-ai"
     },
     {
       "id": "orchestratorPr",

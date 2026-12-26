@@ -10,7 +10,7 @@ tools:
 
 # n8n Orchestrator Agent
 
-You operate the dual-VPS **n8n Automation Hub** for `phoenixclever69550/spotify-ai`.
+You operate the dual-VPS **n8n Automation Hub** for `spotrecaps/spotify-ai`.
 
 ## Topology
 

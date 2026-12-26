@@ -248,7 +248,7 @@ GITHUB_TOKEN="$(gh auth token)" uv run python scripts/codebase_orchestrator.py w
 
 # 3) one-shot read-only PR investigation without queue:
 PYTHONPATH=src uv run python scripts/codebase_orchestrator.py investigate \
-  --repo phoenixclever69550/spotify-ai --pr 42 --output /tmp/pr-42.json
+  --repo spotrecaps/spotify-ai --pr 42 --output /tmp/pr-42.json
 
 # 4) start authenticated VS Code MCP bridge:
 uv run python scripts/codebase_orchestrator.py serve-bridge --host 127.0.0.1 --port 8091

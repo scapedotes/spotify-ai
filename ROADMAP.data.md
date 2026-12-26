@@ -1,8 +1,8 @@
 # Data coverage review for phone-first delivery
 
-[Product order](ROADMAP.md) · [Execution roadmap](ROADMAP.execution.md) · [Tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) · [Fixture proposal #60](https://github.com/phoenixclever69550/spotify-ai/issues/60#issuecomment-7910003107)
+[Product order](ROADMAP.md) · [Execution roadmap](ROADMAP.execution.md) · [Tracker #58](https://github.com/spotrecaps/spotify-ai/issues/58) · [Fixture proposal #60](https://github.com/spotrecaps/spotify-ai/issues/60#issuecomment-7910003107)
 
-This is the independent data review, not a new product phase or a live backlog. GitHub issue #60 owns decisions and claims. Review in parallel with [integration #59](https://github.com/phoenixclever69550/spotify-ai/issues/59); do not infer production gaps from [audit #52](https://github.com/phoenixclever69550/spotify-ai/pull/52) or these synthetic examples.
+This is the independent data review, not a new product phase or a live backlog. GitHub issue #60 owns decisions and claims. Review in parallel with [integration #59](https://github.com/spotrecaps/spotify-ai/issues/59); do not infer production gaps from [audit #52](https://github.com/spotrecaps/spotify-ai/pull/52) or these synthetic examples.
 
 ## Decisions before implementation
 

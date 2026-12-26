@@ -288,7 +288,7 @@ coverage · **N/A** = checked, not a defect (recorded so it is not re-reported).
   plan with a private repo. That is a spending/visibility decision for the owner, not a task.
 - **Resolved on the runner half (2026-09-28, item I-1).** The same four gates — `ruff-format`,
   `ruff-check`, `pytest`, `e2e` — now run on **GitLab CI**, which is the runner of record:
-  <https://gitlab.com/n01005459-group1/spotify-ai/-/pipelines>. The ported pipeline's first run
+  <https://gitlab.com/spotrecaps-group/spotify-ai/-/pipelines>. The ported pipeline's first run
   (id `2889011727`, sha `790be62`) **executed a job for the first time in this repository's CI**:
   `ruff-check` succeeded, and `ruff-format` failed naming two real files — a gate working, not a
   gate missing. The gates' equivalence across the two runners is machine-checked by

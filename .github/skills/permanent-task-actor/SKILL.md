@@ -8,7 +8,7 @@ argument-hint: "[optional source filter or task id]"
 
 ## 1. Discover the queue
 
-Start with [#58](https://github.com/phoenixclever69550/spotify-ai/issues/58), the work issue and latest comments. Inspect current master, overlapping PR diffs, heads, reviews and checks. GitHub owns assignments and state. Use [the execution roadmap](../../ROADMAP.execution.md) for dependencies and [the validation roadmap](../../ROADMAP.validation.md) for test selection. Task Master, TODO and progress files are optional mirrors, never authority to start or close work.
+Start with [#58](https://github.com/spotrecaps/spotify-ai/issues/58), the work issue and latest comments. Inspect current master, overlapping PR diffs, heads, reviews and checks. GitHub owns assignments and state. Use [the execution roadmap](../../ROADMAP.execution.md) for dependencies and [the validation roadmap](../../ROADMAP.validation.md) for test selection. Task Master, TODO and progress files are optional mirrors, never authority to start or close work.
 
 Honor a source filter or task ID by matching it to a GitHub issue. If none is ready, propose the smallest gap without implementing it. If GitHub is unavailable, return a pending handoff without claiming or writing. Require explicit approval for destructive or production actions.
 

@@ -97,7 +97,7 @@ Example request once deployed:
 curl -sS -X POST "$CLOUDY_N8N_BASE_URL/webhook/copilot-studio-bridge" \
   -H "Content-Type: application/json" \
   -H "X-Replica-Token: $REPLICA_WEBHOOK_TOKEN" \
-  -d '{"action":"ask","repo":"devtailer/effective-disco","prompt":"List the three highest-risk gaps in the Copilot Studio integration."}'
+  -d '{"action":"ask","repo":"spotrecaps/spotify-ai","prompt":"List the three highest-risk gaps in the Copilot Studio integration."}'
 ```
 
 For workflow fan-out:

@@ -1,6 +1,6 @@
 # GitHub Apps & Integrations for Spotify AI Analytics
 
-Date: 2026-12-18 · Repository: `phoenixclever69550/spotify-ai` (private, default branch `master`)
+Date: 2026-12-18 · Repository: `spotrecaps/spotify-ai` (private, default branch `master`)
 
 This record lists what was checked, what is now installed, and what still needs a
 one-click browser approval. "Manual install" here means either a repository
@@ -99,9 +99,9 @@ worth a click; the manual/local equivalents above cover the gaps until installed
 ## Manual install checklist (one-click apps)
 
 1. Open the Marketplace listing link above while signed in as
-   `phoenixclever69550` (or the org owner that administers the repo).
+   `spotrecaps` (or the org owner that administers the repo).
 2. Choose the plan (Free/Trial) and **Install** → select
-   `phoenixclever69550/spotify-ai`.
+   `spotrecaps/spotify-ai`.
 3. Grant repository permissions requested; for private-repo tools add the
    token/secret (for example `CODECOV_TOKEN`, `SNYK_TOKEN`) under
    **Settings → Secrets and variables → Actions**.

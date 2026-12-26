@@ -20,7 +20,7 @@ uv run pytest -v --tb=short
 uv run uvicorn spotify_ai.api.main:create_app --factory --host 0.0.0.0 --port 8765
 ```
 
-**Work queue**: GitHub issues, PRs, and checks are the authority for active work — see [tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and `ROADMAP.md`. Task Master is an optional local mirror only:
+**Work queue**: GitHub issues, PRs, and checks are the authority for active work — see [tracker #58](https://github.com/spotrecaps/spotify-ai/issues/58) and `ROADMAP.md`. Task Master is an optional local mirror only:
 
 ```bash
 # Optional local mirror (not authoritative)
@@ -270,7 +270,7 @@ See `.mcp.json.example` for connection details. Never commit real tokens or API 
 
 ## Work Tracking
 
-**GitHub issues, pull requests and checks are the authority** for what to work on; see [tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and [`ROADMAP.md`](ROADMAP.md). Claim scope in the issue with owner, UTC timestamp, base/head SHA and owned paths; update at scope change, blockage, review and merge with checks and merge evidence. Task Master is an optional local mirror only.
+**GitHub issues, pull requests and checks are the authority** for what to work on; see [tracker #58](https://github.com/spotrecaps/spotify-ai/issues/58) and [`ROADMAP.md`](ROADMAP.md). Claim scope in the issue with owner, UTC timestamp, base/head SHA and owned paths; update at scope change, blockage, review and merge with checks and merge evidence. Task Master is an optional local mirror only.
 
 **Import Task Master's workflow commands when the optional mirror is in use:**
 @./.taskmaster/CLAUDE.md

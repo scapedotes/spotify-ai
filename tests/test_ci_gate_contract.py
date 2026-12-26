@@ -32,7 +32,7 @@ SCRIPT = ROOT / "scripts" / "ci_gate_contract.py"
 REQUIRED_GATES = ("ruff-format", "ruff-check", "pytest", "e2e")
 
 #: The shareable URL the acceptance criterion allows in place of a green run.
-RUNNER_OF_RECORD = "gitlab.com/n01005459-group1/spotify-ai"
+RUNNER_OF_RECORD = "gitlab.com/spotrecaps-group/spotify-ai"
 
 
 # ── clean fixtures: the shape a correct tree has ─────────────────────────────

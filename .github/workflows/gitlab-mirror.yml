@@ -1,11 +1,8 @@
 name: Mirror GitHub to GitLab
 
-# Keeps GitLab's protected master branch in sync with GitHub's master.
-# The reverse direction (GitLab -> GitHub) is primarily handled by the
-# project's GitLab push mirror, configured for protected branches only.
-# This workflow also fast-forwards GitHub when GitLab is ahead and the push
-# mirror has not delivered the commit yet, and it refuses to overwrite either
-# side if the two masters have genuinely diverged.
+# Keeps the private GitLab mirror (spotrecaps-group/spotify-ai) in sync with
+# GitHub (spotrecaps/spotify-ai). Bidirectional for master: it pushes GitHub
+# master to GitLab, and fast-forwards GitHub master when GitLab is ahead.
 
 on:
   push:
@@ -13,9 +10,6 @@ on:
     tags:
       - "**"
   schedule:
-    # Heartbeat: re-check both remotes even when no push event fires, so a
-    # single rejected push (GitLab momentarily ahead) cannot leave them out
-    # of sync. 15 minutes converges quickly without racing GitLab's push mirror.
     - cron: "*/15 * * * *"
   workflow_dispatch:
 
@@ -28,10 +22,10 @@ concurrency:
 
 jobs:
   mirror:
-    runs-on: [self-hosted, docker]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      GIT_SSH_COMMAND: "ssh -i $HOME/.ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes"
+      GITLAB_REPO: https://gitlab.com/spotrecaps-group/spotify-ai.git
     steps:
       - name: Checkout full history
         uses: actions/checkout@v4
@@ -39,23 +33,18 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Configure SSH for GitLab
+      - name: Configure GitLab remote
         env:
-          GITLAB_MIRROR_SSH_KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
-          GITLAB_MIRROR_KNOWN_HOSTS: ${{ secrets.GITLAB_MIRROR_KNOWN_HOSTS }}
+          GITLAB_MIRROR_TOKEN: ${{ secrets.GITLAB_MIRROR_TOKEN }}
         run: |
           set -euo pipefail
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          mkdir -p ~/.ssh
-          printf '%s\n' "$GITLAB_MIRROR_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$GITLAB_MIRROR_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote remove gitlab 2>/dev/null || true
-          git remote add gitlab git@gitlab.com:n01005459-group1/spotify-ai.git
+          git remote add gitlab "https://oauth2:${GITLAB_MIRROR_TOKEN}@gitlab.com/spotrecaps-group/spotify-ai.git"
 
       - name: Sync master
-        if: github.ref == 'refs/heads/master' || github.event_name == 'schedule'
+        if: github.ref == 'refs/heads/master' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           git fetch --no-tags gitlab master
@@ -75,7 +64,7 @@ jobs:
           fi
 
       - name: Push tags to GitLab
-        if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule'
+        if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           git push gitlab --tags

@@ -1,15 +1,15 @@
 # Phone-first delivery: execution roadmap
 
-[Live tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) · [Product roadmap](ROADMAP.md) · [Open PRs](https://github.com/phoenixclever69550/spotify-ai/pulls)
+[Live tracker #58](https://github.com/spotrecaps/spotify-ai/issues/58) · [Product roadmap](ROADMAP.md) · [Open PRs](https://github.com/spotrecaps/spotify-ai/pulls)
 
 Planning baseline: 2026-12-21, master `00ee5d5a492f5f724fef7985fd987d00cb09cf56`. GitHub issues own assignment, dependencies and next action. PR diffs, checks and merged commits establish delivery. Treat local queues and progress reports as snapshots, not assignments.
 
 ## Parallel reviews before implementation
 
-- [Integration matrix #59](https://github.com/phoenixclever69550/spotify-ai/issues/59#issuecomment-7910003044): compare current master and [audit PR #52](https://github.com/phoenixclever69550/spotify-ai/pull/52) with the recorded revisions. Refresh changed rows before claiming paths. A (API), C (routes/assets) and D (chat) have proposals; coordinate with #52 rather than duplicating edits. B (accessibility) needs browser evidence. F (runner) needs job evidence. These tracks are not product phases.
-- [Fixture plan #60](https://github.com/phoenixclever69550/spotify-ai/issues/60#issuecomment-7910003107): confirm the history importer key, artwork mapping and date completeness across `src/spotify_ai/{db,bulk_sync,enrichment}`. Distinguish unknown from missing. Approve expected fixture results before assigning tests; no production writes.
-- [Agent documentation #61](https://github.com/phoenixclever69550/spotify-ai/issues/61): reconcile the shared rulebooks and link the live tracker. Verify parity before merge. Check for an actual session or PR before relying on an assignment.
-- [Workflow validation #65](https://github.com/phoenixclever69550/spotify-ai/issues/65): inventory existing agent roles before adding any. Demonstrate a bounded task passing from author to reviewer with issue, run, PR and check links. Record any failed start separately from review authentication reports #63 and #64. Do not count a bot response as a completed test.
+- [Integration matrix #59](https://github.com/spotrecaps/spotify-ai/issues/59#issuecomment-7910003044): compare current master and [audit PR #52](https://github.com/spotrecaps/spotify-ai/pull/52) with the recorded revisions. Refresh changed rows before claiming paths. A (API), C (routes/assets) and D (chat) have proposals; coordinate with #52 rather than duplicating edits. B (accessibility) needs browser evidence. F (runner) needs job evidence. These tracks are not product phases.
+- [Fixture plan #60](https://github.com/spotrecaps/spotify-ai/issues/60#issuecomment-7910003107): confirm the history importer key, artwork mapping and date completeness across `src/spotify_ai/{db,bulk_sync,enrichment}`. Distinguish unknown from missing. Approve expected fixture results before assigning tests; no production writes.
+- [Agent documentation #61](https://github.com/spotrecaps/spotify-ai/issues/61): reconcile the shared rulebooks and link the live tracker. Verify parity before merge. Check for an actual session or PR before relying on an assignment.
+- [Workflow validation #65](https://github.com/spotrecaps/spotify-ai/issues/65): inventory existing agent roles before adding any. Demonstrate a bounded task passing from author to reviewer with issue, run, PR and check links. Record any failed start separately from review authentication reports #63 and #64. Do not count a bot response as a completed test.
 
 For #59 record each finding as present on master, proposed only, reproduced gap or unverified. Attach both SHAs and comparable checks. For #60 trace `ListeningHistory` in `src/spotify_ai/db/models/__init__.py` to the importer and document expected counts for duplicate, missing and unknown fixture cases. These reviews can proceed independently.
 

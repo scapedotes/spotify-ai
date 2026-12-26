@@ -493,7 +493,7 @@ were copied in as `BRIEF.md` — they are untracked in the main checkout, so the
 to a worktree on their own; that is a gap worth remembering for every future wave.
 
 **The discovery that changes I-2: GitLab CI has never run this repository's tests.** Every job in
-every recent pipeline on `n01005459-group1/spotify-ai` — `ruff-check`, `ruff-format`, `pytest`,
+every recent pipeline on `spotrecaps-group/spotify-ai` — `ruff-check`, `ruff-format`, `pytest`,
 `e2e` — fails with `ci_quota_exceeded`, checked on pipelines `2891021182`, `2890985515` and
 `2890953885`. Not one assertion has ever executed on a GitLab runner. Combined with GitHub Actions
 being refused before its first step over a $0 budget (KI-013), the repository has **no working

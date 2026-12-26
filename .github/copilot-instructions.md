@@ -4,7 +4,7 @@ This repository's authoritative rules live in [`AGENTS.md`](../AGENTS.md). Read 
 before making changes; this file is a concise pointer plus the must-know gates.
 
 **Active work tracker:** GitHub issues, PRs, and checks are authoritative — see
-[tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) and
+[tracker #58](https://github.com/spotrecaps/spotify-ai/issues/58) and
 [`ROADMAP.md`](../ROADMAP.md). Task Master is an optional local mirror only. At claim,
 scope change, blockage, review and merge, record owner, UTC timestamp, base/head SHA,
 owned paths, blocker, next action, checks and merge evidence in the work issue.
@@ -56,7 +56,7 @@ Invoke these Copilot custom agents from `.github/agents/`:
   roadmaps, progress claims, and commits.
 - `hermes-bridge` — connects Copilot Chat to Hindsight memory, CodeGraph, and
   local/remote model rails without exposing credentials.
-- `multi-repo-ops` — switches across `phoenixclever69550/*` repositories and
+- `multi-repo-ops` — switches across `spotrecaps/*` repositories and
   triages PRs, CI, and releases.
 - `azure-devops` — read/approved-update workflows for Azure DevOps work items.
 

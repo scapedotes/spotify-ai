@@ -1,12 +1,12 @@
 # Roadmap review: what can start next?
 
-Use [the product roadmap](ROADMAP.md) for intent and [the execution roadmap](ROADMAP.execution.md) for sequencing and ownership. [Tracker #58](https://github.com/phoenixclever69550/spotify-ai/issues/58) indexes live decisions. This is a review checklist, not another queue. Never infer an assignment from this table.
+Use [the product roadmap](ROADMAP.md) for intent and [the execution roadmap](ROADMAP.execution.md) for sequencing and ownership. [Tracker #58](https://github.com/spotrecaps/spotify-ai/issues/58) indexes live decisions. This is a review checklist, not another queue. Never infer an assignment from this table.
 
 ## Before opening implementation work
 
-- **Integration reviewer:** refresh [#59](https://github.com/phoenixclever69550/spotify-ai/issues/59#issuecomment-7910003044) against current master and [#52](https://github.com/phoenixclever69550/spotify-ai/pull/52). Compare the same tests on both revisions. For each finding, link the paths and classify it as already present, proposed only, reproduced gap or unverified. Route proposals back to the existing PR; open a [work packet](.github/ISSUE_TEMPLATE/agent-work.md) only for a confirmed, unclaimed gap.
-- **Data reviewer, in parallel:** review [#60](https://github.com/phoenixclever69550/spotify-ai/issues/60#issuecomment-7910003107) against the importer, models and enrichment mappings. Check empty, partial and duplicate fixtures, artwork, missing features and date gaps. Record the date window, numerator, denominator and unknowns. An empty denominator is not proof of complete coverage. No live writes.
-- **Coordinator:** keep [root instruction parity](https://github.com/phoenixclever69550/spotify-ai/issues/61) separate from [workflow validation](https://github.com/phoenixclever69550/spotify-ai/issues/65). For a trial handoff, record the issue, actual run, resulting diff, reviewer response and check conclusions. A failed start or missing review is not approval.
+- **Integration reviewer:** refresh [#59](https://github.com/spotrecaps/spotify-ai/issues/59#issuecomment-7910003044) against current master and [#52](https://github.com/spotrecaps/spotify-ai/pull/52). Compare the same tests on both revisions. For each finding, link the paths and classify it as already present, proposed only, reproduced gap or unverified. Route proposals back to the existing PR; open a [work packet](.github/ISSUE_TEMPLATE/agent-work.md) only for a confirmed, unclaimed gap.
+- **Data reviewer, in parallel:** review [#60](https://github.com/spotrecaps/spotify-ai/issues/60#issuecomment-7910003107) against the importer, models and enrichment mappings. Check empty, partial and duplicate fixtures, artwork, missing features and date gaps. Record the date window, numerator, denominator and unknowns. An empty denominator is not proof of complete coverage. No live writes.
+- **Coordinator:** keep [root instruction parity](https://github.com/spotrecaps/spotify-ai/issues/61) separate from [workflow validation](https://github.com/spotrecaps/spotify-ai/issues/65). For a trial handoff, record the issue, actual run, resulting diff, reviewer response and check conclusions. A failed start or missing review is not approval.
 
 ## Phase decisions
 

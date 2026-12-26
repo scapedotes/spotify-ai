@@ -1,11 +1,11 @@
 {
   "name": "Codebase Orchestrator",
-  "url": "https://github.com/phoenixclever69550/spotify-ai",
+  "url": "https://github.com/spotrecaps/spotify-ai",
   "hook_attributes": {
     "url": "https://YOUR-ORCHESTRATOR-HOST/webhooks/github",
     "active": true
   },
-  "redirect_url": "https://github.com/phoenixclever69550/spotify-ai",
+  "redirect_url": "https://github.com/spotrecaps/spotify-ai",
   "description": "Read-only PR investigation orchestrator: webhook receiver enqueues PR events, external workers produce evidence-tagged findings and implementation plans, and audit/knowledge history is persisted.",
   "public": false,
   "default_permissions": {

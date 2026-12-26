@@ -88,7 +88,7 @@ REQUIRED_GATES = ("ruff-format", "ruff-check", "pytest", "e2e")
 HISTORY_GATES = ("pytest",)
 
 #: The runner of record: the GitLab project the ported pipeline lives on.
-RUNNER_OF_RECORD = "gitlab.com/n01005459-group1/spotify-ai"
+RUNNER_OF_RECORD = "gitlab.com/spotrecaps-group/spotify-ai"
 
 #: Jobs that live on one runner only, each with the reason it may.  A job that
 #: appears on one runner and is not listed here fails check 4 — that is the guard

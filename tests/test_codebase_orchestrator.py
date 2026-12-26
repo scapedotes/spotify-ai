@@ -24,13 +24,13 @@ from spotify_ai.orchestration.worker import OrchestratorWorker
 
 def _sample_context() -> dict[str, Any]:
     return {
-        "repo": "phoenixclever69550/spotify-ai",
+        "repo": "spotrecaps/spotify-ai",
         "number": 42,
         "title": "Update auth handling",
         "body": "Test PR",
         "state": "open",
         "draft": False,
-        "html_url": "https://github.com/phoenixclever69550/spotify-ai/pull/42",
+        "html_url": "https://github.com/spotrecaps/spotify-ai/pull/42",
         "author": "dev",
         "head_sha": "abc123",
         "base_sha": "def456",
@@ -200,7 +200,7 @@ def test_store_claim_respects_repo_concurrency_and_retries(tmp_path: Path) -> No
 def test_worker_runs_investigation_and_persists_knowledge(tmp_path: Path) -> None:
     store = OrchestratorStore(tmp_path / "orchestrator.db")
     store.enqueue_job(
-        repo="phoenixclever69550/spotify-ai",
+        repo="spotrecaps/spotify-ai",
         event="pull_request",
         action="opened",
         pr_number=42,
@@ -219,7 +219,7 @@ def test_worker_runs_investigation_and_persists_knowledge(tmp_path: Path) -> Non
     findings = store.get_job_findings(job["id"])
     tasks = store.get_job_tasks(job["id"])
     assert findings and tasks
-    snapshots = store.get_knowledge("phoenixclever69550/spotify-ai")
+    snapshots = store.get_knowledge("spotrecaps/spotify-ai")
     assert snapshots and snapshots[0]["commit_sha"] == "abc123"
     assert snapshots[0]["architecture"]["components"]
     actions = [event["action"] for event in store.list_audit()]

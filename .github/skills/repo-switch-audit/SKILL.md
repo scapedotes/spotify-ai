@@ -1,6 +1,6 @@
 ---
 name: repo-switch-audit
-description: "Instant GitHub repository context switch and health audit for phoenixclever69550 repositories."
+description: "Instant GitHub repository context switch and health audit for spotrecaps repositories."
 disable-model-invocation: true
 argument-hint: "<owner/repo or repository name>"
 ---
@@ -13,7 +13,7 @@ repositories and ask which one to audit; do not guess.
 ## 1. Resolve the Target
 
 - Normalize the target to an explicit `owner/repo` (default owner
-  `phoenixclever69550` when only a repository name is given).
+  `spotrecaps` when only a repository name is given).
 - Confirm repository metadata (default branch, visibility/archived state, URL)
   with read-only GitHub queries.
 - If a local checkout is requested, verify its remotes and current branch before
