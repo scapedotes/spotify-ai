@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   mirror:
-    runs-on: vps-runner
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
       GITLAB_REPO: https://gitlab.com/spotrecaps-group/spotify-ai.git

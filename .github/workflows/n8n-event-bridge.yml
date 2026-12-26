@@ -62,7 +62,7 @@ jobs:
           startsWith(github.event.comment.body, '/oc')
         )
       ))
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 5
     env:
       CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
