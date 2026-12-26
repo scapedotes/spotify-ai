@@ -1,0 +1,175 @@
+{
+  "name": "Multi-Mesh Autopilot Orchestrator (Antigravity + DeepSeek + Copilot)",
+  "nodes": [
+    {
+      "id": "mesh-wh",
+      "name": "Mesh Autopilot Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "cloudy-mesh-autopilot",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mesh-autopilot",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "mesh-auth",
+      "name": "Authenticate & Select Mesh Agent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst headers = item.headers || {};\nconst got = String(headers['x-replica-token'] || headers['X-Replica-Token'] || '').trim();\nconst expected = '__REPLICA_WEBHOOK_TOKEN__';\nif (!expected || expected.startsWith('__') || got !== expected) {\n  return [{ json: { authorized: false, status: 401, error: 'Unauthorized: invalid X-Replica-Token' } }];\n}\nconst body = item.body || {};\nconst rawObj = String(body.objective || body.comment || '').trim();\nlet model = 'antigravity/mesh-coordinator';\nif (rawObj.startsWith('/autofix')) model = 'antigravity/ci-autofixer';\nelse if (rawObj.startsWith('/mesh')) model = 'antigravity/pr-autopilot';\nelse if (rawObj.startsWith('/oc') || rawObj.startsWith('/autoagent')) model = 'mesh/deepseek-v4.1-flash';\nreturn [{\n  json: {\n    authorized: true,\n    repo: String(body.repo || 'spotrecaps/spotify-ai'),\n    event: String(body.event || 'manual'),\n    model,\n    objective: rawObj || 'Run mesh health and backlog planning',\n    chat_payload: {\n      model,\n      temperature: 0.2,\n      messages: [\n        { role: 'user', content: rawObj || 'Summarize open mesh priorities across cloudy, onecom-vps, and major-vps.' }\n      ]\n    },\n    fallback_payload: {\n      model: 'hermes-auto',\n      temperature: 0.2,\n      messages: [\n        { role: 'system', content: 'You are the Multi-Mesh Failover Orchestrator for spotrecaps/spotify-ai across cloudy, onecom-vps, and major-vps (Nextcloud AIO protected).' },\n        { role: 'user', content: rawObj || 'Summarize open mesh priorities.' }\n      ]\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "mesh-if",
+      "name": "Is Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "mesh-auth-ok",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "mesh-unauth",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 480],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "mesh-agy-call",
+      "name": "Invoke Antigravity Mesh Bridge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 220],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4099/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.chat_payload) }}",
+        "options": {
+          "timeout": 45000
+        }
+      }
+    },
+    {
+      "id": "mesh-fallback-call",
+      "name": "Fallback Copilot Smart Router",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1160, 220],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4097/smart/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Authenticate & Select Mesh Agent').first().json.fallback_payload) }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "mesh-format",
+      "name": "Format Mesh Dispatch Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 220],
+      "parameters": {
+        "jsCode": "const meta = $('Authenticate & Select Mesh Agent').first().json;\nconst agy = $('Invoke Antigravity Mesh Bridge').first().json || {};\nconst fb = $('Fallback Copilot Smart Router').first().json || {};\nconst agyText = agy.choices && agy.choices[0] && agy.choices[0].message && agy.choices[0].message.content;\nconst fbText = fb.choices && fb.choices[0] && fb.choices[0].message && fb.choices[0].message.content;\nconst usedFallback = !agyText && Boolean(fbText);\nreturn [{\n  json: {\n    ok: Boolean(agyText || fbText),\n    host: '__N8N_HOST_LABEL__',\n    repo: meta.repo,\n    event: meta.event,\n    requested_model: meta.model,\n    provider_used: agyText ? 'antigravity-mesh-bridge' : (fbText ? 'copilot-smart-router' : 'none'),\n    used_fallback: usedFallback,\n    reply: String(agyText || fbText || 'Both Antigravity Mesh Bridge and Copilot Smart Router were unreachable.').trim(),\n    timestamp: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "mesh-ok",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1640, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Mesh Autopilot Webhook": {
+      "main": [[{ "node": "Authenticate & Select Mesh Agent", "type": "main", "index": 0 }]]
+    },
+    "Authenticate & Select Mesh Agent": {
+      "main": [[{ "node": "Is Authorized?", "type": "main", "index": 0 }]]
+    },
+    "Is Authorized?": {
+      "main": [
+        [{ "node": "Invoke Antigravity Mesh Bridge", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Invoke Antigravity Mesh Bridge": {
+      "main": [[{ "node": "Fallback Copilot Smart Router", "type": "main", "index": 0 }]]
+    },
+    "Fallback Copilot Smart Router": {
+      "main": [[{ "node": "Format Mesh Dispatch Response", "type": "main", "index": 0 }]]
+    },
+    "Format Mesh Dispatch Response": {
+      "main": [[{ "node": "Respond 200", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

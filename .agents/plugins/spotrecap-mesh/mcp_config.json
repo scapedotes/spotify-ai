@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "github": {
+      "url": "https://api.githubcopilot.com/mcp/"
+    },
+    "dynamic-workflow": {
+      "url": "http://127.0.0.1:4098/mcp"
+    },
+    "antigravity-mesh": {
+      "url": "http://127.0.0.1:4099/mcp"
+    },
+    "hindsight": {
+      "url": "http://127.0.0.1:8888/mcp/hermes/"
+    },
+    "codegraph": {
+      "command": "codegraph",
+      "args": [
+        "serve",
+        "--mcp"
+      ]
+    },
+    "copilot-studio-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@microsoft/copilot-studio-mcp@latest"
+      ]
+    }
+  }
+}
