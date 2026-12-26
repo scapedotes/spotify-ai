@@ -1,0 +1,17 @@
+[Unit]
+Description=SpotRecap Antigravity & Multi-Agent BYOK Mesh Bridge (OpenAI + Streamable HTTP MCP)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos/my-repo
+EnvironmentFile=-%h/.config/ai/unified.env
+EnvironmentFile=-%h/.hermes/.env
+ExecStart=%h/.local/bin/uv run uvicorn scripts.agy_mesh_bridge:create_bridge_app --factory --host 127.0.0.1 --port 4099
+Restart=on-failure
+RestartSec=3
+MemoryHigh=256M
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

@@ -69,14 +69,14 @@ def test_build_chat_language_models_adds_direct_byok_providers() -> None:
 def test_build_chat_language_models_omits_direct_groups_without_keys() -> None:
     providers = configure.build_chat_language_models({})
     assert all(not provider.get("apiKey") for provider in providers)
-    assert len(providers) == 11
+    assert len(providers) == 12
 
 
 def test_build_chat_language_models_can_omit_ollama() -> None:
     providers = configure.build_chat_language_models({}, include_ollama=False)
     names = [provider["name"] for provider in providers]
     assert "Ollama (100% Local Offline)" not in names
-    assert len(providers) == 10
+    assert len(providers) == 11
 
 
 def test_build_mcp_config_resolves_host_local_binary(tmp_path: Path) -> None:

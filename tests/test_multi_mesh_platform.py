@@ -25,7 +25,13 @@ from fastapi.testclient import TestClient
 import httpx
 import yaml
 
-from scripts import agy_mesh_bridge, agy_mesh_runner, sync_mcp_configs, verify_vps_fleet
+from scripts import (
+    agy_mesh_bridge,
+    agy_mesh_runner,
+    configure_vscode_stack,
+    sync_mcp_configs,
+    verify_vps_fleet,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = REPO_ROOT / ".agents" / "plugins" / "spotrecap-mesh"
@@ -346,3 +352,32 @@ class TestWorkflowsAndN8nBlueprints:
         node_names = {n["name"] for n in watchdog["nodes"]}
         assert "Probe Antigravity Mesh Bridge" in node_names
         assert "Probe Major VPS Edge" in node_names
+
+    def test_vscode_stack_wires_antigravity_mesh_bridge_and_systemd_unit(self) -> None:
+        providers = configure_vscode_stack.build_chat_language_models(
+            {}, include_ollama=False
+        )
+        by_name = {p["name"]: p for p in providers}
+        assert "Antigravity Mesh Bridge (Multi-Agent Failover)" in by_name
+        mesh_models = {
+            m["id"]
+            for m in by_name["Antigravity Mesh Bridge (Multi-Agent Failover)"]["models"]
+        }
+        assert {
+            "mesh/auto",
+            "antigravity/mesh-coordinator",
+            "antigravity/pr-autopilot",
+        }.issubset(mesh_models)
+        agy_models = {m["id"] for m in by_name["Antigravity (AGY)"]["models"]}
+        assert {"gemini-helium-high", "gemini-4-carbon-high"}.issubset(agy_models)
+
+        mcp_cfg = configure_vscode_stack.build_mcp_config(None, REPO_ROOT, {})
+        assert (
+            mcp_cfg["servers"]["antigravity-mesh"]["url"] == "http://127.0.0.1:4099/mcp"
+        )
+
+        unit = (REPO_ROOT / "config" / "systemd" / "agy-mesh-bridge.service").read_text(
+            encoding="utf-8"
+        )
+        assert "scripts.agy_mesh_bridge:create_bridge_app" in unit
+        assert "--port 4099" in unit
