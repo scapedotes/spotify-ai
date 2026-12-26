@@ -84,7 +84,27 @@ class TestMcpCatalogParity:
         assert "dynamic-workflow" in servers
         assert "antigravity-mesh" in servers
         assert "hindsight" in servers
+        assert "n8n-mcp" in servers
         assert "github" in servers
+
+        n8n_agy = servers["n8n-mcp"]
+        assert n8n_agy["url"].endswith("/mcp-server/http")
+        assert n8n_agy["headers"]["Authorization"] == "Bearer ${N8N_MCP_TOKEN}"
+        assert n8n_agy["variables"][0]["name"] == "N8N_MCP_TOKEN"
+        assert "eyJ" not in json.dumps(agy_mcp), "Hardcoded JWT forbidden in repo"
+
+        vscode_mcp = json.loads(
+            (REPO_ROOT / ".vscode" / "mcp.json").read_text(encoding="utf-8")
+        )
+        assert (
+            vscode_mcp["servers"]["n8n-mcp"]["headers"]["Authorization"]
+            == "Bearer ${input:n8n_mcp_token}"
+        )
+        assert any(
+            inp.get("id") == "n8n_mcp_token" and inp.get("password") is True
+            for inp in vscode_mcp.get("inputs", [])
+        )
+
         for name, cfg in servers.items():
             if "url" in cfg:
                 assert not cfg["url"].rstrip("/").endswith("/sse"), name

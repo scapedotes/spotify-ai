@@ -16,6 +16,13 @@
       "type": "http",
       "url": "http://127.0.0.1:8888/mcp/hermes/"
     },
+    "n8n-mcp": {
+      "type": "http",
+      "url": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/mcp-server/http",
+      "headers": {
+        "Authorization": "Bearer ${N8N_MCP_TOKEN}"
+      }
+    },
     "codegraph": {
       "command": "codegraph",
       "args": [

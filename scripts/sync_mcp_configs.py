@@ -34,13 +34,41 @@ def load_catalog(path: Path = CATALOG_PATH) -> dict[str, Any]:
 def render_vscode_config(catalog: dict[str, Any]) -> dict[str, Any]:
     """Build ``.vscode/mcp.json`` using the VS Code ``servers`` schema."""
     servers: dict[str, Any] = {}
+    inputs: list[dict[str, Any]] = []
+    seen_inputs: set[str] = set()
     for name, spec in catalog.get("servers", {}).items():
         if "vscode" not in spec.get("targets", []):
             continue
         if spec["transport"] == "streamable_http":
-            servers[name] = {"url": spec["url"], "type": "http"}
+            entry: dict[str, Any] = {"url": spec["url"], "type": "http"}
+            if spec.get("headers"):
+                headers: dict[str, str] = {}
+                for h_key, h_val in spec["headers"].items():
+                    rendered = str(h_val)
+                    for var in spec.get("variables", []):
+                        var_name = str(var["name"])
+                        input_id = var_name.lower()
+                        if f"${{{var_name}}}" in rendered:
+                            rendered = rendered.replace(
+                                f"${{{var_name}}}", f"${{input:{input_id}}}"
+                            )
+                            if input_id not in seen_inputs:
+                                seen_inputs.add(input_id)
+                                inputs.append(
+                                    {
+                                        "id": input_id,
+                                        "type": "promptString",
+                                        "description": str(
+                                            var.get("title") or var_name
+                                        ),
+                                        "password": True,
+                                    }
+                                )
+                    headers[h_key] = rendered
+                entry["headers"] = headers
+            servers[name] = entry
         else:
-            entry: dict[str, Any] = {
+            entry = {
                 "type": "stdio",
                 "command": spec["command"],
                 "args": list(spec.get("args", [])),
@@ -48,7 +76,7 @@ def render_vscode_config(catalog: dict[str, Any]) -> dict[str, Any]:
             if spec.get("env"):
                 entry["env"] = dict(spec["env"])
             servers[name] = entry
-    return {"servers": servers, "inputs": []}
+    return {"servers": servers, "inputs": inputs}
 
 
 def render_mcp_example_config(catalog: dict[str, Any]) -> dict[str, Any]:
@@ -58,9 +86,12 @@ def render_mcp_example_config(catalog: dict[str, Any]) -> dict[str, Any]:
         if "mcp_example" not in spec.get("targets", []):
             continue
         if spec["transport"] == "streamable_http":
-            servers[name] = {"type": "http", "url": spec["url"]}
+            entry: dict[str, Any] = {"type": "http", "url": spec["url"]}
+            if spec.get("headers"):
+                entry["headers"] = dict(spec["headers"])
+            servers[name] = entry
         else:
-            entry: dict[str, Any] = {
+            entry = {
                 "command": spec["command"],
                 "args": list(spec.get("args", [])),
             }
@@ -73,8 +104,9 @@ def render_mcp_example_config(catalog: dict[str, Any]) -> dict[str, Any]:
 def render_antigravity_config(catalog: dict[str, Any]) -> dict[str, Any]:
     """Build ``.agents/plugins/spotrecap-mesh/mcp_config.json`` for Antigravity.
 
-    Antigravity supports Streamable HTTP (``url``) and ``stdio`` (``command`` /
-    ``args``). Legacy HTTP+SSE (``/sse``) is rejected.
+    Antigravity supports Streamable HTTP (``url`` + optional ``headers`` and
+    user-prompted ``variables``) and ``stdio`` (``command`` / ``args``). Legacy
+    HTTP+SSE (``/sse``) is rejected.
     """
     servers: dict[str, Any] = {}
     for name, spec in catalog.get("servers", {}).items():
@@ -86,9 +118,14 @@ def render_antigravity_config(catalog: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     f"Antigravity MCP server {name!r} cannot use legacy SSE endpoint: {url}"
                 )
-            servers[name] = {"url": url}
+            entry: dict[str, Any] = {"url": url}
+            if spec.get("headers"):
+                entry["headers"] = dict(spec["headers"])
+            if spec.get("variables"):
+                entry["variables"] = [dict(v) for v in spec["variables"]]
+            servers[name] = entry
         else:
-            entry: dict[str, Any] = {
+            entry = {
                 "command": spec["command"],
                 "args": list(spec.get("args", [])),
             }
