@@ -35,7 +35,7 @@
     <div class="ui-card">
       <span class="ui-text-muted">Hours listened</span>
       <div class="stat-value">{{ '%.1f'|format(digest.hours) }}</div>
-      <span class="stat-detail">{{ digest.plays }} plays</span>
+      <span class="stat-detail">{{ digest.plays }} play{{ "" if digest.plays == 1 else "s" }}</span>
     </div>
     <div class="ui-card">
       <span class="ui-text-muted">Window</span>
@@ -63,7 +63,7 @@
         {% for artist in digest.top_artists %}
         <li class="ui-row">
           <span>{{ loop.index }}. {{ artist.name }}</span>
-          <span class="ui-text-muted">{{ artist.plays }} plays · {{ '%.1f'|format(artist.hours) }} h</span>
+          <span class="ui-text-muted">{{ artist.plays }} play{{ "" if artist.plays == 1 else "s" }} · {{ '%.1f'|format(artist.hours) }} h</span>
         </li>
         {% endfor %}
       </ol>
@@ -77,7 +77,7 @@
       {% if digest.discovery %}
       <p><strong>{{ digest.discovery.track }}</strong> — {{ digest.discovery.artist }}</p>
       <p class="ui-text-secondary">
-        {{ digest.discovery.plays }} plays, first heard
+        {{ digest.discovery.plays }} play{{ "" if digest.discovery.plays == 1 else "s" }}, first heard
         {{ digest.discovery.first_played[:10] if digest.discovery.first_played else 'this week' }}
         (its first ever play here).
       </p>

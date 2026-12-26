@@ -39,18 +39,22 @@
 
   var POLL_MS = 30 * 1000; // the roadmap's interval; the server enforces its own budget
 
+  var EMPTY_ART_SRC = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E";
+
   var REASONS = {
     no_token: "No Spotify token on this server yet — connect Spotify in Settings to control playback.",
     scopes_unmeasured: "The token's scopes have not been measured yet, so playback stays hidden until they are.",
     missing_scope: null, // filled from the response's missing_scopes
     no_device: "No active Spotify device. Open Spotify somewhere (phone, desktop, web), start or ready it, then transfer here.",
+    rate_limited: "Spotify playback is temporarily paused by a rate limit. Backing off automatically.",
     read_failed: null,
     command_failed: null,
     unknown_action: null,
     bad_parameters: null,
     db_unavailable: "This library's feature table could not be read, so the radar is empty.",
     no_audio_features: "Audio features unavailable — this library holds no features for the playing track.",
-    sdk_failed: "The Spotify Web Playback SDK failed to load, so this tab cannot become a device."
+    sdk_failed: "The Spotify Web Playback SDK failed to load, so this tab cannot become a device.",
+    sdk_no_eme: "Browser audio playback is unavailable in this browser (DRM/EME unsupported); use Spotify Connect devices."
   };
 
   // ── the tiny DOM kit ─────────────────────────────────────────────────────
@@ -82,6 +86,9 @@
   var lastStateEtag = null;   // M5 · weak ETag for 304 Not Modified state polls
   var lastDevicesEtag = null; // M5 · weak ETag for 304 Not Modified device polls
   var inFlightPoll = null;    // M5 · deduplicate concurrent mobile state polls
+  var rateLimitedUntil = 0;   // Track B · epoch ms until which polls pause after 429/rate_limited
+  var rateLimitStreak = 0;    // Track B · consecutive rate-limit responses for exponential backoff
+  var emeSupported = null;    // Track B · cached EME probe result (null = unchecked)
   var mediaSessionBound = false; // M2 · Android OS lock-screen / shade controls
   var optimistic = null;      // a press's prediction, until the read-back lands
   var drawerOpen = false;
@@ -491,7 +498,7 @@
     var art = $("mp-art");
     if (art) {
       if (hasTrack && track.cover_url) { art.src = track.cover_url; show(art); hide($("mp-art-fallback")); }
-      else { art.removeAttribute("src"); hide(art); show($("mp-art-fallback")); }
+      else { art.src = EMPTY_ART_SRC; hide(art); show($("mp-art-fallback")); }
     }
 
     var pct = state ? (state.progress_percent || 0) : 0;
@@ -533,7 +540,7 @@
     var art = $("pd-art");
     if (art) {
       if (hasTrack && track.cover_url) { art.src = track.cover_url; show(art); hide($("pd-art-fallback")); }
-      else { art.removeAttribute("src"); hide(art); show($("pd-art-fallback")); }
+      else { art.src = EMPTY_ART_SRC; hide(art); show($("pd-art-fallback")); }
     }
 
     var seek = $("pd-seek");
@@ -760,13 +767,37 @@
     }
   }
 
-  function poll() {
+  function applyRateLimitBackoff(payload) {
+    rateLimitStreak += 1;
+    var serverWait =
+      payload && typeof payload.retry_after_seconds === "number" && payload.retry_after_seconds > 0
+        ? payload.retry_after_seconds
+        : 0;
+    var expWait = Math.min(300, 30 * Math.pow(2, Math.min(rateLimitStreak - 1, 3)));
+    var waitSec = Math.max(serverWait, expWait);
+    rateLimitedUntil = Date.now() + waitSec * 1000;
+    log("rate-limit backoff", { waitSec: waitSec, streak: rateLimitStreak });
+    return waitSec;
+  }
+
+  function poll(force) {
     if (inFlightPoll) return inFlightPoll;
+    if (!force && Date.now() < rateLimitedUntil) {
+      return Promise.resolve({
+        ok: true,
+        skipped: true,
+        rateLimited: true,
+        status: 200,
+        data: lastState
+      });
+    }
     var headers = {};
     if (lastStateEtag && lastState) headers["If-None-Match"] = lastStateEtag;
     inFlightPoll = fetchJSON(API.state, { headers: headers }).then(function (result) {
       inFlightPoll = null;
       if (result.notModified && lastState) {
+        rateLimitStreak = 0;
+        rateLimitedUntil = 0;
         hide($("pd-reason"));
         if (drawerOpen) refreshDevices();
         log("poll", { status: 304 });
@@ -775,6 +806,12 @@
       if (result.ok) {
         if (result.etag) lastStateEtag = result.etag;
         var payload = result.data;
+        if (payload && payload.reason === "rate_limited") {
+          applyRateLimitBackoff(payload);
+        } else {
+          rateLimitStreak = 0;
+          rateLimitedUntil = 0;
+        }
         if (payload && payload.available === false) {
           var notice = payload.detail || payload.error || reasonText(payload);
           var localActive = Boolean(
@@ -793,6 +830,9 @@
         }
       } else {
         lastStateEtag = null;
+        if (result.status === 429 || (result.data && result.data.reason === "rate_limited")) {
+          applyRateLimitBackoff(result.data);
+        }
         var unavailable = { available: false, is_playing: false, controls: [], track: null, device: null };
         paint(unavailable);
         syncMediaSession(unavailable);
@@ -806,7 +846,7 @@
   }
 
   function pollIfVisible() {
-    if (document.visibilityState === "visible") poll();
+    if (document.visibilityState === "visible") poll(false);
   }
 
   // ── commands (instant optimistic UX + Web SDK + preview fallback) ────────
@@ -947,7 +987,46 @@
     });
   }
 
-  // ── the Web Playback SDK (only when the token may stream) ────────────────
+  // ── the Web Playback SDK (only when the token may stream and EME works) ──
+  function checkEmeSupport() {
+    if (emeSupported !== null) return Promise.resolve(emeSupported);
+    if (
+      typeof navigator === "undefined" ||
+      typeof navigator.requestMediaKeySystemAccess !== "function"
+    ) {
+      emeSupported = false;
+      return Promise.resolve(false);
+    }
+    var configs = [{
+      initDataTypes: ["cenc"],
+      audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }]
+    }];
+    var systems = [
+      "com.widevine.alpha",
+      "com.apple.fps.1_0",
+      "com.microsoft.playready"
+    ];
+    function trySystem(index) {
+      if (index >= systems.length) {
+        emeSupported = false;
+        return Promise.resolve(false);
+      }
+      try {
+        return navigator.requestMediaKeySystemAccess(systems[index], configs)
+          .then(function () {
+            emeSupported = true;
+            return true;
+          })
+          .catch(function () {
+            return trySystem(index + 1);
+          });
+      } catch (_) {
+        return trySystem(index + 1);
+      }
+    }
+    return trySystem(0);
+  }
+
   function maybeStartSDK() {
     if (sdkTried) return;
     sdkTried = true;
@@ -967,9 +1046,17 @@
         return;
       }
       if (sdkStarted) return;
-      sdkStarted = true;
-      if (note) { setText(note, "Connecting browser audio as “Hermes Web Player”…"); show(note); }
-      loadSDK(data);
+      checkEmeSupport().then(function (supported) {
+        if (!supported) {
+          if (note) { setText(note, REASONS.sdk_no_eme); show(note); }
+          log("sdk skipped (no EME)", { reason: "unsupported_keysystem" });
+          return;
+        }
+        if (sdkStarted) return;
+        sdkStarted = true;
+        if (note) { setText(note, "Connecting browser audio as “Hermes Web Player”…"); show(note); }
+        loadSDK(data);
+      });
     });
   }
 
@@ -1067,7 +1154,14 @@
         }, "sdk");
       });
 
-      player.connect();
+      var connectResult = player.connect();
+      if (connectResult && typeof connectResult.catch === "function") {
+        connectResult.catch(function (err) {
+          log("sdk connect failed", { message: String(err) });
+          var note = $("pd-sdk");
+          if (note) { setText(note, REASONS.sdk_no_eme); show(note); }
+        });
+      }
       sdkPlayer = player;
       window.__hermesSpotifyPlayer = player; // the drawer's own handles live here
     } catch (err) {
@@ -1334,6 +1428,10 @@
     refresh: poll,
     /** The last device-reported state, or null before the first poll. */
     state: function () { return lastState; },
+    /** Track B · True while polling is paused by Spotify 429 backoff. */
+    isRateLimited: function () { return Date.now() < rateLimitedUntil; },
+    /** Track B · Probe browser EME/DRM support before loading Web Playback SDK. */
+    checkEmeSupport: checkEmeSupport,
     /** M5 · Adaptive poll interval in ms (doubles on Save-Data / 2G). */
     pollIntervalMs: adaptivePollMs,
     /** M2 · Sync navigator.mediaSession metadata & playback state. */

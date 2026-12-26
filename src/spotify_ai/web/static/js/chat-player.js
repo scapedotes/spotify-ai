@@ -247,7 +247,7 @@
         art.hidden = false;
         setHidden(fallback, true);
       } else {
-        art.removeAttribute("src");
+        art.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E";
         art.hidden = true;
         setHidden(fallback, false);
       }
@@ -669,6 +669,15 @@
   // ── the single boot read (no interval, one request per page) ─────────────
   function probeOnce() {
     if (getStored()) return Promise.resolve();
+    if (window.HermesPlayer && typeof window.HermesPlayer.refresh === "function") {
+      return Promise.resolve(window.HermesPlayer.refresh()).then(function () {
+        var stored = getStored();
+        if (stored && !lastState) {
+          lastState = stored;
+          paintAll();
+        }
+      });
+    }
     if (probePromise) return probePromise;
     probePromise = window
       .fetch(API.state, { headers: { Accept: "application/json" } })

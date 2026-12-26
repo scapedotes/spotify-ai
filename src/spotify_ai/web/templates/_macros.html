@@ -114,7 +114,7 @@
     <span class="ui-track-save-heart" aria-hidden="true">&#9825;</span>
     <span class="ui-track-save-label">Save</span>
   </button>
-  {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _link.track_id or '' }}">Add to queue</button>
+  {% if _queue_enabled %}<button type="button" class="ui-btn ui-btn-primary ui-track-action-queue" data-track-action="queue" data-track-uri="{{ _uri or '' }}" data-track-id="{{ _link.track_id or '' }}" aria-label="Add {{ _name or 'track' }}{% if _artist %} by {{ _artist }}{% endif %} to queue" title="Add to queue">Add to queue</button>
   {% endif %}<a class="{{ _spotify_class }}" data-track-action="spotify" href="{{ _link.web_url }}"{% if _link.uri %} data-spotify-uri="{{ _link.uri }}"{% endif %} target="_blank" rel="noopener">Open on Spotify</a>
   <a class="ui-btn ui-btn-secondary ui-track-action-context" data-track-action="context" href="{{ _context_href }}">{{ context_label }}</a>
   {#- F-1 · the chat force in the row: a swipe on the row opens the sheet
@@ -157,6 +157,10 @@
 
 {% macro surface_state(rows, db_offline=false) -%}
 {{- "error" if db_offline else ("empty" if not rows else "ready") -}}
+{%- endmacro -%}
+
+{% macro plural_plays(count) -%}
+{{- count }} play{{ "" if count == 1 else "s" -}}
 {%- endmacro -%}
 
 {% macro ask_chat_link(question, label="Ask Chat about this") -%}
