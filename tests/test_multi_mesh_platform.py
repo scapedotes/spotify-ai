@@ -398,10 +398,12 @@ class TestWorkflowsAndN8nBlueprints:
         assert "REPLICA_N8N_BASE_URL" in autopilot_raw
         assert "MAJOR_N8N_BASE_URL" in autopilot_raw
         assert "REPLICA_WEBHOOK_TOKEN" in autopilot_raw
+        assert "astral-sh/setup-uv@" in autopilot_raw
 
         deploy_raw = (wf_dir / "fleet-deploy-mesh.yml").read_text(encoding="utf-8")
         assert "/webhook/fleet-sync" in deploy_raw
         assert "X-Replica-Token" in deploy_raw
+        assert "astral-sh/setup-uv@" in deploy_raw
 
         bridge_raw = (wf_dir / "n8n-event-bridge.yml").read_text(encoding="utf-8")
         assert "MAJOR_N8N_BASE_URL" in bridge_raw
