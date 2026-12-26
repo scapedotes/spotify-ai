@@ -48,7 +48,11 @@ def evaluate_hook_payload(payload: dict[str, Any]) -> dict[str, str]:
     serialized = json.dumps(args, ensure_ascii=False) if args is not None else ""
 
     if tool_name == "run_command":
-        cmd = str(args.get("CommandLine") or args.get("command") or "") if isinstance(args, dict) else serialized
+        cmd = (
+            str(args.get("CommandLine") or args.get("command") or "")
+            if isinstance(args, dict)
+            else serialized
+        )
         if _DIRECT_MASTER_PUSH_RE.search(cmd):
             return {
                 "decision": "deny",

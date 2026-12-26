@@ -232,6 +232,71 @@ class TestAgyMeshRunnerAndBridge:
         assert result.output == "Backup OK"
         assert len(result.attempts) == 3
 
+    def test_runner_falls_back_to_n8n_https_webhook_failover(
+        self, monkeypatch: Any
+    ) -> None:
+        monkeypatch.setenv("REPLICA_WEBHOOK_TOKEN", "test-mesh-token")
+        endpoints = [
+            agy_mesh_runner.ByokEndpoint(
+                name="local-down",
+                url="https://local.test/v1/chat/completions",
+                model="hermes-auto",
+            ),
+        ]
+        n8n_bases = [
+            ("cloudy", "https://cloudy.n8n.test"),
+            ("onecom-vps", "https://onecom.n8n.test"),
+        ]
+        seen_headers: list[tuple[str, str | None]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_headers.append(
+                (str(request.url), request.headers.get("X-Replica-Token"))
+            )
+            if request.url.host == "local.test":
+                return httpx.Response(502, text="unreachable")
+            if request.url.host == "cloudy.n8n.test":
+                return httpx.Response(503, text="cloudy busy")
+            assert request.url.path == "/webhook/mesh-autopilot"
+            body = json.loads(request.content.decode("utf-8"))
+            assert body["agent"] == "pr-autopilot"
+            assert body["mode"] == "execute"
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "reply": "Dispatched via onecom-vps n8n bridge",
+                    "requested_model": "deepseek-v4.1-chat",
+                },
+            )
+
+        with patch.object(
+            agy_mesh_runner,
+            "_run_antigravity_cli",
+            return_value=(False, "", "agy not installed"),
+        ):
+            result = asyncio.run(
+                agy_mesh_runner.run_mesh_task(
+                    agent_name="pr-autopilot",
+                    objective="Run remote mesh task",
+                    mode="execute",
+                    engine="auto",
+                    byok_endpoints=endpoints,
+                    n8n_bases=n8n_bases,
+                    transport=httpx.MockTransport(handler),
+                )
+            )
+
+        assert result.ok is True
+        assert result.engine_used == "n8n:onecom-vps"
+        assert result.model_used == "deepseek-v4.1-chat"
+        assert result.output == "Dispatched via onecom-vps n8n bridge"
+        assert len(result.attempts) == 4
+        assert (
+            "https://onecom.n8n.test/webhook/mesh-autopilot",
+            "test-mesh-token",
+        ) in seen_headers
+
     def test_bridge_health_models_chat_and_streamable_http_mcp(self) -> None:
         client = TestClient(agy_mesh_bridge.create_bridge_app())
 
@@ -329,6 +394,14 @@ class TestWorkflowsAndN8nBlueprints:
         assert "[mesh-bot]" in autopilot_raw
         assert "endsWith(github.actor, '[bot]')" in autopilot_raw
         assert "scripts/agy_mesh_runner.py" in autopilot_raw
+        assert "CLOUDY_N8N_BASE_URL" in autopilot_raw
+        assert "REPLICA_N8N_BASE_URL" in autopilot_raw
+        assert "MAJOR_N8N_BASE_URL" in autopilot_raw
+        assert "REPLICA_WEBHOOK_TOKEN" in autopilot_raw
+
+        deploy_raw = (wf_dir / "fleet-deploy-mesh.yml").read_text(encoding="utf-8")
+        assert "/webhook/fleet-sync" in deploy_raw
+        assert "X-Replica-Token" in deploy_raw
 
         bridge_raw = (wf_dir / "n8n-event-bridge.yml").read_text(encoding="utf-8")
         assert "MAJOR_N8N_BASE_URL" in bridge_raw
@@ -340,11 +413,13 @@ class TestWorkflowsAndN8nBlueprints:
             "vps-fleet-watchdog.json",
             "mesh-autopilot-orchestrator.json",
             "github-event-router.json",
+            "fleet-sync-webhook.json",
         ):
             raw = (n8n_dir / name).read_text(encoding="utf-8")
             data = json.loads(raw)
             assert data["nodes"] and data["connections"]
             assert "ghp_" not in raw and "sk-" not in raw
+            assert "$env." not in raw, f"$env. forbidden in {name}"
 
         watchdog = json.loads(
             (n8n_dir / "vps-fleet-watchdog.json").read_text(encoding="utf-8")
@@ -352,6 +427,23 @@ class TestWorkflowsAndN8nBlueprints:
         node_names = {n["name"] for n in watchdog["nodes"]}
         assert "Probe Antigravity Mesh Bridge" in node_names
         assert "Probe Major VPS Edge" in node_names
+
+        fleet_sync = json.loads(
+            (n8n_dir / "fleet-sync-webhook.json").read_text(encoding="utf-8")
+        )
+        webhook_node = next(
+            n for n in fleet_sync["nodes"] if n["type"] == "n8n-nodes-base.webhook"
+        )
+        assert webhook_node["parameters"]["path"] == "fleet-sync"
+        code_nodes = [
+            n["parameters"]["jsCode"]
+            for n in fleet_sync["nodes"]
+            if n["type"] == "n8n-nodes-base.code"
+        ]
+        combined_code = "\n".join(code_nodes)
+        assert "X-Replica-Token" in combined_code
+        assert "nextcloud-aio" in combined_code
+        assert "configure_vscode_stack.py" in combined_code
 
     def test_vscode_stack_wires_antigravity_mesh_bridge_and_systemd_unit(self) -> None:
         providers = configure_vscode_stack.build_chat_language_models(

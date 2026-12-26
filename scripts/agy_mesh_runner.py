@@ -253,6 +253,59 @@ async def _call_byok_endpoint(
     return True, content, actual_model, ""
 
 
+def _n8n_webhook_bases() -> list[tuple[str, str]]:
+    """Return configured 3-VPS n8n HTTPS base URLs in failover order."""
+    pairs = (
+        ("cloudy", os.environ.get("CLOUDY_N8N_BASE_URL", "").strip().rstrip("/")),
+        ("onecom-vps", os.environ.get("REPLICA_N8N_BASE_URL", "").strip().rstrip("/")),
+        ("major-vps", os.environ.get("MAJOR_N8N_BASE_URL", "").strip().rstrip("/")),
+    )
+    return [(host, url) for host, url in pairs if url]
+
+
+async def _call_n8n_mesh_webhook(
+    client: httpx.AsyncClient,
+    host: str,
+    base_url: str,
+    agent_name: str,
+    mode: str,
+    objective: str,
+    *,
+    timeout_s: float = 45.0,
+) -> tuple[bool, str, str, str]:
+    """Dispatch task through the VPS n8n ``/webhook/mesh-autopilot`` HTTPS bridge."""
+    url = f"{base_url}/webhook/mesh-autopilot"
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
+    if token:
+        headers["X-Replica-Token"] = token
+    payload = {
+        "source": "agy-mesh-runner",
+        "event": "mesh_dispatch",
+        "repo": "spotrecaps/spotify-ai",
+        "agent": agent_name,
+        "mode": mode,
+        "objective": objective,
+    }
+    try:
+        resp = await client.post(url, json=payload, headers=headers, timeout=timeout_s)
+    except httpx.HTTPError as exc:
+        return False, "", f"n8n:{host}", f"HTTP error: {exc}"
+    if resp.status_code != 200:
+        return False, "", f"n8n:{host}", f"HTTP {resp.status_code}: {resp.text[:200]}"
+    try:
+        data = resp.json()
+        reply = str(data.get("reply") or data.get("output") or "").strip()
+        model_used = str(
+            data.get("requested_model") or data.get("provider_used") or f"n8n:{host}"
+        )
+    except Exception as exc:  # noqa: BLE001 — malformed webhook JSON
+        return False, "", f"n8n:{host}", f"Malformed JSON response: {exc}"
+    if not data.get("ok") or not reply:
+        return False, "", model_used, reply or "Empty n8n webhook response"
+    return True, reply, model_used, ""
+
+
 async def run_mesh_task(
     *,
     agent_name: str,
@@ -261,14 +314,16 @@ async def run_mesh_task(
     engine: str = "auto",
     dry_run: bool = False,
     byok_endpoints: Sequence[ByokEndpoint] | None = None,
+    n8n_bases: Sequence[tuple[str, str]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> MeshRunResult:
-    """Execute *objective* using Antigravity Pro first, then BYOK failover."""
+    """Execute *objective* using Antigravity Pro -> BYOK -> 3-VPS n8n HTTPS fallback."""
     started = time.monotonic()
     agent = get_custom_agent(agent_name)
     endpoints = (
         list(byok_endpoints) if byok_endpoints is not None else default_byok_endpoints()
     )
+    resolved_n8n = list(n8n_bases) if n8n_bases is not None else _n8n_webhook_bases()
     user_prompt = f"[mode={mode}]\nObjective:\n{objective.strip()}"
     attempts: list[dict[str, Any]] = []
 
@@ -279,6 +334,12 @@ async def run_mesh_task(
             f"Engine preference: {engine}",
             f"Local runtimes: {json.dumps(detect_available_engines())}",
             "BYOK failover chain: " + " -> ".join(ep.name for ep in endpoints),
+            "n8n HTTPS failover: "
+            + (
+                " -> ".join(h for h, _ in resolved_n8n)
+                if resolved_n8n
+                else "unconfigured"
+            ),
         ]
         return MeshRunResult(
             ok=True,
@@ -338,6 +399,30 @@ async def run_mesh_task(
                         agent=agent.name,
                         mode=mode,
                         engine_used=f"byok:{ep.name}",
+                        model_used=actual_model,
+                        output=text,
+                        elapsed_ms=int((time.monotonic() - started) * 1000),
+                        attempts=attempts,
+                    )
+
+            for host, base_url in resolved_n8n:
+                ok, text, actual_model, err = await _call_n8n_mesh_webhook(
+                    client, host, base_url, agent.name, mode, objective
+                )
+                attempts.append(
+                    {
+                        "engine": f"n8n:{host}",
+                        "model": actual_model,
+                        "ok": ok,
+                        "error": err,
+                    }
+                )
+                if ok:
+                    return MeshRunResult(
+                        ok=True,
+                        agent=agent.name,
+                        mode=mode,
+                        engine_used=f"n8n:{host}",
                         model_used=actual_model,
                         output=text,
                         elapsed_ms=int((time.monotonic() - started) * 1000),

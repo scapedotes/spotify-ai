@@ -82,7 +82,12 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_BASE_URL: ${{ vars.OPENCODE_BASE_URL || '' }}
       COPILOT_BRIDGE_URL: ${{ vars.COPILOT_BRIDGE_URL || 'http://127.0.0.1:4097/smart/v1' }}
+      CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
+      REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+      MAJOR_N8N_BASE_URL: ${{ vars.MAJOR_N8N_BASE_URL || '' }}
+      REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}
       MESH_AUTO_MERGE: ${{ vars.MESH_AUTO_MERGE || 'false' }}
     steps:
       - name: Checkout repository

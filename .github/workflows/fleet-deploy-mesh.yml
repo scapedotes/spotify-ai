@@ -154,6 +154,51 @@ jobs:
           print("\n".join(summary_lines))
           PY
 
+      - name: Trigger remote VPS & VS Code stack sync via n8n HTTPS webhook
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          bases = [
+              u.strip().rstrip("/")
+              for u in (
+                  os.environ.get("CLOUDY_N8N_BASE_URL", ""),
+                  os.environ.get("REPLICA_N8N_BASE_URL", ""),
+                  os.environ.get("MAJOR_N8N_BASE_URL", ""),
+              )
+              if u.strip()
+          ]
+          token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
+          if not bases or not token:
+              print("Skipping /webhook/fleet-sync trigger (n8n URL or REPLICA_WEBHOOK_TOKEN unset).")
+              raise SystemExit(0)
+
+          payload = json.dumps({
+              "target": os.environ.get("TARGET_SCOPE", "all"),
+              "ref": os.environ.get("GITHUB_REF_NAME", "master"),
+              "sha": os.environ.get("GITHUB_SHA", "")[:12],
+              "dry_run": os.environ.get("DRY_RUN", "false").lower() == "true",
+          }).encode("utf-8")
+          headers = {
+              "Content-Type": "application/json",
+              "Accept": "application/json",
+              "X-Replica-Token": token,
+          }
+          for base in bases:
+              url = f"{base}/webhook/fleet-sync"
+              req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as resp:
+                      print(f"fleet-sync succeeded via {url} (HTTP {resp.status})")
+                      raise SystemExit(0)
+              except Exception as exc:
+                  print(f"fleet-sync attempt failed via {url}: {exc}")
+          print("::warning::All fleet-sync webhook endpoints were unreachable.")
+          PY
+
   verify-fleet:
     needs: sync-n8n-and-mesh-configs
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
