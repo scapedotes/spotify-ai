@@ -396,6 +396,20 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+        env:
+          POSTGRES_USER: spotify_admin
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: spotify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U spotify_admin -d spotify"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Acknowledge coding command with 👀 reaction
         if: ${{ contains(fromJSON('["issue_comment","pull_request_review_comment"]'), github.event_name) }}
@@ -452,6 +466,8 @@ jobs:
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
           set -euo pipefail
+          uv sync --extra aws --extra oracle --extra gcp --extra alibaba --extra ai
+          CI_TEST_DB_HOST=localhost source scripts/ci_test_env.sh
           BASE_BRANCH="master"
           if [ "$ISSUE_IS_PR" = "true" ] && [ -n "$ISSUE_NUMBER" ]; then
             PR_HEAD_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${ISSUE_NUMBER}" --jq '.head.ref')"

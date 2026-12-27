@@ -561,6 +561,9 @@ def test_dynamic_workflow_github_actions_contract() -> None:
     assert "issue_comment" in on_block
     assert "pull_request_review_comment" in on_block
     assert "workflow_dispatch" in on_block
+    assert "postgres" in data["jobs"]["autonomous-code"].get("services", {})
+    assert "scripts/ci_test_env.sh" in raw
+    assert "pulls/comments/${COMMENT_ID}/reactions" in raw
 
     job_conc = data["jobs"]["multi-agent-workflow"]["concurrency"]
     assert "github.event_name" not in job_conc["group"]
