@@ -42,7 +42,7 @@ class TestN8nWorkflowBlueprints:
     ) -> None:
         secret_patterns = (
             re.compile(r"sk-[A-Za-z0-9]{20,}"),
-            re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+            re.compile(r"gh[oprsu]_[A-Za-z0-9]{20,}"),
             re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
             re.compile(r"dl1mJdePpHYq7kE5"),
         )

@@ -29,7 +29,7 @@ _PROTECTED_MAJOR_VPS_RE = re.compile(
 )
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"gh[oprsu]_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"sk-[A-Za-z0-9_-]{24,}"),
     re.compile(r"AIza[0-9A-Za-z_-]{20,}"),

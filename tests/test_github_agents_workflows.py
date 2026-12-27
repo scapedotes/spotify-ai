@@ -13,7 +13,10 @@ Guards the repository's Copilot customizations and CI workflow fixes:
   Copilot Coding Agent job and installs uv plus Python dependencies;
 - `.github/scripts/opencode_go_proxy.py` binds loopback by default;
 - `deepseek-cr.yml` dereferences the annotated `setup-nu` tag correctly and
-  `opencode-variants.yml` parses and uses strict shell mode in every run step.
+  `opencode-variants.yml` parses and uses strict shell mode in every run step;
+- secret scanners reject GitHub OAuth tokens (`gho_...`) alongside classic and
+  fine-grained PATs, and every `aw-*.lock.yml` keeps the compiler-managed OAuth
+  token check wired to the activation output without source-level overrides.
 """
 
 import importlib.util
@@ -108,10 +111,13 @@ NEW_PROMPT_FILES = frozenset(
 
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 
+_GITHUB_TOKEN_RE = re.compile(
+    r"(?:gh[oprsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"
+)
+
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
-    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    _GITHUB_TOKEN_RE,
     re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
@@ -132,6 +138,15 @@ _USER_PATH_PATTERNS = (
 AGENT_FILES = sorted(AGENTS_DIR.glob("*.agent.md"))
 PROMPT_FILES = sorted(PROMPTS_DIR.glob("*.prompt.md"))
 INSTRUCTION_FILES = sorted(INSTRUCTIONS_DIR.glob("*.instructions.md"))
+AW_SOURCE_FILES = sorted(WORKFLOWS_DIR.glob("aw-*.md"))
+AW_LOCK_FILES = sorted(WORKFLOWS_DIR.glob("aw-*.lock.yml"))
+AW_OAUTH_TOKEN_SECRETS = frozenset(
+    {
+        "COPILOT_GITHUB_TOKEN",
+        "GH_AW_GITHUB_TOKEN",
+        "GH_AW_GITHUB_MCP_SERVER_TOKEN",
+    }
+)
 
 
 def _parse_frontmatter(path: Path) -> dict[str, object]:
@@ -160,11 +175,116 @@ def _assert_no_secrets(text: str, path: Path) -> None:
         )
 
 
+def _assert_no_github_tokens(text: str, path: Path) -> None:
+    match = _GITHUB_TOKEN_RE.search(text)
+    assert match is None, f"{path}: possible hardcoded GitHub token literal"
+
+
 def _assert_no_user_paths(text: str, path: Path) -> None:
     for pattern in _USER_PATH_PATTERNS:
         match = pattern.search(text)
         assert match is None, (
             f"{path}: user-specific absolute path matched {pattern.pattern!r}"
+        )
+
+
+@pytest.mark.parametrize("prefix", ["gho_", "ghp_", "ghr_", "ghs_", "ghu_"])
+def test_secret_patterns_reject_github_tokens(prefix: str) -> None:
+    token = prefix + "A" * 36
+    with pytest.raises(AssertionError, match="hardcoded secret"):
+        _assert_no_secrets(f"token = '{token}'", Path("synthetic-config"))
+    _assert_no_secrets("${{ secrets.GH_AW_GITHUB_TOKEN }}", Path("synthetic-config"))
+
+
+@pytest.mark.parametrize("path", AW_SOURCE_FILES, ids=lambda path: path.name)
+def test_aw_workflow_sources_do_not_override_oauth_token_checks(path: Path) -> None:
+    raw = path.read_text(encoding="utf-8")
+    _assert_no_github_tokens(raw, path)
+    data = _parse_frontmatter(path)
+
+    env = data.get("env")
+    if isinstance(env, dict):
+        assert not AW_OAUTH_TOKEN_SECRETS & set(env), (
+            f"{path}: workflow-level env must not override compiler-managed OAuth token checks"
+        )
+
+    engine = data.get("engine")
+    if isinstance(engine, dict):
+        engine_env = engine.get("env")
+        if isinstance(engine_env, dict):
+            for token_name in (
+                "GH_AW_GITHUB_TOKEN",
+                "GH_AW_GITHUB_MCP_SERVER_TOKEN",
+            ):
+                assert token_name not in engine_env, (
+                    f"{path}: engine.env must not override {token_name}"
+                )
+            if "COPILOT_GITHUB_TOKEN" in engine_env:
+                override = engine_env["COPILOT_GITHUB_TOKEN"]
+                assert isinstance(override, str) and re.fullmatch(
+                    r"\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}", override.strip()
+                ), (
+                    f"{path}: engine.env COPILOT_GITHUB_TOKEN override must be a secret expression"
+                )
+
+
+@pytest.mark.parametrize("path", AW_LOCK_FILES, ids=lambda path: path.name)
+def test_aw_lock_files_keep_oauth_token_guard(path: Path) -> None:
+    raw = path.read_text(encoding="utf-8")
+    _assert_no_secrets(raw, path)
+    data = yaml.safe_load(raw)
+    assert isinstance(data, dict)
+
+    jobs = data.get("jobs")
+    assert isinstance(jobs, dict)
+    activation = jobs.get("activation")
+    assert isinstance(activation, dict)
+
+    outputs = activation.get("outputs")
+    assert isinstance(outputs, dict)
+    assert outputs.get("oauth_token_check_failed") == (
+        "${{ steps.check-oauth-tokens.outputs.oauth_token_check_failed == 'true' }}"
+    )
+
+    steps = activation.get("steps")
+    assert isinstance(steps, list)
+    check = next(
+        (
+            step
+            for step in steps
+            if isinstance(step, dict) and step.get("id") == "check-oauth-tokens"
+        ),
+        None,
+    )
+    assert isinstance(check, dict), f"{path}: missing check-oauth-tokens step"
+    assert check.get("run") == (
+        'bash "${RUNNER_TEMP}/gh-aw/actions/check_oauth_tokens.sh"'
+    )
+    env = check.get("env")
+    assert isinstance(env, dict)
+    assert env.get("GH_AW_GITHUB_TOKEN") == "${{ secrets.GH_AW_GITHUB_TOKEN }}"
+    assert env.get("GH_AW_GITHUB_MCP_SERVER_TOKEN") == (
+        "${{ secrets.GH_AW_GITHUB_MCP_SERVER_TOKEN }}"
+    )
+
+    source_path = path.with_name(path.name.removesuffix(".lock.yml") + ".md")
+    source_data = _parse_frontmatter(source_path)
+    permissions = source_data.get("permissions")
+    copilot_requests = (
+        permissions.get("copilot-requests") if isinstance(permissions, dict) else None
+    )
+    if copilot_requests == "write":
+        assert "COPILOT_GITHUB_TOKEN" not in env
+    else:
+        engine = source_data.get("engine")
+        engine_env = engine.get("env") if isinstance(engine, dict) else None
+        expected_copilot = (
+            engine_env.get("COPILOT_GITHUB_TOKEN")
+            if isinstance(engine_env, dict)
+            else None
+        )
+        assert env.get("COPILOT_GITHUB_TOKEN") == (
+            expected_copilot or "${{ secrets.COPILOT_GITHUB_TOKEN }}"
         )
 
 

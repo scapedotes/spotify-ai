@@ -174,6 +174,17 @@ class TestAntigravityBundleAndHooks:
         )
         assert blocked_secret["decision"] == "deny"
 
+        blocked_oauth_token = guard.evaluate_hook_payload(
+            {
+                "hookEventName": "PreToolUse",
+                "toolCall": {
+                    "name": "write_to_file",
+                    "args": {"CodeContent": "token = 'gho_1234567890abcdefghij123456'"},
+                },
+            }
+        )
+        assert blocked_oauth_token["decision"] == "deny"
+
         allowed = guard.evaluate_hook_payload(
             {
                 "hookEventName": "PreToolUse",
