@@ -1715,49 +1715,10 @@ _ROTATION_MAX_KEYS = 512
 _SUGGESTION_FACTS_TTL_S = 45.0
 _SUGGESTION_FACTS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
-#: Endpoint-level 5-minute TTL cache for the loaded suggestion inputs.  The
-#: rendered chip list is never cached because the endpoint contract requires two
-#: opens to differ (rotation); what is reused is the expensive fact load.
-_SUGGESTIONS_CACHE_TTL_S = 300.0
-_SUGGESTIONS_CACHE_MAX = 128
-_SUGGESTIONS_CACHE: dict[tuple[str, ...], tuple[float, Any, bool, str | None]] = {}
-
-
-def clear_suggestions_cache() -> None:
-    """Drop the TTL cache behind ``GET /api/chat/suggestions``."""
-    _SUGGESTIONS_CACHE.clear()
-
-
-def _get_cached_suggestions(
-    key: tuple[str, ...],
-) -> tuple[Any, bool, str | None] | None:
-    entry = _SUGGESTIONS_CACHE.get(key)
-    if entry is None:
-        return None
-    expires_at, facts, degraded, explanation = entry
-    if expires_at <= time.monotonic():
-        _SUGGESTIONS_CACHE.pop(key, None)
-        return None
-    return facts, degraded, explanation
-
-
-def _store_cached_suggestions(
-    key: tuple[str, ...], facts: Any, degraded: bool, explanation: str | None
-) -> None:
-    if len(_SUGGESTIONS_CACHE) >= _SUGGESTIONS_CACHE_MAX:
-        _SUGGESTIONS_CACHE.clear()
-    _SUGGESTIONS_CACHE[key] = (
-        time.monotonic() + _SUGGESTIONS_CACHE_TTL_S,
-        facts,
-        degraded,
-        explanation,
-    )
-
 
 def clear_suggestion_facts_cache() -> None:
     """Drop the suggestion-fact cache (used by tests and manual invalidation)."""
     _SUGGESTION_FACTS_CACHE.clear()
-    _SUGGESTIONS_CACHE.clear()
 
 
 def _norm_query(value: Any) -> str:
@@ -3194,24 +3155,12 @@ async def chat_suggestions(
     offset = _next_rotation_offset(key)
     excluded = _parse_exclude(exclude)
 
-    cache_key = (
-        surface,
-        str(limit),
-        session_id or "",
-        context_kind or "",
-        context_label or "",
-        context_reference or "",
-        active_track or "",
-        active_artist or "",
-        active_device or "",
-    )
-    cached = None if refresh else _get_cached_suggestions(cache_key)
+    if refresh:
+        clear_suggestion_facts_cache()
     degraded = False
     explanation: str | None = None
     facts = SuggestionFacts()
-    if cached is not None:
-        facts, degraded, explanation = cached
-    elif not getattr(request.app.state, "db_available", True):
+    if not getattr(request.app.state, "db_available", True):
         degraded = True
         explanation = (
             "Your database is unreachable right now, so these are generic "
@@ -3296,8 +3245,6 @@ async def chat_suggestions(
                 "Your listening data could not be read just now, so these are "
                 "generic starters rather than prompts about what you played."
             )
-        if not degraded:
-            _store_cached_suggestions(cache_key, facts, degraded, explanation)
 
     if degraded:
         pool = [dict(chip) for chip in FALLBACK_SUGGESTIONS]
