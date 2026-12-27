@@ -1,6 +1,7 @@
 {
   "chat.useAgentsMdFile": true,
   "chat.agent.enabled": true,
+  "github.copilot.chat.cli.remote.enabled": true,
   "chat.mcp.autostart": "newAndOutdated",
   "chat.agentFilesLocations": {
     ".github/agents": true

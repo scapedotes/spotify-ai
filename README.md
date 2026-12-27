@@ -98,6 +98,42 @@ uv run pytest -v --tb=short --ignore=tests/e2e --ignore=smoke
 
 > Always invoke Python via `uv run` (never bare `python`/`pytest`). Do not use `from __future__ import annotations` or `# type: ignore`. If you edit `.github/workflows/aw-*.md` or any imported `.github/agents/*.agent.md`, recompile lockfiles with `gh aw compile`. See [AGENTS.md](AGENTS.md) for the full rulebook and [docs/dataset-and-operations.md](docs/dataset-and-operations.md) for dataset counts, migrations, and deployment details.
 
+### GitHub.com Remote Copilot & Remote VS Code Environments
+
+There are three ways to run Copilot and VS Code remotely against `spotrecaps/spotify-ai`, depending on your GitHub Copilot plan and remote-control policy:
+
+#### Option 1 — GitHub Codespaces Custom Environment (`.devcontainer/devcontainer.json`)
+The [devcontainer configuration](.devcontainer/devcontainer.json) installs GitHub's stable Copilot host feature (`ghcr.io/github/copilot-host/copilotd:0`), `uv`, VS Code Copilot/Python/Ruff extensions, and all required Python 3.14 extras (`uv sync --frozen --extra aws --extra oracle --extra gcp --extra alibaba --extra ai`).
+
+1. Create or rebuild a Codespace for `spotrecaps/spotify-ai` on this branch from GitHub's **Code** menu or via:
+   ```bash
+   gh codespace create -r spotrecaps/spotify-ai -b master
+   ```
+2. Wait for `postCreateCommand` and `copilotd` to finish starting and registering the host.
+3. Validate inside the Codespace: `uv run ruff check && uv run python scripts/sync_mcp_configs.py --check`.
+4. On GitHub.com, open **Copilot → Environments → Remote** and select the registered Codespace.
+
+#### Option 2 — Direct Remote VPS Host (`code agent host --github-environment`)
+To expose your existing VPS (`cloudy` or `onecom-vps`, with all local MCP servers, BYOK bridges, and DB access) directly inside GitHub.com Copilot **Environments** without Codespaces:
+
+```bash
+# One-off test from the repo directory on your VPS:
+code agent host --github-environment
+
+# Or run persistently as a systemd user service:
+cp config/systemd/vscode-agent-host.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now vscode-agent-host.service
+```
+
+In VS Code Copilot Chat, `"github.copilot.chat.cli.remote.enabled": true` is enabled in `.vscode/settings.json` — run `/remote on` in any Copilot CLI session and click **Open on GitHub** to steer it from GitHub.com or GitHub Mobile.
+
+> **Account / Policy Requirement:** Options 1 and 2 require a paid Copilot plan with remote-control / environment-hosting enabled. If Copilot reports `Request host.start failed: GitHub environment hosting is disabled by remote-control policy` (common on Copilot Free or restricted org policies), repository files cannot override that account policy — use Option 3 below.
+
+#### Option 3 — Working Alternatives (Bypass `host.start` Policy Restrictions)
+- **VS Code Remote Tunnel (`vscode.dev`):** Run [config/systemd/vscode-tunnel.service](config/systemd/vscode-tunnel.service) (`code tunnel --accept-server-license-terms --name spotrecap-vps`) on `cloudy` or `onecom-vps`, then open `https://vscode.dev/tunnel/spotrecap-vps` in any browser with full VS Code + Copilot + MCP + terminal access.
+- **Hosted VPS VS Code Web:** Open your existing `https://vscode.domenode.cloud/` (`onecom-vps`) or `https://cloudy.tailb9956.ts.net:8458/` (`cloudy`).
+- **GitHub.com Cloud Agents & PR Commands:** Assign any issue to `@copilot` (pre-warmed by [.github/workflows/copilot-setup-steps.yml](.github/workflows/copilot-setup-steps.yml)) or comment `@mesh <task>` / `@deepseek <task>` on any issue or PR to dispatch directly to your 3-VPS n8n + Antigravity + DeepSeek mesh.
+
 ---
 
 ## 4. Copilot, Dynamic Workflows & Multi-Agent Architecture

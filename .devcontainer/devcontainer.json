@@ -1,0 +1,32 @@
+{
+  "name": "Spotify AI Remote Copilot",
+  "image": "mcr.microsoft.com/devcontainers/python:3-3.14-bookworm",
+  "features": {
+    "ghcr.io/github/copilot-host/copilotd:0": {},
+    "ghcr.io/devcontainers-extra/features/uv:1": {}
+  },
+  "forwardPorts": [8765],
+  "portsAttributes": {
+    "8765": {
+      "label": "Spotify AI API & Web UI",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "GitHub.copilot",
+        "GitHub.copilot-chat",
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ],
+      "settings": {
+        "chat.agent.enabled": true,
+        "chat.useAgentsMdFile": true,
+        "github.copilot.chat.cli.remote.enabled": true,
+        "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python"
+      }
+    }
+  },
+  "postCreateCommand": "(command -v uv >/dev/null 2>&1 || pipx install uv) && uv sync --frozen --extra aws --extra oracle --extra gcp --extra alibaba --extra ai"
+}

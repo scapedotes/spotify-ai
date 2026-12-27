@@ -1,0 +1,16 @@
+[Unit]
+Description=SpotRecap VS Code Remote Tunnel (vscode.dev fallback when Copilot host.start is policy-blocked)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos/my-repo
+ExecStart=/usr/bin/env code tunnel --accept-server-license-terms --name spotrecap-vps
+Restart=on-failure
+RestartSec=5
+MemoryHigh=512M
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target
