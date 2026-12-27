@@ -1,4 +1,4 @@
-"""Track D — chat suggestions TTL cache and assistant latency persistence."""
+"""Chat suggestion freshness, listening cache and assistant latency persistence."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from spotify_ai.ai import routes as chat_routes
 from spotify_ai.ai.handlers import HandlerResult, Intent, IntentResult
-from spotify_ai.ai.routes import SuggestionFacts, clear_suggestions_cache
+from spotify_ai.ai.routes import SuggestionFacts
 
 
 def _facts() -> SuggestionFacts:
@@ -60,7 +60,21 @@ def _clean_suggestion_state():
 
 
 class TestSuggestionsCache:
-    def test_second_call_hits_cache_and_still_rotates(self, monkeypatch) -> None:
+    def test_conversation_context_is_fresh_on_every_request(self, monkeypatch) -> None:
+        initial = _facts()
+        initial.last_message = "Explore Radiohead"
+        updated = _facts()
+        updated.last_message = "Discover jazz piano"
+        loader = AsyncMock(side_effect=[initial, updated])
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", loader)
+        client = TestClient(_suggestions_app())
+        params = {"surface": "context", "session_id": "fresh-context"}
+
+        assert client.get("/api/chat/suggestions", params=params).status_code == 200
+        assert client.get("/api/chat/suggestions", params=params).status_code == 200
+        assert loader.await_count == 2
+
+    def test_second_call_reloads_context_and_still_rotates(self, monkeypatch) -> None:
         calls = 0
 
         async def fake_loader(session_id=None):
@@ -77,12 +91,12 @@ class TestSuggestionsCache:
 
         assert first.status_code == 200
         assert second.status_code == 200
-        assert calls == 1
+        assert calls == 2
         one = [chip["query"] for chip in first.json()["suggestions"]]
         two = [chip["query"] for chip in second.json()["suggestions"]]
         assert one != two
 
-    def test_refresh_bypasses_and_updates_cache(self, monkeypatch) -> None:
+    def test_refresh_invalidates_listening_cache(self, monkeypatch) -> None:
         calls = 0
 
         async def fake_loader(session_id=None):
@@ -97,52 +111,16 @@ class TestSuggestionsCache:
         assert client.get("/api/chat/suggestions", params=params).status_code == 200
         assert calls == 1
 
+        chat_routes._SUGGESTION_FACTS_CACHE["listening"] = (float("inf"), {})
         refreshed = client.get(
             "/api/chat/suggestions", params={**params, "refresh": "true"}
         )
         assert refreshed.status_code == 200
         assert calls == 2
+        assert "listening" not in chat_routes._SUGGESTION_FACTS_CACHE
 
         assert client.get("/api/chat/suggestions", params=params).status_code == 200
-        assert calls == 2
-
-    def test_expired_entry_is_reloaded(self, monkeypatch) -> None:
-        calls = 0
-
-        async def fake_loader(session_id=None):
-            nonlocal calls
-            calls += 1
-            return _facts()
-
-        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
-        client = TestClient(_suggestions_app())
-        params = {"surface": "page", "limit": 4, "session_id": "expiry-session"}
-
-        assert client.get("/api/chat/suggestions", params=params).status_code == 200
-        assert calls == 1
-
-        key = next(iter(chat_routes._SUGGESTIONS_CACHE))
-        expires_at, facts, degraded, explanation = chat_routes._SUGGESTIONS_CACHE[key]
-        chat_routes._SUGGESTIONS_CACHE[key] = (0.0, facts, degraded, explanation)
-
-        assert client.get("/api/chat/suggestions", params=params).status_code == 200
-        assert calls == 2
-
-    def test_clear_suggestions_cache_forces_reload(self, monkeypatch) -> None:
-        calls = 0
-
-        async def fake_loader(session_id=None):
-            nonlocal calls
-            calls += 1
-            return _facts()
-
-        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
-        client = TestClient(_suggestions_app())
-
-        assert client.get("/api/chat/suggestions").status_code == 200
-        clear_suggestions_cache()
-        assert client.get("/api/chat/suggestions").status_code == 200
-        assert calls == 2
+        assert calls == 3
 
 
 class TestLatencyTelemetry:
