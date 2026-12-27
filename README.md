@@ -98,6 +98,17 @@ uv run pytest -v --tb=short --ignore=tests/e2e --ignore=smoke
 
 > Always invoke Python via `uv run` (never bare `python`/`pytest`). Do not use `from __future__ import annotations` or `# type: ignore`. If you edit `.github/workflows/aw-*.md` or any imported `.github/agents/*.agent.md`, recompile lockfiles with `gh aw compile`. See [AGENTS.md](AGENTS.md) for the full rulebook and [docs/dataset-and-operations.md](docs/dataset-and-operations.md) for dataset counts, migrations, and deployment details.
 
+### GitHub.com Remote Copilot Environment (Preview)
+
+The [devcontainer configuration](.devcontainer/devcontainer.json) installs GitHub's prerelease Copilot host and syncs the Python 3.14 project dependencies when a Codespace is created. To register it as a selectable environment:
+
+1. Push this configuration to the branch you want to use.
+2. Create a Codespace for `spotrecaps/spotify-ai` on that branch, either from GitHub's **Code** menu or with `gh codespace create -r spotrecaps/spotify-ai -b <branch>`.
+3. Wait for the Codespace to finish starting and registering its host.
+4. In Copilot on GitHub.com, open **Environments** and select the registered Codespace before starting a session.
+
+The environment is owned by the GitHub account that created the Codespace and is not shared with other users. GitHub's custom-environment support is in public preview.
+
 ---
 
 ## 4. Copilot, Dynamic Workflows & Multi-Agent Architecture

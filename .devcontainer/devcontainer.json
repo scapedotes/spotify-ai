@@ -1,0 +1,8 @@
+{
+  "name": "Spotify AI remote Copilot",
+  "image": "mcr.microsoft.com/devcontainers/python:3-3.14-bookworm",
+  "features": {
+    "ghcr.io/github/copilot-host/copilotd:prerelease": {}
+  },
+  "postCreateCommand": "pipx install uv && uv sync --frozen"
+}
