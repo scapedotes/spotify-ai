@@ -221,6 +221,24 @@ jobs:
           echo "target_number=${TARGET_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "base_sha=${BASE_SHA}" >> "$GITHUB_OUTPUT"
 
+      - name: Post command acknowledgement
+        if: ${{ contains(fromJSON('["issue_comment","pull_request_review_comment"]'), github.event_name) && steps.pr_target.outputs.target_number != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_NUMBER: ${{ steps.pr_target.outputs.target_number }}
+          REQUESTER: ${{ github.event.comment.user.login }}
+          MODE: ${{ needs.route.outputs.mode }}
+          TRIGGER: ${{ needs.route.outputs.trigger }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          {
+            echo "🤖 **DeepSeek v4.1 Agent is working on this request** — thanks @${REQUESTER} (mode: \`${MODE}\`, trigger: \`${TRIGGER}\`). I'll reply here when it's complete."
+            echo ""
+            echo "<sub>[Workflow run](${RUN_URL})</sub>"
+          } > /tmp/deepseek-ack.md
+          gh issue comment "$TARGET_NUMBER" --body-file /tmp/deepseek-ack.md
+
       - name: Setup Python
         run: |
           set -euo pipefail
@@ -384,6 +402,33 @@ jobs:
               -f content="rocket" > /dev/null 2>&1 || true
           fi
 
+      - name: Post completion reply for comment commands
+        if: ${{ contains(fromJSON('["issue_comment","pull_request_review_comment"]'), github.event_name) && !inputs.dry_run && steps.run_swarm.outputs.target_number != '' && steps.run_swarm.outputs.resolved_mode != 'ask' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_NUMBER: ${{ steps.run_swarm.outputs.target_number }}
+          RESOLVED_MODE: ${{ steps.run_swarm.outputs.resolved_mode }}
+          REQUESTER: ${{ github.event.comment.user.login }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          {
+            echo "✅ **DeepSeek v4.1 Agent completed** for @${REQUESTER} (mode: \`${RESOLVED_MODE}\`). The full report is in the PR/issue report comment and the [workflow summary](${RUN_URL})."
+          } > /tmp/deepseek-complete.md
+          gh issue comment "$TARGET_NUMBER" --body-file /tmp/deepseek-complete.md
+
+      - name: Post failure reply for comment commands
+        if: ${{ failure() && contains(fromJSON('["issue_comment","pull_request_review_comment"]'), github.event_name) && !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_NUMBER: ${{ steps.pr_target.outputs.target_number }}
+          REQUESTER: ${{ github.event.comment.user.login }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          [ -n "$TARGET_NUMBER" ] || exit 0
+          gh issue comment "$TARGET_NUMBER" --body "❌ **DeepSeek v4.1 Agent run failed** for @${REQUESTER}. Please check the logs: ${RUN_URL}"
+
   autonomous-code:
     needs: route
     if: ${{ needs.route.outputs.job == 'autonomous-code' }}
@@ -426,6 +471,24 @@ jobs:
           fi
           gh api -X POST "repos/${GITHUB_REPOSITORY}/${REACTION_PATH}" \
             -f content="eyes" > /dev/null 2>&1 || true
+
+      - name: Post command acknowledgement
+        if: ${{ contains(fromJSON('["issue_comment","pull_request_review_comment"]'), github.event_name) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || inputs.pr_number || '' }}
+          REQUESTER: ${{ github.event.comment.user.login }}
+          TRIGGER: ${{ needs.route.outputs.trigger }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          [ -n "$TARGET_NUMBER" ] || exit 0
+          {
+            echo "🤖 **DeepSeek v4.1 Agent is working on this request** — thanks @${REQUESTER} (command: \`${TRIGGER}\`). I'll reply here when it's complete."
+            echo ""
+            echo "<sub>[Workflow run](${RUN_URL})</sub>"
+          } > /tmp/deepseek-ack.md
+          gh issue comment "$TARGET_NUMBER" --body-file /tmp/deepseek-ack.md
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -501,6 +564,7 @@ jobs:
           git config user.name "deepseek-dynamic-bot[bot]"
           git config user.email "deepseek-dynamic-bot[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
+          START_SHA="$(git rev-parse HEAD)"
 
           ORCHESTRATOR_PROMPT="$(cat .github/agents/workflow-orchestrator.agent.md)"
           CODER_PROMPT="$(cat .github/agents/auto-coder.agent.md)"
@@ -556,6 +620,9 @@ jobs:
           if [ -n "$(git status --porcelain)" ]; then
             git add -A
             git commit -m "feat(autoagent): autonomous multi-agent run ${GITHUB_RUN_ID}"
+          fi
+          CURRENT_SHA="$(git rev-parse HEAD)"
+          if [ -n "$(git status --porcelain)" ] || [ "$CURRENT_SHA" != "$START_SHA" ]; then
             git push -u origin "$BRANCH"
             PR_URL="$(gh pr create --draft --base "$BASE_BRANCH" --title "[AutoAgent] Autonomous run ${GITHUB_RUN_ID}" --body-file /tmp/dynamic-coding.md)"
             echo "Created draft PR: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
@@ -582,3 +649,15 @@ jobs:
             gh api -X POST "repos/${GITHUB_REPOSITORY}/${REACTION_PATH}" \
               -f content="rocket" > /dev/null 2>&1 || true
           fi
+
+      - name: Post failure reply for comment commands
+        if: ${{ failure() && contains(fromJSON('["issue_comment","pull_request_review_comment"]'), github.event_name) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || inputs.pr_number || '' }}
+          REQUESTER: ${{ github.event.comment.user.login }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          set -euo pipefail
+          [ -n "$TARGET_NUMBER" ] || exit 0
+          gh issue comment "$TARGET_NUMBER" --body "❌ **DeepSeek v4.1 Agent run failed** for @${REQUESTER}. Check the logs: ${RUN_URL}"
