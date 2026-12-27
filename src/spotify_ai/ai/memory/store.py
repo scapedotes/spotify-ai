@@ -156,6 +156,7 @@ class MemoryStore:
         provenance: MemoryProvenance,
         sentiment_score: float | None = None,
         mood_tag: str | None = None,
+        mirror_to_hindsight: bool = False,
     ) -> int:
         """Store a new memory, with the provenance that explains it.
 
@@ -230,16 +231,16 @@ class MemoryStore:
                         text("""
                             INSERT INTO lifecycle.hindsight_sync_state
                                 (memory_id, sync_status, vector_ready, last_synced_at, updated_at)
-                            VALUES (:mid, :status, :vready, :now, :now)
+                            VALUES (:mid, :status, :vready, NULL, :now)
                             ON CONFLICT (memory_id) DO UPDATE SET
-                                sync_status = EXCLUDED.sync_status,
                                 vector_ready = EXCLUDED.vector_ready,
-                                last_synced_at = EXCLUDED.last_synced_at,
                                 updated_at = EXCLUDED.updated_at
                         """),
                         {
                             "mid": memory_id,
-                            "status": "synced" if vector else "pending",
+                            "status": "pending"
+                            if mirror_to_hindsight
+                            else "local_only",
                             "vready": bool(vector),
                             "now": now,
                         },
@@ -248,6 +249,37 @@ class MemoryStore:
                 pass
             await session.commit()
             return memory_id
+
+    async def record_hindsight_delivery(self, memory_id: int, *, success: bool) -> None:
+        """Record the remote retention outcome independently of embedding."""
+        try:
+            async with self._session_factory() as session:
+                await session.execute(
+                    text("""
+                        UPDATE lifecycle.hindsight_sync_state
+                        SET sync_status = :status,
+                            last_synced_at = CASE
+                                WHEN :success THEN now()
+                                ELSE last_synced_at
+                            END,
+                            last_error = :error,
+                            updated_at = now()
+                        WHERE memory_id = :mid
+                    """),
+                    {
+                        "mid": memory_id,
+                        "status": "synced" if success else "failed",
+                        "success": success,
+                        "error": None if success else "Hindsight retain failed",
+                    },
+                )
+                await session.commit()
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "Could not record Hindsight delivery for memory %s",
+                memory_id,
+                exc_info=True,
+            )
 
     async def find_by_key(self, key: str) -> list[dict[str, Any]]:
         """The live memories that could be the fact *key* names (roadmap F-10).
