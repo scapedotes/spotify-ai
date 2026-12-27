@@ -6,12 +6,22 @@ Stdlib only. Exits 0 only when every probe passes.
 
 import argparse
 import json
+from pathlib import Path
 import subprocess
 import sys
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
-from typing import Callable
+from typing import Any, Callable
+
+FLEET_MANIFEST_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "fleet" / "vps-fleet.json"
+)
+
+
+def load_fleet_manifest(path: Path = FLEET_MANIFEST_PATH) -> dict[str, Any]:
+    """Load the canonical 3-VPS fleet manifest from disk."""
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @dataclass(frozen=True)
@@ -67,6 +77,10 @@ SSH_PROBES: tuple[tuple[str, str], ...] = (
         "new-vps",
         "systemctl --user is-active copilot-mobile copilot-model-bridge hermes-gateway "
         "litellm opencode-serve t3code vscode-web && systemctl is-active docker",
+    ),
+    (
+        "major-vps",
+        "systemctl is-active docker",
     ),
 )
 

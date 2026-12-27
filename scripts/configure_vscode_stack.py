@@ -41,6 +41,7 @@ DEFAULT_TEMPLATE = (
 DEFAULT_BACKUP_ROOT = "~/vscode-backups"
 
 BRIDGE = "http://127.0.0.1:4097"
+AGY_MESH_BRIDGE = "http://127.0.0.1:4099"
 
 
 def parse_env_text(text: str) -> dict[str, str]:
@@ -229,9 +230,23 @@ def build_chat_language_models(
             f"{BRIDGE}/agy/v1/chat/completions",
             [
                 ("gemini-4-neon-high", "Gemini 4 Neon High (AGY)"),
+                ("gemini-4-carbon-high", "Gemini 4 Carbon High (AGY)"),
+                ("gemini-helium-high", "Gemini Helium High (AGY)"),
                 ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen High (AGY)"),
                 ("claude-sonnet-5.5-high", "Claude Sonnet 5.5 High (AGY)"),
                 ("claude-opus-5.5-high", "Claude Opus 5.5 High (AGY)"),
+            ],
+        ),
+        _group(
+            "Antigravity Mesh Bridge (Multi-Agent Failover)",
+            f"{AGY_MESH_BRIDGE}/v1/chat/completions",
+            [
+                ("mesh/auto", "Mesh Auto (Antigravity Pro -> BYOK Failover)"),
+                ("antigravity/mesh-coordinator", "AGY Mesh Coordinator (Pro Planner)"),
+                ("antigravity/pr-autopilot", "AGY PR Autopilot (Branch + Tests + PR)"),
+                ("antigravity/ci-autofixer", "AGY CI Autofixer"),
+                ("antigravity/fleet-deployer", "AGY 3-VPS Fleet Deployer"),
+                ("mesh/deepseek-v4.1-flash", "Mesh DeepSeek v4.1 Flash (BYOK)"),
             ],
         ),
     ]
@@ -380,6 +395,7 @@ def build_mcp_config(
     servers: dict[str, Any] = {
         **existing_servers,
         "dynamic-workflow": {"type": "http", "url": "http://127.0.0.1:4098/mcp"},
+        "antigravity-mesh": {"type": "http", "url": f"{AGY_MESH_BRIDGE}/mcp"},
         "hindsight": {"type": "http", "url": "http://127.0.0.1:8888/mcp/hermes/"},
         "codegraph": _stdio("codegraph", "codegraph", ["serve", "--mcp"]),
         "token-optimizer": _stdio("token-optimizer", "token-optimizer-mcp", []),

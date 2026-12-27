@@ -1,15 +1,17 @@
-name: n8n Dual-VPS Event Bridge
+name: n8n 3-VPS Event Bridge
 
-# Forwards key GitHub repository events (PRs, issues, CI workflow_run failures,
-# master pushes, and manual dispatches) into the dual-VPS n8n Automation Hub
-# (cloudy primary -> onecom failover) on the self-hosted VPS runner.
+# Forwards key GitHub repository events (PRs, issues, slash-command comments,
+# CI workflow_run failures, master pushes, and manual dispatches) into the 3-VPS
+# n8n Automation Hub (cloudy primary -> onecom failover -> major tertiary).
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, closed]
   issues:
     types: [opened, labeled, closed]
+  issue_comment:
+    types: [created]
   workflow_run:
-    workflows: ["tests", "DeepSeek v4.1 Agentic Dynamic Workflow"]
+    workflows: ["tests", "DeepSeek v4.1 Agentic Dynamic Workflow", "Antigravity Multi-Mesh Autopilot"]
     types: [completed]
     branches: [master]
   push:
@@ -23,6 +25,7 @@ on:
         type: choice
         options:
           - github-events
+          - mesh-autopilot
           - fleet-status
           - ai-stack-health
           - vscode-dispatch
@@ -46,12 +49,25 @@ concurrency:
 
 jobs:
   dispatch-to-n8n:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure') &&
+      (github.event_name != 'issue_comment' || (
+        !contains(github.event.comment.body, '[mesh-bot]') &&
+        !endsWith(github.actor, '[bot]') &&
+        (
+          startsWith(github.event.comment.body, '/mesh') ||
+          startsWith(github.event.comment.body, '/agy') ||
+          startsWith(github.event.comment.body, '/swarm') ||
+          startsWith(github.event.comment.body, '/autoagent') ||
+          startsWith(github.event.comment.body, '/oc')
+        )
+      ))
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 5
     env:
       CLOUDY_N8N_BASE_URL: ${{ vars.CLOUDY_N8N_BASE_URL || '' }}
       REPLICA_N8N_BASE_URL: ${{ vars.REPLICA_N8N_BASE_URL || '' }}
+      MAJOR_N8N_BASE_URL: ${{ vars.MAJOR_N8N_BASE_URL || '' }}
       REPLICA_WEBHOOK_TOKEN: ${{ secrets.REPLICA_WEBHOOK_TOKEN }}
       EVENT_NAME: ${{ github.event_name }}
       EVENT_ACTION: ${{ github.event.action || '' }}
@@ -66,6 +82,7 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
       ISSUE_TITLE: ${{ github.event.issue.title || '' }}
       ISSUE_URL: ${{ github.event.issue.html_url || '' }}
+      COMMENT_BODY: ${{ github.event.comment.body || '' }}
       WF_NAME: ${{ github.event.workflow_run.name || '' }}
       WF_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
       WF_URL: ${{ github.event.workflow_run.html_url || '' }}
@@ -73,7 +90,7 @@ jobs:
       INPUT_OBJECTIVE: ${{ inputs.objective || '' }}
       INPUT_NOTIFY: ${{ inputs.notify_telegram || false }}
     steps:
-      - name: Dispatch event to n8n (cloudy primary -> onecom failover)
+      - name: Dispatch event to n8n (cloudy -> onecom -> major failover)
         run: |
           python3 - <<'PY'
           import json
@@ -94,18 +111,20 @@ jobs:
               for u in (
                   os.environ.get("CLOUDY_N8N_BASE_URL", ""),
                   os.environ.get("REPLICA_N8N_BASE_URL", ""),
+                  os.environ.get("MAJOR_N8N_BASE_URL", ""),
               )
               if u.strip()
           ]
           if not bases:
-              print("::warning::Neither CLOUDY_N8N_BASE_URL nor REPLICA_N8N_BASE_URL is configured.")
+              print("::warning::No n8n base URLs configured (CLOUDY/REPLICA/MAJOR_N8N_BASE_URL).")
               sys.exit(0)
 
-          webhook_path = (
-              os.environ.get("INPUT_WEBHOOK", "github-events").strip("/")
-              if event_name == "workflow_dispatch"
-              else "github-events"
-          )
+          if event_name == "workflow_dispatch":
+              webhook_path = os.environ.get("INPUT_WEBHOOK", "github-events").strip("/")
+          elif event_name == "issue_comment":
+              webhook_path = "mesh-autopilot"
+          else:
+              webhook_path = "github-events"
           is_get = webhook_path in {"fleet-status", "ai-stack-health"}
           token = os.environ.get("REPLICA_WEBHOOK_TOKEN", "").strip()
 
@@ -128,12 +147,13 @@ jobs:
                   "title": os.environ.get("ISSUE_TITLE", ""),
                   "url": os.environ.get("ISSUE_URL", ""),
               },
+              "comment": os.environ.get("COMMENT_BODY", "")[:2000],
               "workflow_run": {
                   "name": os.environ.get("WF_NAME", ""),
                   "conclusion": wf_conclusion,
                   "url": os.environ.get("WF_URL", ""),
               },
-              "objective": os.environ.get("INPUT_OBJECTIVE", ""),
+              "objective": os.environ.get("INPUT_OBJECTIVE", "") or os.environ.get("COMMENT_BODY", "")[:2000],
               "notify_telegram": (
                   os.environ.get("INPUT_NOTIFY", "false").lower() == "true"
                   or (event_name == "workflow_run" and wf_conclusion == "failure")

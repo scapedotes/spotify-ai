@@ -174,7 +174,7 @@
               {{ track_actions(track) }}
             </div>
             <div class="ranked-metrics">
-              <span class="ranked-plays">{{ track.plays }} plays</span>
+              <span class="ranked-plays">{{ track.plays }} play{{ "" if track.plays == 1 else "s" }}</span>
               <span class="ranked-hours">{{ track.hours }}h</span>
             </div>
           </li>

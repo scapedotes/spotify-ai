@@ -1,0 +1,17 @@
+[Unit]
+Description=SpotRecap VS Code Agent Host (GitHub.com Remote Copilot Environment)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos/my-repo
+EnvironmentFile=-%h/.config/ai/unified.env
+ExecStart=/usr/bin/env code agent host --github-environment --name spotrecap-vps --foreground
+Restart=on-failure
+RestartSec=5
+MemoryHigh=512M
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

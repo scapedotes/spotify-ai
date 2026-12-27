@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   copilot-setup-steps:
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Checkout repository
