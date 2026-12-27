@@ -25,6 +25,7 @@ about the *shape and honesty* of the answer, not about SQL.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -512,6 +513,48 @@ class TestDynamicPerTurnContract:
         response = TestClient(app).get("/api/chat/suggestions")
         assert response.status_code == 200
         assert response.json()["suggestions"]
+
+    def test_request_context_drives_hindsight_recall(self, monkeypatch) -> None:
+        queries: list[str] = []
+
+        class ContextStore:
+            async def recall_hybrid(self, session_id, query_text, top_k=4):
+                queries.append(query_text)
+                return [
+                    {
+                        "memory_text": "Road Trip is for long drives and singalongs",
+                        "memory_type": "preference",
+                    }
+                ]
+
+            async def recall_memories(self, session_id, query_text, top_k=5):
+                queries.append(query_text)
+                return []
+
+        async def fake_loader(session_id=None):
+            return _seeded_facts()
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        app = _app()
+        app.state.chat_services = SimpleNamespace(memory_store=ContextStore())
+        body = (
+            TestClient(app)
+            .get(
+                "/api/chat/suggestions",
+                params={
+                    "surface": "context",
+                    "limit": 5,
+                    "session_id": "ctx-session",
+                    "context_kind": "playlist",
+                    "context_label": "Road Trip",
+                },
+            )
+            .json()
+        )
+        assert queries, "Hindsight should be asked about the current surface context"
+        assert all("Road Trip" in query for query in queries)
+        joined = " ".join(item["text"] for item in body["insights"])
+        assert "Road Trip" in joined
 
     def test_insights_are_grounded_for_an_empty_dataset(self) -> None:
         insights = build_insights(SuggestionFacts())

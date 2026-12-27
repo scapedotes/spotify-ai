@@ -1375,6 +1375,9 @@
           "limit=8",
           "session_id=" + encodeURIComponent(sid),
         ];
+        appendContextParams(params);
+        appendLivePlayerParams(params);
+        appendExcludeParam(params);
         return fetch(base + "?" + params.join("&"), {
           headers: { Accept: "application/json" },
           cache: "no-store",
@@ -3909,7 +3912,16 @@
       }
     }
 
-    function loadSuggestions(useLlm, allowUpgrade) {
+    function appendContextParams(params) {
+      if (!state.context || !state.context.kind) return;
+      params.push("context_kind=" + encodeURIComponent(state.context.kind));
+      params.push("context_label=" + encodeURIComponent(state.context.label || ""));
+      params.push(
+        "context_reference=" + encodeURIComponent(state.context.reference || "")
+      );
+    }
+
+    function loadSuggestions(useLlm, allowUpgrade, forceRefresh) {
       if (!suggestionsEl) return Promise.resolve(null);
       // The chips belong to the welcome; a transcript with turns has no place
       // to put them.  Each activation re-asks so two opens differ (the server
@@ -3929,8 +3941,10 @@
         "limit=" + Math.max(1, Math.min(8, prefsCount)),
         "session_id=" + encodeURIComponent(state.threadId || ""),
       ];
+      appendContextParams(params);
       appendLivePlayerParams(params);
       appendExcludeParam(params);
+      if (forceRefresh) params.push("refresh=1");
       if (useLlm) params.push("llm=1");
       var url =
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
@@ -4056,7 +4070,7 @@
       return payload;
     }
 
-    function loadFollowups(force, useLlm) {
+    function loadFollowups(force, useLlm, forceRefresh) {
       if (!followupsEl || !followupChips) return Promise.resolve(null);
       if (!force && !messagesEl.querySelector(".chat-msg")) {
         followupsEl.hidden = true;
@@ -4064,10 +4078,15 @@
       }
       // A refresh requested while one is in flight (e.g. the deterministic
       // pass followed by the llm=1 upgrade) is queued, never dropped.  The
-      // LLM pass wins if both are queued.
+      // LLM pass wins if both are queued, and an explicit refresh is sticky so
+      // the queued request still bypasses the listening aggregate cache.
       if (state.followupLoading) {
-        if (!state.followupPending || useLlm) {
-          state.followupPending = { force: force, useLlm: !!useLlm };
+        if (!state.followupPending || useLlm || forceRefresh) {
+          state.followupPending = {
+            force: force,
+            useLlm: !!useLlm,
+            forceRefresh: !!forceRefresh,
+          };
         }
         return Promise.resolve(null);
       }
@@ -4085,32 +4104,10 @@
         "limit=" + depthLimit,
         "session_id=" + encodeURIComponent(state.threadId || ""),
       ];
-      if (state.context && state.context.kind) {
-        params.push("context_kind=" + encodeURIComponent(state.context.kind));
-        params.push("context_label=" + encodeURIComponent(state.context.label || ""));
-        params.push(
-          "context_reference=" + encodeURIComponent(state.context.reference || "")
-        );
-      }
-      if (window.Store && typeof window.Store.get === "function") {
-        try {
-          var livePlayer = window.Store.get("player");
-          if (livePlayer && typeof livePlayer === "object") {
-            if (livePlayer.track && livePlayer.track.name) {
-              params.push("active_track=" + encodeURIComponent(livePlayer.track.name));
-              if (livePlayer.track.artists) {
-                params.push("active_artist=" + encodeURIComponent(livePlayer.track.artists));
-              }
-            }
-            if (livePlayer.device && livePlayer.device.name) {
-              params.push("active_device=" + encodeURIComponent(livePlayer.device.name));
-            }
-          }
-        } catch (_) {
-          /* ignore storage read error */
-        }
-      }
+      appendContextParams(params);
+      appendLivePlayerParams(params);
       appendExcludeParam(params);
+      if (forceRefresh) params.push("refresh=1");
       if (useLlm) params.push("llm=1");
       var url =
         (root.getAttribute("data-chat-suggestions-url") || SUGGESTIONS_URL) +
@@ -4146,7 +4143,11 @@
             var pending = state.followupPending;
             state.followupPending = null;
             if (pending) {
-              return loadFollowups(pending.force, pending.useLlm).then(function () {
+              return loadFollowups(
+                pending.force,
+                pending.useLlm,
+                pending.forceRefresh
+              ).then(function () {
                 return result;
               });
             }
@@ -5117,7 +5118,7 @@
               : Promise.resolve(null);
           inFlight
             .then(function () {
-              return loadSuggestions(false, false);
+              return loadSuggestions(false, false, true);
             })
             .then(function () {
               // A deterministic rotation usually changes the set immediately.
@@ -5135,7 +5136,7 @@
     }
     if (followupsRefresh) {
       followupsRefresh.addEventListener("click", function () {
-        loadFollowups(true, false).then(function () {
+        loadFollowups(true, false, true).then(function () {
           return loadFollowups(true, true);
         });
       });

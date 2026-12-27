@@ -2965,7 +2965,9 @@ async def _augment_memories_with_hindsight(
     Wraps every failure (missing service, timeout, non-dict rows): the rail is
     decoration on top of the facts and must never fail or stall the endpoint.
     """
-    query_text = _clean_name(facts.last_message)
+    query_text = _clean_name(facts.last_message) or _clean_name(
+        facts.active_context_label
+    )
     if not query_text:
         return
     services = getattr(request.app.state, "chat_services", None)
@@ -3141,7 +3143,7 @@ async def chat_suggestions(
     ),
     refresh: bool = Query(
         False,
-        description="Bypass and refresh the 5-minute suggestion input cache.",
+        description="Bypass and refresh the short-lived listening aggregate cache.",
     ),
 ) -> JSONResponse:
     """The suggested prompts for a welcome screen, rotated per open.
@@ -3170,6 +3172,14 @@ async def chat_suggestions(
     else:
         try:
             facts = await load_suggestion_facts(session_id)
+            # Request-scoped surface and playback context must be attached
+            # before any memory recall so this refresh queries Hindsight for
+            # what the owner is looking at now, not the previous page.
+            facts.active_context_kind = context_kind
+            facts.active_context_label = context_label or context_reference
+            facts.active_track_name = active_track
+            facts.active_track_artist = active_artist
+            facts.active_device_name = active_device
             cs_ctx = getattr(request.app.state, "chat_services", None)
             store_ctx = (
                 getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
@@ -3212,11 +3222,6 @@ async def chat_suggestions(
                             )
                 except Exception:  # noqa: BLE001
                     pass
-            facts.active_context_kind = context_kind
-            facts.active_context_label = context_label or context_reference
-            facts.active_track_name = active_track
-            facts.active_track_artist = active_artist
-            facts.active_device_name = active_device
             if facts.plays or facts.top_artists or facts.top_tracks:
                 await _augment_memories_with_hindsight(request, facts, session_id)
             if not facts.plays and not facts.top_artists and not facts.top_tracks:

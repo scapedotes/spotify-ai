@@ -62,17 +62,25 @@ def _clean_suggestion_state():
 class TestSuggestionsCache:
     def test_conversation_context_is_fresh_on_every_request(self, monkeypatch) -> None:
         initial = _facts()
-        initial.last_message = "Explore Radiohead"
+        initial.turn_count = 2
+        initial.last_message = "Explore ambient jazz"
         updated = _facts()
-        updated.last_message = "Discover jazz piano"
+        updated.turn_count = 2
+        updated.last_message = "Discover piano nocturnes"
         loader = AsyncMock(side_effect=[initial, updated])
         monkeypatch.setattr(chat_routes, "load_suggestion_facts", loader)
         client = TestClient(_suggestions_app())
-        params = {"surface": "context", "session_id": "fresh-context"}
+        params = {"surface": "context", "limit": 8, "session_id": "fresh-context"}
 
-        assert client.get("/api/chat/suggestions", params=params).status_code == 200
-        assert client.get("/api/chat/suggestions", params=params).status_code == 200
+        first = client.get("/api/chat/suggestions", params=params)
+        second = client.get("/api/chat/suggestions", params=params)
+        assert first.status_code == 200 and second.status_code == 200
         assert loader.await_count == 2
+        first_text = " ".join(chip["query"] for chip in first.json()["suggestions"])
+        second_text = " ".join(chip["query"] for chip in second.json()["suggestions"])
+        assert "Explore ambient jazz" in first_text
+        assert "Explore ambient jazz" not in second_text
+        assert "Discover piano nocturnes" in second_text
 
     def test_second_call_reloads_context_and_still_rotates(self, monkeypatch) -> None:
         calls = 0

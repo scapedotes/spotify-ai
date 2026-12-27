@@ -186,6 +186,20 @@ class TestChatJsRenderPaths:
         assert "data-suggestions-degraded" in CHAT_JS
         assert "payload.explanation" in CHAT_JS
 
+    def test_every_suggestion_request_sends_current_context(self) -> None:
+        assert "function appendContextParams" in CHAT_JS
+        for marker in (
+            "function loadSuggestions",
+            "function loadFollowups",
+            "function loadSuggestionVariants",
+        ):
+            block = CHAT_JS.split(marker, 1)[1][:2500]
+            assert "appendContextParams(params)" in block, marker
+            assert "appendLivePlayerParams(params)" in block, marker
+            assert "appendExcludeParam(params)" in block, marker
+        assert "loadSuggestions(false, false, true)" in CHAT_JS
+        assert "loadFollowups(true, false, true)" in CHAT_JS
+
     def test_a_playlist_event_renders_a_card_and_a_toast(self) -> None:
         assert "ChatPlaylistCard" in CHAT_JS
         playlist_case = CHAT_JS.split('case "playlist"', 1)[1][:4000]
