@@ -12,10 +12,6 @@
       "url": "http://127.0.0.1:4098/mcp",
       "type": "http"
     },
-    "hindsight": {
-      "url": "http://127.0.0.1:8888/mcp/hermes/",
-      "type": "http"
-    },
     "codegraph": {
       "type": "stdio",
       "command": "codegraph",
