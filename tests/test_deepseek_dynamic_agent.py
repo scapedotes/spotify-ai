@@ -559,6 +559,7 @@ def test_dynamic_workflow_github_actions_contract() -> None:
     assert isinstance(on_block, dict)
     assert "pull_request" in on_block
     assert "issue_comment" in on_block
+    assert "pull_request_review_comment" in on_block
     assert "workflow_dispatch" in on_block
 
     job_conc = data["jobs"]["multi-agent-workflow"]["concurrency"]
