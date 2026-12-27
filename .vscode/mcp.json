@@ -12,6 +12,21 @@
       "url": "http://127.0.0.1:4098/mcp",
       "type": "http"
     },
+    "antigravity-mesh": {
+      "url": "http://127.0.0.1:4099/mcp",
+      "type": "http"
+    },
+    "hindsight": {
+      "url": "http://127.0.0.1:8888/mcp/hermes/",
+      "type": "http"
+    },
+    "n8n-mcp": {
+      "url": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/mcp-server/http",
+      "type": "http",
+      "headers": {
+        "Authorization": "Bearer ${input:n8n_mcp_token}"
+      }
+    },
     "codegraph": {
       "type": "stdio",
       "command": "codegraph",
@@ -29,5 +44,12 @@
       ]
     }
   },
-  "inputs": []
+  "inputs": [
+    {
+      "id": "n8n_mcp_token",
+      "type": "promptString",
+      "description": "n8n MCP Bearer Token",
+      "password": true
+    }
+  ]
 }

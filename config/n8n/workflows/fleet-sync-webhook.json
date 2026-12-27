@@ -1,0 +1,145 @@
+{
+  "name": "3-VPS Fleet & VS Code Stack Sync Webhook (Additive Safe)",
+  "nodes": [
+    {
+      "id": "sync-wh",
+      "name": "Fleet Sync Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "cloudy-fleet-sync",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fleet-sync",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "sync-auth",
+      "name": "Validate Token & Build Sync Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst headers = item.headers || {};\nconst got = String(headers['x-replica-token'] || headers['X-Replica-Token'] || '').trim();\nconst expected = '__REPLICA_WEBHOOK_TOKEN__';\nif (!expected || expected.startsWith('__') || got !== expected) {\n  return [{ json: { authorized: false, status: 401, error: 'Unauthorized: invalid X-Replica-Token' } }];\n}\nconst body = item.body || {};\nconst target = String(body.target || 'all');\nconst ref = String(body.ref || 'master');\nconst sha = String(body.sha || '').slice(0, 12);\nconst dryRun = Boolean(body.dry_run);\nconst commands = [\n  'git fetch origin && git checkout master && git pull --ff-only origin master',\n  'uv run python scripts/sync_mcp_configs.py --check',\n  'uv run python scripts/configure_vscode_stack.py --no-ollama --skip-backup',\n  'mkdir -p ~/.gemini/config/plugins ~/.gemini/config/agents && cp -r .agents/plugins/spotrecap-mesh ~/.gemini/config/plugins/ && cp .agents/agents/*.md ~/.gemini/config/agents/'\n];\nreturn [{\n  json: {\n    authorized: true,\n    host: '__N8N_HOST_LABEL__',\n    target,\n    ref,\n    sha,\n    dry_run: dryRun,\n    protected_workloads: ['nextcloud-aio', 'nextcloud-33', 'mariadb', 'redis', 'dokploy'],\n    commands,\n    dispatch_payload: {\n      model: 'antigravity/fleet-deployer',\n      temperature: 0.1,\n      messages: [\n        {\n          role: 'user',\n          content: `Verify and summarize 3-VPS additive config sync (target=${target}, ref=${ref}, sha=${sha}, dry_run=${dryRun}). Never touch major-vps Nextcloud AIO, MariaDB, Redis, or Dokploy.`\n        }\n      ]\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "sync-if",
+      "name": "Is Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "sync-auth-ok",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "sync-unauth",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 480],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "sync-bridge",
+      "name": "Notify Antigravity Mesh Bridge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 220],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4099/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.dispatch_payload) }}",
+        "options": {
+          "timeout": 25000
+        }
+      }
+    },
+    {
+      "id": "sync-format",
+      "name": "Format Fleet Sync Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 220],
+      "parameters": {
+        "jsCode": "const meta = $('Validate Token & Build Sync Plan').first().json;\nconst bridge = $input.first().json || {};\nconst reply = bridge.choices && bridge.choices[0] && bridge.choices[0].message && bridge.choices[0].message.content;\nreturn [{\n  json: {\n    ok: true,\n    host: meta.host,\n    target: meta.target,\n    ref: meta.ref,\n    sha: meta.sha,\n    dry_run: meta.dry_run,\n    protected_workloads: meta.protected_workloads,\n    commands: meta.commands,\n    bridge_ack: reply || 'Sync plan queued (Antigravity Mesh Bridge offline or busy).',\n    timestamp: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "sync-ok",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1400, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Fleet Sync Webhook": {
+      "main": [[{ "node": "Validate Token & Build Sync Plan", "type": "main", "index": 0 }]]
+    },
+    "Validate Token & Build Sync Plan": {
+      "main": [[{ "node": "Is Authorized?", "type": "main", "index": 0 }]]
+    },
+    "Is Authorized?": {
+      "main": [
+        [{ "node": "Notify Antigravity Mesh Bridge", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Notify Antigravity Mesh Bridge": {
+      "main": [[{ "node": "Format Fleet Sync Response", "type": "main", "index": 0 }]]
+    },
+    "Format Fleet Sync Response": {
+      "main": [[{ "node": "Respond 200", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

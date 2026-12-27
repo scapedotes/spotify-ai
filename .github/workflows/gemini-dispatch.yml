@@ -30,7 +30,7 @@ jobs:
   debugger:
     if: |-
       ${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: 'read'
     steps:
@@ -64,7 +64,7 @@ jobs:
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association)
         )
       )
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: 'read'
       issues: 'write'
@@ -199,7 +199,7 @@ jobs:
       - 'plan-execute'
     if: |-
       ${{ github.actor != 'dependabot[bot]' && always() && !cancelled() && (failure() || needs.dispatch.outputs.command == 'fallthrough') }}
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: 'read'
       issues: 'write'

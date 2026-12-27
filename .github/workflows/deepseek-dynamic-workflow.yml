@@ -91,7 +91,7 @@ jobs:
               || contains(github.event.comment.body, '/debate')
               || contains(github.event.comment.body, '/triage-ci')
               || contains(github.event.comment.body, '/auto')))
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -147,7 +147,7 @@ jobs:
     concurrency:
       group: deepseek-dynamic-workflow-target-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -374,7 +374,7 @@ jobs:
     concurrency:
       group: deepseek-dynamic-workflow-code-${{ github.event.issue.number || inputs.pr_number || github.run_id }}
       cancel-in-progress: false
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 25
     permissions:
       contents: write

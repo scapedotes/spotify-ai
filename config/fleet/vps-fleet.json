@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26",
+  "repository": "spotrecaps/spotify-ai",
+  "failover_order": ["cloudy", "onecom-vps", "major-vps"],
+  "mesh_ports": {
+    "copilot_model_bridge": 4097,
+    "dynamic_workflow_mcp": 4098,
+    "antigravity_mesh_bridge": 4099,
+    "litellm": 8000,
+    "copilot_mobile": 8099,
+    "vscode_web_tailnet": 8458,
+    "hindsight": 8888,
+    "router9": 20128
+  },
+  "model_routing": {
+    "primary_interactive": "antigravity-pro",
+    "planner_models": ["gemini-4-neon", "gemini-4-carbon"],
+    "executor_models": ["gemini-helium", "deepseek-v4.1-flash"],
+    "byok_failover_chain": [
+      "antigravity-pro/gemini-helium",
+      "copilot-model-bridge/hermes-auto",
+      "opencode-go/deepseek-v4.1-flash",
+      "azure-foundry/gpt-5.4-mini",
+      "litellm/default",
+      "9router/auto"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "cloudy",
+      "ssh_alias": "new-vps",
+      "hostname": "cloudy",
+      "role": "primary-automation-control-plane",
+      "public_ip": "164.37.124.45",
+      "tailscale_ip": "100.74.24.115",
+      "tailscale_dns": "cloudy.tailb9956.ts.net",
+      "github_runner": {
+        "name": "cloudy-vps",
+        "labels": ["self-hosted", "Linux", "X64", "vps-runner", "cloudy"]
+      },
+      "sync_policy": "full_ai_mesh_sync",
+      "protected_workloads": [],
+      "endpoints": {
+        "n8n_base": "https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io",
+        "vscode_web": "https://cloudy.tailb9956.ts.net:8458/",
+        "copilot_mobile": "https://cloudy.tailb9956.ts.net:8452/"
+      },
+      "systemd_user_units": [
+        "copilot-mobile",
+        "copilot-model-bridge",
+        "hermes-gateway",
+        "litellm",
+        "opencode-serve",
+        "t3code",
+        "vscode-web"
+      ],
+      "capabilities": [
+        "n8n-primary",
+        "n8n-mcp",
+        "dokploy",
+        "traefik",
+        "litellm",
+        "9router",
+        "copilot-model-bridge",
+        "dynamic-workflow-mcp",
+        "antigravity-mesh-bridge",
+        "hindsight",
+        "opencode",
+        "t3code",
+        "antigravity-cli",
+        "vscode-web",
+        "copilot-mobile",
+        "github-runner"
+      ]
+    },
+    {
+      "id": "onecom-vps",
+      "ssh_alias": "onecom-vps",
+      "hostname": "cloud-server-10763069",
+      "role": "public-edge-and-warm-failover",
+      "public_ip": "164.37.124.101",
+      "tailscale_ip": "100.79.12.88",
+      "tailscale_dns": null,
+      "github_runner": {
+        "name": "onecom-vps",
+        "labels": ["self-hosted", "Linux", "X64", "vps-runner"]
+      },
+      "sync_policy": "full_ai_mesh_sync",
+      "protected_workloads": ["spotrecap-public-traefik"],
+      "endpoints": {
+        "n8n_base": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io",
+        "vscode_web": "https://vscode.domenode.cloud/",
+        "app_public": "https://spotrecap.com/"
+      },
+      "systemd_user_units": [
+        "spotify-ai",
+        "vscode-web",
+        "copilot-model-bridge"
+      ],
+      "capabilities": [
+        "public-traefik",
+        "n8n-replica",
+        "copilot-model-bridge",
+        "dynamic-workflow-mcp",
+        "hindsight",
+        "vscode-web",
+        "github-runner"
+      ]
+    },
+    {
+      "id": "major-vps",
+      "ssh_alias": "major-vps",
+      "hostname": "cloud-server-10774129",
+      "role": "stable-fleet-base-and-tertiary-failover",
+      "public_ip": "164.37.120.230",
+      "tailscale_ip": "100.77.6.39",
+      "tailscale_dns": "major-vps.tailb9956.ts.net",
+      "github_runner": null,
+      "sync_policy": "additive_ai_config_only",
+      "protected_workloads": [
+        "nextcloud-aio",
+        "nextcloud-33",
+        "mariadb",
+        "redis",
+        "dokploy"
+      ],
+      "endpoints": {
+        "n8n_base": null,
+        "code_server": "https://major-vps.tailb9956.ts.net/"
+      },
+      "systemd_user_units": [],
+      "capabilities": [
+        "dokploy",
+        "traefik",
+        "nextcloud-aio-protected",
+        "hermes",
+        "code-server",
+        "n8n-standalone"
+      ]
+    }
+  ]
+}

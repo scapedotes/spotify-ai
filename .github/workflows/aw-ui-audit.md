@@ -19,8 +19,8 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
-runs-on: [self-hosted, docker]
-runs-on-slim: [self-hosted, docker]
+runs-on: ubuntu-latest
+runs-on-slim: ubuntu-latest
 engine:
   id: opencode
   env:

@@ -27,7 +27,7 @@
       {{ session.started_at[11:16] }} – {{ session.ended_at[11:16] }}
       <span class="ui-text-muted">UTC</span>
       <span class="ui-badge" data-session-minutes>{{ session.minutes }} min</span>
-      <span class="ui-badge" data-session-plays>{{ session.plays }} plays</span>
+      <span class="ui-badge" data-session-plays>{{ session.plays }} play{{ "" if session.plays == 1 else "s" }}</span>
       {% if session.distinct_tracks != session.plays %}
       <span class="ui-badge" data-session-distinct>{{ session.distinct_tracks }} distinct tracks</span>
       {% endif %}

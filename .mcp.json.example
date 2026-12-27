@@ -1,8 +1,49 @@
 {
   "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/"
+    },
+    "dynamic-workflow": {
+      "type": "http",
+      "url": "http://127.0.0.1:4098/mcp"
+    },
+    "antigravity-mesh": {
+      "type": "http",
+      "url": "http://127.0.0.1:4099/mcp"
+    },
+    "hindsight": {
+      "type": "http",
+      "url": "http://127.0.0.1:8888/mcp/hermes/"
+    },
+    "n8n-mcp": {
+      "type": "http",
+      "url": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/mcp-server/http",
+      "headers": {
+        "Authorization": "Bearer ${N8N_MCP_TOKEN}"
+      }
+    },
+    "codegraph": {
+      "command": "codegraph",
+      "args": [
+        "serve",
+        "--mcp"
+      ]
+    },
+    "copilot-studio-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@microsoft/copilot-studio-mcp@latest"
+      ]
+    },
     "task-master-ai": {
       "command": "npx",
-      "args": ["-y", "--package=task-master-ai", "task-master-ai"],
+      "args": [
+        "-y",
+        "--package=task-master-ai",
+        "task-master-ai"
+      ],
       "env": {
         "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
         "PERPLEXITY_API_KEY": "${PERPLEXITY_API_KEY}",
@@ -15,7 +56,10 @@
     },
     "appwrite-api": {
       "command": "npx",
-      "args": ["-y", "appwrite-mcp-server"],
+      "args": [
+        "-y",
+        "appwrite-mcp-server"
+      ],
       "env": {
         "APPWRITE_ENDPOINT": "${APPWRITE_ENDPOINT}",
         "APPWRITE_PROJECT_ID": "${APPWRITE_PROJECT_ID}",
@@ -24,23 +68,10 @@
     },
     "appwrite-docs": {
       "command": "npx",
-      "args": ["-y", "@upstash/context7-mcp"]
-    },
-    "dynamic-workflow": {
-      "type": "http",
-      "url": "http://127.0.0.1:4098/mcp"
-    },
-    "hindsight": {
-      "type": "http",
-      "url": "http://127.0.0.1:8888/mcp/hermes/"
-    },
-    "copilot-studio-mcp": {
-      "command": "npx",
-      "args": ["-y", "@microsoft/copilot-studio-mcp@latest"]
-    },
-    "github": {
-      "type": "http",
-      "url": "https://api.githubcopilot.com/mcp/"
+      "args": [
+        "-y",
+        "@upstash/context7-mcp"
+      ]
     }
   }
 }

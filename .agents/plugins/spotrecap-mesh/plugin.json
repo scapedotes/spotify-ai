@@ -1,0 +1,11 @@
+{
+  "name": "spotrecap-mesh",
+  "author": {
+    "name": "spotrecaps",
+    "url": "https://github.com/spotrecaps"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spotrecaps/spotify-ai"
+  }
+}

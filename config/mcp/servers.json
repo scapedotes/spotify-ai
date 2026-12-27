@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "description": "Canonical secret-free MCP server catalog for VS Code Copilot, OpenCode/Claude/Codex, and Google Antigravity.",
+  "servers": {
+    "ado-remote-mcp": {
+      "transport": "streamable_http",
+      "url": "https://mcp.dev.azure.com/{organization}",
+      "targets": ["vscode"]
+    },
+    "github": {
+      "transport": "streamable_http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "dynamic-workflow": {
+      "transport": "streamable_http",
+      "url": "http://127.0.0.1:4098/mcp",
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "antigravity-mesh": {
+      "transport": "streamable_http",
+      "url": "http://127.0.0.1:4099/mcp",
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "hindsight": {
+      "transport": "streamable_http",
+      "url": "http://127.0.0.1:8888/mcp/hermes/",
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "n8n-mcp": {
+      "transport": "streamable_http",
+      "url": "https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io/mcp-server/http",
+      "headers": {
+        "Authorization": "Bearer ${N8N_MCP_TOKEN}"
+      },
+      "variables": [
+        {
+          "name": "N8N_MCP_TOKEN",
+          "title": "n8n MCP Bearer Token",
+          "description": "JWT Bearer token for the onecom-vps n8n Streamable HTTP MCP server (/mcp-server/http)."
+        }
+      ],
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "codegraph": {
+      "transport": "stdio",
+      "command": "codegraph",
+      "args": ["serve", "--mcp"],
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "copilot-studio-mcp": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@microsoft/copilot-studio-mcp@latest"],
+      "targets": ["vscode", "mcp_example", "antigravity"]
+    },
+    "task-master-ai": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "--package=task-master-ai", "task-master-ai"],
+      "env": {
+        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
+        "PERPLEXITY_API_KEY": "${PERPLEXITY_API_KEY}",
+        "MODEL": "${TASK_MASTER_MODEL}",
+        "PERPLEXITY_MODEL": "${PERPLEXITY_MODEL}",
+        "MAX_TOKENS": "${TASK_MASTER_MAX_TOKENS}",
+        "TEMPERATURE": "${TASK_MASTER_TEMPERATURE}",
+        "DEBUG": "false"
+      },
+      "targets": ["mcp_example"]
+    },
+    "appwrite-api": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "appwrite-mcp-server"],
+      "env": {
+        "APPWRITE_ENDPOINT": "${APPWRITE_ENDPOINT}",
+        "APPWRITE_PROJECT_ID": "${APPWRITE_PROJECT_ID}",
+        "APPWRITE_API_KEY": "${APPWRITE_API_KEY}"
+      },
+      "targets": ["mcp_example"]
+    },
+    "appwrite-docs": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "targets": ["mcp_example"]
+    }
+  }
+}

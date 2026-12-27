@@ -19,7 +19,7 @@ defaults:
 jobs:
   plan-execute:
     timeout-minutes: 30
-    runs-on: ${{ vars.RUNNER_LABEL || 'vps-runner' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: 'write'
       id-token: 'write'
