@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from spotify_ai.ai import runtime_llm
 from spotify_ai.ai.client import LLMClient
+from spotify_ai.ai.rail_circuit import global_rail_circuit
 from spotify_ai.api.session import (
     is_request_authenticated,
     redact_internal_url,
@@ -949,7 +950,22 @@ async def _compute_health_payload(
                 probe = dict(probe)
                 probe["detail"] = "no Vertex credentials or project configured"
         row.update(probe)
-        _record_latency(str(row["provider"]), probe.get("latency_ms"))
+        provider_key = str(row["provider"])
+        _record_latency(provider_key, probe.get("latency_ms"))
+        if probe.get("ok"):
+            global_rail_circuit.record_success(provider_key)
+        elif probe.get("http_status") in (401, 403) or (
+            probe.get("detail") == "no Vertex credentials or project configured"
+        ):
+            global_rail_circuit.record_failure(
+                provider_key,
+                str(probe.get("detail") or f"HTTP {probe.get('http_status')}"),
+                status_code=probe.get("http_status"),
+            )
+        rem_s = global_rail_circuit.cooldown_remaining(provider_key)
+        row["circuit_open"] = rem_s > 0.0
+        row["cooldown_remaining_s"] = rem_s
+        row["skip_reason"] = global_rail_circuit.skip_reason(provider_key)
 
     payload = {
         "checked_at": datetime.now(UTC).isoformat(),

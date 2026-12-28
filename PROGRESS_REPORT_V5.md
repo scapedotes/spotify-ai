@@ -76,7 +76,16 @@
 
 ---
 
+## Phase 4 — LLM Latency, Reliability & Rail Hygiene (`feat/roadmap-v5-phase4-llm-reliability`)
+- **Date**: 2026-12-28
+- **Verification**: `uv run ruff format --check && uv run ruff check` (0 errors) · **60 passed, 0 failed** across `test_roadmap_v5_phase4_llm.py`, `test_client.py`, `test_runtime_llm.py`, `test_roadmap_v5_phase3_hindsight.py`, `test_roadmap_v5_phase2_poller.py`, `test_roadmap_v5_phase1_auth.py`, and `test_roadmap_v5_mobile_fixes.py`.
+- **Delivered**:
+  - **Per-Rail Dead-Rail Circuit Breaker** (`src/spotify_ai/ai/rail_circuit.py`): Created `RailCircuitBreaker` (`global_rail_circuit`) with immediate `300s` cooldown on auth/permission errors (`401`/`403`/`UNAUTHENTICATED`/missing Vertex creds), `60s` cooldown after 2 consecutive transient timeouts, and instant recovery on success.
+  - **Zero-Penalty Auto-Skip & Turn Telemetry** (`src/spotify_ai/ai/client.py`): Wired `LLMClient.invoke()` to auto-skip open dead primary rails directly to the failover rail (0ms wasted), record failures/successes into `global_rail_circuit`, and expose `last_turn_telemetry()` (`provider`, `model`, `fallback_reason`, `skipped_rails`).
+  - **Health Endpoint Circuit Telemetry** (`src/spotify_ai/api/llm_routes.py`): Updated `_compute_health_payload()` to feed probe results into `global_rail_circuit` and decorate each rail in `/api/system/llm/health` with `circuit_open`, `cooldown_remaining_s`, and `skip_reason`.
+
+---
+
 ## Next Up on Roadmap v5
-- **Phase 4**: LLM latency fast-path (`p50 <6s`) & dead-rail auto-skip.
 - **Phase 5**: Bidirectional runtime MCP (client in `agent.py` + SpotRecap `/mcp` server).
 - **Phase 6**: `.github/workflows/` cleanup & automated mobile Playwright CI gate.

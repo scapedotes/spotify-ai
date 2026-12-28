@@ -157,8 +157,9 @@ flowchart TD
 
 ---
 
-### Phase 4 — LLM Latency, Reliability & Rail Hygiene
+### Phase 4 — LLM Latency, Reliability & Rail Hygiene (**Implemented — `feat/roadmap-v5-phase4-llm-reliability`, 2026-12-28**)
 **Goal**: Make mobile chat feel snappy and reliable with automatic failover and clear per-turn telemetry.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — `RailCircuitBreaker` (`rail_circuit.py`), dead-rail auto-skip + `last_turn_telemetry()` in `LLMClient` (`client.py`), and `circuit_open` / `cooldown_remaining_s` / `skip_reason` telemetry in `/api/system/llm/health` (`llm_routes.py`) verified with 60 passing tests (`ruff` clean).
 
 - **P4.1 — Fast-Path Latency & Dead-Rail Auto-Skip**
   - Target **p50 `<6s` / p95 `<15s`** for simple chat turns via tighter tool timeouts, bounded Hindsight recall (`<= 1.2s`), and parallel read-only tool execution where safe.

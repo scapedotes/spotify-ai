@@ -30,6 +30,7 @@ from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.abstract.openai_compat import OpenAICompatibleClient
 from spotify_ai.ai.abstract.service import UniversalLLMService
 from spotify_ai.ai.chat_usage import clear_usage, record_provider_usage
+from spotify_ai.ai.rail_circuit import global_rail_circuit
 from spotify_ai.analytics.telemetry import global_telemetry
 from spotify_ai.ai import runtime_llm
 from spotify_ai.config.settings import Settings
@@ -84,6 +85,17 @@ class LLMClient:
         self._active_provider: str = ""  # populated during invoke for transparency
         self._active_model: str = ""
         self._last_usage: dict[str, Any] | None = None
+        self._last_fallback_reason: str | None = None
+        self._skipped_rails: list[str] = []
+
+    def last_turn_telemetry(self) -> dict[str, Any]:
+        """Compact per-turn provider, fallback, and dead-rail skip telemetry (P4.2)."""
+        return {
+            "provider": self._active_provider,
+            "model": self._active_model,
+            "fallback_reason": self._last_fallback_reason,
+            "skipped_rails": list(self._skipped_rails),
+        }
 
     # ── Internal: rail resolution ───────────────────────────────────────────
 
@@ -471,6 +483,24 @@ class LLMClient:
             )
 
         # Universal provider (google_genai, google_vertexai, openai_compatible, …)
+        self._last_fallback_reason = None
+        self._skipped_rails = []
+        if (
+            self.rail == "chat"
+            and self.settings.has_fallback_rail()
+            and global_rail_circuit.is_open(provider)
+        ):
+            self._skipped_rails.append(provider)
+            self._last_fallback_reason = f"skipped_dead_rail:{provider}"
+            logger.info(
+                "Auto-skipping open dead rail %s (%s) — routing directly to failover.",
+                provider,
+                global_rail_circuit.skip_reason(provider) or "cooldown",
+            )
+            return await self._invoke_fallback_rail(
+                system_prompt, messages, max_tokens, **kwargs
+            )
+
         self._active_provider = provider
         llm_config = self._rail_config
         self._active_model = llm_config.get(
@@ -485,7 +515,9 @@ class LLMClient:
                 system_prompt, messages, max_tokens, **kwargs
             )
         except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
+            global_rail_circuit.record_failure(provider, exc)
             if self.rail == "chat" and self.settings.has_fallback_rail():
+                self._last_fallback_reason = f"{type(exc).__name__}:{provider}"
                 logger.warning(
                     "Primary chat rail %s failed (%s: %s) — using failover rail.",
                     self._active_provider,
@@ -496,6 +528,7 @@ class LLMClient:
                     system_prompt, messages, max_tokens, **kwargs
                 )
             raise
+        global_rail_circuit.record_success(provider)
         latency_ms = (time.monotonic() - t0) * 1000
         provider_usage = self._record_usage(
             getattr(getattr(svc, "client", None), "last_usage", None),
