@@ -179,7 +179,11 @@ jobs:
           set -euo pipefail
           git config user.name "spotrecap-mesh-bot"
           git config user.email "bot@spotrecap.onmicrosoft.com"
-          git checkout -B "${{ steps.resolve.outputs.branch }}" origin/master
+          BASE_REF="HEAD"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.event.pull_request.head.ref }}"
+          fi
+          git checkout -B "${{ steps.resolve.outputs.branch }}" "$BASE_REF"
 
       - name: Run Antigravity Pro + BYOK mesh worker
         id: run_mesh
