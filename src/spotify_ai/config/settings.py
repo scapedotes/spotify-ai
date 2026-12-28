@@ -302,6 +302,11 @@ class Settings(BaseSettings):
     # empty string to disable external Hindsight and run Postgres-only recall.
     hindsight_url: str = "http://127.0.0.1:8888"
     hindsight_bank: str = "spotify-ai"
+    # Hindsight reranks and calls an extraction LLM, so a healthy recall takes
+    # ~2-4s; racing it against the 50ms Postgres lane meant it was cancelled
+    # every time.  Give the daemon this long before taking the Postgres fallback.
+    hindsight_recall_wait_seconds: float = 6.0
+    hindsight_recall_query_max_chars: int = 1600
 
     # ── Runtime settings (per-request model selection) ──────────────────────
     # JSON file where the UI persists the provider/model/key chosen at runtime.
@@ -990,6 +995,8 @@ DOTENV_OVERRIDE_KEYS: tuple[str, ...] = (
     "LLM_BACKGROUND_API_KEY",
     "HINDSIGHT_URL",
     "HINDSIGHT_BANK",
+    "HINDSIGHT_RECALL_WAIT_SECONDS",
+    "HINDSIGHT_RECALL_QUERY_MAX_CHARS",
     # Provider keys/endpoints shared with the Hermes agent environment.
     "OPENCODE_GO_API_KEY",
     "OPENCODE_API_KEY",

@@ -62,6 +62,8 @@ def build_memory_store(
         local_store,
         url=url,
         bank=settings.hindsight_bank or "spotify-ai",
+        recall_wait_timeout=settings.hindsight_recall_wait_seconds,
+        max_query_chars=settings.hindsight_recall_query_max_chars,
     )
 
 

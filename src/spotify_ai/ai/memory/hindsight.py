@@ -117,6 +117,8 @@ class HindsightMemoryStore:
         bank: str = "spotify-ai",
         timeout: float = 5.0,
         recall_timeout: float = 8.0,
+        recall_wait_timeout: float = 6.0,
+        max_query_chars: int = 1600,
         mirror_timeout: float = 120.0,
         inline_mirror: bool = False,
         client: httpx.AsyncClient | None = None,
@@ -128,8 +130,11 @@ class HindsightMemoryStore:
         # Recall is allowed to take longer than a write: Hindsight reranks and
         # its extraction LLM can be slow, and a recall that gives up too early
         # silently falls back to Postgres, which mutes the whole point of
-        # answering from Hindsight.
+        # answering from Hindsight.  The hybrid race therefore waits this long
+        # for Hindsight while the Postgres lane sits ready as a fallback.
         self._recall_timeout = recall_timeout
+        self._recall_wait_timeout = max(0.05, float(recall_wait_timeout))
+        self._max_query_chars = max(64, int(max_query_chars))
         # The mirror is off the critical path, so it can afford to wait for a
         # slow extraction. `inline_mirror` exists for tests (and for a caller
         # that needs the mirror to have completed before returning).
@@ -430,7 +435,8 @@ class HindsightMemoryStore:
         # Start a fresh request-local telemetry box at entry so a slow/cancelled
         # lane or concurrent request can never leave a stale source or reason.
         self._begin_recall_telemetry()
-        cache_key = (self._bank, session_id, query_text, int(top_k))
+        query_key = self._query_for_hindsight(query_text)
+        cache_key = (self._bank, session_id, query_key, int(top_k))
         now = time.monotonic()
         cached = self._recall_cache.get(cache_key)
         if cached is not None and now - cached[0] < 60.0:
@@ -445,7 +451,7 @@ class HindsightMemoryStore:
                 return filtered
             self.last_recall_source = "postgres_fallback"
             self.last_fallback_reason = "cached_hindsight_session_mismatch"
-        h_task = asyncio.create_task(self._recall(query_text, top_k))
+        h_task = asyncio.create_task(self._recall(query_key, top_k))
 
         async def _delayed_local() -> list[dict[str, Any]]:
             await asyncio.sleep(0.05)
@@ -484,39 +490,31 @@ class HindsightMemoryStore:
             return rows
 
         try:
-            done, _ = await asyncio.wait(
-                {h_task, l_task}, timeout=1.5, return_when=asyncio.FIRST_COMPLETED
-            )
-            if h_task in done:
-                try:
-                    rows = h_task.result()
-                except Exception:
-                    rows = []
-                if rows:
-                    return _remember_hindsight(rows)
-            if l_task in done:
-                try:
-                    local_rows = l_task.result()
-                except Exception:
-                    local_rows = []
-                if local_rows:
-                    return _remember_local(local_rows)
-            if not h_task.done():
-                try:
-                    rows = await asyncio.wait_for(asyncio.shield(h_task), 0.5)
-                except Exception:
-                    rows = []
-                if rows:
-                    return _remember_hindsight(rows)
+            # Prefer Hindsight while it has time to answer; Postgres runs in
+            # parallel and only wins if Hindsight errors, returns nothing, or
+            # exceeds the wait budget.
+            h_rows: list[dict[str, Any]] = []
+            try:
+                h_rows = await asyncio.wait_for(
+                    asyncio.shield(h_task), timeout=self._recall_wait_timeout
+                )
+            except Exception:  # noqa: BLE001 — _recall already records its reason
+                h_rows = []
+            if h_rows:
+                filtered = _remember_hindsight(h_rows)
+                if filtered:
+                    return filtered
+
             if not l_task.done():
                 try:
-                    local_rows = await asyncio.wait_for(asyncio.shield(l_task), 0.5)
+                    await asyncio.wait_for(
+                        asyncio.shield(l_task), timeout=self._recall_wait_timeout
+                    )
                 except Exception as exc:  # noqa: BLE001 — local lane may fail too
                     self.last_fallback_reason = self.last_fallback_reason or (
                         f"{type(exc).__name__}: {exc}"
                     )
-                    local_rows = []
-                return _remember_local(local_rows)
+                    return _remember_local([])
             try:
                 local_rows = l_task.result()
             except Exception as exc:  # noqa: BLE001
@@ -584,12 +582,22 @@ class HindsightMemoryStore:
         self.last_fallback_reason = None
         return await self._local.recall_all(session_id, top_k, threshold)
 
+    def _query_for_hindsight(self, query_text: str) -> str:
+        """Collapse whitespace and cap the query before sending it.
+
+        Hindsight truncates oversized recall queries (default 500 tokens) and
+        still pays to parse them; assistant replies or LLM reasoning passed as
+        a query can be thousands of tokens.  1600 characters keeps the request
+        under the default cap without wasting daemon work.
+        """
+        return " ".join(str(query_text or "").split())[: self._max_query_chars]
+
     async def _recall(self, query_text: str, top_k: int) -> list[dict[str, Any]]:
         """Ask Hindsight; return [] (never raise) so callers can fall back."""
         try:
             payload = await self._post(
                 f"/v1/default/banks/{self._bank}/memories/recall",
-                {"query": query_text},
+                {"query": self._query_for_hindsight(query_text)},
                 timeout=self._recall_timeout,
             )
         except Exception as exc:  # noqa: BLE001 - fallback lives in the callers

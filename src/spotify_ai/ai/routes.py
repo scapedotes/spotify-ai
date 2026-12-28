@@ -101,6 +101,12 @@ from spotify_ai.services import prompt_feedback
 
 logger = logging.getLogger(__name__)
 
+#: Outer budget for memory recall in chat/suggestions.  Hindsight reranks and
+#: calls an LLM (healthy recall ~2-4s), so a 1-2s outer timeout cancels it
+#: before it can answer and silently forces the Postgres fallback.
+_HINDSIGHT_RECALL_BUDGET_S = 10.0
+_SUGGESTION_RECALL_QUERY_MAX_CHARS = 300
+
 # ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
@@ -649,11 +655,12 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                                 use_local=use_local_memory,
                                 use_hindsight=use_hindsight_memory,
                             ),
-                            timeout=2.0,
+                            timeout=_HINDSIGHT_RECALL_BUDGET_S,
                         )
                     except TimeoutError:
                         logger.warning(
-                            "Memory recall exceeded 2.0s budget for session=%s; continuing without prefix",
+                            "Memory recall exceeded %.1fs budget for session=%s; continuing without prefix",
+                            _HINDSIGHT_RECALL_BUDGET_S,
                             body.session_id,
                         )
                         memory_prefix = []
@@ -3205,6 +3212,22 @@ async def load_suggestion_facts(session_id: str | None = None) -> SuggestionFact
     return facts
 
 
+def _suggestion_recall_query(facts: SuggestionFacts) -> str:
+    """A short user-authored recall query for suggestion grounding.
+
+    ``facts.last_message`` is the newest message of either role, so on a fresh
+    poll it can be a long assistant reply (markdown, track lists, thousands of
+    tokens).  Prefer the last user message and cap the length so Hindsight does
+    not receive assistant output as its search query.
+    """
+    for message in reversed(facts.recent_messages or []):
+        if message.get("role") == "user":
+            text_value = _clean_name(message.get("content"))
+            if text_value:
+                return text_value[:_SUGGESTION_RECALL_QUERY_MAX_CHARS]
+    return _clean_name(facts.last_message)[:_SUGGESTION_RECALL_QUERY_MAX_CHARS]
+
+
 async def _augment_memories_with_hindsight(
     request: Request,
     facts: SuggestionFacts,
@@ -3215,7 +3238,7 @@ async def _augment_memories_with_hindsight(
     Wraps every failure (missing service, timeout, non-dict rows): the rail is
     decoration on top of the facts and must never fail or stall the endpoint.
     """
-    query_text = _clean_name(facts.last_message)
+    query_text = _suggestion_recall_query(facts)
     if not query_text:
         return
     services = getattr(request.app.state, "chat_services", None)
@@ -3226,7 +3249,7 @@ async def _augment_memories_with_hindsight(
     try:
         rows = await asyncio.wait_for(
             recall(session_id or "default", query_text, top_k=3),
-            timeout=1.5,
+            timeout=_HINDSIGHT_RECALL_BUDGET_S,
         )
     except Exception:  # noqa: BLE001 — Hindsight is best-effort grounding
         return
@@ -3480,21 +3503,23 @@ async def chat_suggestions(
                 if store_ctx is not None
                 else None
             )
+            hindsight_recall_used = False
             if callable(recall_ctx):
                 try:
                     recall_query = (
-                        f"{facts.last_message or ''} {(last_assistant or '')[:180]}".strip()
+                        f"{_suggestion_recall_query(facts)} {(last_assistant or '')[:120]}".strip()
                         or facts.active_context_label
                         or "recent music taste and listening patterns"
-                    )[:300]
+                    )[:_SUGGESTION_RECALL_QUERY_MAX_CHARS]
                     h_rows = await asyncio.wait_for(
                         recall_ctx(
                             session_id=session_id or "default",
                             query_text=recall_query,
                             top_k=5,
                         ),
-                        timeout=1.2,
+                        timeout=_HINDSIGHT_RECALL_BUDGET_S,
                     )
+                    hindsight_recall_used = True
                     seen_h = {str(m.get("text", "")).strip() for m in facts.memories}
                     for h_row in h_rows or []:
                         h_text = str(
@@ -3519,7 +3544,9 @@ async def chat_suggestions(
             facts.active_track_name = active_track
             facts.active_track_artist = active_artist
             facts.active_device_name = active_device
-            if facts.plays or facts.top_artists or facts.top_tracks:
+            if (
+                facts.plays or facts.top_artists or facts.top_tracks
+            ) and not hindsight_recall_used:
                 await _augment_memories_with_hindsight(request, facts, session_id)
             if not facts.plays and not facts.top_artists and not facts.top_tracks:
                 degraded = True

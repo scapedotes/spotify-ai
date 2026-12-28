@@ -215,10 +215,14 @@ class TestRecall:
 
     def test_local_lane_winning_does_not_leave_stale_reason(self):
         local = _local_store()
-        store = HindsightMemoryStore(local, url="http://hindsight.test")
+        store = HindsightMemoryStore(
+            local,
+            url="http://hindsight.test",
+            recall_wait_timeout=0.05,
+        )
 
         async def slow_hindsight(query_text: str, top_k: int):
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(0.3)
             return [{"id": 99, "memory_text": "late hindsight"}]
 
         setattr(store, "_recall", slow_hindsight)
@@ -231,6 +235,52 @@ class TestRecall:
         assert rows == [{"id": 1, "memory_text": "from postgres"}]
         assert store.last_recall_source == "postgres_fallback"
         assert store.last_fallback_reason == "hindsight_lane_slower_than_postgres"
+
+    def test_recall_waits_for_slower_hindsight_over_faster_local(self):
+        local = _local_store()
+        store = HindsightMemoryStore(
+            local,
+            url="http://hindsight.test",
+            recall_wait_timeout=1.0,
+        )
+
+        async def slower_hindsight(query_text: str, top_k: int):
+            await asyncio.sleep(0.15)
+            return [{"id": 99, "memory_text": "from hindsight"}]
+
+        setattr(store, "_recall", slower_hindsight)
+
+        async def run():
+            return await store.recall_hybrid(session_id="s1", query_text="query")
+
+        rows = asyncio.run(run())
+        assert rows == [{"id": 99, "memory_text": "from hindsight"}]
+        assert store.last_recall_source == "hindsight"
+        assert store.last_fallback_reason is None
+        local.recall_hybrid.assert_awaited_once()
+
+    def test_recall_query_is_collapsed_and_capped(self):
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content)["query"])
+            return httpx.Response(200, json={"results": []})
+
+        local = _local_store()
+        store = HindsightMemoryStore(
+            local,
+            url="http://hindsight.test",
+            max_query_chars=64,
+            client=_client(handler),
+        )
+
+        async def run():
+            return await store.recall_memories("s1", "word " * 100)
+
+        asyncio.run(run())
+        assert len(seen) == 1
+        assert len(seen[0]) <= 64
+        assert "  " not in seen[0]
 
     def test_cache_hit_clears_stale_fallback_reason(self):
         local = _local_store()

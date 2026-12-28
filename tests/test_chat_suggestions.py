@@ -496,6 +496,54 @@ class TestDynamicPerTurnContract:
             "Hindsight memories should be eligible for follow-up chips"
         )
 
+    def test_suggestions_use_short_user_query_and_single_recall(
+        self, monkeypatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        class RecordingStore:
+            def __init__(self) -> None:
+                self.hybrid_queries: list[str] = []
+                self.recall_queries: list[str] = []
+
+            async def recall_hybrid(self, session_id, query_text, top_k=5):
+                self.hybrid_queries.append(query_text)
+                return [
+                    {
+                        "memory_text": "Loves late-night slowcore",
+                        "memory_type": "preference",
+                    }
+                ]
+
+            async def recall_memories(self, session_id, query_text, top_k=5):
+                self.recall_queries.append(query_text)
+                return []
+
+        store = RecordingStore()
+
+        async def fake_loader(session_id=None):
+            return _seeded_facts(
+                last_message="## Very long assistant answer\n" + ("track " * 800),
+                recent_messages=[
+                    {"role": "user", "content": "what do I listen to most?"},
+                    {
+                        "role": "assistant",
+                        "content": "## Very long assistant answer\n" + ("track " * 800),
+                    },
+                ],
+                turn_count=2,
+            )
+
+        monkeypatch.setattr(chat_routes, "load_suggestion_facts", fake_loader)
+        app = _app()
+        app.state.chat_services = SimpleNamespace(memory_store=store)
+        response = TestClient(app).get("/api/chat/suggestions")
+        assert response.status_code == 200
+        assert len(store.hybrid_queries) == 1
+        assert len(store.hybrid_queries[0]) <= 300
+        assert store.hybrid_queries[0].startswith("what do I listen to most?")
+        assert store.recall_queries == []
+
     def test_hindsight_failure_never_breaks_the_endpoint(self, monkeypatch) -> None:
         from types import SimpleNamespace
 
