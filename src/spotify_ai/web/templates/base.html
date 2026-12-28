@@ -26,14 +26,14 @@
   value, ``?theme=neon``) is ignored rather than rendered: an unknown theme
   name must never reach the DOM, where it would match no palette at all.
 #}
-{% set theme_names = ("dark", "light") %}
+{% set theme_names = ("dark", "light", "auto") %}
 {% set theme_query = request.query_params.get("theme") %}
 {% set theme_route = theme if theme is defined else none %}
 {% set theme_stored = request.cookies.get("spotify_theme") %}
 {% set theme_resolved = theme_query if theme_query in theme_names
   else theme_route if theme_route in theme_names
   else theme_stored if theme_stored in theme_names
-  else "auto" %}
+  else "dark" %}
 {#
   B-7 · the control itself.  Declared once, rendered in the sidebar footer
   (desktop) and in the You section bar (a phone hides the sidebar, exactly as
@@ -67,10 +67,7 @@
        names one scheme, an unchosen theme supports both and lets the OS pick. #}
   <meta name="color-scheme" content="{% if theme_resolved == 'light' %}light{% elif theme_resolved == 'dark' %}dark{% else %}dark light{% endif %}">
   <title>{% block title %}Spotify AI Analytics{% endblock %}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" onload="this.onload=null;this.rel='stylesheet'">
-  <noscript><style>@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");</style></noscript>
+  <link rel="stylesheet" href="/static/css/fonts.css">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <!-- B-3 · PWA.  Served as a plain static file (no route owns a manifest
        today) and the theme colour is read from the B-1 token sheet at the

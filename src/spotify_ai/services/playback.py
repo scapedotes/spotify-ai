@@ -247,16 +247,31 @@ def state_from_payload(
 
 
 def devices_from_payload(payload: Any) -> tuple[PlaybackDevice, ...]:
-    """Every Connect device the account can transfer to, in Spotify's order."""
+    """Every Connect device the account can transfer to, in Spotify's order.
+
+    Collapses duplicate entries with the same normalized ``(name, type)``
+    (for example stale browser Web Playback SDK sessions), preferring an
+    active device when one exists.
+    """
     if not isinstance(payload, dict):
         return ()
-    return tuple(
-        device
-        for device in (
-            _device_from_payload(entry) for entry in payload.get("devices") or []
-        )
-        if device is not None
-    )
+    by_key: dict[tuple[str, str], int] = {}
+    deduped: list[PlaybackDevice] = []
+    for entry in payload.get("devices") or []:
+        device = _device_from_payload(entry)
+        if device is None:
+            continue
+        key = (device.name.strip().lower(), device.kind.strip().lower())
+        if not key[0]:
+            deduped.append(device)
+            continue
+        existing_idx = by_key.get(key)
+        if existing_idx is None:
+            by_key[key] = len(deduped)
+            deduped.append(device)
+        elif device.is_active and not deduped[existing_idx].is_active:
+            deduped[existing_idx] = device
+    return tuple(deduped)
 
 
 # ---------------------------------------------------------------------------

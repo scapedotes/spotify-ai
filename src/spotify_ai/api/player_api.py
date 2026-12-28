@@ -379,6 +379,36 @@ async def player_state(
     return _conditional_json(request, payload)
 
 
+def _dedupe_devices(devices: list[Any]) -> list[Any]:
+    """Collapse duplicate Connect entries (e.g. stale Hermes Web Player tabs).
+
+    Preserves order while preferring an ``is_active`` instance when multiple
+    devices share the same normalized ``(name, type)``.
+    """
+    by_key: dict[tuple[str, str], int] = {}
+    deduped: list[Any] = []
+    for device in devices:
+        name = (getattr(device, "name", "") or "").strip().lower()
+        dtype = (
+            (getattr(device, "kind", None) or getattr(device, "type", "") or "")
+            .strip()
+            .lower()
+        )
+        key = (name, dtype)
+        if not name:
+            deduped.append(device)
+            continue
+        existing_idx = by_key.get(key)
+        if existing_idx is None:
+            by_key[key] = len(deduped)
+            deduped.append(device)
+        elif getattr(device, "is_active", False) and not getattr(
+            deduped[existing_idx], "is_active", False
+        ):
+            deduped[existing_idx] = device
+    return deduped
+
+
 @router.get(f"{BASE}/devices")
 async def player_devices(
     request: Request,
@@ -394,7 +424,7 @@ async def player_devices(
             return refusal
     if client is None:  # pragma: no cover - token_gate already covers this
         return _error(503, "no Spotify client could be built", reason="no_token")
-    devices = await run_in_threadpool(client.read_devices)
+    devices = _dedupe_devices(await run_in_threadpool(client.read_devices))
     active = next((device for device in devices if device.is_active), None)
     payload = {
         "devices": [_device_payload(device) for device in devices],

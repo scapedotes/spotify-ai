@@ -199,9 +199,10 @@ def _toggle_form(client: TestClient, path: str = "/") -> tuple[str, str, str]:
 
 class TestTheServerRendersTheTheme:
     def test_the_unchosen_theme_is_marked_as_auto(self, client: TestClient) -> None:
-        # Not "dark": the absence of a choice is a state of its own, so the
-        # media query in design-tokens.css can answer it.
-        assert _theme(client, "/") == "auto"
+        # M-12 dark-first default: unchosen theme resolves to "dark" instead of
+        # following a light OS preference; "auto" remains explicitly selectable.
+        assert _theme(client, "/") == "dark"
+        assert _theme(client, "/?theme=auto") == "auto"
 
     @pytest.mark.parametrize("theme", ["dark", "light"])
     def test_a_query_parameter_is_honoured(
@@ -229,13 +230,13 @@ class TestTheServerRendersTheTheme:
         self, client: TestClient, garbage: str
     ) -> None:
         client.cookies.set(COOKIE, garbage)
-        assert _theme(client, "/") == "auto"
+        assert _theme(client, "/") == "dark"
 
     @pytest.mark.parametrize("garbage", ["neon", "", "Light", "0", "dark-mode"])
     def test_a_garbage_query_parameter_falls_back_to_auto(
         self, client: TestClient, garbage: str
     ) -> None:
-        assert _theme(client, f"/?theme={garbage}") == "auto"
+        assert _theme(client, f"/?theme={garbage}") == "dark"
 
     def test_an_unknown_name_never_reaches_the_dom(self, client: TestClient) -> None:
         # `data-theme="neon"` would match no palette at all: `:root` still
@@ -392,7 +393,7 @@ class TestTheChoiceOnTheProfile:
             "an unknown stored name must be ignored"
         )
         client.cookies.clear()
-        assert _theme(client, "/chat") == "auto"
+        assert _theme(client, "/chat") == "dark"
 
     def test_the_post_refuses_a_next_that_leaves_the_origin(
         self, profiled: "tuple[TestClient, _Rows, FastAPI]"
@@ -448,7 +449,7 @@ class TestTheChoiceOnTheProfile:
         app.include_router(pages.router)
         app.dependency_overrides[pages.get_db] = lambda: rows
         client = TestClient(app, raise_server_exceptions=False)
-        assert _theme(client, "/chat") == "auto", "the row must not be read"
+        assert _theme(client, "/chat") == "dark", "the row must not be read"
         assert not rows.reads, "an unstamped app must not query the profile"
 
 
@@ -507,7 +508,7 @@ class TestTheUnchosenTheme:
     def test_the_template_marks_the_unchosen_state(self) -> None:
         source = BASE.read_text(encoding="utf-8")
         assert "theme_stored if theme_stored in theme_names" in source
-        assert 'else "auto"' in source
+        assert 'else "dark"' in source
 
 
 # ---------------------------------------------------------------------------

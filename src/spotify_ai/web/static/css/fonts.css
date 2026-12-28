@@ -1,0 +1,23 @@
+/* Self-hosted / local font declarations (Roadmap v6 Phase 0 / M-12).
+ *
+ * Avoids external Google Fonts requests (which fail in offline/sandboxed
+ * networks and add render-blocking/tunnel latency). Uses locally installed
+ * Inter / JetBrains Mono when available and falls back cleanly to system UI
+ * and monospace stacks defined in design-tokens.css.
+ */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: local("Inter"), local("Inter Regular"), local("SF Pro Text"), local("Segoe UI");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: local("JetBrains Mono"), local("JetBrainsMono-Regular"), local("SF Mono"), local("Fira Code");
+}

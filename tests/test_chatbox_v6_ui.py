@@ -79,7 +79,8 @@ def test_chat_layout_is_full_screen_and_minimal() -> None:
 def test_modern_font_and_theme_tokens() -> None:
     assert '"Inter"' in TOKENS
     assert '"JetBrains Mono"' in TOKENS
-    assert "fonts.googleapis.com/css2?family=Inter" in BASE_HTML
+    assert "/static/css/fonts.css" in BASE_HTML
+    assert "fonts.googleapis.com" not in BASE_HTML
     # Dark surfaces were neutralized off the old navy palette.
     assert "--color-surface-card: #1b1b1f;" in TOKENS
     assert "--color-surface-input: #202025;" in TOKENS

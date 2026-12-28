@@ -88,7 +88,7 @@ SESSION_COOKIE_NAME = "spotify_ai_session"
 #: half-styled to a phone while the desktop still looked right.  Asserted
 #: **exactly** by ``tests/test_session_auth.py``: widening this set fails there,
 #: and no data surface may ever be added to it.
-SESSION_EXEMPT_PATHS = frozenset({"/health", "/sw.js"})
+SESSION_EXEMPT_PATHS = frozenset({"/health", "/sw.js", "/manifest.webmanifest"})
 SESSION_EXEMPT_PREFIXES = ("/static/",)
 
 #: The login machinery itself.  Not "exempt" in the sense above — these cannot
@@ -491,6 +491,8 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
         claims = active_claims(request, self._settings)
         if claims is None and not self._has_valid_key(request):
             return self._refusal(request, path)
+        if claims is not None:
+            request.state.session_claims = claims
 
         response = await call_next(request)
         if claims is not None:

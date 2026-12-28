@@ -736,6 +736,26 @@ def get_daily_trend(days: int = 30) -> TextClause:
     ).bindparams(days=days, data_anchor=None)
 
 
+def get_daily_trend_live(days: int = 30) -> TextClause:
+    """Fallback daily trend query directly against ``listening_history``.
+
+    Used when the ``daily_listening`` materialised view is stale or empty for
+    the requested window (e.g. recent plays ingested via live poller).
+    """
+    return text(
+        f"""
+        SELECT
+            CAST(lh.ts AS DATE)                           AS date,
+            COUNT(*)                                      AS plays,
+            COALESCE(SUM(lh.ms_played), 0) / 3600000.0    AS hours
+        FROM listening_history lh
+        WHERE {_trailing_date_window("CAST(lh.ts AS DATE)", "days")}
+        GROUP BY CAST(lh.ts AS DATE)
+        ORDER BY date
+        """
+    ).bindparams(days=days, data_anchor=None)
+
+
 def get_daily_skip_rate(days: int = 30) -> TextClause:
     """Return skip rate per date over the trailing *days*.
 

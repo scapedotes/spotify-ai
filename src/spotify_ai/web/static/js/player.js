@@ -1086,17 +1086,18 @@
         // Inject our browser device into lastState.devices so the bar knows a device is ready
         if (sdkDeviceId && lastState) {
           var devs = Array.isArray(lastState.devices) ? lastState.devices.slice() : [];
-          if (!devs.some(function (d) { return d && d.id === sdkDeviceId; })) {
-            devs.unshift({
-              id: sdkDeviceId,
-              name: "Hermes Web Player",
-              type: "Computer",
-              is_active: !lastState.device,
-              is_restricted: false,
-              volume_percent: 70
-            });
-            applyState(Object.assign({}, lastState, { devices: devs }), "sdk-ready");
-          }
+          devs = devs.filter(function (d) {
+            return d && d.id !== sdkDeviceId && (d.name || "").toLowerCase() !== "hermes web player";
+          });
+          devs.unshift({
+            id: sdkDeviceId,
+            name: "Hermes Web Player",
+            type: "Computer",
+            is_active: !lastState.device,
+            is_restricted: false,
+            volume_percent: 70
+          });
+          applyState(Object.assign({}, lastState, { devices: devs }), "sdk-ready");
         }
         if (drawerOpen) refreshDevices();
       });

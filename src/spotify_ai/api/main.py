@@ -469,6 +469,20 @@ def create_app() -> FastAPI:
                 },
             )
 
+    _manifest_file = _static_dir / "manifest.webmanifest"
+    if _manifest_file.is_file():
+
+        @app.api_route(
+            "/manifest.webmanifest", methods=["GET", "HEAD"], include_in_schema=False
+        )
+        async def web_manifest() -> Response:
+            """Serve the PWA manifest at the origin root as well as /static/."""
+            return Response(
+                content=_manifest_file.read_text(encoding="utf-8"),
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-cache"},
+            )
+
     # ── Routers ──────────────────────────────────────────────────────────
     app.include_router(analytics_router)
     app.include_router(chat_router)

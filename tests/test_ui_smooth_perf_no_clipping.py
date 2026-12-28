@@ -70,8 +70,8 @@ def test_ranked_track_actions_wrap_without_right_edge_clipping() -> None:
 
 def test_base_html_avoids_render_blocking_font_import_and_head_reflow() -> None:
     html = _read(TEMPLATES / "base.html")
-    assert 'rel="preload" as="style"' in html
-    assert 'href="https://fonts.googleapis.com/css2?' in html
+    assert 'href="/static/css/fonts.css"' in html
+    assert "fonts.googleapis.com" not in html
     assert "DOMContentLoaded" in html
 
 

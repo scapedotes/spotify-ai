@@ -487,16 +487,38 @@
   }
 
   function loadMemoryDashboardStats() {
-    fetch("/api/memory?limit=200", { headers: { Accept: "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : null; })
+    fetch("/api/memory?limit=200", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" }
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (payload) {
         if (!payload) return;
         renderMemoryDashboard(payload.items || payload.memories || [], payload.total);
       })
-      .catch(function () {});
+      .catch(function (err) {
+        var totalEl = document.getElementById("chat-mem-total");
+        if (totalEl && /loading/i.test(totalEl.textContent || "")) {
+          totalEl.textContent = "—";
+        }
+        var pill = document.getElementById("chat-hindsight-engine-pill");
+        if (pill && /checking/i.test(pill.textContent || "")) {
+          pill.textContent = err && /401/.test(String(err)) ? "Memory: sign in required" : "Memory: unavailable";
+          pill.setAttribute("data-state", "warn");
+        }
+      });
 
-    fetch("/api/hindsight/status", { headers: { Accept: "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : null; })
+    fetch("/api/hindsight/status", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" }
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (st) {
         var pill = document.getElementById("chat-hindsight-engine-pill");
         if (!pill || !st) return;
@@ -504,7 +526,12 @@
         pill.textContent = ok ? "Hindsight: online" : "Hindsight: local store";
         pill.setAttribute("data-state", ok ? "ok" : "warn");
       })
-      .catch(function () {});
+      .catch(function (err) {
+        var pill = document.getElementById("chat-hindsight-engine-pill");
+        if (!pill) return;
+        pill.textContent = err && /401/.test(String(err)) ? "Hindsight: sign in required" : "Hindsight: local store";
+        pill.setAttribute("data-state", "warn");
+      });
   }
 
   function applyMemorySort() {

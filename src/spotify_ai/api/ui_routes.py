@@ -17,6 +17,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import String, delete, func, select
@@ -213,11 +214,9 @@ async def oembed_proxy(
         else:
             raise HTTPException(status_code=400, detail=f"Invalid Spotify URI: {url}")
 
-    import httpx2
-
     oembed_url = f"https://open.spotify.com/oembed?url={url}"
     try:
-        async with httpx2.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(oembed_url)
             resp.raise_for_status()
             data = resp.json()

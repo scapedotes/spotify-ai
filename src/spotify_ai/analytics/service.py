@@ -250,6 +250,7 @@ from spotify_ai.db.queries import (
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
+    get_daily_trend_live,
     get_data_anchor,
     get_day_of_week_breakdown,
     get_genre_distribution,
@@ -1263,6 +1264,10 @@ class AnalyticsService:
             params["data_anchor"] = self._data_anchor_date
         stmt = get_daily_trend(days=days)
         rows = await self._fetch_all(stmt, params or None)
+        if not rows:
+            rows = await self._fetch_all(
+                get_daily_trend_live(days=days), params or None
+            )
 
         # Build a lookup for skip rates by date
         skip_rows = await self._fetch_all(

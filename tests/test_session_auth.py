@@ -203,7 +203,9 @@ class TestExemptSet:
         # "/sw.js" joins /health: a worker script must be fetchable with no
         # session, or an expired session pins the old worker (and its old cached
         # stylesheet) on the phone forever.
-        assert SESSION_EXEMPT_PATHS == frozenset({"/health", "/sw.js"})
+        assert SESSION_EXEMPT_PATHS == frozenset(
+            {"/health", "/sw.js", "/manifest.webmanifest"}
+        )
         assert SESSION_EXEMPT_PREFIXES == ("/static/",)
 
     def test_health_is_exempt_because_the_uptime_check_has_no_login(self):

@@ -5,12 +5,6 @@ name: Mirror GitHub to GitLab
 # master to GitLab, and fast-forwards GitHub master when GitLab is ahead.
 
 on:
-  push:
-    branches: [master]
-    tags:
-      - "**"
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:

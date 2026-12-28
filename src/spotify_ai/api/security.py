@@ -49,6 +49,7 @@ UI_API_PREFIXES = (
     "/api/insights/",  # insights.html — mood journey, sessions, vibe search
     "/api/memory",  # memory.html — RAG memory browser
     "/api/hindsight/",  # memory.html & chat — Hindsight background synthesis & status
+    "/api/mcp/",  # settings.html — runtime MCP server management
     "/api/quiz/",  # quiz.html — questions, submit, export
     "/api/compatibility/",  # compatibility.html — compare, blend
     "/api/cultural/",  # cultural.html — references, scrape-now
@@ -165,14 +166,18 @@ def _is_same_origin_browser(request: Request) -> bool:
     if site in {"same-origin", "same-site"}:
         return True
     host = (request.headers.get("host") or "").lower()
-    if not host:
+    forwarded_host = (
+        (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
+    )
+    allowed_hosts = {h for h in (host, forwarded_host) if h}
+    if not allowed_hosts:
         return False
     for header in ("origin", "referer"):
         value = request.headers.get(header)
         if not value:
             continue
         netloc = urlparse(value).netloc.lower()
-        if netloc and netloc == host:
+        if netloc and netloc in allowed_hosts:
             return True
     return False
 
@@ -366,8 +371,9 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         if path in PUBLIC_API_PATHS:
             return await call_next(request)
 
-        page_request = _is_ui_path(path, request.method) and _is_same_origin_browser(
-            request
+        page_request = _is_ui_path(path, request.method) and (
+            _is_same_origin_browser(request)
+            or getattr(request.state, "session_claims", None) is not None
         )
         if self._api_key and not page_request and path not in UNKEYED_API_PATHS:
             auth_header = request.headers.get("Authorization", "")
