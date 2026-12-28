@@ -495,6 +495,73 @@ async def list_memories(
     )
 
 
+@router.get("/memory/graph")
+async def memory_graph(
+    limit: int = Query(500, ge=1, le=1000, description="Max memory nodes to return"),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Compact graph, theme clusters, and monthly timeline for mobile Memory UI (P3.3)."""
+    confidence_col = _confidence_column()
+    total_res = await db.execute(select(func.count(ConversationMemory.id)))
+    total = int(total_res.scalar() or 0)
+
+    stmt = (
+        select(ConversationMemory, confidence_col)
+        .order_by(ConversationMemory.created_at.desc())
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).all()
+    pinned = await memory_lifecycle.read_pinned(db)
+    retired = await memory_lifecycle.read_retired(db)
+
+    nodes: list[dict[str, Any]] = []
+    cluster_counts: dict[str, int] = {}
+    timeline_counts: dict[str, int] = {}
+    type_buckets: dict[str, list[int]] = {}
+
+    for mem, conf in rows:
+        if mem.id in retired:
+            continue
+        mtype = str(mem.memory_type or "observation").lower()
+        created = mem.created_at
+        month = created.strftime("%Y-%m") if created is not None else "unknown"
+        text_preview = str(mem.memory_text or "").strip()
+        label = text_preview if len(text_preview) <= 84 else text_preview[:81] + "…"
+        nodes.append(
+            {
+                "id": mem.id,
+                "label": label,
+                "type": mtype,
+                "confidence": round(float(conf), 2) if conf is not None else None,
+                "pinned": mem.id in pinned,
+                "month": month,
+            }
+        )
+        cluster_counts[mtype] = cluster_counts.get(mtype, 0) + 1
+        timeline_counts[month] = timeline_counts.get(month, 0) + 1
+        type_buckets.setdefault(mtype, []).append(mem.id)
+
+    edges: list[dict[str, Any]] = []
+    for mtype, ids in type_buckets.items():
+        # Connect consecutive nodes in each theme cluster (bounded for 60fps mobile render).
+        for idx in range(min(len(ids) - 1, 60)):
+            edges.append({"source": ids[idx], "target": ids[idx + 1], "kind": mtype})
+
+    clusters = [
+        {"type": k, "label": k.replace("_", " ").title(), "count": v}
+        for k, v in sorted(cluster_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    timeline = [{"month": k, "count": v} for k, v in sorted(timeline_counts.items())]
+    return {
+        "total": total,
+        "returned": len(nodes),
+        "nodes": nodes,
+        "edges": edges,
+        "clusters": clusters,
+        "timeline": timeline,
+    }
+
+
 # ---------------------------------------------------------------------------
 # POST /api/hindsight/synthesize — bridge atomic memories to behavioral insights
 # ---------------------------------------------------------------------------

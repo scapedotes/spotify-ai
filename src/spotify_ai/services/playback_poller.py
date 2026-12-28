@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from spotify_ai.ai.memory.write_back import default_write_back
 from spotify_ai.db.models import ListeningHistory, Track
 from spotify_ai.db.session import async_session_factory
 from spotify_ai.services import spotify_rate_limit
@@ -297,6 +298,19 @@ async def persist_scrobble_event(db: AsyncSession, event: ScrobbleEvent) -> bool
         },
     )
     await db.commit()
+    if event.signal in ("repeat", "skip") and event.track_name:
+        try:
+            wb = default_write_back()
+            await wb.from_live_playback(
+                event.signal,
+                event.track_name,
+                event.artist_name,
+                ms_played=event.ms_played,
+                platform=event.platform,
+                at=event.played_at,
+            )
+        except Exception as exc:  # noqa: BLE001 - write-back never breaks scrobbling
+            logger.debug("Live playback memory write-back skipped (%s).", exc)
     return wrote_history
 
 

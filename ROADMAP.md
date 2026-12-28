@@ -132,8 +132,9 @@ flowchart TD
 
 ---
 
-### Phase 3 — Continuous Hindsight Learning & Dynamic Personalized Prompts
+### Phase 3 — Continuous Hindsight Learning & Dynamic Personalized Prompts (**Implemented — `feat/roadmap-v5-phase3-hindsight-prompts`, 2026-12-28**)
 **Goal**: Make SpotRecap visibly smarter after every song played, every track liked, and every question asked—driving a continuously evolving prompt rail.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — event-driven live playback (`repeat`/`skip`) & prompt feedback write-back rules (`write_back.py` + `playback_poller.py`), live-poller-grounded `/api/chat/suggestions` + `POST /api/chat/suggestions/feedback` with dismissal tracking (`routes.py`), and compact `GET /api/memory/graph` mobile payload (`ui_routes.py`) verified with 66 passing tests (`ruff` clean).
 
 - **P3.1 — Event-Driven Hindsight Write-Back Pipeline**
   - Extend `src/spotify_ai/ai/memory/write_back.py` to ingest all 4 real-time streams into Postgres + Hindsight (`spotify-ai` bank) with idempotent delivery tracking:

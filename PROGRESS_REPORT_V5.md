@@ -66,6 +66,17 @@
 
 ---
 
+## Phase 3 — Continuous Hindsight Learning & Dynamic Personalized Prompts (`feat/roadmap-v5-phase3-hindsight-prompts`)
+- **Date**: 2026-12-28
+- **Verification**: `uv run ruff format --check && uv run ruff check` (0 errors) · **66 passed, 0 failed** across `test_roadmap_v5_phase3_hindsight.py`, `test_chat_suggestions.py`, `test_ui_routes.py`, `test_roadmap_v5_phase2_poller.py`, `test_roadmap_v5_phase1_auth.py`, and `test_roadmap_v5_mobile_fixes.py`.
+- **Delivered**:
+  - **Event-Driven Live Playback & Prompt Feedback Write-Back** (`src/spotify_ai/ai/memory/write_back.py`, `src/spotify_ai/services/playback_poller.py`): Added pure rules `live_playback_candidate` (`repeat` / early `skip`) and `prompt_feedback_candidate` (`click` / `dismiss`), `MemoryWriteBack.from_live_playback()` / `from_prompt_feedback()`, and wired `persist_scrobble_event()` to emit bounded behavioral pattern memories on repeats and early skips without flooding memory on ordinary plays.
+  - **Live-Grounded Dynamic Suggestions & Engagement Feedback** (`src/spotify_ai/ai/routes.py`): `GET /api/chat/suggestions` now automatically grounds prompts in `app.state.playback_poller.get_snapshot()` when `active_track` is omitted and excludes dismissed queries per session; added `POST /api/chat/suggestions/feedback` to record tap-through/dismissal signals, bust the suggestion cache, and feed Hindsight write-back.
+  - **Compact Mobile Memory Graph API** (`src/spotify_ai/api/ui_routes.py`): Added `GET /api/memory/graph` returning true DB `total`, compact `nodes`, bounded theme-cluster `edges`, `clusters`, and `YYYY-MM` `timeline` for `<1s` mobile rendering of 500+ memories.
+
+---
+
 ## Next Up on Roadmap v5
-- **Phase 3**: Event-driven Hindsight write-back & `<300ms` + async LLM dynamic prompt engine.
-- **Phase 4–6**: LLM latency/rail auto-skip, bidirectional runtime MCP (client + `/mcp` server), and `.github/workflows/` cleanup + automated mobile Playwright CI gate.
+- **Phase 4**: LLM latency fast-path (`p50 <6s`) & dead-rail auto-skip.
+- **Phase 5**: Bidirectional runtime MCP (client in `agent.py` + SpotRecap `/mcp` server).
+- **Phase 6**: `.github/workflows/` cleanup & automated mobile Playwright CI gate.

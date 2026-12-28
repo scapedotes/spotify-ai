@@ -1706,6 +1706,7 @@ SURFACE_PRIORITY: dict[str, tuple[str, ...]] = {
 #: a wrong answer.
 _ROTATION_COUNTER: dict[str, int] = {}
 _ROTATION_LAST: dict[str, tuple[str, ...]] = {}
+_DISMISSED_SUGGESTIONS: dict[str, set[str]] = {}
 _ROTATION_MAX_KEYS = 512
 
 #: Short-TTL cache for the expensive listening aggregates behind the suggestion
@@ -3153,6 +3154,20 @@ async def chat_suggestions(
     key = _rotation_key(request, session_id)
     offset = _next_rotation_offset(key)
     excluded = _parse_exclude(exclude)
+    dismissed = _DISMISSED_SUGGESTIONS.get(key)
+    if dismissed:
+        excluded = excluded | dismissed
+
+    # Ground suggestions in the server's live playback snapshot when the caller
+    # did not pass active_track explicitly.
+    if not active_track:
+        poller = getattr(request.app.state, "playback_poller", None)
+        snap = poller.get_snapshot() if poller is not None else None
+        if snap is not None and snap.available and snap.track is not None:
+            active_track = snap.track.name or active_track
+            active_artist = active_artist or snap.track.artists or None
+            if not active_device and snap.device is not None:
+                active_device = snap.device.name or None
 
     if refresh:
         clear_suggestion_facts_cache()
@@ -3305,6 +3320,13 @@ async def chat_suggestions(
     selected = _mark_chip_weight(selected)
 
     insights = build_insights(facts)
+    if excluded:
+        excluded_norm = {q.strip().lower() for q in excluded if q.strip()}
+        insights = [
+            ins
+            for ins in insights
+            if str(ins.get("query") or "").strip().lower() not in excluded_norm
+        ]
 
     return JSONResponse(
         content={
@@ -3321,3 +3343,61 @@ async def chat_suggestions(
             "Pragma": "no-cache",
         },
     )
+
+
+class PromptFeedbackRequest(BaseModel):
+    """Tap-through or dismissal feedback for a dynamic suggested prompt (P3.2)."""
+
+    action: str = Field(..., description="'click' | 'accept' | 'dismiss'")
+    label: str = Field("", max_length=200)
+    query: str = Field("", max_length=500)
+    kind: str | None = Field(None, max_length=64)
+    session_id: str | None = Field(None, max_length=128)
+
+
+@router.post(
+    "/suggestions/feedback",
+    summary="Record prompt tap-through or dismissal so suggestions adapt immediately",
+)
+async def suggestion_feedback(
+    body: PromptFeedbackRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Track dynamic prompt engagement and feed Hindsight write-back (best-effort)."""
+    action = body.action.strip().lower()
+    if action not in ("click", "accept", "dismiss"):
+        raise HTTPException(
+            status_code=422, detail="action must be 'click', 'accept', or 'dismiss'"
+        )
+    key = _rotation_key(request, body.session_id)
+    if action == "dismiss" and body.query.strip():
+        if len(_DISMISSED_SUGGESTIONS) >= _ROTATION_MAX_KEYS:
+            _DISMISSED_SUGGESTIONS.clear()
+        _DISMISSED_SUGGESTIONS.setdefault(key, set()).add(body.query.strip())
+
+    clear_suggestion_facts_cache()
+
+    remembered = False
+    if getattr(request.app.state, "db_available", True):
+        try:
+            cs_ctx = getattr(request.app.state, "chat_services", None)
+            wb = getattr(cs_ctx, "write_back", None) if cs_ctx is not None else None
+            if wb is None and cs_ctx is not None:
+                extractor = getattr(cs_ctx, "memory_extractor", None)
+                wb = (
+                    getattr(extractor, "write_back", None)
+                    if extractor is not None
+                    else None
+                )
+            if wb is not None and hasattr(wb, "from_prompt_feedback"):
+                mid = await wb.from_prompt_feedback(
+                    action,
+                    body.label,
+                    body.query,
+                    session_id=body.session_id or "default",
+                )
+                remembered = mid is not None
+        except Exception as exc:  # noqa: BLE001 - feedback write-back never fails UI
+            logger.debug("Prompt feedback memory write-back skipped (%s).", exc)
+
+    return {"ok": True, "action": action, "remembered": remembered}

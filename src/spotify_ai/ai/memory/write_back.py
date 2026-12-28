@@ -194,6 +194,99 @@ class Candidate:
 
 # ── the rules ────────────────────────────────────────────────────────────────
 
+LIVE_PLAYBACK_REPEAT_RULE = "live_playback.repeat"
+LIVE_PLAYBACK_SKIP_RULE = "live_playback.skip"
+PROMPT_FEEDBACK_RULE = "chat.prompt_feedback"
+
+
+def live_playback_candidate(
+    signal: str,
+    track_name: str,
+    artist_name: str,
+    *,
+    ms_played: int = 0,
+    platform: str = "",
+) -> Candidate | None:
+    """Turn a high-signal live playback transition (repeat/skip) into a Candidate."""
+    sig = (signal or "").strip().lower()
+    track = (track_name or "").strip()
+    artist = (artist_name or "").strip()
+    if not track:
+        return None
+    label = f"{track} by {artist}" if artist else track
+    if sig == "repeat":
+        return Candidate(
+            source=MemorySource.FEEDBACK,
+            memory_type="behavioral_pattern",
+            memory_text=f"You immediately replayed {label}.",
+            confidence=0.85,
+            rule=LIVE_PLAYBACK_REPEAT_RULE,
+            note="live_poller repeat detection",
+            details={
+                "signal": "repeat",
+                "track": track,
+                "artist": artist,
+                "ms_played": int(ms_played),
+                "platform": platform,
+            },
+        )
+    if sig == "skip":
+        return Candidate(
+            source=MemorySource.FEEDBACK,
+            memory_type="behavioral_pattern",
+            memory_text=f"You skipped {label} early.",
+            confidence=0.65,
+            rule=LIVE_PLAYBACK_SKIP_RULE,
+            note="live_poller early skip detection",
+            details={
+                "signal": "skip",
+                "track": track,
+                "artist": artist,
+                "ms_played": int(ms_played),
+                "platform": platform,
+            },
+        )
+    return None
+
+
+def prompt_feedback_candidate(
+    action: str,
+    label: str,
+    query: str,
+    *,
+    session_id: str = GLOBAL_SESSION_ID,
+) -> Candidate | None:
+    """Turn a dynamic suggested prompt click or dismissal into a preference Candidate."""
+    act = (action or "").strip().lower()
+    cleaned_label = (label or "").strip()
+    cleaned_query = (query or "").strip()
+    topic = cleaned_label or cleaned_query
+    if len(topic) < 4:
+        return None
+    if act in ("click", "accept"):
+        return Candidate(
+            source=MemorySource.CHAT,
+            memory_type="preference",
+            memory_text=f"You engage with suggested prompts about: {topic[:140]}.",
+            confidence=0.65,
+            rule=PROMPT_FEEDBACK_RULE,
+            note="suggested prompt tap-through",
+            details={"action": act, "label": cleaned_label, "query": cleaned_query},
+            session_id=session_id,
+        )
+    if act == "dismiss":
+        return Candidate(
+            source=MemorySource.CHAT,
+            memory_type="preference",
+            memory_text=f"You dismissed suggested prompts about: {topic[:140]}.",
+            confidence=0.6,
+            rule=PROMPT_FEEDBACK_RULE,
+            note="suggested prompt dismissal",
+            details={"action": act, "label": cleaned_label, "query": cleaned_query},
+            session_id=session_id,
+        )
+    return None
+
 
 def worth_remembering_from_chat(memory_type: str, content: str) -> bool:
     """Is a fact extracted from a chat turn worth keeping? (``chat`` source)
@@ -617,6 +710,45 @@ class MemoryWriteBack:
         return await self.remember_all(
             worth_remembering_from_enrichment(result, plays), at=at
         )
+
+    async def from_live_playback(
+        self,
+        signal: str,
+        track_name: str,
+        artist_name: str,
+        *,
+        ms_played: int = 0,
+        platform: str = "",
+        at: datetime | None = None,
+    ) -> int | None:
+        """Remember high-signal live playback events (repeats & early skips)."""
+        candidate = live_playback_candidate(
+            signal,
+            track_name,
+            artist_name,
+            ms_played=ms_played,
+            platform=platform,
+        )
+        if candidate is None:
+            return None
+        return await self.remember(candidate, at=at)
+
+    async def from_prompt_feedback(
+        self,
+        action: str,
+        label: str,
+        query: str,
+        *,
+        session_id: str = GLOBAL_SESSION_ID,
+        at: datetime | None = None,
+    ) -> int | None:
+        """Remember prompt tap-through or dismissal signals so suggestions adapt."""
+        candidate = prompt_feedback_candidate(
+            action, label, query, session_id=session_id
+        )
+        if candidate is None:
+            return None
+        return await self.remember(candidate, at=at)
 
     async def from_recent_feedback(
         self, *, limit: int = 50, at: datetime | None = None
