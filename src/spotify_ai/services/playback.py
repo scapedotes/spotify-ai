@@ -676,6 +676,12 @@ class ConnectPlaybackClient:
                 controls=TRANSFER_ONLY,
                 read_at=read_at,
             )
+        if response.status_code == 429:
+            return PlaybackState(
+                available=False,
+                error="Spotify rate limit active (429) — retrying shortly",
+                read_at=read_at,
+            )
         if response.status_code != 200:
             return PlaybackState(
                 available=False,

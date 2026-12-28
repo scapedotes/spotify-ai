@@ -303,9 +303,12 @@
     return "other";
   }
 
-  function renderMemoryDashboard(items) {
+  function renderMemoryDashboard(items, totalCount) {
     cachedMemories = Array.isArray(items) ? items : [];
-    var total = cachedMemories.length;
+    var total =
+      typeof totalCount === "number" && isFinite(totalCount) && totalCount >= cachedMemories.length
+        ? totalCount
+        : cachedMemories.length;
     var pinned = 0;
     var confSum = 0;
     var confCount = 0;
@@ -488,7 +491,7 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (payload) {
         if (!payload) return;
-        renderMemoryDashboard(payload.items || payload.memories || []);
+        renderMemoryDashboard(payload.items || payload.memories || [], payload.total);
       })
       .catch(function () {});
 
@@ -897,10 +900,19 @@
   }
   function topMoods(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-    var ignored = { dominant: true, confidence: true, total: true, count: true, tracks: true, plays: true };
+    var ignored = {
+      dominant: true,
+      confidence: true,
+      total: true,
+      count: true,
+      tracks: true,
+      plays: true,
+      avg_tempo: true,
+      tempo: true,
+    };
     return Object.keys(value)
       .filter(function (key) {
-        if (ignored[key]) return false;
+        if (ignored[key] || key.indexOf("avg_") === 0) return false;
         var num = Number(value[key]);
         return isFinite(num) && num > 0;
       })

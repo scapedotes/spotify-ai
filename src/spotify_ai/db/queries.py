@@ -301,12 +301,14 @@ def get_listening_stats_daily() -> TextClause:
 
 
 def get_unique_counts_range() -> TextClause:
-    """Return unique artists and unique tracks for a date range."""
+    """Return unique artists, unique tracks, and fallback play/hour totals for a date range."""
     return text(
         """
         SELECT
             COUNT(DISTINCT t.artist_id) AS unique_artists,
-            COUNT(DISTINCT lh.track_id) AS unique_tracks
+            COUNT(DISTINCT lh.track_id) AS unique_tracks,
+            COUNT(*) AS fallback_plays,
+            COALESCE(SUM(lh.ms_played) / 3600000.0, 0.0) AS fallback_hours
         FROM listening_history lh
         JOIN tracks t ON t.id = lh.track_id
         WHERE CAST(lh.ts AS DATE) >= CAST(:from_date AS DATE)
@@ -977,13 +979,13 @@ def get_listening_streak(period_days: int = 365) -> TextClause:
         WITH daily_plays AS (
             SELECT CAST(lh.ts AS DATE) AS listen_date
             FROM listening_history lh
-            WHERE lh.ts >= COALESCE(:data_anchor, {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
+            WHERE lh.ts >= COALESCE(CAST(:data_anchor AS TIMESTAMPTZ), {_ANCHOR_TS}) - INTERVAL '1' DAY * :period_days
             GROUP BY CAST(lh.ts AS DATE)
             HAVING COUNT(*) > 0
         ),
         streak_islands AS (
             SELECT listen_date,
-                   listen_date - ROW_NUMBER() OVER (ORDER BY listen_date) AS grp
+                   listen_date - CAST(ROW_NUMBER() OVER (ORDER BY listen_date) AS INTEGER) AS grp
             FROM daily_plays
         ),
         streaks AS (

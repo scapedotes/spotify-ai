@@ -2405,6 +2405,9 @@
               memSource === "hindsight" ? "ok" : "warn"
             );
           }
+          if (window.HermesMemory && typeof window.HermesMemory.updateSource === "function") {
+            window.HermesMemory.updateSource(bubble, memSource);
+          }
           if (memSource !== "hindsight") {
             toast(
               "Using local memory fallback (" + (memStatus.reason || "Hindsight unreachable") + ")",
@@ -2804,9 +2807,13 @@
                 ? data.rail_health
                 : {};
             var providersMap = {};
+            var canonicalProvider = function (raw) {
+              var key = String(raw || "litellm").toLowerCase();
+              return key === "opencode" ? "opencode_go" : key;
+            };
             data.models.forEach(function (m) {
-              var p = m.provider || "litellm";
-              var health = railHealthMap[p] || m.health || null;
+              var p = canonicalProvider(m.provider || "litellm");
+              var health = railHealthMap[p] || railHealthMap[m.provider] || m.health || null;
               if (!providersMap[p]) {
                 providersMap[p] = {
                   provider: p,
@@ -2822,17 +2829,18 @@
                 providersMap[p].models.push(m.id);
               }
             });
-            (data.providers || []).forEach(function (p) {
+            (data.providers || []).forEach(function (rawP) {
+              var p = canonicalProvider(rawP);
               if (!providersMap[p]) {
                 providersMap[p] = {
                   provider: p,
                   label: providerLabel(p) || p,
                   default_model: "",
                   models: [],
-                  health: railHealthMap[p] || null,
+                  health: railHealthMap[p] || railHealthMap[rawP] || null,
                 };
-              } else if (!providersMap[p].health && railHealthMap[p]) {
-                providersMap[p].health = railHealthMap[p];
+              } else if (!providersMap[p].health && (railHealthMap[p] || railHealthMap[rawP])) {
+                providersMap[p].health = railHealthMap[p] || railHealthMap[rawP];
               }
             });
             providerRegistry = Object.keys(providersMap).map(function (k) {
@@ -5041,6 +5049,18 @@
           hideError();
           hideFollowups();
           resetShownSuggestions();
+          if (welcomeNode) {
+            var staleInsight = welcomeNode.querySelector('[data-chat-role="suggestions-insight"]');
+            if (staleInsight) {
+              staleInsight.textContent = "";
+              staleInsight.hidden = true;
+            }
+            var staleInsights = welcomeNode.querySelector('[data-chat-role="suggestion-insights"]');
+            if (staleInsights) {
+              staleInsights.innerHTML = "";
+              staleInsights.hidden = true;
+            }
+          }
           setView("chat");
           restoreWelcome();
           loadSuggestions(false, true);

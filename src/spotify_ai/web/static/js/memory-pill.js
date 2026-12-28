@@ -63,7 +63,12 @@
     };
   }
 
-  function label(count, payload) {
+  function label(count, payload, source) {
+    var effectiveSource = source || (payload && payload.source) || "hindsight";
+    var prefix =
+      effectiveSource === "hindsight"
+        ? "\uD83E\uDDE0 Hindsight Active ("
+        : "\uD83D\uDCC2 Local Memory (";
     if (payload && (payload.hindsightCount > 0 || payload.memoryCount > 0)) {
       var parts = [];
       if (payload.hindsightCount > 0) {
@@ -72,9 +77,9 @@
       if (payload.memoryCount > 0) {
         parts.push(payload.memoryCount + " " + (payload.memoryCount === 1 ? "memory" : "memories"));
       }
-      return "\uD83E\uDDE0 Hindsight Active (" + parts.join(" \u00B7 ") + " used)";
+      return prefix + parts.join(" \u00B7 ") + " used)";
     }
-    return "\uD83E\uDDE0 Hindsight Active (" + count + " " +
+    return prefix + count + " " +
       (count === 1 ? "memory" : "memories") + " used)";
   }
 
@@ -586,6 +591,21 @@
     });
   }
 
+  function updateSource(bubbleEl, source) {
+    var wrap = pillFor(bubbleEl);
+    if (!wrap) return;
+    var btn = wrap.querySelector(".hindsight-pill");
+    if (!btn) return;
+    var nextSource = String(source || "hindsight");
+    btn.setAttribute("data-memory-source", nextSource);
+    var text = btn.textContent || "";
+    if (nextSource !== "hindsight" && text.indexOf("Hindsight Active") !== -1) {
+      btn.textContent = text.replace("\uD83E\uDDE0 Hindsight Active", "\uD83D\uDCC2 Local Memory");
+    } else if (nextSource === "hindsight" && text.indexOf("Local Memory") !== -1) {
+      btn.textContent = text.replace("\uD83D\uDCC2 Local Memory", "\uD83E\uDDE0 Hindsight Active");
+    }
+  }
+
   if (!window.HermesMemory) window.HermesMemory = {};
   if (typeof window.HermesMemory.renderPill === "function") {
     // Already installed (a page that loads this file a second time): keep the
@@ -595,10 +615,11 @@
   window.HermesMemory = Object.assign(window.HermesMemory, {
     renderPill: renderPill,
     renderPopover: renderPopover,
+    updateSource: updateSource,
     openSheet: openSheet,
     closeSheet: closeSheet,
     close: close,
-    version: "2.1",
+    version: "2.2",
     __hermesMemoryPill: true,
   });
 

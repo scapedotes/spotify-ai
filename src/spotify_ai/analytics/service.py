@@ -829,11 +829,17 @@ class AnalyticsService:
         total_plays = sum(self._coerce_int(r["total_plays"]) for r in daily_rows)
         total_hours = sum(self._coerce_float(r["total_hours"]) for r in daily_rows)
 
-        # Unique counts
+        # Unique counts (also carries live listening_history fallback totals)
         unique_row = await self._fetch_one(
             get_unique_counts_range(),
             {"from_date": fd, "to_date": td},
         )
+        if total_plays == 0 and unique_row is not None:
+            fallback_plays = self._coerce_int(unique_row.get("fallback_plays", 0))
+            fallback_hours = self._coerce_float(unique_row.get("fallback_hours", 0.0))
+            if fallback_plays > 0:
+                total_plays = fallback_plays
+                total_hours = fallback_hours
 
         result = ListeningStats(
             total_plays=total_plays,

@@ -1369,8 +1369,8 @@ button {
   padding: 8px 12px;
   font-size: 0.8rem;
   font-weight: 500;
-  color: var(--text-secondary);
-  background: rgba(0, 0, 0, 0.2);
+  color: var(--color-text-secondary, var(--text-secondary));
+  background: var(--color-surface-card, rgba(0, 0, 0, 0.2));
   cursor: pointer;
   border: none;
   width: 100%;
@@ -1379,20 +1379,24 @@ button {
 }
 
 .chat-sql-toggle:hover {
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--surface-tint-strong, rgba(0, 0, 0, 0.35));
+  color: var(--color-text);
 }
 
 .chat-sql-toggle svg {
+  transform: rotate(90deg);
   transition: transform var(--transition);
 }
 
 .chat-sql-toggle.collapsed svg {
-  transform: rotate(-90deg);
+  transform: rotate(0deg);
 }
 
 .chat-sql-body {
   max-height: 500px;
-  overflow: hidden;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
   transition: max-height 0.3s ease;
 }
 
@@ -1403,12 +1407,15 @@ button {
 .chat-sql-body pre {
   margin: 0;
   border-radius: 0;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .chat-sql-body pre code {
   display: block;
   padding: 12px 14px;
-  background: #0a0a14;
+  background: var(--color-surface-raised, #0a0a14);
+  color: var(--color-text);
   overflow-x: auto;
   font-size: 0.82rem;
   line-height: 1.5;
@@ -3126,17 +3133,32 @@ button {
 
 .chart-type-toggle {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   background: var(--bg-input);
   border-radius: var(--radius-sm);
   padding: 3px;
 }
 
+.explore-filters .period-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.explore-filters .period-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .chart-type-btn {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   font-size: 0.82rem;
   font-weight: 500;
   color: var(--text-secondary);
@@ -3692,3 +3714,4 @@ span.flatpickr-weekday {
   max-width: min(var(--layout-max-width), calc(100vw - var(--sidebar-width)));
   margin-right: auto;
 }
+

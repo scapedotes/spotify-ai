@@ -1,4 +1,206 @@
-# Roadmap v3.1 — a phone-first personal listening companion
+# Roadmap v5 — Mobile-First Chat, Real-Time Hindsight & Spotify OS
+
+> **Status**: Active (**2026-12-28**, baseline `master` @ `56e425a`, audited live on `https://spotrecap.com`). Supersedes Roadmap v4 and v3.1 (preserved as historical archive below).
+> **Work Queue Authority**: GitHub issues, PRs, and checks remain authoritative (see tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58)). This roadmap defines the strategic architecture, verified defect register, and phased delivery plan.
+> **North Star**: Make `spotrecap.com` an effortless, daily-driver **dark-first mobile PWA** where the **Chat interface (`/`)** is the primary command center—backed by resilient built-in Spotify playback & library sync, real-time Hindsight continuous learning, live-updating personalized prompts, bidirectional MCP integration, and clean CI/CD.
+
+---
+
+## Executive Audit Baseline (2026-12-28)
+
+### Live `spotrecap.com` Audit (Desktop `1280×712` + Mobile `390×844` & `375×667`)
+
+| ID | Severity | Surface | Verified Defect |
+|---|---|---|---|
+| `M-01` | **Critical** | `/` (PWA `start_url`) | 5-tab mobile bottom nav is hidden on `/`, and top-left `←` links back to `/` itself—trapping mobile & PWA users. Command Palette still maps `Dashboard → /` and `Chat → /chat`. |
+| `M-02` | **Critical** | `/` Active Chat | Streamed responses with `<table>` or `SQL Query` stretch to `898px` wide inside a `338px` log, clipping prose offscreen and pushing `Copy SQL` to `x: 860px`. Full markdown answer also renders **twice** sequentially; `Copy / Retry / Pin` render mid-stream under an empty bubble. |
+| `M-03` | **Critical** | `/` Mobile Composer | Top bar + insight pills + follow-ups + composer + model bar consume `~446px`, leaving only `220.9px` (33% of `375×667`) before the mobile keyboard opens. `Reasoning effort` overflows offscreen (`x: 385..503px`); `Focus (⛶)` clips at `375px`; `OpenCode Go` is listed twice; `Switch model` in `+` does nothing. |
+| `M-04` | **Critical** | `/` `Memory` Tab | Transparent 2-row sticky sub-tab header collides over Vault/Graph content on scroll; chat insight banner + follow-up rail remain pinned at bottom (`~170px` wasted). |
+| `M-05` | **Critical** | `/dashboard`, `/insights` | 30-day hero KPI cards show `0` Plays / `0.0` Hours / `0` Streak while `Top Artists` / `Top Tracks` immediately below show active Dec 2026 plays. |
+| `M-06` | **Critical** | Global / Security | Live Spotify account (`willexmen`), 80,760 tracks, 431 memories, live playback controls, cache flush, and local gateway URLs are accessible without authentication. |
+| `M-07` | **High** | Spotify API / Ingest | `HTTP 429 QUOTA_EXCEEDED` breaks `/me/player` (`Now Playing` unavailable, persistent mini-player hidden), disables `/discover` mood actions, and fails `Releases` ingest—while `/dashboard` still shows green `● INGEST LIVE`. |
+| `M-08` | **High** | `/` Welcome & Toasts | Centered flex insight pills clip Pill 1 off the left edge (`x: -137`) and force horizontal scrollbars; status toasts render dead-center **over the chat input box**; fallback toast says `Hindsight unreachable` while message footer claims `🧠 Hindsight Active`. |
+| `M-09` | **High** | `/dashboard`, `/history`, `/library/liked` | `/dashboard` & `/history` stack 6 inline action buttons per track (`~260px`/row; 25 tracks = `5,938px` tall); `/library/liked` squeezes 5 columns into one row so titles truncate to `5–8` chars (`Eh, Kad...`). |
+| `M-10` | **High** | `/` Memory Vault & Graph | Summary cards aggregate only the `limit=200` page (`Total Memories: 200`, `Insights: 0`), contradicting `431 memories` shown right below. |
+| `M-11` | **Medium** | `/explore`, `/cultural`, Sub-navs | `/explore` period pills squish into unreadable overlapping text; `/cultural` Billboard pills clip borders; sub-nav & filter bars clip labels on `/library`, `/history`, `/memory`, `/settings`; multiple touch targets `< 44×44px` (`Log`, `↻`, `Show all`, `Pin`, memory chips). |
+| `M-12` | **Medium** | PWA / Typography | Missing `<meta name="theme-color">` on `/`; `manifest.webmanifest` dark colors (`#121212`) clash with default Light theme; external Google Fonts fail in restricted networks, falling back to monospace. |
+
+### GitHub Workflows & MCP/Plugin Audit
+
+- **Workflows (30 files in `.github/workflows/`)**:
+  - `gitlab-mirror.yml` is failing on `master` pushes.
+  - **8 open `[aw] AW: DeepSeek v4.1 PR Review` issues** (#11–#22) caused by OAuth misconfiguration, daily AI credit exhaustion, and stale lock files.
+  - Heavy overlap across `aw-*`, `deepseek-*`, `gemini-*`, `opencode*`, `antigravity-mesh-autopilot`, and `codebase-orchestrator`.
+- **MCP & Plugins**:
+  - Dev-time `.mcp.json.example` defines `hindsight`, `n8n-mcp`, `github`, `codegraph`, `appwrite-api`, etc.
+  - Runtime app has only `src/spotify_ai/orchestration/mcp_bridge.py` (Copilot Studio stdio bridge). `src/spotify_ai/ai/agent.py` uses 12 hardcoded Python tools with **no runtime MCP client** and **no SpotRecap MCP server**.
+
+---
+
+## Target Architecture (Mobile-First Chat + Real-Time Learning Loop)
+
+```mermaid
+flowchart TD
+    UI["Mobile PWA Chat (/) + 5-Tab Bottom Nav + Mini-Player"]
+    Auth["Owner Auth Gate (Spotify Allowlist + Fallback PIN)"]
+    ChatAPI["Chat SSE & Dynamic Prompt Engine (/api/chat/*)"]
+    Poller["Centralized Adaptive Spotify Poller (Single Shared Worker)"]
+    Hooks["Instant In-App Hooks (Play / Skip / Like / Playlist / Feedback)"]
+    PG["Postgres + pgvector (System of Record)"]
+    HS["Hindsight Engine (REST + MCP, Continuous Reflect & Recall)"]
+    MCPClient["Runtime MCP Client (Hindsight, n8n, Custom Servers)"]
+    MCPServer["SpotRecap MCP Server (/mcp)"]
+
+    UI --> Auth
+    Auth --> ChatAPI
+    Auth --> Hooks
+    Poller -->|"Track change / Skip / Repeat / /me/tracks diff"| PG
+    Hooks -->|"Immediate write-back"| PG
+    PG -->|"Async mirror + delivery tracking"| HS
+    HS -->|"Recall + Learned Signals"| ChatAPI
+    PG -->|"Fast <300ms Facts"| ChatAPI
+    ChatAPI -->|"Instant + Async LLM Prompts & Rich Cards"| UI
+    ChatAPI <--> MCPClient
+    MCPServer --> PG
+    MCPServer --> HS
+```
+
+---
+
+## Phased Delivery Plan (P0 → P6)
+
+### Phase 0 — Mobile Chat Overhaul & Critical Live Bug Fixes (**Implemented — `feat/roadmap-v5-mobile-chat-fixes`, 2026-12-28**)
+**Goal**: Make `/` feel like a fast, native dark-first mobile chat app with zero horizontal overflow, 70%+ vertical reading space, and accurate data across all views.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — `M-01`, `M-02`, `M-03`, `M-04`, `M-05`, `M-08`, `M-09`, `M-10`, `M-11`, and HTTP `429` playback messaging (`M-07`) resolved and verified with 659 passing unit/regression tests (`ruff` clean). Remaining P0 follow-up: full dark-first default theme migration (`M-12`) and production deploy verification.
+
+- **P0.1 — Mobile Navigation & PWA Shell Fix** (`M-01`, `M-12`)
+  - Keep the 5-tab mobile bottom nav (`Home`, `Library`, `Discover`, `Chat`, `You`) accessible on `/` (auto-hiding cleanly when the soft keyboard opens).
+  - Replace the cramped `/` top rail with a slim mobile bar: `[Threads]  [Chat | Memory]  [Model pill]  [⋯ Menu]` (moving `Clear`, `Verbose`, `Settings`, `Focus` into `⋯`).
+  - Fix Command Palette routes (`Chat → /`, `Dashboard → /dashboard`) and `/onboarding` redirect loop.
+  - Default to **Dark-first Spotify-native theme** (with Light toggle), add dynamic `<meta name="theme-color">`, sync `manifest.webmanifest`, and self-host fonts so restricted/offline mobile never degrades to monospace.
+- **P0.2 — Streaming & Message Layout Fixes** (`M-02`, `M-08`)
+  - Wrap markdown tables and `SQL Query` blocks in horizontally scrollable containers (`max-width: 100%; overflow-x: auto`) so assistant bubbles never exceed viewport width.
+  - Fix duplicate final markdown rendering in `chat.js` and suppress `Copy / Retry / Pin` until stream completion.
+  - Fix `SQL Query` collapsible contrast and chevron direction; move status toasts to top non-occluding banner (never over composer input); keep streaming status pill docked cleanly above composer without overlapping follow-up chips.
+  - Fix thread clear state so stale turn counts (`"43 turns in this thread"`) reset immediately.
+- **P0.3 — Ergonomic 1-Row Mobile Composer & Model Sheet** (`M-03`)
+  - Slim mobile bottom stack to: **1 scrollable row of dynamic prompt chips** (left-aligned, zero edge clipping) + **1-row composer** (`+`, input, `Send`).
+  - Move `Provider`, `Primary Model`, `Reasoning Effort`, and `Fallback` into a tappable **Model pill** opening a mobile bottom sheet; deduplicate `OpenCode Go`; wire `+ → Switch model` to open the sheet.
+- **P0.4 — In-Chat `Memory` Tab & Count Accuracy** (`M-04`, `M-10`)
+  - Make the `Memory` tab sub-nav opaque/non-colliding on scroll and hide the Chat insight/follow-up footer while in `Memory` view.
+  - Fix Memory Vault & Hindsight Graph summary endpoints to return true DB totals (`431`) and insight counts instead of aggregating the `limit=200` page.
+- **P0.5 — Dashboard KPI, Track Cards & Cross-Page Mobile Polish** (`M-05`, `M-09`, `M-11`)
+  - Fix the 30-day `0` Plays / `0.0` Hours / `0` Streak query bug on `/dashboard` and `/insights`.
+  - Replace stacked 6-button track rows on `/dashboard` & `/history` and cramped 5-column rows on `/library/liked` with a unified compact mobile track row (`Art · Title/Artist · ♡ · ⋯ Sheet`).
+  - Fix `/explore` overlapping period pills, `/cultural` clipped pills, and enforce `≥ 44×44px` touch targets across all primary mobile controls.
+
+**Acceptance Gate**: Zero horizontal overflow on all routes at `390×844` and `375×667`; `≥ 65–70%` vertical reading height on `/` before keyboard; single-render streaming with scrollable tables/SQL; accurate 30-day KPIs & memory totals.
+
+---
+
+### Phase 1 — Lightweight Owner Auth Gate & Security Hardening
+**Goal**: Protect personal Spotify history, live playback controls, LLM settings, and future `/mcp` endpoints without adding friction to daily mobile PWA use.
+
+- **P1.1 — Single-Owner Session Middleware** (`M-06`)
+  - Allowlist owner Spotify user ID (`willexmen`, configurable via env `OWNER_SPOTIFY_USER_ID`) during OAuth login to issue a signed, HTTP-only, `SameSite=Lax` session cookie valid for **30+ days** on mobile PWA.
+  - Add an env-backed fallback **Owner PIN / Passkey screen** (`OWNER_ACCESS_PIN`) so you can unlock immediately even if Spotify OAuth or `/me` is experiencing `429`/outages.
+- **P1.2 — Route & Surface Protection**
+  - Require owner session on all `/api/*` (except `/api/health` and auth login/callback), all UI pages, `/system-status`, `/settings`, and `/mcp`.
+  - Strip internal `127.0.0.1` gateway details from unauthenticated responses and add clean Sign Out / Lock controls in `You → Settings`.
+
+**Acceptance Gate**: Unauthenticated requests to `/` or `/api/*` redirect to the lock screen or return `401`; signed-in mobile PWA stays unlocked across restarts for 30 days.
+
+---
+
+### Phase 2 — Spotify 429 Resilience, Adaptive Scrobbler & Built-In Mobile Player
+**Goal**: Eliminate `HTTP 429 QUOTA_EXCEEDED` outages, capture every play/skip/like reliably, and make Spotify playback a first-class native experience inside mobile Chat.
+
+- **P2.1 — Centralized Adaptive Server Poller & Quota Shield** (`M-07`)
+  - Eliminate per-tab browser polling of `/me/player`; run **one centralized server-side playback state cache** pushed to clients via SSE/lightweight cached reads.
+  - Adaptive cadence: `20–30s` while a track is actively playing, backing off to `3–5m` when paused/idle, with strict `Retry-After` honoring and per-endpoint circuit breakers so `Releases` or `Now Playing` never starve user-initiated playback commands.
+  - Unify the top header `INGEST` status badge across all pages so degraded/rate-limited state is honest and consistent everywhere.
+- **P2.2 — Real-Time Play, Skip, Repeat & Liked-Song Capture**
+  - Detect track transitions from the centralized poller: record **completed plays** (`> 50%` or `> 30s`), **skips** (`< 30s` before next track), and **immediate repeats** directly into `listening_history` + behavioral event log (no longer blind beyond 50 `/recently-played` items).
+  - Hook every in-app `Like`, `Unlike`, `Queue`, `Play`, and `Playlist edit` immediately; run a lightweight incremental `/me/tracks` diff to catch likes made inside the native Spotify app.
+- **P2.3 — Mobile Sticky Mini-Player & In-Chat Interactive Spotify Cards**
+  - Add a slim sticky **Now Playing mini-player** docked cleanly above the 5-tab bottom nav (auto-hiding when the mobile keyboard is open) with tap-to-expand sheet (Play/Pause, Skip, Heart/Like, Queue, Device picker, Volume, "Ask Chat about this track").
+  - Upgrade Chat tool outputs to render **interactive mobile Spotify cards** (Track cards with tap-to-play, one-tap `♡`, and `⋯` sheet; Playlist preview cards with track list, "Save to Spotify", and Undo; multi-select bulk save with Undo).
+
+**Acceptance Gate**: Zero client-induced `429` storms; plays, skips, repeats, and external/in-app likes appear in DB within 1 poll cycle; sticky mini-player + in-chat track/playlist cards work end-to-end on `390×844`.
+
+---
+
+### Phase 3 — Continuous Hindsight Learning & Dynamic Personalized Prompts
+**Goal**: Make SpotRecap visibly smarter after every song played, every track liked, and every question asked—driving a continuously evolving prompt rail.
+
+- **P3.1 — Event-Driven Hindsight Write-Back Pipeline**
+  - Extend `src/spotify_ai/ai/memory/write_back.py` to ingest all 4 real-time streams into Postgres + Hindsight (`spotify-ai` bank) with idempotent delivery tracking:
+    1. **Playback events** (completed plays, skips, repeat binges, time-of-day/context patterns).
+    2. **Library & Liked Songs deltas** (every save/unsave, playlist add/remove/reorder).
+    3. **Chat turns & explicit feedback** (pins, thumbs up/down, prompt taps, playlist refinements, rejections).
+    4. **DB & Enrichment deltas** (audio feature shifts, lyrics/vibe changes, listening streaks, artist discoveries).
+  - Promote pin/retire lifecycle metadata from `sync_state` JSONB to first-class columns on `conversation_memory`.
+- **P3.2 — Hybrid Dynamic Suggested Prompts Engine (`<300ms` + Async LLM)**
+  - Upgrade `GET /api/chat/suggestions` to re-rank and refresh **after every chat turn, track change, or liked-song event**:
+    - **Fast path (`<300ms` p95)**: deterministic ranking combining current track, recent likes/skips, last chat turn, and Hindsight recall with server-side rotation/dedup.
+    - **Async LLM path**: background-personalized follow-up prompts streamed/swapped smoothly into the single horizontal mobile prompt rail (zero layout jump, zero truncation mid-word).
+  - Track prompt tap-through and dismissal signals back into Hindsight so prompts adapt to what you actually click.
+- **P3.3 — Subtle, Honest Learning Feedback & Visual Intelligence**
+  - Surface non-blocking tappable learning chips (e.g., `✦ Learned: liked 2 Metric tracks` with tap-to-inspect/undo) in the message footer or header—never occluding the input.
+  - Fix memory provenance badge so it accurately displays `Hindsight` vs `Local Memory (pgvector)` when fallback occurs.
+  - Ship compact `/api/memory/graph` endpoint + mobile-tuned Memory Timeline, recurring theme clusters, and `<1s` render for 500+ memories at `390×844`.
+
+**Acceptance Gate**: Playing/liking a track or completing a chat turn updates the prompt rail automatically within `<300ms` (fast path) and reflects new taste signals in the next turn; badge never misreports fallback state.
+
+---
+
+### Phase 4 — LLM Latency, Reliability & Rail Hygiene
+**Goal**: Make mobile chat feel snappy and reliable with automatic failover and clear per-turn telemetry.
+
+- **P4.1 — Fast-Path Latency & Dead-Rail Auto-Skip**
+  - Target **p50 `<6s` / p95 `<15s`** for simple chat turns via tighter tool timeouts, bounded Hindsight recall (`<= 1.2s`), and parallel read-only tool execution where safe.
+  - Add background per-rail health probing; automatically skip unauthenticated/403/failing rails (e.g., Google/Vertex when unconfigured) instead of paying timeout penalties on every turn.
+- **P4.2 — Transparent Turn Telemetry**
+  - Surface compact model/provider, fallback reason (if any), and turn latency in the collapsible turn footer and `/system-status`.
+
+**Acceptance Gate**: Simple mobile queries stream first token in `<2s` and complete in `<6s` p50; dead rails are bypassed automatically with zero user-facing stalls.
+
+---
+
+### Phase 5 — Bidirectional Runtime MCP & Plugin System
+**Goal**: Turn SpotRecap's Chat Agent into an extensible MCP host and expose SpotRecap's music intelligence to external agents.
+
+- **P5.1 — Runtime MCP Client in Chat Agent**
+  - Add an async MCP client registry alongside `src/spotify_ai/ai/agent.py` that dynamically discovers and registers tools from configured HTTP/stdio MCP servers with per-server timeouts and circuit breakers.
+  - Pre-wire **Hindsight MCP** (native recall/reflect/entity tools) and **n8n MCP** (triggering listening automations/digests), plus a mobile-friendly **Settings → Plugins / MCP** UI to enable/disable/test custom MCP servers.
+- **P5.2 — SpotRecap MCP Server (`/mcp`)**
+  - Expose an owner-authenticated MCP endpoint (`/mcp`) providing read/action tools for external agents (Claude, Antigravity, Codex, Hermes): listening history analytics, Now Playing & playback control, playlist creation, and Hindsight taste-profile recall.
+
+**Acceptance Gate**: Chat agent discovers and invokes tools from at least Hindsight MCP and n8n MCP live; external MCP client can query SpotRecap `/mcp` with owner auth.
+
+---
+
+### Phase 6 — GitHub Workflows Cleanup & Automated Mobile QA Gate
+**Goal**: Stop noisy CI failures and AI credit burn, and lock in mobile quality with automated visual & touch-target regression tests.
+
+- **P6.1 — Consolidate & Repair `.github/workflows/`**
+  - Fix `gitlab-mirror.yml` push failure.
+  - Disable/archive credit-burning and OAuth-broken `aw-review` loops (closing stale issues #11–#22) and consolidate overlapping agent workflows down to a lean, reliable set (`tests.yml`, `n8n-event-bridge.yml`, `fleet-deploy-mesh.yml`, plus 1 primary autopilot).
+  - Triage and merge/close the 6 open Dependabot PRs and stale draft PR #18.
+- **P6.2 — Automated Mobile Playwright Gate**
+  - Add CI Playwright checks across core routes at `390×844` and `375×667` (Dark + Light themes) asserting: `0px` horizontal overflow, `≥ 44×44px` primary touch targets, visible bottom nav on `/`, single-render streaming, and non-occluded composer.
+
+**Acceptance Gate**: Green `master` CI with zero failing mirror/review workflows; mobile Playwright suite passes on every PR.
+
+---
+
+## Historical Archive (Superseded by Roadmap v5)
+
+> The sections below (**Roadmap v4** and **Roadmap v3.1**) are retained for historical traceability.
+
+---
+
+# Roadmap v3.1 — a phone-first personal listening companion (Archived)
 
 > **Live execution block (2026-12-21):** GitHub issues, PRs and checks are the authoritative work queue — see tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58) and PR [#52](https://github.com/spotrecaps/spotify-ai/pull/52). PR #52 is tracked on GitHub (merged as `19696ff`; verify checks/tests before treating every roadmap item as shipped). Record owner, UTC timestamp, base/head SHA, owned paths, blocker, next action, checks and merge evidence in the work issue at claim, scope change, blockage, review and merge. This roadmap remains the strategic context; GitHub state wins when they disagree.
 
@@ -19,7 +221,7 @@ contain, image by image — this document cites it as `IMG-n`).
 
 ---
 
-# Roadmap v4 — Mobile Parity & Conversational Intelligence
+# Roadmap v4 — Mobile Parity & Conversational Intelligence (Archived)
 
 Status: **2026-12-15**. Revision **v4** starts from the shipped v0.2.0 (`master` @ `475e670`,
 deployed on spotrecap.com and spotrecap.cloud) and from a fresh 26-route audit. The v3.1 roadmap

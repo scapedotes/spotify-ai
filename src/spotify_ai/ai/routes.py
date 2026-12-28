@@ -910,12 +910,12 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 if streamed_text.strip():
                     norm_streamed = streamed_text.strip()
                     norm_answer = (answer or "").strip()
-                    if not norm_answer or norm_answer.endswith(norm_streamed):
-                        pending_text = ""
-                    elif norm_answer.startswith(norm_streamed):
+                    if (
+                        norm_answer
+                        and len(norm_answer) > len(norm_streamed)
+                        and norm_answer.startswith(norm_streamed)
+                    ):
                         pending_text = norm_answer[len(norm_streamed) :]
-                    else:
-                        pending_text = answer
                 else:
                     pending_text = answer
                 if pending_text:
@@ -2166,15 +2166,14 @@ def build_suggestions(
             continue
         snippet = text if len(text) <= 64 else text[:61].rstrip() + "…"
         label, template = memory_templates[idx % len(memory_templates)]
+        raw_type = str(memory.get("type") or "chat").replace("_", " ").strip()
+        short_snippet = snippet if len(snippet) <= 48 else snippet[:45].rstrip() + "…"
         pool.append(
             {
                 "label": label,
                 "query": template.format(snippet=snippet),
                 "kind": "memory",
-                "why": (
-                    f"from your saved {memory.get('type') or 'chat'} memory: "
-                    f"{snippet[:48]}"
-                ),
+                "why": f"from your saved {raw_type} memory: {short_snippet}",
             }
         )
 

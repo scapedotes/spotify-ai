@@ -1318,7 +1318,11 @@ html[data-spotify-connected="true"] .spotify-connect-mobile {
 
 .chat-layout[data-chat-view="memory"] .chat-messages,
 .chat-layout[data-chat-view="memory"] .ui-chat-model,
-.chat-layout[data-chat-view="memory"] .chat-input-bar {
+.chat-layout[data-chat-view="memory"] .chat-input-bar,
+.chat-layout[data-chat-view="memory"] .chat-followups,
+.chat-layout[data-chat-view="memory"] .chat-player,
+.chat-layout[data-chat-view="memory"] .prompt-playlist,
+.chat-layout[data-chat-view="memory"] .chat-error {
   display: none;
 }
 

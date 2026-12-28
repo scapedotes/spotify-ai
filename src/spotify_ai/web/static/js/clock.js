@@ -15,7 +15,9 @@
 
   function localZone() {
     try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local";
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Local";
+      if (tz === "UTC" || tz === "Etc/UTC") return "Local";
+      return tz;
     } catch (err) {
       return "Local";
     }

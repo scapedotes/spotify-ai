@@ -188,7 +188,10 @@ async def page_onboarding(
     Shown once.  Dismissal is a server-side flag, so once it is set this URL
     stops rendering the screen and simply returns to the dashboard.
     """
-    if await _onboarding_dismissed(request, db):
+    force_show = request.query_params.get("welcome") == "1" or (
+        request.query_params.get("preview") == "1"
+    )
+    if not force_show and await _onboarding_dismissed(request, db):
         return RedirectResponse("/", status_code=303)
     context = await _onboarding_context(request, service, db)
     return _render(request, "onboarding.html", context)

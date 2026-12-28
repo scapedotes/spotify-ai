@@ -36,13 +36,13 @@
 <div class="card" style="padding: 0; overflow: hidden;">
   <ol style="list-style: none; margin: 0; padding: 0;" data-testid="liked-track-list">
     {% for t in tracks %}
-    <li style="display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-xs) var(--space-md); border-bottom: var(--hairline) solid var(--border-subtle);"
+    <li style="display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border-bottom: var(--hairline) solid var(--border-subtle);"
         data-testid="liked-track-row">
-      <span style="min-width: 2.2rem; font-size: var(--font-size-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums;">
+      <span style="min-width: 1.75rem; font-size: var(--font-size-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums;">
         {{ (page - 1) * page_size + loop.index }}
       </span>
       <div style="flex-shrink: 0;">
-        {{ play_pause_button(t.uri, "", t.name, size="sm") }}
+        {{ play_pause_button(t.uri, t.artist or "", t.name, size="sm") }}
       </div>
       <div style="min-width: 0; flex: 1;">
         <div style="font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
@@ -53,13 +53,14 @@
         </div>
       </div>
       {% if t.added_at %}
-      <span style="font-size: var(--font-size-2xs); color: var(--color-text-muted); white-space: nowrap;">
+      <span class="hide-on-mobile" style="font-size: var(--font-size-2xs); color: var(--color-text-muted); white-space: nowrap;">
         {{ t.added_at }}
       </span>
       {% endif %}
       {% if t.spotify_url %}
       <a class="ui-btn ui-btn-ghost" href="{{ t.spotify_url }}" target="_blank" rel="noopener"
-         style="font-size: var(--font-size-2xs); white-space: nowrap;">Spotify</a>
+         aria-label="Open {{ t.name }} on Spotify"
+         style="font-size: var(--font-size-2xs); white-space: nowrap; flex-shrink: 0;">Spotify</a>
       {% endif %}
     </li>
     {% endfor %}

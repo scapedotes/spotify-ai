@@ -8,8 +8,8 @@
   "use strict";
 
   const ROUTES = [
-    { label: "Dashboard", hint: "/", href: "/", icon: "▦" },
-    { label: "Chat", hint: "/chat", href: "/chat", icon: "◌" },
+    { label: "Chat", hint: "/", href: "/", icon: "◌" },
+    { label: "Dashboard", hint: "/dashboard", href: "/dashboard", icon: "▦" },
     { label: "Playlists", hint: "/library", href: "/library", icon: "▤" },
     { label: "Insights", hint: "/insights", href: "/insights", icon: "▥" },
     { label: "Explore", hint: "/explore", href: "/explore", icon: "◎" },
@@ -35,15 +35,15 @@
       run: () => {
         const chat = document.getElementById("chat-sheet-open");
         if (chat) chat.click();
-        else window.location.href = "/chat";
+        else window.location.href = "/";
       },
     },
     {
       label: "Open Chat page",
-      hint: "/chat",
+      hint: "/",
       icon: "→",
       run: () => {
-        window.location.href = "/chat";
+        window.location.href = "/";
       },
     },
     {

@@ -1623,6 +1623,12 @@
   animation: chat-toast-in var(--transition) ease-out;
 }
 
+body[data-chat-page="true"] .chat-toast {
+  top: calc(var(--railbar-height, 52px) + var(--space-xs));
+  bottom: auto;
+  pointer-events: none;
+}
+
 .chat-toast[data-tone="ok"] {
   border-color: color-mix(in srgb, var(--color-success) 45%, transparent);
 }
@@ -2596,7 +2602,7 @@ body[data-chat-page="true"] .chat-memory {
   z-index: 4;
   padding: var(--space-xs) 0;
   margin-bottom: var(--space-sm);
-  background: var(--color-bg);
+  background: var(--color-surface);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -4005,6 +4011,11 @@ body[data-chat-page="true"] .chat-followup-chip {
 .chat-suggestion-insights {
   display: flex;
   flex-wrap: nowrap;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  grid-column: 1 / -1;
   gap: var(--space-2xs);
   overflow-x: auto;
   padding: 0 var(--space-2xs) var(--space-3xs);
@@ -4054,7 +4065,7 @@ button.chat-insight-item:focus-visible {
 @media (max-width: 767px) {
   .chat-followup-insights,
   .chat-suggestion-insights {
-    padding-inline: var(--space-sm);
+    padding-inline: var(--space-xs);
   }
 }
 
@@ -4173,26 +4184,26 @@ body[data-chat-page="true"] .chat-config-select:focus {
   color: var(--color-text);
 }
 
-body[data-chat-page="true"] .chat-config-bar .ui-chat-model {
+body[data-chat-page="true"] .chat-config-bar .ui-chat-model:not([open]) {
   display: none;
 }
 
-/* ── Thinking: a floating status pill, not a row that pushes the dock ──── */
+/* ── Thinking: compact status pill docked cleanly in flow above composer ── */
 
 body[data-chat-page="true"] .chat-composer {
   position: relative;
 }
 
 body[data-chat-page="true"] .chat-composer .chat-progress {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + var(--space-3xs));
+  position: relative;
+  left: auto;
+  bottom: auto;
   z-index: var(--z-raised);
-  width: auto;
-  max-width: calc(100% - var(--space-lg));
-  margin: 0;
+  width: fit-content;
+  max-width: calc(100% - var(--space-md));
+  margin: 0 auto var(--space-2xs);
   padding: var(--space-3xs) var(--space-sm);
-  transform: translateX(-50%);
+  transform: none;
   border: var(--hairline) solid var(--glass-border);
   border-radius: var(--radius-full);
   background: var(--glass-bg-strong);
@@ -4902,7 +4913,6 @@ body[data-chat-page="true"] .chat-layout[data-chat-streaming="true"] .chat-compo
 body[data-chat-page="true"] .app-header,
 body[data-chat-page="true"] .sidebar,
 body[data-chat-page="true"] .app-sidebar,
-body[data-chat-page="true"] .tabbar,
 body[data-chat-page="true"] .mini-player,
 body[data-chat-page="true"] .app-footer,
 body[data-chat-page="true"] .ui-connection-status,
@@ -4912,11 +4922,24 @@ body[data-chat-page="true"] .connection-banner {
   display: none !important;
 }
 
+@media (min-width: 768px) {
+  body[data-chat-page="true"] .tabbar {
+    display: none !important;
+  }
+}
+
 body[data-chat-page="true"] .main-content {
   margin-left: 0 !important;
   width: 100% !important;
   max-width: none !important;
   height: 100dvh;
+}
+
+@media (max-width: 767px) {
+  body[data-chat-page="true"] .main-content {
+    height: calc(100dvh - var(--tabbar-height, 64px));
+    padding-bottom: 0;
+  }
 }
 
 body[data-chat-page="true"] .main-content:has(.chat-layout) {
@@ -5194,7 +5217,8 @@ body[data-chat-page="true"] .chat-msg.user {
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  max-width: 900px;
+  min-width: 0;
+  max-width: min(100%, 900px);
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -5220,16 +5244,20 @@ body[data-chat-page="true"] .chat-msg-role {
 
 body[data-chat-page="true"] .chat-msg.user .chat-msg-content {
   max-width: min(78%, 680px);
+  min-width: 0;
   padding: 10px 15px;
   border: 1px solid color-mix(in srgb, var(--color-accent) 22%, var(--border-subtle));
   border-radius: 18px 18px 6px 18px;
   background: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface-card));
   font-size: 14.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 body[data-chat-page="true"] .chat-msg.assistant .chat-msg-content {
-  max-width: 900px;
+  width: 100%;
+  min-width: 0;
+  max-width: min(100%, 900px);
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -5238,6 +5266,14 @@ body[data-chat-page="true"] .chat-msg.assistant .chat-msg-content {
   font-size: 15.5px;
   line-height: 1.72;
   letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+body[data-chat-page="true"] .chat-msg.assistant .chat-table-wrap,
+body[data-chat-page="true"] .chat-msg.assistant .chat-sql-block {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .chat-msg-content p {
@@ -5994,4 +6030,53 @@ body[data-chat-page="true"] .chat-composer {
     min-width: var(--tap-min);
     min-height: var(--tap-min);
   }
+
+  /* P0 mobile polish: prevent 375px railbar & config-bar overflow and enforce 44px touch targets. */
+  body[data-chat-page="true"] .chat-railbar-row {
+    gap: var(--space-3xs);
+    min-width: 0;
+  }
+
+  body[data-chat-page="true"] #chat-verbose-btn,
+  body[data-chat-page="true"] .chat-followup-refresh,
+  body[data-chat-page="true"] .chat-followup-all {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body[data-chat-page="true"] .chat-config-bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 4px;
+  }
+
+  body[data-chat-page="true"] .chat-config-field--provider,
+  body[data-chat-page="true"] .chat-config-field--model,
+  body[data-chat-page="true"] .chat-config-field--reasoning {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  body[data-chat-page="true"] .chat-config-select {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Keep focus-mode button out of tight 375px phones where it clips. */
+  @media (max-width: 400px) {
+    body[data-chat-page="true"] [data-chat-role="focus-toggle"] {
+      display: none;
+    }
+  }
+
+  .hide-on-mobile {
+    display: none !important;
+  }
 }
+
+/* Hide Copy / Retry / Pin while assistant response is still streaming. */
+.chat-msg:has(.typing-cursor) .ui-chat-msg-actions {
+  display: none;
+}
+
