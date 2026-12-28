@@ -175,34 +175,50 @@ jobs:
           PY
 
       - name: Create feature branch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH_NAME: ${{ steps.resolve.outputs.branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "spotrecap-mesh-bot"
           git config user.email "bot@spotrecap.onmicrosoft.com"
           BASE_REF="HEAD"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="origin/${{ github.event.pull_request.head.ref }}"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
+            git fetch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "pull/${PR_NUMBER}/head"
+            BASE_REF="FETCH_HEAD"
           fi
-          git checkout -B "${{ steps.resolve.outputs.branch }}" "$BASE_REF"
+          git checkout -B "$BRANCH_NAME" "$BASE_REF"
 
       - name: Run Antigravity Pro + BYOK mesh worker
         id: run_mesh
+        env:
+          AGENT_NAME: ${{ steps.resolve.outputs.agent }}
+          MESH_MODE: ${{ steps.resolve.outputs.mode }}
+          MESH_OBJECTIVE: ${{ steps.resolve.outputs.objective }}
         run: |
           set -euo pipefail
           set +e
           uv run python scripts/agy_mesh_runner.py \
-            --agent "${{ steps.resolve.outputs.agent }}" \
-            --mode "${{ steps.resolve.outputs.mode }}" \
-            --objective "${{ steps.resolve.outputs.objective }}" \
+            --agent "$AGENT_NAME" \
+            --mode "$MESH_MODE" \
+            --objective "$MESH_OBJECTIVE" \
             --json > /tmp/mesh_result.json
           MESH_RC=$?
           set -e
           cat /tmp/mesh_result.json >> "$GITHUB_STEP_SUMMARY" || true
-          cat /tmp/mesh_result.json || true
+          head -c 4000 /tmp/mesh_result.json || true
+          echo
           exit $MESH_RC
 
       - name: Verify PRISM gates and open PR when code changed
         if: steps.resolve.outputs.open_pr == 'true'
+        env:
+          BRANCH_NAME: ${BRANCH_NAME}
+          AGENT_NAME: ${AGENT_NAME}
+          MESH_MODE: ${MESH_MODE}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ -z "$(git status --porcelain)" ]]; then
@@ -216,16 +232,16 @@ jobs:
           uv run pytest -q --tb=short tests/test_multi_mesh_platform.py tests/test_github_agents_workflows.py
 
           git add -A
-          git commit -m "feat(mesh): automated update for ${{ steps.resolve.outputs.branch }}
+          git commit -m "feat(mesh): automated update for ${BRANCH_NAME}
 
           Co-Authored-By: Claude <noreply@anthropic.com>"
-          git push -u origin "${{ steps.resolve.outputs.branch }}"
+          git push -u origin "${BRANCH_NAME}"
 
           PR_URL=$(gh pr create \
             --base master \
-            --head "${{ steps.resolve.outputs.branch }}" \
-            --title "mesh(${{ steps.resolve.outputs.agent }}): automated update (${{ steps.resolve.outputs.branch }})" \
-            --body "[mesh-bot] Automated PR created by **Antigravity Multi-Mesh Autopilot** (\`${{ steps.resolve.outputs.agent }}\`, mode \`${{ steps.resolve.outputs.mode }}\`).
+            --head "${BRANCH_NAME}" \
+            --title "mesh(${AGENT_NAME}): automated update (${BRANCH_NAME})" \
+            --body "[mesh-bot] Automated PR created by **Antigravity Multi-Mesh Autopilot** (\`${AGENT_NAME}\`, mode \`${MESH_MODE}\`).
 
           All PRISM lint, MCP parity, doc-ref, and mesh contract tests passed on self-hosted runner." || true)
 
