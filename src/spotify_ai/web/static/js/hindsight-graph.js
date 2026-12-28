@@ -937,7 +937,10 @@
       try {
         let items = itemsOverride;
         if (!Array.isArray(items)) {
-          const resp = await fetch("/api/memory/graph", { headers: { Accept: "application/json" } });
+          const resp = await fetch("/api/memory/graph", {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+          });
           if (!resp.ok) throw new Error("HTTP " + resp.status);
           const payload = await resp.json();
           const nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
@@ -949,6 +952,9 @@
             pinned: !!n.pinned,
             created_at: n.month && n.month !== "unknown" ? n.month + "-01" : "",
           }));
+          if (typeof payload.total === "number" && payload.total > items.length) {
+            statusBadge.setAttribute("data-total-memories", String(payload.total));
+          }
         }
         data = buildGraphData(items);
         updateFilterCounts();

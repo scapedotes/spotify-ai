@@ -2103,21 +2103,96 @@
           scrollToBottom();
           break;
 
-        case "memory":
+        case "memory": {
           var data;
           try {
             data = JSON.parse(content);
           } catch (_) {
             data = { text: content };
           }
-          var badge = document.createElement("span");
-          badge.className = "memory-indicator";
-          badge.innerHTML =
-            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg> ' +
-            esc(data.action || data.type || "memory");
-          memoryContainer(bubble).appendChild(badge);
+          var memHost = memoryContainer(bubble);
+          // Roadmap v7 P3.3 · Max 1 compact ✦ Learned pill per turn with 1-tap inspect/Pin/Undo
+          if (memHost.querySelector('[data-chat-role="learned-pill"]')) {
+            break;
+          }
+          var memText = String(
+            (data && (data.text || data.memory_text || data.summary || data.action)) ||
+              "Learned a taste preference"
+          ).trim();
+          var memId = data && (data.id || data.memory_id);
+          var wrap = document.createElement("div");
+          wrap.className = "chat-learned-pill-wrap";
+          var pillBtn = document.createElement("button");
+          pillBtn.type = "button";
+          pillBtn.className = "chat-learned-pill";
+          pillBtn.setAttribute("data-chat-role", "learned-pill");
+          pillBtn.setAttribute("aria-expanded", "false");
+          pillBtn.textContent =
+            "\u2726 Learned: " +
+            (memText.length > 56 ? memText.slice(0, 53) + "…" : memText);
+          var pop = document.createElement("div");
+          pop.className = "chat-learned-popover";
+          pop.hidden = true;
+          var popText = document.createElement("p");
+          popText.style.margin = "0";
+          popText.textContent = memText;
+          pop.appendChild(popText);
+          var popActions = document.createElement("div");
+          popActions.className = "chat-learned-popover-actions";
+          if (memId) {
+            var pinBtn = document.createElement("button");
+            pinBtn.type = "button";
+            pinBtn.className = "ui-btn ui-btn-secondary";
+            pinBtn.textContent = "Pin";
+            pinBtn.addEventListener("click", function () {
+              pinBtn.disabled = true;
+              fetch("/api/memory/" + encodeURIComponent(memId) + "/pin", {
+                method: "POST",
+                credentials: "same-origin",
+              })
+                .then(function (r) {
+                  pinBtn.textContent = r.ok ? "Pinned" : "Pin failed";
+                })
+                .catch(function () {
+                  pinBtn.textContent = "Pin failed";
+                });
+            });
+            var undoBtn = document.createElement("button");
+            undoBtn.type = "button";
+            undoBtn.className = "ui-btn ui-btn-ghost";
+            undoBtn.textContent = "Undo";
+            undoBtn.addEventListener("click", function () {
+              undoBtn.disabled = true;
+              fetch("/api/memory/" + encodeURIComponent(memId) + "/retire", {
+                method: "POST",
+                credentials: "same-origin",
+              })
+                .then(function (r) {
+                  if (r.ok) {
+                    pillBtn.textContent = "\u2726 Undone";
+                    pop.hidden = true;
+                  } else {
+                    undoBtn.textContent = "Undo failed";
+                  }
+                })
+                .catch(function () {
+                  undoBtn.textContent = "Undo failed";
+                });
+            });
+            popActions.appendChild(pinBtn);
+            popActions.appendChild(undoBtn);
+          }
+          pop.appendChild(popActions);
+          pillBtn.addEventListener("click", function () {
+            pop.hidden = !pop.hidden;
+            pillBtn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+          });
+          wrap.appendChild(pillBtn);
+          wrap.appendChild(pop);
+          memHost.appendChild(wrap);
           scrollToBottom();
           break;
+        }
 
         case "curation": {
           // Live interactive playlist curation bubble: explains what music
@@ -5672,7 +5747,12 @@
 
     if (input) {
       input.addEventListener("input", function () {
-        if (sendBtn) sendBtn.disabled = state.streaming || !input.value.trim();
+        var hasText = !!input.value.trim();
+        if (document.body) {
+          if (hasText) document.body.setAttribute("data-composer-typing", "true");
+          else document.body.removeAttribute("data-composer-typing");
+        }
+        if (sendBtn) sendBtn.disabled = state.streaming || !hasText;
         updateInputHeight();
         // L2 · the command chips light up when the typed text names a tool.
         paintCommandChips(input.value);

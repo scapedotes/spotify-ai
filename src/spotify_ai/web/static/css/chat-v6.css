@@ -332,3 +332,63 @@
   background: var(--color-accent-dim, rgba(29, 185, 84, 0.18));
   color: var(--color-accent);
 }
+
+/* Roadmap v7 P3.1 · Auto-Collapsing 36px Active Suggestion Pill Strip */
+body[data-chat-page="true"] .chat-followups {
+  min-height: 36px;
+  padding-block: 2px;
+}
+body[data-chat-page="true"] .chat-followup-chip {
+  min-height: 34px;
+  padding: 4px var(--space-xs);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+body[data-composer-typing="true"] .chat-followups {
+  display: none !important;
+}
+
+/* Roadmap v7 P3.3 · Compact Inline ✦ Learned Pill (max 1/turn) + Pin/Undo */
+.chat-learned-pill-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  margin-top: var(--space-2xs);
+  max-width: 100%;
+}
+.chat-learned-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: 34px;
+  max-width: 100%;
+  padding: 4px var(--space-xs);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  color: var(--color-accent);
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-learned-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-elevated, rgba(255, 255, 255, 0.04));
+  font-size: var(--font-size-xs);
+}
+.chat-learned-popover[hidden] { display: none; }
+.chat-learned-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+.chat-learned-popover-actions .ui-btn {
+  min-height: 38px;
+}

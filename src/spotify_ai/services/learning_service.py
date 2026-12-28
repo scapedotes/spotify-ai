@@ -161,7 +161,7 @@ async def learning_narrative(db: AsyncSession, *, limit: int = 8) -> dict[str, A
     items = [
         {
             "id": r.id,
-            "text": str(r.memory_text or "")[:240],
+            "text": _clean_memory_preview(str(r.memory_text or "")),
             "type": str(r.memory_type or "observation"),
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "pinned": r.pinned_at is not None,
@@ -173,6 +173,7 @@ async def learning_narrative(db: AsyncSession, *, limit: int = 8) -> dict[str, A
         "total": total,
         "items": items,
         "provenance": provenance,
+        "pending_hindsight_sync": hindsight_queue_depth(),
         "narrative": (
             f"SpotRecap has learned {total} durable memory item(s) from your listening, "
             f"likes, skips and prompt feedback."
@@ -180,3 +181,61 @@ async def learning_narrative(db: AsyncSession, *, limit: int = 8) -> dict[str, A
             else "SpotRecap has not learned any durable memory yet — play, like or refine a playlist to begin."
         ),
     }
+
+
+def _clean_memory_preview(raw: str, max_len: int = 200) -> str:
+    """Format stored memory text cleanly without raw pipe-delimited fragments."""
+    cleaned = " · ".join(part.strip() for part in raw.split("|") if part.strip())
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
+
+
+# ---------------------------------------------------------------------------
+# Roadmap v7 P3.2 · Offline-Resilient Hindsight Auto-Retry Queue
+# ---------------------------------------------------------------------------
+
+_HINDSIGHT_RETRY_QUEUE: list[dict[str, Any]] = []
+_HINDSIGHT_RETRY_MAX = 200
+
+
+def enqueue_hindsight_retry(
+    content: str,
+    *,
+    rule: str = "chat",
+    memory_id: int | None = None,
+) -> int:
+    """Queue a failed Hindsight retention for automatic background reconciliation."""
+    text_val = (content or "").strip()
+    if not text_val:
+        return len(_HINDSIGHT_RETRY_QUEUE)
+    if len(_HINDSIGHT_RETRY_QUEUE) >= _HINDSIGHT_RETRY_MAX:
+        _HINDSIGHT_RETRY_QUEUE.pop(0)
+    _HINDSIGHT_RETRY_QUEUE.append(
+        {"content": text_val[:1000], "rule": rule, "memory_id": memory_id}
+    )
+    return len(_HINDSIGHT_RETRY_QUEUE)
+
+
+def hindsight_queue_depth() -> int:
+    """Number of local pgvector memories awaiting Hindsight reconciliation."""
+    return len(_HINDSIGHT_RETRY_QUEUE)
+
+
+async def drain_hindsight_retry_queue(retain_fn: Any) -> dict[str, int]:
+    """Replay queued retentions through *retain_fn*; keep failed items for later."""
+    if not _HINDSIGHT_RETRY_QUEUE:
+        return {"flushed": 0, "remaining": 0}
+    pending = list(_HINDSIGHT_RETRY_QUEUE)
+    _HINDSIGHT_RETRY_QUEUE.clear()
+    flushed = 0
+    for item in pending:
+        try:
+            ok = await retain_fn(item["content"], rule=item["rule"])
+            if ok is False:
+                _HINDSIGHT_RETRY_QUEUE.append(item)
+            else:
+                flushed += 1
+        except Exception:  # noqa: BLE001
+            _HINDSIGHT_RETRY_QUEUE.append(item)
+    return {"flushed": flushed, "remaining": len(_HINDSIGHT_RETRY_QUEUE)}
