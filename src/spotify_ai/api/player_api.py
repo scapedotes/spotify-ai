@@ -61,6 +61,7 @@ from spotify_ai.db.models import (
 )
 from spotify_ai.db.session import async_session_factory, get_db
 from spotify_ai.services import (
+    instant_dj,
     liked_sync,
     playback,
     playlist_creation,
@@ -762,19 +763,34 @@ async def player_command(
 
 
 #: The actions that may wake an idle account on a listed device.
-_AUTO_TARGET_ACTIONS = frozenset({"play", "play_uri"})
+_AUTO_TARGET_ACTIONS = frozenset({"play", "play_uri", "queue"})
 
 
 def _auto_target(body: CommandRequest, state: PlaybackState) -> str | None:
-    """The device a play/play_uri may be aimed at when none is active."""
+    """Choose the best Connect device when none is active.
+
+    Preference order:
+    1. Explicit ``body.device_id`` from the caller.
+    2. An already-active unrestricted device.
+    3. ``Hermes Web Player`` (the in-browser Web Playback SDK device).
+    4. The first unrestricted Connect device on the account.
+    """
     if body.action not in _AUTO_TARGET_ACTIONS or not state.available:
         return None
     if body.device_id:
         return body.device_id
-    for device in state.devices:
-        if device.id and not getattr(device, "is_restricted", False):
+    unrestricted = [
+        d for d in state.devices if d.id and not getattr(d, "is_restricted", False)
+    ]
+    if not unrestricted:
+        return None
+    for device in unrestricted:
+        if getattr(device, "is_active", False):
             return device.id
-    return None
+    for device in unrestricted:
+        if "hermes" in (getattr(device, "name", "") or "").lower():
+            return device.id
+    return unrestricted[0].id
 
 
 def _command_reply(
@@ -1964,3 +1980,151 @@ async def player_features(
             spotify_id=track_id,
         )
     return features_payload(track_id, row)
+
+
+# ---------------------------------------------------------------------------
+# Roadmap v7 P1.2 & P1.3 · Instant Mood/Radio DJ & 1-Tap Diff Track Swap
+# ---------------------------------------------------------------------------
+
+
+class DJMixRequest(BaseModel):
+    """Natural-language Instant Spotify DJ request."""
+
+    prompt: str = Field(..., min_length=1, max_length=300)
+    mood: str = Field("", max_length=80)
+    artist: str = Field("", max_length=120)
+    limit: int = Field(6, ge=1, le=20)
+    auto_play: bool = True
+    device_id: str | None = None
+
+
+class SwapTrackRequest(BaseModel):
+    """Request a single fresh un-picked track to replace one slot in a diff card."""
+
+    prompt: str = Field("", max_length=300)
+    artist: str = Field("", max_length=120)
+    exclude_uris: list[str] = Field(default_factory=list)
+
+
+@router.post(f"{BASE}/dj")
+async def player_instant_dj(
+    request: Request,
+    body: DJMixRequest,
+    access: PlaybackAccess = Depends(get_playback_access),
+    client: ConnectPlaybackClient | None = Depends(get_playback_client),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Resolve mood/artist tracks, auto-wake a Connect device, play #1 & queue the rest."""
+    tracks = await instant_dj.select_dj_tracks(
+        db,
+        prompt=body.prompt,
+        mood=body.mood,
+        artist=body.artist,
+        limit=body.limit,
+    )
+    if not tracks:
+        return _error(
+            404,
+            "No matching tracks found in your library for that vibe yet.",
+            reason="no_matching_tracks",
+        )
+
+    started = False
+    queued_count = 0
+    device_payload: dict[str, Any] | None = None
+    reason: str | None = None
+    detail = f"Selected {len(tracks)} track(s) for '{body.prompt.strip()}'."
+
+    quota_rem = spotify_rate_limit.is_quota_blocked("write")
+    if not body.auto_play:
+        reason = "preview_only"
+    elif quota_rem and quota_rem > 0:
+        reason = "quota_exceeded"
+        detail = (
+            f"Prepared {len(tracks)} track(s), but Spotify playback writes are paused "
+            f"({math.ceil(quota_rem)}s cooldown)."
+        )
+    elif client is not None and access.token:
+        state = await run_in_threadpool(client.read_state)
+        target_id = (
+            instant_dj.pick_preferred_device_id(
+                list(state.devices), explicit_device_id=body.device_id
+            )
+            if state.available
+            else body.device_id
+        )
+        if not target_id:
+            reason = "no_device"
+            detail = (
+                f"Prepared {len(tracks)} track(s). Open Spotify or tap the player bar "
+                "to wake Hermes Web Player, then tap Play."
+            )
+        else:
+            matched_dev = next(
+                (d for d in (state.devices or []) if d.id == target_id), None
+            )
+            if matched_dev is not None:
+                device_payload = _device_payload(matched_dev)
+            first_uri = tracks[0]["uri"]
+            play_res = await run_in_threadpool(
+                client.command,
+                "play_uri",
+                uri=first_uri,
+                device_id=target_id,
+            )
+            started = bool(getattr(play_res, "ok", False))
+            if started:
+                for extra in tracks[1 : min(len(tracks), 6)]:
+                    q_res = await run_in_threadpool(
+                        client.command,
+                        "queue",
+                        uri=extra["uri"],
+                        device_id=target_id,
+                    )
+                    if getattr(q_res, "ok", False):
+                        queued_count += 1
+                _invalidate_player_state_cache(request)
+                detail = (
+                    f"Now playing {tracks[0]['name']} and queued {queued_count} more."
+                    if queued_count
+                    else f"Now playing {tracks[0]['name']}."
+                )
+            else:
+                reason = "playback_failed"
+                detail = (
+                    f"Prepared {len(tracks)} track(s), but playback could not start: "
+                    f"{getattr(play_res, 'detail', '') or 'no active device'}"
+                )
+    else:
+        reason = "no_token"
+
+    return {
+        "ok": True,
+        "type": "dj_mix",
+        "title": body.prompt.strip()[:80],
+        "prompt": body.prompt.strip(),
+        "started": started,
+        "queued_count": queued_count,
+        "device": device_payload,
+        "tracks": tracks,
+        "detail": detail,
+        "reason": reason,
+    }
+
+
+@router.post("/api/spotify/playlists/swap-track")
+async def swap_playlist_diff_track(
+    body: SwapTrackRequest,
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Return one fresh un-picked track from the owner's library for 1-tap Swap."""
+    candidates = await instant_dj.select_dj_tracks(
+        db,
+        prompt=body.prompt,
+        artist=body.artist,
+        limit=1,
+        exclude_uris=body.exclude_uris,
+    )
+    if not candidates:
+        return {"ok": False, "track": None, "reason": "no_candidates"}
+    return {"ok": True, "track": candidates[0]}

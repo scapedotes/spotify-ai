@@ -299,3 +299,36 @@
     display: none;
   }
 }
+
+/* Roadmap v7 P1 · Live Inline DJ Card & Track Thumbs Feedback */
+.chat-dj-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+  padding: var(--space-sm);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-elevated, rgba(255, 255, 255, 0.04));
+}
+.chat-dj-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+.chat-dj-device {
+  font-size: var(--font-size-2xs);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+.chat-dj-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+.chat-track-thumb-btn[aria-pressed="true"] {
+  background: var(--color-accent-dim, rgba(29, 185, 84, 0.18));
+  color: var(--color-accent);
+}

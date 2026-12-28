@@ -737,6 +737,18 @@
       like.setAttribute("data-testid", "track-like-btn");
       like.setAttribute("aria-label", "Save track to Liked Songs");
       actions.appendChild(like);
+      var thumbUp = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn chat-track-thumb-btn", "\uD83D\uDC4D");
+      thumbUp.type = "button";
+      thumbUp.setAttribute("data-track-action", "thumb_up");
+      thumbUp.setAttribute("aria-label", "More like this track");
+      thumbUp.setAttribute("aria-pressed", "false");
+      actions.appendChild(thumbUp);
+      var thumbDown = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn chat-track-thumb-btn", "\uD83D\uDC4E");
+      thumbDown.type = "button";
+      thumbDown.setAttribute("data-track-action", "thumb_down");
+      thumbDown.setAttribute("aria-label", "Less like this track");
+      thumbDown.setAttribute("aria-pressed", "false");
+      actions.appendChild(thumbDown);
       var more = node("button", "ui-btn ui-btn-ghost chat-playlist-track-btn", "\u22EF");
       more.type = "button";
       more.setAttribute("data-track-action", "more");
@@ -756,6 +768,24 @@
           openTrackActionSheet(trackObj, card);
           return;
         }
+        if (verb === "thumb_up" || verb === "thumb_down") {
+          var isUp = verb === "thumb_up";
+          thumbUp.setAttribute("aria-pressed", isUp ? "true" : "false");
+          thumbDown.setAttribute("aria-pressed", isUp ? "false" : "true");
+          var label = (trackObj.name || ("Track " + tid)) + (trackObj.artist ? " by " + trackObj.artist : "");
+          fetch("/api/chat/suggestions/feedback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              query: (isUp ? "More tracks like " : "Fewer tracks like ") + label,
+              action: isUp ? "tap" : "dismiss",
+              kind: isUp ? "recommendation_like" : "recommendation_dislike",
+              track_uri: trackObj.uri,
+            }),
+          }).catch(function () {});
+          return;
+        }
         if (verb === "like") {
           if (api && typeof api.toggleLike === "function") {
             api.toggleLike(trackObj);
@@ -764,6 +794,7 @@
           fetch("/api/spotify/player/like", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
             body: JSON.stringify(trackObj),
           }).catch(function () {});
           return;
@@ -799,7 +830,87 @@
     return rendered.length ? rendered : null;
   }
 
-  // ── P2.4 · preview-first NL playlist diff card ───────────────────────
+  // ── v7 P1.2 · Live Inline DJ Now Playing & Queue Card ────────────────
+
+  function renderDjMix(payload, mount) {
+    if (!payload || typeof payload !== "object") return null;
+    var tracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+    if (!tracks.length) return null;
+    if (!mount || !mount.appendChild) mount = document.querySelector(".chat-messages");
+    if (!mount) return null;
+
+    var card = node("article", "chat-dj-card");
+    card.setAttribute("data-testid", "chat-dj-card");
+    card.setAttribute("data-chat-role", "dj-mix-card");
+
+    var head = node("div", "chat-dj-head");
+    var kicker = node("p", "chat-playlist-diff-kicker", payload.started ? "Live Spotify DJ" : "Instant DJ Mix");
+    head.appendChild(kicker);
+    if (payload.device && payload.device.name) {
+      head.appendChild(node("span", "chat-dj-device", "Playing on " + text(payload.device.name)));
+    }
+    card.appendChild(head);
+
+    card.appendChild(node("h3", "chat-playlist-diff-title", text(payload.title || payload.prompt) || "Your instant mix"));
+    if (payload.detail) {
+      card.appendChild(node("p", "chat-playlist-diff-summary", text(payload.detail)));
+    }
+
+    var trackMount = node("div", "chat-dj-tracks");
+    var uris = tracks.map(function (t) { return text(t && t.uri); }).filter(Boolean);
+    if (uris.length) {
+      renderUriCards(uris, trackMount);
+    }
+    card.appendChild(trackMount);
+
+    var footer = node("div", "chat-playlist-diff-actions");
+    var playFirst = node("button", "ui-btn ui-btn-primary", payload.started ? "Skip next" : "Play mix");
+    playFirst.type = "button";
+    playFirst.setAttribute("data-dj-action", payload.started ? "next" : "play");
+    playFirst.addEventListener("click", function () {
+      if (payload.started) {
+        playerCommand("next", {});
+      } else if (uris[0]) {
+        playerCommand("play_uri", { uri: uris[0] });
+      }
+    });
+    footer.appendChild(playFirst);
+
+    var saveBtn = node("button", "ui-btn ui-btn-secondary", "Save as Playlist");
+    saveBtn.type = "button";
+    saveBtn.setAttribute("data-dj-action", "save-playlist");
+    saveBtn.addEventListener("click", function () {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving…";
+      fetch("/api/spotify/playlists/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          name: text(payload.title || payload.prompt || "SpotRecap DJ Mix").slice(0, 80),
+          description: "Curated live by SpotRecap Instant DJ",
+          uris: uris,
+          public: false,
+        }),
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (body) {
+          saveBtn.textContent = body && body.ok ? "Saved to Spotify" : "Save failed";
+          if (!body || !body.ok) saveBtn.disabled = false;
+        })
+        .catch(function () {
+          saveBtn.textContent = "Save failed";
+          saveBtn.disabled = false;
+        });
+    });
+    footer.appendChild(saveBtn);
+    card.appendChild(footer);
+
+    mount.appendChild(card);
+    return card;
+  }
+
+  // ── P2.4 / v7 P1.3 · preview-first NL playlist diff card ─────────────
 
   function renderPlaylistDiff(payload, mount) {
     if (!payload || typeof payload !== "object") return null;
@@ -808,10 +919,11 @@
     if (!mount || !mount.appendChild) mount = document.querySelector(".chat-messages");
     if (!mount) return null;
     var playlistId = text(payload.playlist_id || payload.id);
+    var alternatives = Array.isArray(payload.alternatives) ? payload.alternatives.slice() : [];
     var card = node("article", "chat-playlist-diff");
     card.setAttribute("data-testid", "chat-playlist-diff");
     card.setAttribute("data-chat-role", "playlist-diff-card");
-    card.appendChild(node("p", "chat-playlist-diff-kicker", "Playlist edit preview"));
+    card.appendChild(node("p", "chat-playlist-diff-kicker", playlistId ? "Playlist edit preview" : "New playlist preview"));
     card.appendChild(node("h3", "chat-playlist-diff-title", text(payload.name) || "Proposed playlist changes"));
     var summary = node(
       "p",
@@ -827,29 +939,47 @@
 
     var accepted = {};
     var removed = {};
+    var currentAdds = (diff.adds || []).map(function (t) { return Object.assign({}, t || {}); });
     var lists = node("div", "chat-playlist-diff-lists");
 
     function renderGroup(label, rows, change) {
+      if (!rows || !rows.length) return;
       var group = node("div", "chat-playlist-diff-group");
       group.appendChild(node("p", "chat-playlist-diff-group-title", label));
       var list = node("ul", "chat-playlist-diff-tracks");
-      (rows || []).forEach(function (track) {
+      rows.forEach(function (track, idx) {
         var item = node("li", "chat-playlist-diff-track");
         var uri = text(track && track.uri);
         var key = uri || (text(track.name) + "::" + text(track.artist)).toLowerCase();
         if (change === "add") accepted[key] = true;
         item.setAttribute("data-uri", uri);
         var meta = node("span", "chat-playlist-diff-track-meta");
-        meta.appendChild(node("span", "chat-playlist-diff-track-name", text(track.name) || "Track"));
-        meta.appendChild(node("span", "chat-playlist-diff-track-artist", text(track.artist) || ""));
+        var nameEl = node("span", "chat-playlist-diff-track-name", text(track.name) || "Track");
+        var artistEl = node("span", "chat-playlist-diff-track-artist", text(track.artist) || "");
+        meta.appendChild(nameEl);
+        meta.appendChild(artistEl);
         item.appendChild(meta);
         var buttons = node("span", "chat-playlist-diff-track-actions");
+        var previewBtn = node("button", "ui-btn ui-btn-ghost", "\u25B6");
+        previewBtn.type = "button";
+        previewBtn.setAttribute("data-diff-action", "play");
+        previewBtn.setAttribute("aria-label", "Preview track");
+        previewBtn.addEventListener("click", function () {
+          var liveTrack = change === "add" ? currentAdds[idx] : track;
+          if (liveTrack && liveTrack.uri) {
+            playerCommand("play_uri", liveTrack);
+          }
+        });
+        buttons.appendChild(previewBtn);
+
         if (change === "add") {
           function mark(btn, state) {
             Array.prototype.forEach.call(buttons.querySelectorAll("button"), function (b) {
-              b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+              if (b !== previewBtn) b.setAttribute("aria-pressed", b === btn ? "true" : "false");
             });
-            accepted[key] = state !== "reject";
+            var cur = currentAdds[idx];
+            var curKey = text(cur && cur.uri) || (text(cur && cur.name) + "::" + text(cur && cur.artist)).toLowerCase();
+            accepted[curKey] = state !== "reject";
             item.setAttribute("data-decision", state);
           }
           var accept = node("button", "ui-btn ui-btn-secondary", "Accept");
@@ -859,7 +989,45 @@
           var swap = node("button", "ui-btn ui-btn-ghost", "Swap");
           swap.type = "button";
           swap.setAttribute("data-diff-action", "swap");
-          swap.addEventListener("click", function () { mark(swap, "swap"); });
+          swap.addEventListener("click", function () {
+            mark(swap, "swap");
+            var applySwap = function (replacement) {
+              if (!replacement || !replacement.uri) return;
+              var oldCur = currentAdds[idx];
+              var oldKey = text(oldCur && oldCur.uri) || (text(oldCur && oldCur.name) + "::" + text(oldCur && oldCur.artist)).toLowerCase();
+              delete accepted[oldKey];
+              currentAdds[idx] = replacement;
+              var newKey = text(replacement.uri);
+              accepted[newKey] = true;
+              item.setAttribute("data-uri", newKey);
+              nameEl.textContent = text(replacement.name) || "Track";
+              artistEl.textContent = text(replacement.artist) || "";
+              status.textContent = "Swapped in " + (text(replacement.name) || "a fresh track") + ".";
+            };
+            if (alternatives.length) {
+              applySwap(alternatives.shift());
+              return;
+            }
+            swap.disabled = true;
+            var excludeUris = currentAdds.map(function (t) { return text(t && t.uri); }).filter(Boolean);
+            fetch("/api/spotify/playlists/swap-track", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              body: JSON.stringify({
+                prompt: text(payload.prompt || payload.name || ""),
+                exclude_uris: excludeUris,
+                artist: text(currentAdds[idx] && currentAdds[idx].artist),
+              }),
+            })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .then(function (body) {
+                if (body && body.ok && body.track) applySwap(body.track);
+                else status.textContent = "No alternate track found — marked for swap.";
+              })
+              .catch(function () { status.textContent = "Could not fetch swap candidate."; })
+              .finally(function () { swap.disabled = false; });
+          });
           var reject = node("button", "ui-btn ui-btn-ghost", "Reject");
           reject.type = "button";
           reject.setAttribute("data-diff-action", "reject");
@@ -886,34 +1054,61 @@
       group.appendChild(list);
       lists.appendChild(group);
     }
-    renderGroup("Proposed additions", diff.adds || [], "add");
+    renderGroup("Proposed additions", currentAdds, "add");
     renderGroup("Proposed removals", diff.removes || [], "remove");
     card.appendChild(lists);
 
     var footer = node("div", "chat-playlist-diff-actions");
-    var confirm = node("button", "ui-btn ui-btn-primary chat-playlist-diff-confirm", "Confirm changes");
+    var confirm = node("button", "ui-btn ui-btn-primary chat-playlist-diff-confirm", playlistId ? "Confirm changes" : "Save playlist to Spotify");
     confirm.type = "button";
     confirm.setAttribute("data-diff-action", "confirm");
     confirm.addEventListener("click", function () {
-      if (!playlistId) {
-        status.textContent = "No playlist id — cannot apply this edit.";
-        return;
-      }
       confirm.disabled = true;
-      status.textContent = "Applying changes…";
+      status.textContent = playlistId ? "Applying changes…" : "Creating playlist on Spotify…";
       var acceptedUris = [];
       (diff.kept || []).forEach(function (t) { if (t && t.uri) acceptedUris.push(t.uri); });
-      (diff.adds || []).forEach(function (t) {
+      currentAdds.forEach(function (t) {
         var key = text(t.uri) || (text(t.name) + "::" + text(t.artist)).toLowerCase();
         if (accepted[key] !== false && t.uri) acceptedUris.push(t.uri);
       });
-      var rejectedUris = (diff.adds || []).filter(function (t) {
+      var rejectedUris = currentAdds.filter(function (t) {
         var key = text(t.uri) || (text(t.name) + "::" + text(t.artist)).toLowerCase();
         return accepted[key] === false && t.uri;
       }).map(function (t) { return t.uri; });
+
+      if (!playlistId) {
+        fetch("/api/spotify/playlists/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            name: text(payload.name || "SpotRecap Mix"),
+            description: text(payload.description || "Built via SpotRecap Chat"),
+            uris: acceptedUris,
+            public: false,
+          }),
+        })
+          .then(function (response) { return response.json(); })
+          .then(function (body) {
+            if (!body || body.ok === false) {
+              status.textContent = (body && body.detail) || "Could not create playlist.";
+              confirm.disabled = false;
+              return;
+            }
+            status.textContent = "Playlist saved to Spotify (" + acceptedUris.length + " tracks).";
+            card.setAttribute("data-applied", "true");
+          })
+          .catch(function () {
+            status.textContent = "Could not create playlist.";
+            confirm.disabled = false;
+          });
+        return;
+      }
+
       fetch("/api/spotify/playlists/" + encodeURIComponent(playlistId) + "/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({
           prompt: text(payload.prompt || payload.name || "Refine playlist"),
           instruction: text(payload.instruction || "Apply these proposed changes"),
@@ -954,6 +1149,7 @@
       fetch("/api/spotify/playlists/" + encodeURIComponent(playlistId) + "/undo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: "{}",
       })
         .then(function (response) { return response.json(); })
@@ -1081,6 +1277,7 @@
     render: render,
     renderTracks: renderTracks,
     renderUriCards: renderUriCards,
+    renderDjMix: renderDjMix,
     renderPlaylistDiff: renderPlaylistDiff,
     openTrackActionSheet: openTrackActionSheet,
     closeTrackSheet: closeTrackSheet,

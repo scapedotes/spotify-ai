@@ -357,47 +357,102 @@
   }
 
   /**
-   * P2.3 · Replace raw `spotify:track:` URIs in rendered assistant text with
-   * compact track cards. The URI never remains visible as plain text.
+   * P2.3 / v7 P1.1 · Replace raw `spotify:track:` URIs and
+   * `https://open.spotify.com/track/<id>` links across prose, lists, tables,
+   * and inline `<code>` tags with compact interactive track cards.
+   * Fenced `<pre>` / SQL blocks are never altered.
    */
   function enhanceTrackUris(root) {
     if (!root) return;
     var cardApi = window.ChatPlaylistCard;
+    var URI_OR_URL_RE = /(spotify:track:[A-Za-z0-9]{6,}|https?:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]{6,})(?:\?[^\s<)"']*)?)/g;
+
+    function normaliseToUri(raw) {
+      var str = String(raw || "").trim();
+      if (/^spotify:track:[A-Za-z0-9]{6,}$/.test(str)) return str;
+      var m = str.match(/open\.spotify\.com\/track\/([A-Za-z0-9]{6,})/);
+      return m ? "spotify:track:" + m[1] : "";
+    }
+
+    function buildSlot(uri) {
+      var holder = document.createElement("span");
+      holder.className = "chat-track-uri-slot";
+      holder.setAttribute("data-track-uri", uri);
+      if (cardApi && typeof cardApi.renderUriCards === "function") {
+        try {
+          cardApi.renderUriCards([uri], holder);
+        } catch (err) {
+          holder.textContent = "♪ Track " + uri.slice("spotify:track:".length);
+        }
+      } else {
+        holder.textContent = "♪ Track " + uri.slice("spotify:track:".length);
+      }
+      return holder;
+    }
+
+    // 1. Inline <code>spotify:track:...</code> (skip fenced <pre> / SQL blocks)
+    Array.prototype.slice
+      .call(root.querySelectorAll("code"))
+      .forEach(function (codeEl) {
+        if (codeEl.closest && codeEl.closest("pre, .chat-sql-block, .chat-track-uri-card, .chat-playlist-card")) {
+          return;
+        }
+        var uri = normaliseToUri(codeEl.textContent || "");
+        if (!uri || !codeEl.parentNode) return;
+        codeEl.parentNode.replaceChild(buildSlot(uri), codeEl);
+      });
+
+    // 2. Anchor links whose href points to a Spotify track
+    Array.prototype.slice
+      .call(root.querySelectorAll('a[href*="open.spotify.com/track/"]'))
+      .forEach(function (linkEl) {
+        if (linkEl.closest && linkEl.closest(".chat-track-uri-card, .chat-playlist-card, .chat-playlist-diff, .chat-dj-card")) {
+          return;
+        }
+        var uri = normaliseToUri(linkEl.getAttribute("href") || "");
+        if (!uri || !linkEl.parentNode) return;
+        linkEl.parentNode.replaceChild(buildSlot(uri), linkEl);
+      });
+
+    // 3. Remaining plain-text spotify:track:... or open.spotify.com/track/...
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
     var nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach(function (node) {
       var value = node.nodeValue || "";
-      if (value.indexOf("spotify:track:") === -1) return;
+      if (
+        value.indexOf("spotify:track:") === -1 &&
+        value.indexOf("open.spotify.com/track/") === -1
+      ) {
+        return;
+      }
       var parent = node.parentElement;
       if (
         parent &&
         parent.closest &&
-        parent.closest("code, pre, .chat-track-uri-card, .chat-playlist-card")
+        parent.closest("pre, .chat-sql-block, .chat-track-uri-card, .chat-playlist-card, .chat-playlist-diff, .chat-dj-card")
       ) {
         return;
       }
-      var parts = value.split(/(spotify:track:[A-Za-z0-9]{6,})/g);
+      var lastIdx = 0;
+      var matched = false;
       var frag = document.createDocumentFragment();
-      parts.forEach(function (part) {
-        if (/^spotify:track:/.test(part)) {
-          var holder = document.createElement("span");
-          holder.className = "chat-track-uri-slot";
-          holder.setAttribute("data-track-uri", part);
-          frag.appendChild(holder);
-          if (cardApi && typeof cardApi.renderUriCards === "function") {
-            try {
-              cardApi.renderUriCards([part], holder);
-            } catch (err) {
-              holder.textContent = "♪ Track " + part.slice("spotify:track:".length);
-            }
-          } else {
-            holder.textContent = "♪ Track " + part.slice("spotify:track:".length);
-          }
-        } else if (part) {
-          frag.appendChild(document.createTextNode(part));
+      URI_OR_URL_RE.lastIndex = 0;
+      var m;
+      while ((m = URI_OR_URL_RE.exec(value)) !== null) {
+        var uri = normaliseToUri(m[1]);
+        if (!uri) continue;
+        matched = true;
+        if (m.index > lastIdx) {
+          frag.appendChild(document.createTextNode(value.slice(lastIdx, m.index)));
         }
-      });
+        frag.appendChild(buildSlot(uri));
+        lastIdx = m.index + m[0].length;
+      }
+      if (!matched) return;
+      if (lastIdx < value.length) {
+        frag.appendChild(document.createTextNode(value.slice(lastIdx)));
+      }
       if (node.parentNode) node.parentNode.replaceChild(frag, node);
     });
   }
@@ -1150,6 +1205,7 @@
       learning_enabled: true,
       learning_depth: "balanced",
       memory_auto_save: true,
+      auto_create_playlists: false,
     };
 
     function setSettingsStatus(message) {
@@ -2260,6 +2316,37 @@
             } catch (err) {
               console.error("chat: playlist diff card failed", err);
               diffSlot.remove();
+            }
+          }
+          clearToolPills(bubble);
+          setProgress(null);
+          scrollToBottom();
+          break;
+        }
+
+        case "dj_mix": {
+          var djPayload;
+          try {
+            djPayload = JSON.parse(content);
+          } catch (_) {
+            djPayload = null;
+          }
+          if (!djPayload || typeof djPayload !== "object") break;
+          var djSlot = bubble.querySelector('[data-chat-role="dj-mix-slot"]');
+          if (!djSlot) {
+            djSlot = document.createElement("div");
+            djSlot.className = "chat-playlist-slot";
+            djSlot.setAttribute("data-chat-role", "dj-mix-slot");
+            var djMsgActions = bubble.querySelector('[data-chat-role="msg-actions"]');
+            bubble.insertBefore(djSlot, djMsgActions || null);
+          }
+          var djApi = window.ChatPlaylistCard;
+          if (djApi && typeof djApi.renderDjMix === "function") {
+            try {
+              if (!djApi.renderDjMix(djPayload, djSlot)) djSlot.remove();
+            } catch (err) {
+              console.error("chat: dj mix card failed", err);
+              djSlot.remove();
             }
           }
           clearToolPills(bubble);
