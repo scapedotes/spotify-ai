@@ -1379,7 +1379,9 @@ async def delete_chat_session(session_id: str) -> dict[str, Any]:
 #: event.  A closed list on purpose: an artifact type nobody renders is a silent
 #: no-op in the client, and an open list would let a handler's typo become a
 #: stream event no code path has ever tested.
-ARTIFACT_EVENT_TYPES = frozenset({"playlist", "player", "tracks"})
+ARTIFACT_EVENT_TYPES = frozenset(
+    {"playlist", "playlist_diff", "player", "tracks", "dj_mix"}
+)
 
 
 async def _used_memories(injector: Any) -> dict[str, Any] | None:

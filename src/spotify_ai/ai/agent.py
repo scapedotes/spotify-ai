@@ -39,7 +39,8 @@ from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.scorer import score_memory_text
 from spotify_ai.ai.prompt_profiles import build_agent_system_prompt
 from spotify_ai.db.session import async_session_factory
-from spotify_ai.services import playlist_creation
+from spotify_ai.services import instant_dj, playlist_creation
+from spotify_ai.services.playback import ConnectPlaybackClient
 from spotify_ai.services.spotify_rate_limit import (
     get_cached_search,
     is_quota_blocked,
@@ -289,6 +290,46 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "query": {"type": "string", "default": ""},
             },
             "required": ["action"],
+        },
+    },
+    {
+        "name": "play_mood_mix",
+        "description": (
+            "Instant Spotify DJ: select tracks matching a natural-language mood, vibe, "
+            "or artist from the user's listening library, automatically wake/transfer "
+            "an available Spotify Connect device (e.g. Hermes Web Player), start playing "
+            "the first track, and queue the rest."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "Natural-language vibe/request, e.g. 'late-night Metric chill'",
+                },
+                "mood": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional mood keyword: chill, calm, late-night, melancholic, focus, upbeat, happy, gym, intense",
+                },
+                "artist": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional seed artist name",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 15,
+                    "default": 6,
+                },
+                "auto_play": {
+                    "type": "boolean",
+                    "default": True,
+                },
+                "device_id": {"type": "string", "default": ""},
+            },
+            "required": ["prompt"],
         },
     },
     {
@@ -1302,6 +1343,7 @@ class ToolCallingAgent:
             "get_recommendations": self._tool_get_recommendations,
             "create_or_update_playlist": self._tool_create_or_update_playlist,
             "control_playback": self._tool_control_playback,
+            "play_mood_mix": self._tool_play_mood_mix,
             "toggle_liked_song": self._tool_toggle_liked_song,
             "orchestrate_app": self._tool_orchestrate_app,
             "query_database_sql": self._tool_query_database_sql,
@@ -2317,6 +2359,121 @@ class ToolCallingAgent:
             "devices": (res.artifact or {}).get("devices")
             if isinstance(res.artifact, dict)
             else None,
+        }
+
+    async def _tool_play_mood_mix(
+        self, args: dict[str, Any], state: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Roadmap v7 P1.2 · Instant Mood/Radio DJ with automatic device wakeup."""
+        state["intents_seen"].append(Intent.PLAYBACK_CONTROL)
+        prompt = str(args.get("prompt") or "").strip()
+        mood = str(args.get("mood") or "").strip()
+        artist = str(args.get("artist") or "").strip()
+        limit = max(2, min(15, int(args.get("limit") or 6)))
+        auto_play = bool(args.get("auto_play", True))
+        explicit_device = str(args.get("device_id") or "").strip() or None
+
+        async with async_session_factory() as db:
+            tracks = await instant_dj.select_dj_tracks(
+                db,
+                prompt=prompt,
+                mood=mood,
+                artist=artist,
+                limit=limit,
+            )
+        if not tracks:
+            return {
+                "ok": False,
+                "reason": "no_matching_tracks",
+                "detail": "No matching tracks found in the local listening library.",
+                "tracks": [],
+            }
+
+        started = False
+        queued_count = 0
+        device_info: dict[str, Any] | None = None
+        reason: str | None = None
+        detail = f"Selected {len(tracks)} tracks for '{prompt}'."
+
+        if auto_play and not is_quota_blocked("write"):
+            access = await owner_access()
+            if access.token:
+                client = ConnectPlaybackClient(access.token)
+                pb_state = await asyncio.to_thread(client.read_state)
+                target_id = (
+                    instant_dj.pick_preferred_device_id(
+                        list(pb_state.devices), explicit_device_id=explicit_device
+                    )
+                    if pb_state.available
+                    else explicit_device
+                )
+                if target_id:
+                    matched = next(
+                        (d for d in (pb_state.devices or []) if d.id == target_id),
+                        None,
+                    )
+                    if matched is not None:
+                        device_info = {
+                            "id": matched.id,
+                            "name": matched.name,
+                            "type": matched.kind,
+                        }
+                    play_res = await asyncio.to_thread(
+                        client.command,
+                        "play_uri",
+                        uri=tracks[0]["uri"],
+                        device_id=target_id,
+                    )
+                    started = bool(getattr(play_res, "ok", False))
+                    if started:
+                        for extra in tracks[1 : min(len(tracks), 6)]:
+                            q_res = await asyncio.to_thread(
+                                client.command,
+                                "queue",
+                                uri=extra["uri"],
+                                device_id=target_id,
+                            )
+                            if getattr(q_res, "ok", False):
+                                queued_count += 1
+                        detail = (
+                            f"Playing {tracks[0]['name']} by {tracks[0]['artist']} "
+                            f"and queued {queued_count} more."
+                            if queued_count
+                            else f"Playing {tracks[0]['name']} by {tracks[0]['artist']}."
+                        )
+                    else:
+                        reason = "playback_failed"
+                else:
+                    reason = "no_device"
+                    detail = (
+                        f"Selected {len(tracks)} tracks, but no Spotify Connect device "
+                        "is currently awake. Tap Play on any track card to start."
+                    )
+            else:
+                reason = "no_token"
+        elif is_quota_blocked("write"):
+            reason = "quota_exceeded"
+
+        artifact = {
+            "type": "dj_mix",
+            "title": prompt[:80] or "Instant DJ Mix",
+            "prompt": prompt,
+            "started": started,
+            "queued_count": queued_count,
+            "device": device_info,
+            "tracks": tracks,
+            "detail": detail,
+            "reason": reason,
+        }
+        self._record_artifact(state, artifact)
+        return {
+            "ok": True,
+            "started": started,
+            "queued_count": queued_count,
+            "device": device_info,
+            "detail": detail,
+            "reason": reason,
+            "tracks": tracks,
         }
 
     async def _tool_toggle_liked_song(
