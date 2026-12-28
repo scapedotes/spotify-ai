@@ -136,22 +136,21 @@ body {
     calc(var(--tabbar-height) + var(--space-2xl) + env(safe-area-inset-bottom, 0));
 }
 
-/* Anti-clipping: expand main-content bottom clearance when mini-player is active */
-body:has(#mini-player:not([hidden])) .main-content,
-body.has-active-player .main-content,
-body.has-mini-player .main-content {
+/* Anti-clipping: expand main-content bottom clearance when mini-player is active
+   on non-chat surfaces (Chat / manages its own full-height 100dvh column). */
+body:not([data-chat-page="true"]):has(#mini-player:not([hidden])) .main-content,
+body:not([data-chat-page="true"]).has-active-player .main-content,
+body:not([data-chat-page="true"]).has-mini-player .main-content {
   padding-bottom: calc(
     var(--tabbar-height) + var(--mini-player-clearance) + var(--space-2xl) + env(safe-area-inset-bottom, 0)
   );
 }
 
 @media (min-width: 768px) {
-  body:has(#mini-player:not([hidden])) .main-content,
-  body.has-active-player .main-content,
-  body.has-mini-player .main-content {
-    padding-bottom: calc(
-      var(--mini-player-clearance) + var(--space-3xl)
-    );
+  body:not([data-chat-page="true"]):has(#mini-player:not([hidden])) .main-content,
+  body:not([data-chat-page="true"]).has-active-player .main-content,
+  body:not([data-chat-page="true"]).has-mini-player .main-content {
+    padding-bottom: calc(var(--mini-player-clearance) + var(--space-3xl) + var(--space-lg));
   }
 }
 

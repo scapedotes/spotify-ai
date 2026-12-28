@@ -69,3 +69,79 @@
   .ic-heatmap-grid { grid-template-columns: repeat(12, minmax(0, 1fr)) !important; gap: 4px !important; }
   .ic-heatmap-grid > * { min-width: 44px; min-height: 44px; }
 }
+
+/* Roadmap v7 P0 · Desktop filter bar, compact history rows, 44px touch targets */
+.v7-hub-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--tap-min);
+  padding-inline: var(--space-2xs);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.v7-hub-toggle input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--color-accent, #1db954);
+}
+@media (min-width: 768px) {
+  .v7-hub-filter-bar {
+    flex-wrap: nowrap;
+  }
+  .v7-hub-filter-bar input[type="search"] {
+    flex: 2 1 240px;
+    min-width: 0;
+  }
+  .v7-hub-filter-bar select {
+    flex: 0 1 175px;
+    min-width: 0;
+  }
+  .v7-hub-filter-bar .ui-btn {
+    flex: 0 0 auto;
+  }
+}
+
+/* Keep /history rows compact on mobile (~68px) and desktop (~56px) */
+.v6-history-row {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: var(--space-xs);
+  min-height: 60px;
+  padding: var(--space-2xs) var(--space-xs);
+}
+.v6-history-row .ranked-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.v6-history-row .ranked-name,
+.v6-history-row .ranked-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v6-history-row .track-actions,
+.v6-history-row .card-transport {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+/* Enforce 44x44px hit areas on row checkboxes and learning toggles */
+.v6-track-check {
+  width: 44px;
+  height: 44px;
+  padding: 11px;
+  cursor: pointer;
+}
+.settings-signal-toggles input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--color-accent, #1db954);
+}

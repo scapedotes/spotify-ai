@@ -16,7 +16,7 @@
 </header>
 
 <section class="dashboard-section">
-  <form class="card v6-filter-bar" method="get" action="/playlists" role="search" data-testid="playlist-hub-filters">
+  <form class="card v6-filter-bar v7-hub-filter-bar" method="get" action="/playlists" role="search" data-testid="playlist-hub-filters">
     <input class="search-input" type="search" name="q" value="{{ query }}" placeholder="Search playlists" aria-label="Search playlists">
     <select class="search-input" name="sort" aria-label="Sort playlists" onchange="this.form.submit()">
       <option value="recency" {% if sort == 'recency' %}selected{% endif %}>Recently modified</option>
@@ -28,12 +28,21 @@
       <option value="followed" {% if ownership == 'followed' %}selected{% endif %}>Following</option>
       <option value="all" {% if ownership == 'all' %}selected{% endif %}>All</option>
     </select>
+    <label class="v7-hub-toggle">
+      <input type="hidden" name="hide_empty" value="0">
+      <input type="checkbox" name="hide_empty" value="1" {% if hide_empty %}checked{% endif %} onchange="this.form.submit()">
+      <span>Hide empty</span>
+    </label>
     <button class="ui-btn ui-btn-primary" type="submit">Filter</button>
   </form>
 </section>
 
 <section class="dashboard-section" data-testid="playlist-hub" aria-label="Playlist Studio">
-  <p class="v6-hub-count">{{ cards|length }} playlist{{ '' if cards|length == 1 else 's' }}</p>
+  <p class="v6-hub-count" data-testid="playlist-hub-count">
+    Showing {{ cards|length }} of {{ '{:,}'.format(total_count) }} playlist{{ '' if total_count == 1 else 's' }}
+    {% if total_pages > 1 %} · Page {{ page }} of {{ total_pages }}{% endif %}
+    {% if hidden_empty_count %} · {{ '{:,}'.format(hidden_empty_count) }} empty hidden{% endif %}
+  </p>
   {% if cards %}
   <div class="v6-hub-grid">
     {% for card in cards %}
@@ -48,16 +57,35 @@
         <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=normalize">Normalize</a>
         <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=split">Split</a>
         <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=merge">Merge</a>
-        <a class="ui-btn ui-btn-ghost v6-refine-chat" href="/chat?q={{ ('Refine playlist ' ~ card.name ~ ' — propose a preview-first edit')|urlencode }}">Refine in Chat</a>
+        <a class="ui-btn ui-btn-ghost v6-refine-chat"
+           data-ask-chat="true"
+           data-ask-question="Refine playlist {{ card.name }} — propose a preview-first edit"
+           data-ask-context-kind="playlist"
+           data-ask-context-label="{{ card.name }}"
+           href="/chat?q={{ ('Refine playlist ' ~ card.name ~ ' — propose a preview-first edit')|urlencode }}">Refine in Chat</a>
+        {% if (card.id|string) in undoable_ids %}
         <button class="ui-btn ui-btn-ghost" type="button" data-undo-playlist="{{ card.id }}">Undo last edit</button>
+        {% endif %}
       </div>
     </article>
     {% endfor %}
   </div>
+
+  {% if total_pages > 1 %}
+  <nav class="v6-pager" aria-label="Playlist pages" data-testid="playlist-hub-pager">
+    {% if prev_page_url %}
+    <a class="ui-btn ui-btn-secondary" href="{{ prev_page_url }}" rel="prev">&larr; Previous</a>
+    {% endif %}
+    <span class="v6-hub-count">Page {{ page }} of {{ total_pages }}</span>
+    {% if next_page_url %}
+    <a class="ui-btn ui-btn-secondary" href="{{ next_page_url }}" rel="next">Next &rarr;</a>
+    {% endif %}
+  </nav>
+  {% endif %}
   {% else %}
   <div class="empty-state" data-testid="playlist-hub-empty">
     <h2>No playlists yet</h2>
-    <p>Create or sync a Spotify playlist, then refine it here or in Chat.</p>
+    <p>Create or sync a Spotify playlist, or uncheck &ldquo;Hide empty&rdquo; to view 0-track playlists.</p>
   </div>
   {% endif %}
 </section>
@@ -72,6 +100,7 @@
     fetch("/api/spotify/playlists/" + encodeURIComponent(pid) + "/undo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: "{}",
     })
       .then(function (r) { return r.json(); })

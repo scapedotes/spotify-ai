@@ -108,7 +108,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "key_env": "LLM_API_KEY",
         "key_env_aliases": ("LITELLM_API_KEY", "LITELLM_MASTER_KEY"),
         "needs_key": False,
-        "note": "Self-hosted LiteLLM gateway on the app host (port 4000).",
+        "note": "Self-hosted LiteLLM gateway on the app host.",
     },
     "9router": {
         "label": "9Router",
