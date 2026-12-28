@@ -650,18 +650,61 @@
   }
 
   if (memPanel) {
+    var memHeaderBar = memPanel.querySelector("[data-mem-header-bar]");
+    var memHeaderToggle = memPanel.querySelector("[data-mem-header-toggle]");
+    var memHeaderToggleLabel = memPanel.querySelector("[data-mem-header-toggle-label]");
+    var memActiveLabel = document.getElementById("chat-memory-active-label");
+
+    function setMemHeaderMinimized(minimized) {
+      if (!memHeaderBar) return;
+      memHeaderBar.classList.toggle("is-minimized", !!minimized);
+      if (memHeaderToggle) {
+        memHeaderToggle.setAttribute("aria-expanded", minimized ? "false" : "true");
+        memHeaderToggle.setAttribute(
+          "aria-label",
+          minimized ? "Show Memory tabs" : "Minimize Memory tabs"
+        );
+      }
+      if (memHeaderToggleLabel) {
+        memHeaderToggleLabel.textContent = minimized ? "\u25BE Show tabs" : "\u25B4 Hide tabs";
+      }
+      try {
+        window.sessionStorage.setItem("spotrecap_mem_header_min", minimized ? "1" : "0");
+      } catch (_) {
+        /* ignore */
+      }
+    }
+
+    if (memHeaderToggle && memHeaderBar) {
+      try {
+        if (window.sessionStorage.getItem("spotrecap_mem_header_min") === "1") {
+          setMemHeaderMinimized(true);
+        }
+      } catch (_) {
+        /* ignore */
+      }
+      memHeaderToggle.addEventListener("click", function () {
+        setMemHeaderMinimized(!memHeaderBar.classList.contains("is-minimized"));
+      });
+    }
+
     var subtabs = memPanel.querySelectorAll("[data-hindsight-tab]");
     var panes = memPanel.querySelectorAll("[data-hindsight-pane]");
     Array.prototype.forEach.call(subtabs, function (btn) {
       btn.addEventListener("click", function () {
         var target = btn.getAttribute("data-hindsight-tab");
+        if (memActiveLabel) {
+          memActiveLabel.textContent = (btn.textContent || "").replace(/\s+\d+$/, "").trim() || "Memory";
+        }
         Array.prototype.forEach.call(subtabs, function (b) {
           var active = b === btn;
           b.classList.toggle("is-active", active);
           b.setAttribute("aria-selected", active ? "true" : "false");
         });
         Array.prototype.forEach.call(panes, function (p) {
-          p.hidden = p.getAttribute("data-hindsight-pane") !== target;
+          var isTarget = p.getAttribute("data-hindsight-pane") === target;
+          p.hidden = !isTarget;
+          if (isTarget) p.scrollTop = 0;
         });
         if (target === "graph" && window.HindsightFluidGraph) {
           var mountEl = document.getElementById("chat-hindsight-graph-mount");

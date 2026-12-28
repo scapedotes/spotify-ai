@@ -263,18 +263,32 @@
     aria-label="Memory and Hindsight"
     hidden
   >
-    <div class="chat-memory-header-bar">
-      <div class="chat-memory-subtabs" role="tablist" aria-label="Hindsight Inspector views">
-        <button type="button" class="chat-subtab is-active" role="tab" aria-selected="true" data-hindsight-tab="vault">Memory Vault</button>
-        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="graph">Hindsight Graph</button>
-        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="log">Live Log <span class="chat-subtab-badge" id="hindsight-log-count">0</span></button>
-        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="insights">AI Lab</button>
-        <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="settings">Settings</button>
+    <div class="chat-memory-header-bar" id="chat-memory-header-bar" data-mem-header-bar>
+      <div class="chat-memory-header-top">
+        <span class="chat-memory-active-label" id="chat-memory-active-label">Memory Vault</span>
+        <button
+          type="button"
+          class="ui-btn ui-btn-ghost chat-memory-min-btn"
+          id="chat-memory-header-toggle"
+          data-mem-header-toggle
+          aria-expanded="true"
+          aria-controls="chat-memory-header-body"
+          aria-label="Minimize Memory tabs"
+        ><span data-mem-header-toggle-label>&#9652; Hide tabs</span></button>
       </div>
-      <div class="chat-memory-header-actions">
-        <span class="mem-engine-pill" id="chat-hindsight-engine-pill" title="Hindsight memory engine status">Hindsight: checking…</span>
-        <button type="button" class="ui-btn ui-btn-secondary chat-mem-synth-btn" id="chat-memory-synthesize-btn" title="Synthesize higher-level Hindsight insights from atomic memories">✦ Synthesize</button>
-        <a class="ui-btn ui-btn-ghost chat-mem-full-link" href="/memory" title="Open full Memory & Journal page">Full Journal ↗</a>
+      <div class="chat-memory-header-body" id="chat-memory-header-body">
+        <div class="chat-memory-subtabs" role="tablist" aria-label="Hindsight Inspector views">
+          <button type="button" class="chat-subtab is-active" role="tab" aria-selected="true" data-hindsight-tab="vault">Memory Vault</button>
+          <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="graph">Hindsight Graph</button>
+          <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="log">Live Log <span class="chat-subtab-badge" id="hindsight-log-count">0</span></button>
+          <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="insights">AI Lab</button>
+          <button type="button" class="chat-subtab" role="tab" aria-selected="false" data-hindsight-tab="settings">Settings</button>
+        </div>
+        <div class="chat-memory-header-actions">
+          <span class="mem-engine-pill" id="chat-hindsight-engine-pill" title="Hindsight memory engine status">Hindsight: checking…</span>
+          <button type="button" class="ui-btn ui-btn-secondary chat-mem-synth-btn" id="chat-memory-synthesize-btn" title="Synthesize higher-level Hindsight insights from atomic memories">✦ Synthesize</button>
+          <a class="ui-btn ui-btn-ghost chat-mem-full-link" href="/memory" title="Open full Memory & Journal page">Full Journal ↗</a>
+        </div>
       </div>
     </div>
 

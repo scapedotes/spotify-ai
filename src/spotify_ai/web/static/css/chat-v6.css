@@ -126,19 +126,99 @@
   flex: 0 0 auto;
 }
 
-/* Memory sub-tabs opaque sticky header + graph top clearance (no collision) */
-.chat-memory-panel {
+/* Memory panel: static top header + independent scrolling panes (zero overlap) */
+body[data-chat-page="true"] .chat-memory:not([hidden]),
+.chat-memory-panel:not([hidden]) {
+  display: flex !important;
+  flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+.chat-memory-header-bar {
+  position: static !important;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2xs);
+  margin: 0 !important;
+  padding: var(--space-2xs) var(--space-xs);
+  background: var(--color-bg) !important;
+  border-bottom: var(--hairline) solid var(--border-subtle);
+  z-index: 2;
+}
+.chat-memory-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-height: 36px;
+}
+.chat-memory-active-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-memory-min-btn {
+  min-height: 36px;
+  padding: 0 var(--space-xs);
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.chat-memory-header-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+.chat-memory-header-bar.is-minimized .chat-memory-header-body {
+  display: none !important;
 }
 .chat-memory-subtabs,
 .mem-subtabs {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  background: var(--color-bg);
-  padding-block: var(--space-2xs);
+  position: static !important;
+  display: flex;
+  flex-wrap: nowrap !important;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: var(--space-2xs);
+  margin: 0 !important;
+  padding: 0 0 2px;
+  background: transparent;
+}
+.chat-memory-subtabs::-webkit-scrollbar { display: none; }
+.chat-memory-subtabs .chat-subtab {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 4px var(--space-sm);
+  white-space: nowrap;
+}
+.chat-memory-header-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.chat-memory-header-actions::-webkit-scrollbar { display: none; }
+.chat-memory-header-actions > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.chat-hindsight-pane:not([hidden]) {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: var(--space-xs) var(--space-xs) var(--space-xl);
 }
 .hf-graph-stage,
 #chat-hindsight-graph-wrap {
