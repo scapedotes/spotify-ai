@@ -85,6 +85,34 @@
   </div>
 </section>
 
+<!-- Roadmap v7 P4.3 · Runtime Subsystems Observability (Poller, Hindsight, MCP, LLM Circuit) -->
+<section class="dashboard-section" id="runtime-observability" data-testid="runtime-observability">
+  <div class="bento">
+    <div class="bento-grid v7-status-grid-4">
+      <div class="stat-tile">
+        <span class="stat-tile-label">Playback poller</span>
+        <div class="stat-tile-value" id="val-poller-state">&mdash;</div>
+        <span class="stat-tile-foot" id="val-quota-state">Spotify quota breaker: checking…</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">Hindsight engine</span>
+        <div class="stat-tile-value" id="val-hindsight-state">&mdash;</div>
+        <span class="stat-tile-foot" id="val-hindsight-foot">Memory sync &amp; fallback</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">MCP plugins</span>
+        <div class="stat-tile-value" id="val-mcp-count">0</div>
+        <span class="stat-tile-foot" id="val-mcp-foot">Configured runtime servers</span>
+      </div>
+      <div class="stat-tile">
+        <span class="stat-tile-label">LLM rail circuit</span>
+        <div class="stat-tile-value" id="val-rail-circuit">&mdash;</div>
+        <span class="stat-tile-foot" id="val-rail-circuit-foot">Auto-skip dead-rail guard</span>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- Detailed Breakdown Tables -->
 <section class="dashboard-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px;">
   <div class="card">
@@ -207,6 +235,35 @@
           : (db.avg_duration_ms || 0).toFixed(2) + " ms";
         document.getElementById("val-db-slow").textContent = db.slow_queries || 0;
 
+        var pollerEl = document.getElementById("val-poller-state");
+        var quotaEl = document.getElementById("val-quota-state");
+        if (pollerEl) {
+          var sched = data.scheduler || {};
+          pollerEl.textContent = sched.running ? "Running" : "Idle";
+        }
+        if (quotaEl) {
+          var sq = data.spotify_quota || {};
+          quotaEl.textContent = sq.quota_blocked
+            ? "24h QUOTA_EXCEEDED (" + Math.round(sq.quota_24h_seconds || 0) + "s)"
+            : sq.rolling_blocked
+              ? "30s 429 cooldown (" + Math.round(sq.rolling_429_seconds || 0) + "s)"
+              : "Quota breaker: closed";
+        }
+        var circuitEl = document.getElementById("val-rail-circuit");
+        var circuitFoot = document.getElementById("val-rail-circuit-foot");
+        if (circuitEl) {
+          var circuits = data.llm_rail_circuit || {};
+          var openRails = Object.keys(circuits).filter(function (k) {
+            return circuits[k] && circuits[k].circuit_open;
+          });
+          circuitEl.textContent = openRails.length ? openRails.length + " open" : "All closed";
+          if (circuitFoot) {
+            circuitFoot.textContent = openRails.length
+              ? "Auto-skipping: " + openRails.join(", ")
+              : "Every LLM rail healthy";
+          }
+        }
+
         var eventsContainer = document.getElementById("events-log");
         var events = t.recent_events || [];
         if (events.length === 0) {
@@ -222,13 +279,41 @@
       .catch(function(err) {
         console.error("Error fetching system status:", err);
       });
+
+    fetch("/api/hindsight/status", { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(hs) {
+        var el = document.getElementById("val-hindsight-state");
+        var foot = document.getElementById("val-hindsight-foot");
+        if (!el) return;
+        if (!hs) { el.textContent = "Fallback"; return; }
+        el.textContent = hs.healthy ? "Healthy" : (hs.enabled ? "Degraded" : "Local pgvector");
+        if (foot) foot.textContent = hs.bank ? "Bank: " + hs.bank : "Postgres pgvector active";
+      })
+      .catch(function() {});
+
+    fetch("/api/mcp/servers", { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(mcp) {
+        var el = document.getElementById("val-mcp-count");
+        var foot = document.getElementById("val-mcp-foot");
+        if (!el) return;
+        var list = (mcp && mcp.servers) || [];
+        el.textContent = String(list.length);
+        if (foot) {
+          foot.textContent = list.length
+            ? list.map(function (s) { return s.name; }).slice(0, 3).join(", ")
+            : "No external MCP servers";
+        }
+      })
+      .catch(function() {});
   }
 
   window.flushQueryCache = function() {
     var btn = document.getElementById("flush-cache-btn");
     btn.disabled = true;
 
-    fetch("/api/system/cache/flush", { method: "POST" })
+    fetch("/api/system/cache/flush", { method: "POST", credentials: "same-origin" })
       .then(function(r) { return r.json(); })
       .then(function(data) {
         btn.disabled = false;

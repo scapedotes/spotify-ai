@@ -44,4 +44,4 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --extra ai
       - run: uv run playwright install --with-deps chromium
-      - run: uv run pytest -q tests/e2e/test_roadmap_v6_viewports.py -m e2e
+      - run: uv run pytest -q tests/e2e/test_roadmap_v6_viewports.py tests/e2e/test_roadmap_v7_mobile_desktop.py -m e2e

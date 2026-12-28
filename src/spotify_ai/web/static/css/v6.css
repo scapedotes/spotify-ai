@@ -145,3 +145,11 @@
   height: 22px;
   accent-color: var(--color-accent, #1db954);
 }
+
+/* Roadmap v7 P4.3 · Clean 4-column desktop KPI grid on /system-status */
+@media (min-width: 1024px) {
+  body[data-you-page="status"] .bento-grid,
+  .v7-status-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
