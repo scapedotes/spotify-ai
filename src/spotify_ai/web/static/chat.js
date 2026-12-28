@@ -131,7 +131,8 @@
   function providerLabel(provider) {
     var p = String(provider || "").toLowerCase();
     if (p === "litellm") return "LiteLLM";
-    if (p === "opencode_go" || p === "opencode") return "OpenCode Go";
+    if (p === "opencode_go") return "OpenCode Go";
+    if (p === "opencode") return "OpenCode Zen";
     if (p === "9router") return "9Router";
     if (p === "google" || p === "gemini") return "Google";
     if (p === "deepseek") return "DeepSeek";
@@ -5819,7 +5820,7 @@
     // ── M3 · Android PWA Web Share Target & query pre-seeding ────────────
     function seedFromShareParams() {
       if (root.getAttribute("data-chat-surface") !== "page") return null;
-      if (!input || input.value) return null;
+      if (!input) return null;
       var search = (window.location && window.location.search) || "";
       if (!search || typeof URLSearchParams !== "function") return null;
       var params = new URLSearchParams(search);
@@ -5846,6 +5847,7 @@
       }
       if (!prompt) return null;
 
+      state.seededQuery = prompt;
       input.value = prompt;
       root.setAttribute("data-chat-shared", "true");
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -5891,10 +5893,10 @@
         // still showing — the endpoint rotates, so two opens differ.  The
         // deterministic pass renders immediately, then an LLM pass upgrades it.
         loadSuggestions(false, true);
-        restoreDraft();
+        var seeded = seedFromShareParams();
+        if (!seeded) restoreDraft();
         paintModelPill();
         syncPageKeyboard();
-        seedFromShareParams();
         if (input) input.focus();
         return api;
       },

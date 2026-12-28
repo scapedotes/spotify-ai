@@ -58,3 +58,244 @@
   color: var(--color-text-muted); cursor: pointer;
 }
 .suggestion-dismiss:hover { background: rgba(255,255,255,.08); color: var(--color-text); }
+
+/* =========================================================================
+   Roadmap v7 P0 · Full-Screen Mobile Chat (0px Dead Void) & Sheet Parity
+   ========================================================================= */
+
+/* Compact Now Playing pill in Chat header (replaces bottom mini-player on /) */
+.chat-np-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: var(--tap-min);
+  max-width: 11rem;
+  padding: 0 var(--space-xs);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--surface-tint);
+  color: var(--color-text);
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-np-pill[hidden] { display: none; }
+.chat-np-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex-shrink: 0;
+}
+.chat-np-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Always keep Jump to latest as a compact centered pill — never full-width */
+.chat-messages .chat-jump-latest,
+.chat-jump-latest {
+  width: auto !important;
+  max-width: fit-content !important;
+  align-self: center;
+  margin-inline: auto;
+  padding-inline: var(--space-sm);
+}
+
+/* Follow-up suggestion rail: chips scroll cleanly without colliding with buttons */
+.chat-followups {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  max-width: 100%;
+  overflow: hidden;
+}
+.chat-followup-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.chat-followup-chips::-webkit-scrollbar { display: none; }
+.chat-followups-refresh,
+.chat-followups-showall {
+  position: static !important;
+  flex: 0 0 auto;
+}
+
+/* Memory sub-tabs opaque sticky header + graph top clearance (no collision) */
+.chat-memory-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.chat-memory-subtabs,
+.mem-subtabs {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--color-bg);
+  padding-block: var(--space-2xs);
+}
+.hf-graph-stage,
+#chat-hindsight-graph-wrap {
+  position: relative;
+  z-index: 1;
+  margin-top: var(--space-xs);
+}
+.mem-card-actions button,
+.chat-memory-actions button {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+}
+
+/* Full-height edge-to-edge Chat on Mobile (reclaims 162-243px dead black void) */
+@media (max-width: 767px) {
+  body[data-chat-page="true"] {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body[data-chat-page="true"] .main-content,
+  body[data-chat-page="true"] .main-content:has(.chat-layout) {
+    height: 100dvh !important;
+    min-height: 0 !important;
+    padding-top: 0 !important;
+    padding-inline: 0 !important;
+    padding-bottom: calc(var(--tabbar-height, 62px) + env(safe-area-inset-bottom, 0px)) !important;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  body[data-chat-page="true"] .page-shell,
+  body[data-chat-page="true"] .page-shell--full {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    gap: 0 !important;
+    display: flex;
+    flex-direction: column;
+  }
+  body[data-chat-page="true"] .chat-layout {
+    flex: 1 1 auto !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    padding-inline: var(--space-xs);
+  }
+  body[data-chat-page="true"] .chat-messages {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-y: auto;
+    padding-block: var(--space-2xs);
+  }
+  body[data-chat-page="true"] .chat-composer {
+    flex: 0 0 auto;
+    padding-block: var(--space-2xs);
+    margin-bottom: 0;
+  }
+
+  /* Prevent mobile header 'Clear' overflow at 390px and 375px */
+  body[data-chat-page="true"] .chat-railbar-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-3xs);
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+  body[data-chat-page="true"] .chat-home-link {
+    min-width: 36px;
+    padding-inline: var(--space-3xs);
+    flex: 0 0 auto;
+  }
+  body[data-chat-page="true"] .chat-tabs {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+  body[data-chat-page="true"] .chat-tab {
+    padding-inline: var(--space-xs);
+  }
+  body[data-chat-page="true"] .chat-railbar-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-3xs);
+  }
+  body[data-chat-page="true"] .chat-header-model-pill {
+    flex: 0 1 5.75rem;
+    min-width: 0;
+    max-width: 5.75rem;
+    padding-inline: var(--space-2xs);
+  }
+  body[data-chat-page="true"] .chat-clear-btn {
+    flex: 0 0 auto;
+    padding-inline: var(--space-2xs);
+    min-width: 0;
+  }
+  body[data-chat-page="true"] .chat-np-pill {
+    display: none;
+  }
+
+  /* Spacious mobile Ask Chat sheet (fixes 192.5px cramped reading log) */
+  .ui-chat-sheet {
+    height: 92dvh !important;
+    max-height: 94dvh !important;
+  }
+  .ui-chat-sheet .ui-chat-sheet-messages {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+  }
+}
+
+/* Desktop: Ask Chat renders as a docked right-side drawer (not centered mobile sheet) */
+@media (min-width: 768px) {
+  body[data-chat-page="true"] .main-content:has(.chat-layout) {
+    height: 100dvh;
+    padding-bottom: 0;
+  }
+  body[data-chat-page="true"] .chat-layout {
+    padding-bottom: 0;
+  }
+  body[data-chat-page="true"] .chat-header-model-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    min-height: var(--tap-min);
+    max-width: 12rem;
+    padding: 0 var(--space-xs);
+    border: var(--hairline) solid var(--border-subtle);
+    border-radius: var(--radius-full);
+    background: var(--surface-tint);
+    color: var(--color-text);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-2xs);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ui-chat-sheet {
+    left: auto !important;
+    right: 0 !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    transform: none !important;
+    width: min(460px, 92vw) !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg) !important;
+  }
+  .ui-chat-sheet .ui-chat-sheet-handle {
+    display: none;
+  }
+}

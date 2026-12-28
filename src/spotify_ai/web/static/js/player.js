@@ -492,12 +492,24 @@
     var connected = !!(state && (state.available || state.connected));
     var idleDevice = !hasTrack && connected ? firstDevice(state) : null;
 
-    setText($("mp-title"), hasTrack ? track.name : (connected ? "Tap to connect / resume" : "Nothing playing"));
+    var isChatPage =
+      document.body && document.body.getAttribute("data-chat-page") === "true";
+    var isDesktop = window.matchMedia && window.matchMedia("(min-width: 768px)").matches;
+    setText(
+      $("mp-title"),
+      hasTrack
+        ? track.name
+        : connected
+          ? (isDesktop ? "Connect / resume playback" : "Tap to connect / resume")
+          : "Nothing playing"
+    );
     setText($("mp-artist"), hasTrack
       ? (track.artist || "")
       : (state && state.error
         ? String(state.error)
-        : (idleDevice ? idleDevice.name + " · tap to connect" : (connected ? "Choose a Spotify device" : "No active Spotify device"))));
+        : (idleDevice
+          ? idleDevice.name + (isDesktop ? " · click to connect" : " · tap to connect")
+          : (connected ? "Choose a Spotify device" : "No active Spotify device"))));
 
     var art = $("mp-art");
     if (art) {
@@ -521,9 +533,36 @@
       setHidden(pauseIcon, !pair[1]);
     });
 
+    var mpLike = $("mp-like");
+    if (mpLike) {
+      var trackId = track && track.spotify_id;
+      var isTrackLiked = !!(trackId && savedCache[trackId]);
+      mpLike.disabled = !trackId;
+      mpLike.setAttribute("aria-pressed", isTrackLiked ? "true" : "false");
+      mpLike.classList.toggle("is-liked", isTrackLiked);
+      mpLike.setAttribute("aria-label", isTrackLiked ? "Remove from Liked Songs" : "Save to Liked Songs");
+      mpLike.innerHTML = '<span aria-hidden="true">' + (isTrackLiked ? "&#9829;" : "&#9825;") + "</span>";
+    }
+
+    var npPill = $("chat-np-pill");
+    if (npPill) {
+      var npLabel = $("chat-np-pill-label");
+      if (hasTrack) {
+        if (npLabel) npLabel.textContent = track.name + (track.artist ? " · " + track.artist : "");
+        show(npPill);
+      } else if (connected) {
+        if (npLabel) npLabel.textContent = "Player";
+        show(npPill);
+      } else {
+        hide(npPill);
+      }
+    }
+
     if (drawerOpen) paintDrawer(state);
     paintPlayButtons(state);
-    if (hasTrack || playing || connected) {
+    if (isChatPage) {
+      hide(bar);
+    } else if (hasTrack || playing || connected) {
       show(bar);
     } else {
       hide(bar);
@@ -1337,14 +1376,17 @@
 
     on("mp-open", "click", openDrawer);
     on("mp-expand", "click", toggleDrawer);
+    on("chat-np-pill", "click", openDrawer);
     on("pd-collapse", "click", closeDrawer);
     on("pd-wake", "click", wakePlayback);
-    on("pd-like", "click", function () {
+    function handleLike() {
       if (!lastState || !lastState.track) return;
       toggleLike(lastState.track).then(function () {
-        if (drawerOpen) paintDrawer(lastState);
+        paint(lastState);
       });
-    });
+    }
+    on("pd-like", "click", handleLike);
+    on("mp-like", "click", handleLike);
     on("pd-ask", "click", function () {
       var track = lastState && lastState.track;
       if (!track || !track.name) return;
@@ -1358,7 +1400,7 @@
       }
     });
     window.addEventListener("hermes:saved-updated", function () {
-      if (drawerOpen) paintDrawer(lastState || { available: false, controls: [] });
+      paint(lastState || { available: false, controls: [] });
     });
 
     ["mp-prev", "pd-prev"].forEach(function (id) { on(id, "click", function () { command("previous"); }); });

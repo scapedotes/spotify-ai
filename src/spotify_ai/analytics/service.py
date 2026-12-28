@@ -835,10 +835,10 @@ class AnalyticsService:
             get_unique_counts_range(),
             {"from_date": fd, "to_date": td},
         )
-        if total_plays == 0 and unique_row is not None:
+        if unique_row is not None:
             fallback_plays = self._coerce_int(unique_row.get("fallback_plays", 0))
             fallback_hours = self._coerce_float(unique_row.get("fallback_hours", 0.0))
-            if fallback_plays > 0:
+            if fallback_plays > total_plays:
                 total_plays = fallback_plays
                 total_hours = fallback_hours
 
@@ -1264,10 +1264,16 @@ class AnalyticsService:
             params["data_anchor"] = self._data_anchor_date
         stmt = get_daily_trend(days=days)
         rows = await self._fetch_all(stmt, params or None)
-        if not rows:
-            rows = await self._fetch_all(
+        if not rows or (days >= 7 and len(rows) <= 1):
+            live_rows = await self._fetch_all(
                 get_daily_trend_live(days=days), params or None
             )
+            if live_rows and (
+                len(live_rows) > len(rows)
+                or sum(self._coerce_int(r.get("plays", 0)) for r in live_rows)
+                > sum(self._coerce_int(r.get("plays", 0)) for r in rows)
+            ):
+                rows = live_rows
 
         # Build a lookup for skip rates by date
         skip_rows = await self._fetch_all(
@@ -2436,18 +2442,65 @@ class AnalyticsService:
             get_recent_plays(limit=page_size, before_ts=before_ts, before_id=before_id)
         )
         reference = now if now is not None else datetime.now(dt_timezone.utc)
-        history = self._history_rows(rows, reference)
-        # A cursor is handed out only when the page came back full: a short page
-        # is the end of the history, and a cursor pointing past it would send the
-        # reader to an empty page for no reason.
+        raw_history = self._history_rows(rows, reference)
+        history = self._dedupe_recent_plays(raw_history)
+        # A cursor is handed out only when the raw page came back full: a short
+        # page is the end of the history, and using raw_history[-1] keeps keyset
+        # paging stable even when adjacent live_poller/Spotify duplicates collapse.
         next_cursor = (
-            encode_cursor(history[-1].observed_at, history[-1].play_id)
-            if len(history) == page_size
+            encode_cursor(raw_history[-1].observed_at, raw_history[-1].play_id)
+            if len(raw_history) == page_size
             else None
         )
         return PlaybackHistoryPage(
             rows=history, next_cursor=next_cursor, limit=page_size
         )
+
+    @staticmethod
+    def _dedupe_recent_plays(
+        rows: list[Any], *, window_seconds: int = 180
+    ) -> list[Any]:
+        """Collapse overlapping live_poller and Spotify sync plays for the same track.
+
+        When the live scrobbler records a completed play and Spotify's
+        ``/recently-played`` sync imports the same spin moments later, both rows
+        share the same track within a short window.  Keep the first (preferring
+        a non-``live_poller`` row if two adjacent entries fall inside the window).
+        """
+        if len(rows) <= 1:
+            return rows
+        deduped: list[Any] = []
+        for row in rows:
+            key = (getattr(row, "spotify_uri", None) or "").strip().lower() or (
+                f"{(getattr(row, 'name', '') or '').strip().lower()}::"
+                f"{(getattr(row, 'artist_name', '') or '').strip().lower()}"
+            )
+            obs = getattr(row, "observed_at", None)
+            src = (getattr(row, "source", "") or "").strip().lower()
+            merged = False
+            if key and obs is not None and deduped:
+                prev = deduped[-1]
+                prev_key = (
+                    getattr(prev, "spotify_uri", None) or ""
+                ).strip().lower() or (
+                    f"{(getattr(prev, 'name', '') or '').strip().lower()}::"
+                    f"{(getattr(prev, 'artist_name', '') or '').strip().lower()}"
+                )
+                prev_obs = getattr(prev, "observed_at", None)
+                prev_src = (getattr(prev, "source", "") or "").strip().lower()
+                if (
+                    prev_key == key
+                    and prev_obs is not None
+                    and abs((prev_obs - obs).total_seconds()) <= window_seconds
+                    and (src == "live_poller" or prev_src == "live_poller")
+                    and src != prev_src
+                ):
+                    if prev_src == "live_poller" and src != "live_poller":
+                        deduped[-1] = row
+                    merged = True
+            if not merged:
+                deduped.append(row)
+        return deduped
 
     # ------------------------------------------------------------------
     # Time machine / anniversaries and the rediscovery queue (C-11)

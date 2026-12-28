@@ -117,6 +117,7 @@ from spotify_ai.bulk_sync import preview as bulk_preview
 from spotify_ai.bulk_sync import schemas as bulk_schemas
 from spotify_ai.bulk_sync import scope as bulk_scope
 from spotify_ai.bulk_sync.client import build_client as build_bulk_client
+from spotify_ai.services import playlist_undo
 from spotify_ai.db.playlist_copies import (
     COPY_READ_LIMIT_MAX,
     CopySourceMissing,
@@ -810,6 +811,7 @@ def source_label(raw: str | None) -> str:
         "spotify_recent": "Spotify",
         "spotify_export": "Spotify export",
         "spotify_history": "Spotify history",
+        "live_poller": "Live Player",
     }
     return _SOURCE_LABELS.get(lowered, name)
 
@@ -1014,19 +1016,33 @@ def _redirect_with_query(request: Request, target: str) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=307)
 
 
+_PLAYLIST_HUB_PAGE_SIZE = 24
+
+
 @router.get("/playlists", response_class=HTMLResponse, include_in_schema=False)
 async def page_playlist_hub(
     request: Request,
     service: AnalyticsService = ServiceDep,
+    db: AsyncSession = Depends(get_db),
     q: str | None = Query(None),
     sort: str | None = Query(None),
     ownership: str | None = Query(None),
+    hide_empty: str | None = Query(None),
+    page: int = Query(1, ge=1),
 ) -> HTMLResponse:
-    """Dedicated Playlist Studio Hub (Roadmap v6 P4.1)."""
+    """Dedicated Playlist Studio Hub (Roadmap v6 P4.1 / v7 P0.3 paginated)."""
     term = (q or "").strip()
     chosen_sort = sort if sort in ("recency", "name", "custom") else "recency"
     chosen_ownership = (
         ownership if ownership in ("owned", "followed", "all") else "owned"
+    )
+    # Default hide_empty=True so 0-track stubs do not bloat the hub; explicit
+    # hide_empty=0/false shows all playlists.
+    hide_empty_flag = str(hide_empty or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
     )
     grid = await _safe(
         request,
@@ -1036,13 +1052,61 @@ async def page_playlist_hub(
         LibraryGrid(query=term, sort=chosen_sort, filter=chosen_ownership),
         what="playlist_hub",
     )
-    cards = list(getattr(grid, "cards", []) or [])
+    all_cards = list(getattr(grid, "cards", []) or [])
+    hidden_empty_count = 0
+    if hide_empty_flag:
+        non_empty = [c for c in all_cards if int(getattr(c, "track_count", 0) or 0) > 0]
+        hidden_empty_count = len(all_cards) - len(non_empty)
+        # If every playlist is empty (e.g., fresh fixtures), keep them visible
+        filtered_cards = non_empty if non_empty or not all_cards else all_cards
+        if filtered_cards is all_cards:
+            hidden_empty_count = 0
+    else:
+        filtered_cards = all_cards
+
+    total_count = len(filtered_cards)
+    total_pages = max(
+        1, (total_count + _PLAYLIST_HUB_PAGE_SIZE - 1) // _PLAYLIST_HUB_PAGE_SIZE
+    )
+    current_page = max(1, min(page, total_pages))
+    start_idx = (current_page - 1) * _PLAYLIST_HUB_PAGE_SIZE
+    page_cards = filtered_cards[start_idx : start_idx + _PLAYLIST_HUB_PAGE_SIZE]
+
+    page_ids = [str(getattr(c, "id", "")) for c in page_cards if getattr(c, "id", None)]
+    undoable_ids = await _safe(
+        request,
+        lambda: playlist_undo.active_snapshot_playlist_ids(db, page_ids),
+        set(),
+        what="playlist_hub_undo",
+    )
+
+    def _hub_url(target_page: int) -> str:
+        params: list[tuple[str, str]] = [
+            ("sort", chosen_sort),
+            ("ownership", chosen_ownership),
+            ("hide_empty", "1" if hide_empty_flag else "0"),
+            ("page", str(target_page)),
+        ]
+        if term:
+            params.insert(0, ("q", term))
+        return f"/playlists?{urlencode(params)}"
+
     return _render(
         request,
         "playlist_hub.html",
         {
             "grid": grid,
-            "cards": cards,
+            "cards": page_cards,
+            "total_count": total_count,
+            "hidden_empty_count": hidden_empty_count,
+            "hide_empty": hide_empty_flag,
+            "page": current_page,
+            "total_pages": total_pages,
+            "prev_page_url": _hub_url(current_page - 1) if current_page > 1 else None,
+            "next_page_url": (
+                _hub_url(current_page + 1) if current_page < total_pages else None
+            ),
+            "undoable_ids": undoable_ids,
             "query": term,
             "sort": chosen_sort,
             "ownership": chosen_ownership,

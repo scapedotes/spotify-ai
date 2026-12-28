@@ -1095,20 +1095,30 @@
             ? "LLM rail circuit open: " + openKeys.join(", ")
             : "LLM rail circuit: all rails closed";
         }
-        if (quota && data.spotify_quota) {
-          var q = data.spotify_quota;
-          quota.textContent = q.quota_blocked
-            ? "Spotify 24h QUOTA_EXCEEDED breaker open — " + Math.round(q.quota_24h_seconds || 0) + "s left"
-            : q.rolling_blocked
-              ? "Spotify 30s rolling 429 cooldown — " + Math.round(q.rolling_429_seconds || 0) + "s left"
-              : "Spotify quota breaker: closed";
+        if (quota) {
+          if (data.spotify_quota) {
+            var q = data.spotify_quota;
+            quota.textContent = q.quota_blocked
+              ? "Spotify 24h QUOTA_EXCEEDED breaker open — " + Math.round(q.quota_24h_seconds || 0) + "s left"
+              : q.rolling_blocked
+                ? "Spotify 30s rolling 429 cooldown — " + Math.round(q.rolling_429_seconds || 0) + "s left"
+                : "Spotify quota breaker: closed";
+          } else {
+            quota.textContent = "Spotify quota breaker: closed";
+          }
         }
-        if (poller && data.scheduler) {
-          poller.textContent = "Playback poller: " + (data.scheduler.running ? "running" : "idle");
+        if (poller) {
+          if (data.scheduler) {
+            poller.textContent = "Playback poller: " + (data.scheduler.running ? "running" : "idle");
+          } else {
+            poller.textContent = "Playback poller: idle";
+          }
         }
       })
       .catch(function () {
-        if (rail) rail.textContent = "Runtime health unavailable.";
+        if (rail) rail.textContent = "LLM rail circuit: unavailable";
+        if (quota) quota.textContent = "Spotify quota breaker: unavailable";
+        if (poller) poller.textContent = "Playback poller: unavailable";
       });
   }
 
@@ -1131,14 +1141,24 @@
   }
 
   function boot() {
-    init();
-    initDebugSection();
-    initSpotifyScopes();
-    initSession();
-    initLearningSection();
-    initMcpSection();
-    initHealthSection();
-    initSecuritySection();
+    [
+      init,
+      initDebugSection,
+      initSpotifyScopes,
+      initSession,
+      initLearningSection,
+      initMcpSection,
+      initHealthSection,
+      initSecuritySection
+    ].forEach(function (fn) {
+      try {
+        fn();
+      } catch (err) {
+        if (window.console && console.warn) {
+          console.warn("settings section init failed:", err);
+        }
+      }
+    });
   }
 
   if (document.readyState === 'loading') {

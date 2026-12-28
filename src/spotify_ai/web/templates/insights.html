@@ -59,8 +59,8 @@
       <p class="settings-hint" data-learned-narrative>Loading what SpotRecap learned…</p>
       <ul class="learned-list" data-learned-items></ul>
       <div class="learned-actions">
-        <a class="ui-btn ui-btn-secondary" href="/chat?q=What+have+you+learned+about+my+taste%3F">Explore in Chat</a>
-        <a class="ui-btn ui-btn-secondary" href="/chat?q=Turn+what+you+learned+about+my+taste+into+a+playlist">Turn into Playlist</a>
+        <a class="ui-btn ui-btn-secondary" data-ask-chat="true" data-ask-question="What have you learned about my taste?" data-ask-context-kind="insights" data-ask-context-label="What SpotRecap Learned" href="/chat?q=What+have+you+learned+about+my+taste%3F">Explore in Chat</a>
+        <a class="ui-btn ui-btn-secondary" data-ask-chat="true" data-ask-question="Turn what you learned about my taste into a playlist" data-ask-context-kind="insights" data-ask-context-label="Taste Playlist" href="/chat?q=Turn+what+you+learned+about+my+taste+into+a+playlist">Turn into Playlist</a>
       </div>
     </div>
   </div>
@@ -150,8 +150,8 @@
         Monthly Listening Trend
       </h2>
       {{ ask_chat_link("Explain my monthly listening trend over " ~ period_label) }}
-      <a class="ui-btn ui-btn-ghost" href="/chat?q=Explore my monthly listening trend in detail">Explore in Chat</a>
-      <a class="ui-btn ui-btn-ghost" href="/chat?q=Turn my monthly listening trend into a playlist">Turn into Playlist</a>
+      <a class="ui-btn ui-btn-ghost" data-ask-chat="true" data-ask-question="Explore my monthly listening trend in detail" data-ask-context-kind="insights" data-ask-context-label="Monthly Trend" href="/chat?q=Explore+my+monthly+listening+trend+in+detail">Explore in Chat</a>
+      <a class="ui-btn ui-btn-ghost" data-ask-chat="true" data-ask-question="Turn my monthly listening trend into a playlist" data-ask-context-kind="insights" data-ask-context-label="Monthly Trend Playlist" href="/chat?q=Turn+my+monthly+listening+trend+into+a+playlist">Turn into Playlist</a>
     </div>
     <div class="card-body">
       {% set trend = data.monthly_trend %}

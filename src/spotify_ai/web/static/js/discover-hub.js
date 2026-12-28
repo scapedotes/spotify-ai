@@ -16,7 +16,17 @@
   }
   function topMoods(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-    var ignored = { dominant: true, confidence: true, total: true, count: true, tracks: true, plays: true };
+    var ignored = {
+      dominant: true,
+      confidence: true,
+      total: true,
+      count: true,
+      tracks: true,
+      plays: true,
+      avg_tempo: true,
+      tempo: true,
+      bpm: true,
+    };
     return Object.keys(value)
       .filter(function (key) {
         if (ignored[key]) return false;

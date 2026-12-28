@@ -161,6 +161,17 @@
   color: var(--color-on-accent);
 }
 
+.mini-player-btn--like[aria-pressed="true"],
+.mini-player-btn--like.is-liked {
+  color: var(--color-accent);
+}
+
+@media (max-width: 767px) {
+  .mini-player-btn--secondary {
+    display: none;
+  }
+}
+
 .mini-player-chevron {
   display: grid;
   place-items: center;

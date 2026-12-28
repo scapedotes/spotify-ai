@@ -5,8 +5,6 @@ the write.  Undo restores that list through the same batched Spotify write path
 and marks the snapshot as spent, so a second Undo cannot revert a later edit.
 """
 
-from __future__ import annotations
-
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -83,6 +81,26 @@ async def latest_active_snapshot(
         .limit(1)
     )
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def active_snapshot_playlist_ids(
+    db: AsyncSession,
+    playlist_ids: list[str],
+    *,
+    now: datetime | None = None,
+) -> set[str]:
+    """Return the subset of *playlist_ids* that have an active 24h undo snapshot."""
+    clean_ids = [str(pid) for pid in playlist_ids if pid]
+    if not clean_ids:
+        return set()
+    stamp = now or datetime.now(UTC)
+    stmt = select(PlaylistUndoSnapshot.playlist_id).where(
+        PlaylistUndoSnapshot.playlist_id.in_(clean_ids),
+        PlaylistUndoSnapshot.undone_at.is_(None),
+        PlaylistUndoSnapshot.expires_at > stamp,
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return {str(pid) for pid in rows if pid}
 
 
 async def mark_undone(

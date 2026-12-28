@@ -87,8 +87,28 @@
     }
     var fullLink = sheet && sheet.querySelector('[data-chat-role="open-fullscreen"]');
     if (fullLink) {
-      var tid = sheet.getAttribute("data-chat-thread-id") || "";
-      fullLink.setAttribute("href", tid ? "/?thread=" + encodeURIComponent(tid) : "/");
+      var syncFullHref = function () {
+        var liveTid =
+          (chat && typeof chat.threadId === "function" && chat.threadId()) ||
+          sheet.getAttribute("data-chat-thread-id") ||
+          "";
+        var liveInput = chat && chat.root && chat.root.querySelector('[data-chat-role="input"]');
+        var livePrompt =
+          (liveInput && liveInput.value ? liveInput.value.trim() : "") ||
+          (sheet.getAttribute("data-chat-seed") || "").trim();
+        var params = new URLSearchParams();
+        if (liveTid) params.set("thread", liveTid);
+        if (livePrompt && !(chat && chat.state && chat.state.turns && chat.state.turns.length)) {
+          params.set("q", livePrompt);
+        }
+        var qs = params.toString();
+        fullLink.setAttribute("href", qs ? "/?" + qs : "/");
+      };
+      syncFullHref();
+      if (!fullLink.getAttribute("data-v7-handoff-bound")) {
+        fullLink.setAttribute("data-v7-handoff-bound", "1");
+        fullLink.addEventListener("click", syncFullHref);
+      }
     }
     if (opts.question) {
       seed(chat, opts.question, opts.track);
