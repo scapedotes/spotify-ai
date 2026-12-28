@@ -48,7 +48,7 @@ print('embedding model ready:', len(next(iter(m.embed(['warmup']))))); \
 "
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
-FROM python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7 AS runtime
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
