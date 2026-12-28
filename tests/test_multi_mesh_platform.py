@@ -16,6 +16,7 @@ Covers:
 
 import asyncio
 import importlib.util
+import os
 import json
 from pathlib import Path
 from typing import Any
@@ -190,18 +191,26 @@ class TestAgyMeshRunnerAndBridge:
     """Exercise failover routing in agy_mesh_runner and OpenAI/MCP endpoints in agy_mesh_bridge."""
 
     def test_runner_dry_run_resolves_agent_and_failover_chain(self) -> None:
-        result = asyncio.run(
-            agy_mesh_runner.run_mesh_task(
-                agent_name="pr-autopilot",
-                objective="Verify dry run",
-                mode="plan",
-                dry_run=True,
+        with patch.dict(
+            os.environ,
+            {"OPENCODE_BASE_URL": "https://opencode.ai/zen/go/v1"},
+            clear=False,
+        ):
+            result = asyncio.run(
+                agy_mesh_runner.run_mesh_task(
+                    agent_name="pr-autopilot",
+                    objective="Verify dry run",
+                    mode="plan",
+                    dry_run=True,
+                )
             )
-        )
         assert result.ok is True
         assert result.dry_run is True
         assert result.agent == "pr-autopilot"
-        assert "copilot-model-bridge" in result.output
+        assert "opencode-deepseek" in result.output
+        assert "opencode-glm" in result.output
+        assert "9router" not in result.output
+        assert "litellm" not in result.output
 
     def test_runner_fails_over_across_byok_endpoints_when_primary_fails(self) -> None:
         endpoints = [
