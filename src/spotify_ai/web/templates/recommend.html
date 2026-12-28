@@ -72,6 +72,17 @@
   .fy-bar > span { display: block; height: 100%; background: var(--accent); }
   .fy-actions { display: flex; gap: 8px; margin-top: auto; flex-wrap: wrap; }
   .fy-actions .btn { font-size: var(--font-size-xs); padding: var(--space-2xs) var(--space-sm); }
+  .fy-ai-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: var(--space-sm); }
+  .fy-ai-input { flex: 1 1 220px; min-height: 44px; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-primary); font-size: var(--font-size-sm); }
+  .fy-window-row { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; margin-bottom: var(--space-xs); padding-bottom: 2px; }
+  .fy-window-row::-webkit-scrollbar { display: none; }
+  .fy-win-chip { flex: 0 0 auto; min-height: 36px; padding: 4px 12px; border-radius: var(--radius-full); border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-secondary); font-size: var(--font-size-xs); font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .fy-win-chip.is-active { background: var(--accent-dim); color: var(--accent); border-color: var(--accent); }
+  .fy-hindsight-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: var(--space-xs) 0; padding: 8px 10px; border-radius: var(--radius); background: var(--bg-input); border: 1px solid var(--border-color); font-size: var(--font-size-xs); }
+  .fy-hindsight-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-primary); font-weight: 500; }
+  .fy-memory-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fy-memory-pill { font-size: var(--font-size-2xs, 11px); padding: 2px 8px; border-radius: var(--radius-full); background: var(--accent-dim); color: var(--accent); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fy-header-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 </style>
 <section class="dashboard-section">
   <div class="card">
@@ -81,51 +92,68 @@
         For you right now
         <span class="badge" id="for-you-count">—</span>
       </h2>
-      <button class="btn btn-secondary" onclick="loadForYou(true)">Refresh</button>
+      <div class="fy-header-actions">
+        <button type="button" class="btn btn-primary" id="fy-play-mix-btn" onclick="playForYouMix()">▶ Play Mix</button>
+        <button type="button" class="btn btn-secondary" id="fy-save-playlist-btn" onclick="saveForYouPlaylist()">＋ Playlist</button>
+        <button type="button" class="btn btn-secondary" id="fy-refresh-btn" onclick="refreshForYou()">↻ Fresh Picks</button>
+      </div>
     </div>
     <div class="card-body">
-      <p class="page-subtitle" id="for-you-note">Ranked against your learned taste profile. Every pick states why it is here, and your 👎 changes the very next ranking.</p>
-      <div class="vibe-presets" id="smart-vibe-presets" role="group" aria-label="Smart Vibe Presets">
-        <button type="button" class="vibe-preset-chip" data-preset="late-night" onclick="applyVibePreset(75, 65, this)">Late-Night Focus</button>
-        <button type="button" class="vibe-preset-chip" data-preset="high-energy" onclick="applyVibePreset(55, 80, this)">High-Energy Run</button>
-        <button type="button" class="vibe-preset-chip" data-preset="deep-cuts" onclick="applyVibePreset(90, 85, this)">Deep Cuts Only</button>
-        <button type="button" class="vibe-preset-chip" data-preset="familiar" onclick="applyVibePreset(15, 40, this)">Familiar Favorites</button>
+      <p class="page-subtitle" id="for-you-note">Ranked live from your recent listening (day/week/month/year), Hindsight memories, and audio features.</p>
+
+      <form class="fy-ai-bar" id="fy-ai-form" onsubmit="event.preventDefault(); runForYouAiCurate();">
+        <input
+          type="text"
+          id="fy-ai-prompt"
+          class="fy-ai-input"
+          placeholder="Steer picks like Chat… e.g. 'late-night synthwave from my week' or 'deep cuts from 2024'"
+          aria-label="Natural language recommendation prompt"
+        >
+        <button type="submit" class="btn btn-primary" id="fy-ai-submit">✦ AI Curate</button>
+        <button type="button" class="btn btn-secondary" id="fy-ask-chat-btn" onclick="handoffForYouToChat()">💬 Chat</button>
+      </form>
+
+      <div class="fy-window-row" id="fy-window-tabs" role="tablist" aria-label="Listening time horizon">
+        <button type="button" class="fy-win-chip is-active" data-fy-window="recent" aria-selected="true" onclick="setForYouWindow('recent', this)">Recent Mix</button>
+        <button type="button" class="fy-win-chip" data-fy-window="today" aria-selected="false" onclick="setForYouWindow('today', this)">Today</button>
+        <button type="button" class="fy-win-chip" data-fy-window="week" aria-selected="false" onclick="setForYouWindow('week', this)">This Week</button>
+        <button type="button" class="fy-win-chip" data-fy-window="month" aria-selected="false" onclick="setForYouWindow('month', this)">This Month</button>
+        <button type="button" class="fy-win-chip" data-fy-window="year" aria-selected="false" onclick="setForYouWindow('year', this)">This Year</button>
+        <button type="button" class="fy-win-chip" data-fy-window="all" aria-selected="false" onclick="setForYouWindow('all', this)">All-Time</button>
       </div>
-      <script>
-        window.applyVibePreset = function (nov, div, btn) {
-          var nEl = document.getElementById("fy-novelty");
-          var dEl = document.getElementById("fy-diversity");
-          var nVal = document.getElementById("fy-novelty-value");
-          var dVal = document.getElementById("fy-diversity-value");
-          if (nEl) nEl.value = String(nov);
-          if (dEl) dEl.value = String(div);
-          if (nVal) nVal.textContent = nov + "%";
-          if (dVal) dVal.textContent = div + "%";
-          document.querySelectorAll(".vibe-preset-chip").forEach(function (b) {
-            b.classList.toggle("is-active", b === btn);
-          });
-          if (typeof window.forYouControlChanged === "function") {
-            window.forYouControlChanged();
-          } else if (typeof window.loadForYou === "function") {
-            window.loadForYou(false);
-          }
-        };
-      </script>
+
+      <div class="vibe-presets" id="smart-vibe-presets" role="group" aria-label="Smart Vibe Presets">
+        <button type="button" class="vibe-preset-chip is-active" data-preset="" onclick="applyVibePreset(40, 60, this, '')">All Vibes</button>
+        <button type="button" class="vibe-preset-chip" data-preset="late-night" onclick="applyVibePreset(70, 70, this, 'late-night')">Late-Night Focus</button>
+        <button type="button" class="vibe-preset-chip" data-preset="high-energy" onclick="applyVibePreset(55, 80, this, 'high-energy')">High-Energy Run</button>
+        <button type="button" class="vibe-preset-chip" data-preset="chill" onclick="applyVibePreset(50, 70, this, 'chill')">Chill &amp; Acoustic</button>
+        <button type="button" class="vibe-preset-chip" data-preset="deep-cuts" onclick="applyVibePreset(90, 90, this, 'deep-cuts')">Deep Cuts Only</button>
+        <button type="button" class="vibe-preset-chip" data-preset="familiar" onclick="applyVibePreset(15, 45, this, '')">Familiar Favorites</button>
+      </div>
+
+      <div class="fy-hindsight-row" id="fy-hindsight-bar">
+        <label class="fy-hindsight-toggle">
+          <input type="checkbox" id="fy-use-hindsight" checked onchange="forYouControlChanged()">
+          <span>✦ Use Hindsight Memories &amp; Active Learning</span>
+        </label>
+        <div class="fy-memory-pills" id="fy-memory-pills"></div>
+      </div>
+
       <div class="fy-meta" id="for-you-controls">
         <div class="fy-control-group">
           <label for="fy-novelty" class="fy-control-label">Novelty <span id="fy-novelty-value">—</span></label>
-          <input type="range" id="fy-novelty" class="fy-slider" min="0" max="100" step="5" value="25"
+          <input type="range" id="fy-novelty" class="fy-slider" min="0" max="100" step="5" value="40"
                  aria-label="Novelty: 0 keeps the list in your own library, 100 makes it all new ground"
                  oninput="forYouControlChanged()">
         </div>
         <div class="fy-control-group">
           <label for="fy-diversity" class="fy-control-label">Diversity <span id="fy-diversity-value">—</span></label>
-          <input type="range" id="fy-diversity" class="fy-slider" min="0" max="100" step="5" value="50"
+          <input type="range" id="fy-diversity" class="fy-slider" min="0" max="100" step="5" value="60"
                  aria-label="Diversity: 0 leaves the score order alone, 100 allows one track per artist"
                  oninput="forYouControlChanged()">
         </div>
       </div>
-      <p class="page-subtitle" id="for-you-controls-note">Novelty moves the fresh/familiar split; diversity moves how many tracks one artist may take.</p>
+      <p class="page-subtitle" id="for-you-controls-note">Every slider, time horizon, mood preset, Hindsight toggle, and Refresh click re-ranks and rotates your picks immediately.</p>
       <span class="loading-spinner" id="for-you-loading" hidden></span>
       <div class="fy-grid" id="for-you-list"></div>
       <p class="empty-state" id="for-you-empty" hidden>No picks yet.</p>
@@ -764,6 +792,11 @@
    * guesses what a slider meant. */
   var FOR_YOU_SESSION = "for-you";
   var fyControlsSynced = false;
+  var fyActiveWindow = "recent";
+  var fyActiveMood = "";
+  var fyRefreshNonce = 0;
+  var fyLastUris = [];
+  var fyCurrentItems = [];
 
   var LANE_LABELS = {
     familiar: ["Re-listen", "fy-lane-familiar"],
@@ -777,6 +810,11 @@
     return isNaN(raw) ? null : raw / 100;
   }
 
+  function forYouUseHindsight() {
+    var el = document.getElementById("fy-use-hindsight");
+    return !el || !!el.checked;
+  }
+
   function forYouControlLabels() {
     var novelty = forYouControlValue("fy-novelty");
     var diversity = forYouControlValue("fy-diversity");
@@ -786,8 +824,6 @@
     if (d) d.textContent = diversity === null ? "—" : Math.round(diversity * 100) + "%";
   }
 
-  /* The first response is authoritative: it carries the profile's own novelty
-   * preference, so the sliders start where the ranking actually started. */
   function syncForYouControls(controls) {
     if (!controls || fyControlsSynced) return;
     var n = document.getElementById("fy-novelty");
@@ -804,11 +840,125 @@
 
   var forYouDebounceTimer = null;
   window.forYouControlChanged = function () {
+    fyControlsSynced = true;
     forYouControlLabels();
     clearTimeout(forYouDebounceTimer);
     forYouDebounceTimer = setTimeout(function () {
       loadForYou(false);
-    }, 250);
+    }, 180);
+  };
+
+  window.setForYouWindow = function (win, btn) {
+    fyActiveWindow = win || "recent";
+    fyControlsSynced = true;
+    document.querySelectorAll("[data-fy-window]").forEach(function (b) {
+      var active = b === btn;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    loadForYou(false);
+  };
+
+  window.applyVibePreset = function (nov, div, btn, mood) {
+    fyActiveMood = mood || "";
+    fyControlsSynced = true;
+    var nEl = document.getElementById("fy-novelty");
+    var dEl = document.getElementById("fy-diversity");
+    if (nEl) nEl.value = String(nov);
+    if (dEl) dEl.value = String(div);
+    forYouControlLabels();
+    document.querySelectorAll(".vibe-preset-chip").forEach(function (b) {
+      b.classList.toggle("is-active", b === btn);
+    });
+    loadForYou(false);
+  };
+
+  window.refreshForYou = function () {
+    fyControlsSynced = true;
+    fyRefreshNonce += 1;
+    loadForYou(false, true);
+  };
+
+  window.handoffForYouToChat = function () {
+    var input = document.getElementById("fy-ai-prompt");
+    var custom = input ? input.value.trim() : "";
+    var prompt = custom || (
+      "Recommend 10 fresh tracks based on my " + fyActiveWindow + " listening" +
+      (fyActiveMood ? " with a " + fyActiveMood + " vibe" : "") +
+      " and my Hindsight memories."
+    );
+    window.location.href = "/chat?q=" + encodeURIComponent(prompt);
+  };
+
+  window.playForYouMix = function () {
+    var uris = fyCurrentItems.map(function (i) { return i.spotify_uri; }).filter(Boolean);
+    if (!uris.length) {
+      showToast("No playable tracks loaded yet.", "warning");
+      return;
+    }
+    var first = fyCurrentItems.find(function (i) { return i.spotify_uri; });
+    if (window.HermesPlayer && typeof window.HermesPlayer.command === "function" && first) {
+      window.HermesPlayer.command("play_uri", {
+        uri: first.spotify_uri,
+        track: {
+          uri: first.spotify_uri,
+          spotify_id: trackIdFromUri(first.spotify_uri),
+          name: first.track || first.name || "",
+          artist: first.artist || "",
+        },
+      });
+      // Queue the next few tracks in the mix
+      uris.slice(1, 6).forEach(function (u) {
+        fetch("/api/spotify/player/queue", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uri: u }),
+        }).catch(function () {});
+      });
+      showToast("Playing mix (" + Math.min(uris.length, 6) + " tracks queued)", "success");
+    } else {
+      showToast("Player is still initializing…", "warning");
+    }
+  };
+
+  window.saveForYouPlaylist = function () {
+    var tracks = fyCurrentItems.filter(function (i) { return i.spotify_uri; }).map(function (i) {
+      return {
+        track_name: i.track || i.name || "",
+        artist_name: i.artist || "",
+        spotify_uri: i.spotify_uri,
+      };
+    });
+    if (!tracks.length) {
+      showToast("No tracks ready to save.", "warning");
+      return;
+    }
+    var titleBits = ["SpotRecap"];
+    if (fyActiveMood) titleBits.push(fyActiveMood);
+    titleBits.push(fyActiveWindow);
+    showToast("Creating Spotify playlist…", "info");
+    fetch("/api/spotify/playlists/export", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: titleBits.join(" · "),
+        description: "Curated from your listening horizon & Hindsight memories on SpotRecap",
+        tracks: tracks,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.success) {
+          showToast(data.message || "Playlist created!", "success");
+        } else {
+          showToast(data.message || "Could not create playlist.", "error");
+        }
+      })
+      .catch(function () {
+        showToast("Error creating playlist.", "error");
+      });
   };
 
   function trackIdFromUri(uri) {
@@ -857,6 +1007,25 @@
     return api.uriFor("track", uri.slice(prefix.length));
   }
 
+  function renderMemoryPills(memories, listeningCtx, effWindow) {
+    var pillsEl = document.getElementById("fy-memory-pills");
+    if (!pillsEl) return;
+    var html = [];
+    if (listeningCtx && Array.isArray(listeningCtx.top_artists) && listeningCtx.top_artists.length) {
+      var names = listeningCtx.top_artists.slice(0, 3).map(function (a) { return a.name; }).filter(Boolean);
+      if (names.length) {
+        html.push("<span class='fy-memory-pill' title='Active listening horizon'>Horizon (" + esc(effWindow || fyActiveWindow) + "): " + esc(names.join(", ")) + "</span>");
+      }
+    }
+    (memories || []).slice(0, 3).forEach(function (m) {
+      var txt = (m && m.content) ? String(m.content) : "";
+      if (txt) {
+        html.push("<span class='fy-memory-pill' title='" + escAttr(txt) + "'>✦ " + esc(txt.slice(0, 48)) + (txt.length > 48 ? "…" : "") + "</span>");
+      }
+    });
+    pillsEl.innerHTML = html.join("");
+  }
+
   function renderForYou(data) {
     var list = document.getElementById("for-you-list");
     var empty = document.getElementById("for-you-empty");
@@ -866,15 +1035,24 @@
     if (!list) return;
 
     var items = (data && data.items) || [];
+    fyCurrentItems = items;
+    fyLastUris = items.map(function (i) { return i.spotify_uri; }).filter(Boolean);
     count.textContent = items.length ? String(items.length) : "—";
     syncForYouControls(data && data.controls);
+    renderMemoryPills(data && data.memories_applied, data && data.listening_context, data && data.effective_window);
 
-    if (data && data.profile_version != null && data.confidence != null) {
-      note.textContent = "Taste profile · " +
-        Math.round(data.confidence * 100) + "% confidence · every pick is ranked against it";
-    }
     if (data && data.narration) {
       note.textContent = data.narration;
+    } else if (data && data.profile_version != null && data.confidence != null) {
+      var bits = [
+        "Horizon: " + (data.effective_window || fyActiveWindow),
+        fyActiveMood ? ("Vibe: " + fyActiveMood) : "All vibes",
+        Math.round(data.confidence * 100) + "% taste confidence",
+      ];
+      if (data.memories_applied && data.memories_applied.length) {
+        bits.push("✦ " + data.memories_applied.length + " Hindsight memories matched");
+      }
+      note.textContent = bits.join(" · ");
     }
 
     if (!items.length) {
@@ -898,13 +1076,14 @@
       if (item.genre_hits && item.genre_hits.length) meta.push(esc(item.genre_hits[0]));
       meta.push("score " + Math.round((item.affinity_score || 0) * 100));
       var scorePct = Math.max(0, Math.min(100, (item.affinity_score || 0) * 100));
+      var chatHref = "/chat?q=" + encodeURIComponent("Find more songs like " + (item.track || "") + " by " + (item.artist || ""));
 
       return "<div class='fy-card' data-uri='" + uri + "'>" +
         "<div class='fy-top'><div>" +
         "<div class='fy-track'>" + esc(item.track || "Unknown track") + "</div>" +
         "<div class='fy-artist'>" + esc(item.artist || "Unknown artist") + "</div></div>" +
         "<span class='fy-lane " + lane[1] + "'>" + lane[0] + "</span></div>" +
-        "<p class='fy-why'>" + esc(ex.why || "") + "</p>" +
+        "<p class='fy-why'>" + esc(ex.why || item.reason || "") + "</p>" +
         "<div class='fy-chips'>" + chips + "</div>" +
         "<div class='fy-bar'><span style='width:" + scorePct.toFixed(0) + "%'></span></div>" +
         "<div class='fy-meta'>" + meta.map(function (m) { return "<span>" + m + "</span>"; }).join("") + "</div>" +
@@ -919,6 +1098,7 @@
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 1, this)\">More like this</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouFeedback('" + uri + "', 0, this)\">Not for me</button>" +
         "<button class='btn btn-secondary' onclick=\"forYouDismiss('" + uri + "', this)\">Don't show me again</button>" +
+        "<a class='btn btn-secondary' href='" + chatHref + "'>💬 Chat</a>" +
         (url ? "<a class='btn btn-secondary' href='" + url + "' data-spotify-uri='" +
           escAttr(spotifyDeepUri(item.spotify_uri)) + "' target='_blank' rel='noopener'>Open</a>" : "") +
         "</div></div>";
@@ -938,7 +1118,7 @@
   }
 
   var forYouRequestId = 0;
-  window.loadForYou = async function (spin) {
+  window.loadForYou = async function (spin, rotate) {
     var list = document.getElementById("for-you-list");
     var loading = document.getElementById("for-you-loading");
     var empty = document.getElementById("for-you-empty");
@@ -949,13 +1129,26 @@
     list.style.opacity = "0.75";
     list.style.transition = "opacity 150ms ease";
     try {
-      var url = "/api/recommend/for-you?limit=8&session_id=" +
-        encodeURIComponent(FOR_YOU_SESSION);
+      var params = new URLSearchParams();
+      params.set("limit", "8");
+      params.set("session_id", FOR_YOU_SESSION);
+      params.set("window", fyActiveWindow);
+      params.set("use_hindsight", forYouUseHindsight() ? "true" : "false");
+      if (fyActiveMood) params.set("mood", fyActiveMood);
       if (fyControlsSynced) {
-        url += "&novelty=" + forYouControlValue("fy-novelty") +
-          "&diversity=" + forYouControlValue("fy-diversity");
+        var nVal = forYouControlValue("fy-novelty");
+        var dVal = forYouControlValue("fy-diversity");
+        if (nVal !== null) params.set("novelty", String(nVal));
+        if (dVal !== null) params.set("diversity", String(dVal));
       }
-      var resp = await fetch(url);
+      if (fyRefreshNonce > 0) params.set("refresh_nonce", String(fyRefreshNonce));
+      if (rotate && fyLastUris.length) {
+        params.set("exclude_uris", fyLastUris.slice(0, 16).join(","));
+      }
+      var resp = await fetch("/api/recommend/for-you?" + params.toString(), {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       var data = await resp.json();
       if (thisReq === forYouRequestId) {
@@ -975,11 +1168,84 @@
     }
   };
 
+  window.runForYouAiCurate = async function () {
+    var input = document.getElementById("fy-ai-prompt");
+    var submitBtn = document.getElementById("fy-ai-submit");
+    var loading = document.getElementById("for-you-loading");
+    var list = document.getElementById("for-you-list");
+    var note = document.getElementById("for-you-note");
+    var promptText = input ? input.value.trim() : "";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Curating…";
+    }
+    if (loading) loading.hidden = false;
+    if (list) list.style.opacity = "0.75";
+    try {
+      var excludeNames = fyCurrentItems.map(function (i) {
+        return (i.track || i.name || "") + " - " + (i.artist || "");
+      }).filter(function (s) { return s.trim() !== "-"; });
+      var resp = await fetch("/api/recommend/ai-curate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: promptText,
+          window: fyActiveWindow,
+          mood: fyActiveMood || null,
+          novelty: forYouControlValue("fy-novelty") ?? 0.5,
+          diversity: forYouControlValue("fy-diversity") ?? 0.6,
+          use_hindsight: forYouUseHindsight(),
+          exclude_tracks: excludeNames,
+          limit: 8,
+        }),
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var data = await resp.json();
+      var tracks = Array.isArray(data.tracks) ? data.tracks : [];
+      if (!tracks.length) {
+        showToast(data.reasoning_summary || "AI curator returned no tracks — refreshing taste picks.", "warning");
+        refreshForYou();
+        return;
+      }
+      var adapted = {
+        narration: data.reasoning_summary,
+        memories_applied: data.memories_used || [],
+        effective_window: data.window || fyActiveWindow,
+        items: tracks.map(function (t) {
+          return {
+            track: t.name,
+            artist: t.artist,
+            spotify_uri: t.spotify_uri || "",
+            lane: t.lane === "familiar" ? "familiar" : "new_ground",
+            affinity_score: Math.min(0.99, Math.max(0.5, (Number(t.match_score) || 90) / 100)),
+            reasons: ["✦ AI + Hindsight curated", fyActiveWindow + " horizon"],
+            explanation: { why: t.reason || "" },
+          };
+        }),
+      };
+      renderForYou(adapted);
+      if (note && data.reasoning_summary) note.textContent = data.reasoning_summary;
+      showToast("Curated " + tracks.length + " fresh picks with AI + Hindsight", "success");
+    } catch (err) {
+      console.error("AI curate failed:", err);
+      showToast("AI Curate failed — try again or open Chat.", "error");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "✦ AI Curate";
+      }
+      if (loading) loading.hidden = true;
+      if (list) list.style.opacity = "";
+    }
+  };
+
   window.forYouFeedback = function (uri, rating, btn) {
     var card = btn.closest(".fy-card");
     btn.disabled = true;
     fetch("/api/recommend/feedback", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ track_uri: uri, session_id: "for-you", rating: rating }),
     })
@@ -992,7 +1258,7 @@
           card.classList.add("fy-gone");
           setTimeout(function () {
             card.remove();
-            if (!document.querySelectorAll(".fy-card").length) loadForYou(true);
+            if (!document.querySelectorAll(".fy-card").length) refreshForYou();
           }, 260);
         }
       })
@@ -1011,6 +1277,7 @@
     btn.disabled = true;
     fetch("/api/recommend/dismiss", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ track_uri: uri, session_id: FOR_YOU_SESSION }),
     })
@@ -1026,7 +1293,7 @@
           card.classList.add("fy-gone");
           setTimeout(function () {
             card.remove();
-            if (!document.querySelectorAll(".fy-card").length) loadForYou(true);
+            if (!document.querySelectorAll(".fy-card").length) refreshForYou();
           }, 260);
         }
       })
@@ -1038,9 +1305,9 @@
   };
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", function () { loadForYou(false); });
+    document.addEventListener("DOMContentLoaded", function () { loadForYou(false, false); });
   } else {
-    loadForYou(false);
+    loadForYou(false, false);
   }
 
   // ── Toast ─────────────────────────────────────────────────────────────
@@ -1077,24 +1344,34 @@
   // ── Spotify Auto-Sync & Export ───────────────────────────────────────
 
   window.exportQueueToSpotify = function () {
-    if (!currentQueue || currentQueue.length === 0) {
-      showToast("No queue tracks to export.", "warning");
-      return;
-    }
-    showToast("Exporting playlist to Spotify...", "info");
-    fetch("/api/spotify/playlists/export", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Spotify AI Recs: " + (seedTrack ? seedTrack.name : "Custom"),
-        description: "Generated by Spotify AI Analytics Recommender",
-        tracks: currentQueue.map(function (t) {
+    var sourceTracks = (queue && queue.length)
+      ? queue.map(function (t) {
           return {
             track_name: t.track_name,
             artist_name: t.artist_name,
             spotify_uri: t.track_uri,
           };
-        }),
+        })
+      : fyCurrentItems.filter(function (i) { return i.spotify_uri; }).map(function (i) {
+          return {
+            track_name: i.track || i.name || "",
+            artist_name: i.artist || "",
+            spotify_uri: i.spotify_uri,
+          };
+        });
+    if (!sourceTracks.length) {
+      showToast("No tracks to export yet.", "warning");
+      return;
+    }
+    showToast("Exporting playlist to Spotify...", "info");
+    fetch("/api/spotify/playlists/export", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Spotify AI Recs: " + (seedTrack ? seedTrack.name : (fyActiveMood || fyActiveWindow)),
+        description: "Generated by Spotify AI Analytics Recommender",
+        tracks: sourceTracks,
       }),
     })
       .then(function (res) { return res.json(); })

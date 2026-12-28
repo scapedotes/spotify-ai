@@ -24,8 +24,9 @@ rather than UI sugar:
   the listener and every list ranked afterwards.
 """
 
+import hashlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
 from sqlalchemy import text
@@ -59,6 +60,86 @@ DEFAULT_DIVERSITY = 0.5
 MAX_PER_ARTIST_CAP = 3
 MIN_PER_ARTIST_CAP = 1
 
+#: Supported listening time horizons for dynamic recommendations.
+WINDOW_DAYS: dict[str, Optional[int]] = {
+    "today": 1,
+    "week": 7,
+    "month": 30,
+    "year": 365,
+    "all": None,
+    "recent": 30,
+}
+
+#: Target audio/play envelopes for mood/vibe presets so changing a preset
+#: measurably reshapes the ranked list instead of returning identical tracks.
+MOOD_PROFILES: dict[str, dict[str, Any]] = {
+    "late-night": {
+        "label": "Late-Night Focus",
+        "targets": {"energy": 0.35, "valence": 0.35, "acousticness": 0.45},
+        "max_tempo": 118.0,
+        "keywords": (
+            "night",
+            "ambient",
+            "lo-fi",
+            "chill",
+            "dream",
+            "synth",
+            "downtempo",
+        ),
+    },
+    "high-energy": {
+        "label": "High-Energy Run",
+        "targets": {"energy": 0.85, "danceability": 0.72, "valence": 0.65},
+        "min_tempo": 118.0,
+        "keywords": (
+            "dance",
+            "house",
+            "hip hop",
+            "trap",
+            "rock",
+            "electronic",
+            "edm",
+            "pop",
+        ),
+    },
+    "focus": {
+        "label": "Deep Focus",
+        "targets": {"energy": 0.45, "instrumentalness": 0.55, "acousticness": 0.40},
+        "max_tempo": 122.0,
+        "keywords": (
+            "instrumental",
+            "ambient",
+            "classical",
+            "soundtrack",
+            "piano",
+            "lo-fi",
+        ),
+    },
+    "chill": {
+        "label": "Chill & Acoustic",
+        "targets": {"energy": 0.38, "acousticness": 0.65, "valence": 0.52},
+        "max_tempo": 115.0,
+        "keywords": ("acoustic", "indie", "folk", "singer-songwriter", "chill", "soul"),
+    },
+    "melancholy": {
+        "label": "Melancholy",
+        "targets": {"valence": 0.25, "energy": 0.40, "acousticness": 0.50},
+        "keywords": ("sad", "emo", "indie", "alternative", "ballad", "ambient"),
+    },
+    "upbeat": {
+        "label": "Upbeat & Bright",
+        "targets": {"valence": 0.80, "energy": 0.72, "danceability": 0.75},
+        "min_tempo": 105.0,
+        "keywords": ("pop", "funk", "disco", "dance", "indie pop", "soul"),
+    },
+    "deep-cuts": {
+        "label": "Deep Cuts Only",
+        "targets": {},
+        "prefer_unplayed": True,
+        "keywords": (),
+    },
+}
+
 #: Where a quoted explanation number comes from.  ``explain_candidate`` tags
 #: every claim with one of these keys, and the tests refuse a claim whose source
 #: is not in the vocabulary — a number without a named source is a vibe.
@@ -70,6 +151,8 @@ EXPLANATION_SOURCES: dict[str, str] = {
     "listening_history": "your own play history",
     "app_feedback": "your explicit like / dislike signals",
     "track_features": "the track's own audio-feature row",
+    "hindsight_memory": "your stored Hindsight memories",
+    "recent_listening": "your recent listening window",
 }
 
 #: Track ids hidden inside one live session: ``{session_id: {track_id, ...}}``.
@@ -639,6 +722,390 @@ class RecommendService:
         }
 
     @classmethod
+    def _recent_window_context(cls, db: Session, window: str) -> dict[str, Any]:
+        """Return top artists & genres for the requested listening horizon.
+
+        Automatically widens ``today`` -> ``week`` -> ``month`` -> ``all`` if a
+        narrow window has no plays yet, while reporting both ``window`` and
+        ``effective_window`` honestly.
+        """
+        norm = (window or "recent").strip().lower()
+        if norm not in WINDOW_DAYS:
+            norm = "recent"
+        fallback_order = {
+            "today": ("today", "week", "month", "all"),
+            "week": ("week", "month", "year", "all"),
+            "month": ("month", "year", "all"),
+            "recent": ("month", "year", "all"),
+            "year": ("year", "all"),
+            "all": ("all",),
+        }[norm]
+
+        now = datetime.now(UTC)
+        for candidate_win in fallback_order:
+            days = WINDOW_DAYS[candidate_win]
+            since = now - timedelta(days=days) if days is not None else None
+            where_clause = "WHERE lh.track_id IS NOT NULL" + (
+                " AND lh.ts >= :since" if since is not None else ""
+            )
+            params: dict[str, Any] = {"lim": 30}
+            if since is not None:
+                params["since"] = since
+            try:
+                rows = (
+                    db.execute(
+                        text(
+                            f"""
+                            SELECT ar.id AS artist_id,
+                                   ar.name AS artist_name,
+                                   ar.genres AS genres,
+                                   COUNT(lh.id) AS plays
+                            FROM listening_history lh
+                            JOIN tracks t ON t.id = lh.track_id
+                            JOIN artists ar ON ar.id = t.artist_id
+                            {where_clause}
+                            GROUP BY ar.id, ar.name, ar.genres
+                            ORDER BY plays DESC
+                            LIMIT :lim
+                            """
+                        ),
+                        params,
+                    )
+                    .mappings()
+                    .all()
+                )
+            except Exception:  # noqa: BLE001
+                return {
+                    "window": norm,
+                    "effective_window": norm,
+                    "artist_weights": {},
+                    "genre_weights": {},
+                    "top_artists": [],
+                    "top_genres": [],
+                    "total_plays": 0,
+                }
+            if not rows:
+                continue
+            max_plays = max(int(r.get("plays") or 1) for r in rows) or 1
+            artist_weights: dict[int, float] = {}
+            genre_counts: dict[str, int] = {}
+            top_artists: list[dict[str, Any]] = []
+            total_plays = 0
+            for r in rows:
+                aid = r.get("artist_id")
+                plays = int(r.get("plays") or 0)
+                total_plays += plays
+                if aid is not None:
+                    artist_weights[int(aid)] = round(plays / max_plays, 3)
+                top_artists.append(
+                    {
+                        "artist_id": int(aid) if aid is not None else None,
+                        "name": str(r.get("artist_name") or ""),
+                        "plays": plays,
+                    }
+                )
+                for g in r.get("genres") or []:
+                    if g:
+                        gl = str(g).strip().lower()
+                        genre_counts[gl] = genre_counts.get(gl, 0) + plays
+            max_g = max(genre_counts.values(), default=1) or 1
+            genre_weights = {g: round(c / max_g, 3) for g, c in genre_counts.items()}
+            top_genres = [
+                g for g, _ in sorted(genre_counts.items(), key=lambda kv: -kv[1])[:6]
+            ]
+            return {
+                "window": norm,
+                "effective_window": candidate_win,
+                "artist_weights": artist_weights,
+                "genre_weights": genre_weights,
+                "top_artists": top_artists[:8],
+                "top_genres": top_genres,
+                "total_plays": total_plays,
+            }
+
+        return {
+            "window": norm,
+            "effective_window": norm,
+            "artist_weights": {},
+            "genre_weights": {},
+            "top_artists": [],
+            "top_genres": [],
+            "total_plays": 0,
+        }
+
+    @classmethod
+    def _active_hindsight_memories(
+        cls, db: Session, limit: int = 24
+    ) -> list[dict[str, Any]]:
+        """Read active (non-retired) Hindsight / conversation memories safely."""
+        try:
+            rows = (
+                db.execute(
+                    text(
+                        """
+                        SELECT id, memory_type AS category, memory_text AS content
+                        FROM conversation_memory
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM sync_state ss
+                            WHERE ss.source = 'memory_retired'
+                              AND jsonb_exists(ss.details->'retired_at', conversation_memory.id::text)
+                        )
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": limit},
+                )
+                .mappings()
+                .all()
+            )
+            return [
+                {
+                    "id": int(r["id"]) if r.get("id") is not None else None,
+                    "category": str(r.get("category") or "memory"),
+                    "content": str(r.get("content") or "").strip(),
+                }
+                for r in rows
+                if str(r.get("content") or "").strip()
+            ]
+        except Exception:  # noqa: BLE001
+            return []
+
+    @staticmethod
+    def _mood_alignment_delta(
+        mood: Optional[str],
+        features: dict[str, Any],
+        genres: list[str],
+        plays: int,
+    ) -> tuple[float, Optional[str]]:
+        """Score how well a candidate fits a selected mood/vibe preset."""
+        if not mood:
+            return 0.0, None
+        spec = MOOD_PROFILES.get(mood.strip().lower())
+        if not spec:
+            return 0.0, None
+
+        delta = 0.0
+        matched_signals = 0
+        targets: dict[str, float] = spec.get("targets") or {}
+        if targets:
+            diffs: list[float] = []
+            for feat, target in targets.items():
+                val = features.get(feat)
+                if isinstance(val, int | float) and not isinstance(val, bool):
+                    diffs.append(abs(float(val) - target))
+            if diffs:
+                avg_dist = sum(diffs) / len(diffs)
+                # Close match (+0.22), far mismatch (-0.18)
+                delta += 0.22 - (avg_dist * 0.55)
+                matched_signals += 1
+
+        tempo = features.get("tempo")
+        if isinstance(tempo, int | float) and not isinstance(tempo, bool) and tempo > 0:
+            if "min_tempo" in spec and float(tempo) >= float(spec["min_tempo"]):
+                delta += 0.06
+                matched_signals += 1
+            elif "min_tempo" in spec and float(tempo) < float(spec["min_tempo"]) - 15:
+                delta -= 0.08
+            if "max_tempo" in spec and float(tempo) <= float(spec["max_tempo"]):
+                delta += 0.06
+                matched_signals += 1
+            elif "max_tempo" in spec and float(tempo) > float(spec["max_tempo"]) + 15:
+                delta -= 0.08
+
+        if spec.get("prefer_unplayed"):
+            if plays == 0:
+                delta += 0.20
+                matched_signals += 1
+            elif plays <= 2:
+                delta += 0.10
+                matched_signals += 1
+            else:
+                delta -= min(0.20, 0.04 * plays)
+
+        keywords = spec.get("keywords") or ()
+        if keywords and genres:
+            genre_blob = " ".join(str(g).lower() for g in genres)
+            if any(kw in genre_blob for kw in keywords):
+                delta += 0.10
+                matched_signals += 1
+
+        label = spec.get("label") if (delta >= 0.05 and matched_signals > 0) else None
+        return round(max(-0.24, min(0.28, delta)), 4), label
+
+    @staticmethod
+    def _memory_match_for_candidate(
+        candidate: dict[str, Any], memories: list[dict[str, Any]]
+    ) -> tuple[float, Optional[dict[str, Any]]]:
+        """Match a candidate track/artist/genres against active Hindsight memories."""
+        if not memories:
+            return 0.0, None
+        artist = str(candidate.get("artist") or "").strip().lower()
+        track = str(candidate.get("track") or "").strip().lower()
+        genres = [
+            str(g).strip().lower()
+            for g in (candidate.get("genre_hits") or [])
+            if len(str(g).strip()) >= 3
+        ]
+
+        best_boost = 0.0
+        best_mem: Optional[dict[str, Any]] = None
+        for mem in memories:
+            content = str(mem.get("content") or "")
+            low = content.lower()
+            boost = 0.0
+            if artist and len(artist) >= 3 and artist in low:
+                boost = 0.16
+            elif track and len(track) >= 4 and track in low:
+                boost = 0.15
+            elif any(g in low for g in genres):
+                boost = 0.09
+            if boost > best_boost:
+                best_boost = boost
+                best_mem = mem
+        return best_boost, best_mem
+
+    @staticmethod
+    def _rotation_jitter(refresh_nonce: int, track_id: Any) -> float:
+        """Deterministic small score shift so each Refresh rotates within tiers."""
+        if refresh_nonce <= 0:
+            return 0.0
+        digest = hashlib.blake2b(
+            f"{refresh_nonce}:{track_id}".encode(), digest_size=4
+        ).digest()
+        unit = int.from_bytes(digest, "big") / 0xFFFFFFFF  # 0..1
+        return (unit - 0.5) * 0.16
+
+    @classmethod
+    def _apply_dynamic_rerank(
+        cls,
+        candidates: list[dict[str, Any]],
+        *,
+        window_ctx: dict[str, Any],
+        mood: Optional[str],
+        memories: list[dict[str, Any]],
+        novelty: float,
+        refresh_nonce: int,
+        exclude_uris: set[str],
+        evidence: dict[int, dict[str, Any]],
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Re-score candidates with window listening, mood, Hindsight & refresh."""
+        if not candidates:
+            return [], []
+
+        artist_weights: dict[int, float] = window_ctx.get("artist_weights") or {}
+        genre_weights: dict[str, float] = window_ctx.get("genre_weights") or {}
+        eff_window = window_ctx.get("effective_window") or "recent"
+        window_labels = {
+            "today": "today's listening",
+            "week": "this week's listening",
+            "month": "this month's listening",
+            "year": "this year's listening",
+            "all": "your all-time listening",
+            "recent": "recent listening",
+        }
+        win_label = window_labels.get(eff_window, "recent listening")
+
+        rescored: list[dict[str, Any]] = []
+        memories_applied: dict[str, dict[str, Any]] = {}
+
+        for raw in candidates:
+            c = dict(raw)
+            tid = c.get("track_id")
+            rec = evidence.get(int(tid), {}) if tid is not None else {}
+            plays = int(rec.get("plays") or c.get("plays") or 0)
+            features = rec.get("features") or {}
+            genres = [str(g) for g in (c.get("genre_hits") or []) if g]
+            reasons = list(c.get("reasons") or [])
+
+            score = float(c.get("affinity_score") or 0.5)
+
+            # 1. Time-window listening boost
+            aid = c.get("artist_id")
+            w_art = float(artist_weights.get(int(aid), 0.0)) if aid is not None else 0.0
+            w_gen = max(
+                (float(genre_weights.get(g.lower(), 0.0)) for g in genres),
+                default=0.0,
+            )
+            win_boost = 0.14 * w_art + 0.08 * w_gen
+            if win_boost >= 0.04:
+                score += win_boost
+                c["window_boost"] = round(win_boost, 3)
+                tag = f"Matches {win_label}"
+                if tag not in reasons:
+                    reasons.insert(0, tag)
+
+            # 2. Mood / Vibe alignment
+            mood_delta, mood_label = cls._mood_alignment_delta(
+                mood, features, genres, plays
+            )
+            if mood_delta != 0.0:
+                score += mood_delta
+                c["mood_delta"] = mood_delta
+            if mood_label:
+                tag = f"{mood_label} fit"
+                if tag not in reasons:
+                    reasons.insert(0, tag)
+
+            # 3. Hindsight memory weighting
+            mem_boost, matched_mem = cls._memory_match_for_candidate(c, memories)
+            if mem_boost > 0.0 and matched_mem is not None:
+                score += mem_boost
+                snippet = str(matched_mem.get("content") or "")[:110]
+                c["memory_match"] = snippet
+                mem_key = str(matched_mem.get("id") or snippet)
+                memories_applied[mem_key] = {
+                    "id": matched_mem.get("id"),
+                    "category": matched_mem.get("category") or "memory",
+                    "content": snippet,
+                }
+                tag = "✦ Hindsight memory match"
+                if tag not in reasons:
+                    reasons.insert(0, tag)
+
+            # 4. Novelty sensitivity directly on play count so moving the slider
+            # visibly shifts the ranking even inside a single lane
+            if novelty >= 0.65:
+                if plays == 0:
+                    score += 0.12 * novelty
+                elif plays == 1:
+                    score += 0.05 * novelty
+                elif plays >= 5:
+                    score -= 0.08 * novelty
+            elif novelty <= 0.35:
+                if plays >= 3:
+                    score += 0.10 * (1.0 - novelty)
+
+            # 5. Refresh rotation jitter
+            score += cls._rotation_jitter(refresh_nonce, tid)
+
+            c["affinity_score"] = round(max(0.05, min(0.99, score)), 3)
+            c["reasons"] = reasons[:4]
+            rescored.append(c)
+
+        rescored.sort(key=lambda item: item["affinity_score"], reverse=True)
+
+        if exclude_uris:
+            filtered = [
+                c
+                for c in rescored
+                if str(c.get("spotify_uri") or "") not in exclude_uris
+            ]
+            if len(filtered) >= limit:
+                rescored = filtered
+            elif filtered:
+                # Prefer unseen tracks first, then top up from remainder
+                seen_uris = {str(c.get("spotify_uri") or "") for c in filtered}
+                rescored = filtered + [
+                    c
+                    for c in rescored
+                    if str(c.get("spotify_uri") or "") not in seen_uris
+                ]
+
+        return rescored, list(memories_applied.values())[:6]
+
+    @classmethod
     def for_you(
         cls,
         db: Session,
@@ -649,47 +1116,43 @@ class RecommendService:
         novelty: Optional[float] = None,
         diversity: Optional[float] = None,
         session_id: str = "default",
+        window: str = "recent",
+        mood: Optional[str] = None,
+        use_hindsight: bool = True,
+        refresh_nonce: int = 0,
+        exclude_uris: Optional[list[str]] = None,
     ) -> dict[str, Any]:
-        """Return taste-ranked picks with explanations and loop state.
+        """Return taste-ranked picks with explanations, Hindsight & time-window context.
 
-        The list mixes two lanes: *new ground* (tracks the vector shortlist says
-        fit the profile and that have barely or never been played) and *familiar*
-        (re-listens from the listener's own top artists, untouched for at least
-        *exclude_recent_days*).  Only fresh matches would read as a machine
-        guessing; only familiar ones would read as a repeat button.
-
-        The mix is not fixed: :meth:`control_plan` turns the two v2 controls into
-        the lane split and the per-artist cap, and the profile's stored
-        ``novelty_preference`` supplies the novelty default when the caller passes
-        none.
-
-        Args:
-            db: Sync session (the ranker is synchronous).
-            limit: How many picks to return.
-            exclude_recent_days: Tracks played inside this window are skipped.
-            user_id: Profile owner.
-            novelty: 0 keeps the list in the listener's own library, 1 makes it
-                all new ground; ``None`` uses the profile's stored preference.
-            diversity: 0 lets one artist take up to three slots, 1 allows one
-                track per artist; ``None`` is the two-per-artist default.
-            session_id: The live session whose "don't show me again" ledger is
-                applied on top of the durable exclusions.
-
-        Returns:
-            A payload with ``items`` (each carrying ``explanation``), the resolved
-            ``controls``, the profile headline numbers and ``loop`` — the feedback
-            state that shaped it.
+        Combines:
+        * The versioned taste profile (``TasteEngine``)
+        * Multi-horizon listening context (``today`` / ``week`` / ``month`` / ``year`` / ``all`` / ``recent``)
+        * Active Hindsight / conversation memories (when ``use_hindsight=True``)
+        * Mood / vibe audio-feature envelopes (``late-night``, ``high-energy``, ``focus``, etc.)
+        * Novelty & diversity controls + deterministic ``refresh_nonce`` rotation so
+          changing settings or clicking Refresh always yields fresh, responsive picks.
         """
         profile = TasteEngine.latest_profile(db, user_id=user_id)
         plan = cls.control_plan(
             limit=limit, novelty=novelty, diversity=diversity, profile=profile
         )
+        norm_window = (window or "recent").strip().lower()
+        if norm_window not in WINDOW_DAYS:
+            norm_window = "recent"
+        norm_mood = (mood or "").strip().lower() or None
+        if norm_mood not in MOOD_PROFILES:
+            norm_mood = None
+
         if profile is None:
             return {
                 "status": "no_profile",
                 "generated_at": datetime.now(UTC).isoformat(),
                 "items": [],
                 "controls": plan,
+                "window": norm_window,
+                "mood": norm_mood,
+                "use_hindsight": bool(use_hindsight),
+                "memories_applied": [],
                 "session_id": session_id,
                 "hidden_in_session": sorted(cls.session_dismissals(session_id)),
                 "loop": cls.loop_state(db),
@@ -697,10 +1160,25 @@ class RecommendService:
             }
 
         hidden = _SESSION_DISMISSALS.get(session_id, set())
+        excluded_uri_set = {u.strip() for u in (exclude_uris or []) if u and u.strip()}
+
+        # Pull a broader candidate pool when mood/refresh/window are active so
+        # reranking and rotation have rich variety to draw from.
+        dynamic_mode = bool(
+            norm_mood
+            or norm_window != "recent"
+            or refresh_nonce > 0
+            or excluded_uri_set
+        )
+        pool_limit = max(limit * (6 if dynamic_mode else 4), 60 if dynamic_mode else 40)
+
+        window_ctx = cls._recent_window_context(db, norm_window)
+        memories = cls._active_hindsight_memories(db) if use_hindsight else []
+
         candidates = TasteEngine.rank_candidates(
             db,
             profile,
-            limit=max(limit * 4, 40),
+            limit=pool_limit,
             exclude_recent_days=exclude_recent_days,
         )
         fresh = cls._dedupe(candidates, per_artist_cap=plan["per_artist_cap"])
@@ -710,7 +1188,7 @@ class RecommendService:
                 TasteEngine.familiar_candidates(
                     db,
                     profile,
-                    limit=max(familiar_target * 3, 12),
+                    limit=max(familiar_target * 4, 20),
                     exclude_recent_days=exclude_recent_days,
                 ),
                 per_artist_cap=plan["per_artist_cap"],
@@ -718,25 +1196,57 @@ class RecommendService:
             if familiar_target
             else []
         )
-        candidates = cls._merge_lanes(
+
+        # Merge a wider pool first so dynamic reranking + exclude_uris can pick
+        # the best *limit* tracks after mood/window/Hindsight scoring.
+        merged_pool_size = max(limit * 3, 28) if (dynamic_mode or memories) else limit
+        merged = cls._merge_lanes(
             fresh,
             familiar,
-            limit=limit,
-            familiar_target=familiar_target,
+            limit=merged_pool_size,
+            familiar_target=min(
+                merged_pool_size,
+                int(round(merged_pool_size * (1.0 - plan["novelty"]))),
+            )
+            if merged_pool_size > limit
+            else familiar_target,
             per_artist_cap=plan["per_artist_cap"],
             exclude_ids=hidden,
         )
-        if not candidates:
-            candidates = cls._history_fallback_candidates(
+        if not merged:
+            merged = cls._history_fallback_candidates(
                 db,
                 profile,
-                limit=limit,
+                limit=merged_pool_size,
                 familiar_target=familiar_target,
                 per_artist_cap=plan["per_artist_cap"],
                 exclude_recent_days=exclude_recent_days,
                 exclude_ids=hidden,
+                exclude_uris=excluded_uri_set,
+                window_artist_ids=list(window_ctx.get("artist_weights", {}).keys()),
             )
-        evidence = cls._play_evidence(db, [c["track_id"] for c in candidates])
+
+        evidence = cls._play_evidence(db, [c["track_id"] for c in merged])
+
+        memories_applied: list[dict[str, Any]] = []
+        if dynamic_mode or memories or window_ctx.get("artist_weights"):
+            reranked, memories_applied = cls._apply_dynamic_rerank(
+                merged,
+                window_ctx=window_ctx,
+                mood=norm_mood,
+                memories=memories,
+                novelty=plan["novelty"],
+                refresh_nonce=refresh_nonce,
+                exclude_uris=excluded_uri_set,
+                evidence=evidence,
+                limit=limit,
+            )
+            # Re-apply diversity cap cleanly after reranking
+            candidates = cls._dedupe(reranked, per_artist_cap=plan["per_artist_cap"])[
+                :limit
+            ]
+        else:
+            candidates = merged[:limit]
 
         items: list[dict[str, Any]] = []
         for candidate in candidates:
@@ -749,13 +1259,30 @@ class RecommendService:
             item["artist"] = candidate.get("artist") or "Unknown artist"
             item["plays"] = plays
             item["last_played"] = record.get("last_played")
-            item["explanation"] = explain_candidate(
+            explanation = explain_candidate(
                 candidate,
                 profile,
                 plays=plays,
                 features=features,
                 exclude_recent_days=exclude_recent_days,
             )
+            if candidate.get("memory_match"):
+                explanation["evidence"].append(
+                    {
+                        "claim": f"Hindsight memory: {candidate['memory_match']}",
+                        "value": 1.0,
+                        "source": "hindsight_memory",
+                    }
+                )
+            if candidate.get("window_boost"):
+                explanation["evidence"].append(
+                    {
+                        "claim": f"recent listening ({window_ctx.get('effective_window', norm_window)})",
+                        "value": candidate["window_boost"],
+                        "source": "recent_listening",
+                    }
+                )
+            item["explanation"] = explanation
             items.append(item)
 
         lanes = {"new_ground": 0, "familiar": 0}
@@ -771,6 +1298,17 @@ class RecommendService:
             "lookback_days": profile.get("lookback_days"),
             "narrative": profile.get("narrative"),
             "exclude_recent_days": exclude_recent_days,
+            "window": norm_window,
+            "effective_window": window_ctx.get("effective_window", norm_window),
+            "mood": norm_mood,
+            "use_hindsight": bool(use_hindsight),
+            "refresh_nonce": refresh_nonce,
+            "memories_applied": memories_applied,
+            "listening_context": {
+                "top_artists": window_ctx.get("top_artists", [])[:5],
+                "top_genres": window_ctx.get("top_genres", [])[:5],
+                "total_plays": window_ctx.get("total_plays", 0),
+            },
             "controls": plan,
             "session_id": session_id,
             "hidden_in_session": sorted(hidden),
@@ -789,17 +1327,25 @@ class RecommendService:
         familiar_target: int = 3,
         per_artist_cap: int = 2,
         exclude_recent_days: int = 30,
-        exclude_ids: set[str] | None = None,
+        exclude_ids: set[int] | None = None,
+        exclude_uris: set[str] | None = None,
+        window_artist_ids: list[int] | None = None,
     ) -> list[dict[str, Any]]:
         """Rank real tracks from listening history & top artists when audio-feature vectors are absent."""
-        excluded = exclude_ids or set()
+        excluded_ids = exclude_ids or set()
+        excluded_uris = exclude_uris or set()
         weights = TasteEngine._affinity_weights(profile)
         artist_scores: dict[int, float] = weights.get("artist_scores") or {}
-        top_artist_ids = [
-            aid for aid, _ in sorted(artist_scores.items(), key=lambda kv: -kv[1])[:80]
-        ]
+        ordered_ids: list[int] = []
+        for aid in window_artist_ids or []:
+            if aid not in ordered_ids:
+                ordered_ids.append(aid)
+        for aid, _ in sorted(artist_scores.items(), key=lambda kv: -kv[1])[:80]:
+            if aid not in ordered_ids:
+                ordered_ids.append(aid)
+        top_artist_ids = ordered_ids[:90]
 
-        # 1. Familiar lane: beloved tracks by top artists not played in exclude_recent_days
+        # 1. Familiar lane: beloved tracks by top/recent artists not played in exclude_recent_days
         familiar_rows: list[Any] = []
         if top_artist_ids:
             familiar_rows = (
@@ -828,14 +1374,14 @@ class RecommendService:
                     {
                         "artist_ids": top_artist_ids,
                         "exclude_recent_days": exclude_recent_days,
-                        "lim": max(limit * 4, 32),
+                        "lim": max(limit * 4, 48),
                     },
                 )
                 .mappings()
                 .all()
             )
 
-        # 2. New ground lane: unplayed or rarely played tracks in the library from top artists or shared genres
+        # 2. New ground lane: unplayed or rarely played tracks in the library from top/recent artists
         fresh_rows: list[Any] = []
         if top_artist_ids:
             fresh_rows = (
@@ -864,7 +1410,7 @@ class RecommendService:
                     {
                         "artist_ids": top_artist_ids,
                         "exclude_recent_days": exclude_recent_days,
-                        "lim": max(limit * 5, 40),
+                        "lim": max(limit * 5, 60),
                     },
                 )
                 .mappings()
@@ -875,7 +1421,8 @@ class RecommendService:
             out: list[dict[str, Any]] = []
             for row in rows:
                 uri = str(row["spotify_uri"] or "")
-                if not uri or uri in excluded:
+                tid = row["track_id"]
+                if not uri or tid in excluded_ids or uri in excluded_uris:
                     continue
                 aid = row["artist_id"]
                 a_score = float(artist_scores.get(aid, 0.5))
@@ -898,7 +1445,7 @@ class RecommendService:
                 ]
                 out.append(
                     {
-                        "track_id": row["track_id"],
+                        "track_id": tid,
                         "spotify_uri": uri,
                         "track": row["track"],
                         "artist_id": aid,
@@ -924,7 +1471,7 @@ class RecommendService:
             limit=limit,
             familiar_target=familiar_target,
             per_artist_cap=per_artist_cap,
-            exclude_ids=excluded,
+            exclude_ids=excluded_ids,
         )
 
     @classmethod

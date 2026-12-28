@@ -189,11 +189,45 @@
   <div class="discover-personal-head">
     <div>
       <h2 class="ui-card-title" id="discover-personal-title">Today for you</h2>
-      <p class="discover-personal-copy" data-discover-taste>Learning from your listening, audio features, saved songs and memory…</p>
+      <p class="discover-personal-copy" data-discover-taste>Learning from your recent listening (day/week/month/year), saved songs, and Hindsight memory…</p>
       <div class="discover-taste-meta" data-discover-taste-meta></div>
     </div>
-    <a class="discover-liked-all" href="/recommend">Open For You</a>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="ui-btn ui-btn-primary" data-discover-play-mix>▶ Play Mix</button>
+      <button type="button" class="ui-btn ui-btn-secondary" data-discover-refresh>↻ Fresh Picks</button>
+      <a class="discover-liked-all" href="/recommend">Open For You</a>
+    </div>
   </div>
+
+  <form class="discover-ai-bar" id="discover-ai-form" style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;">
+    <input
+      type="text"
+      id="discover-ai-prompt"
+      class="ui-input"
+      style="flex:1 1 220px;min-height:44px;"
+      placeholder="Ask Discover like Chat… e.g. 'fresh tracks like my week' or 'melancholy late-night cuts'"
+      aria-label="Ask Discover AI for picks"
+    >
+    <button type="submit" class="ui-btn ui-btn-primary" data-discover-ai-btn>✦ AI Curate</button>
+  </form>
+
+  <div class="discover-controls-row" style="display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;margin-bottom:8px;padding-bottom:2px;" role="tablist" aria-label="Discover listening horizon">
+    <button type="button" class="ui-btn ui-btn-ghost is-active" data-discover-window="recent" aria-selected="true">Recent Mix</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-window="today" aria-selected="false">Today</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-window="week" aria-selected="false">This Week</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-window="month" aria-selected="false">This Month</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-window="year" aria-selected="false">This Year</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-window="all" aria-selected="false">All-Time</button>
+  </div>
+
+  <div class="discover-controls-row" style="display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;margin-bottom:10px;padding-bottom:2px;" role="group" aria-label="Discover mood filter">
+    <button type="button" class="ui-btn ui-btn-ghost is-active" data-discover-mood="">All Vibes</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-mood="late-night">Late-Night</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-mood="high-energy">High-Energy</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-mood="chill">Chill</button>
+    <button type="button" class="ui-btn ui-btn-ghost" data-discover-mood="deep-cuts">Deep Cuts</button>
+  </div>
+
   <div class="discover-pick-grid" data-discover-picks>
     <p class="discover-personal-empty">Personalising your pick of the day…</p>
   </div>

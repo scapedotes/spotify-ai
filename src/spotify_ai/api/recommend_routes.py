@@ -63,16 +63,38 @@ async def for_you(
         max_length=64,
         description="E-8: the session whose don't-show-me-again ledger applies",
     ),
+    window: str = Query(
+        "recent",
+        pattern="^(today|week|month|year|all|recent)$",
+        description="Listening time horizon shaping the picks",
+    ),
+    mood: str | None = Query(
+        None,
+        max_length=32,
+        description="Optional mood/vibe filter (late-night, high-energy, focus, chill, melancholy, upbeat, deep-cuts)",
+    ),
+    use_hindsight: bool = Query(
+        True,
+        description="Weight picks using active Hindsight / conversation memories",
+    ),
+    refresh_nonce: int = Query(
+        0,
+        ge=0,
+        le=100000,
+        description="Rotation nonce incremented on Refresh so picks rotate cleanly",
+    ),
+    exclude_uris: str | None = Query(
+        None,
+        max_length=4000,
+        description="Comma-separated Spotify URIs already shown to avoid repeats on refresh",
+    ),
 ) -> dict[str, Any]:
-    """Return the tracks closest to the learned profile, with the reason for each.
-
-    Ranking is deterministic and applies explicit feedback immediately, so a
-    dislike recorded seconds ago already demotes that artist here.  Narration is
-    opt-in because the picks do not depend on an LLM.  The two control parameters
-    move the set, not just its order: *novelty* moves the fresh/familiar split and
-    *diversity* moves the per-artist cap, and both resolved numbers come back in
-    ``controls``.
-    """
+    """Return tracks ranked by taste profile + recent listening window + Hindsight memory + mood."""
+    parsed_exclude_uris = (
+        [u.strip() for u in exclude_uris.split(",") if u.strip()]
+        if exclude_uris
+        else None
+    )
 
     def _run() -> dict[str, Any]:
         with sync_session_factory() as db:
@@ -83,6 +105,11 @@ async def for_you(
                 novelty=novelty,
                 diversity=diversity,
                 session_id=session_id,
+                window=window,
+                mood=mood,
+                use_hindsight=use_hindsight,
+                refresh_nonce=refresh_nonce,
+                exclude_uris=parsed_exclude_uris,
             )
 
     payload = await asyncio.to_thread(_run)
@@ -641,6 +668,241 @@ async def similar_reasoning(
             }
             for m in memories[:6]
         ],
+        "tracks": resolved_tracks,
+        "error": llm_error,
+    }
+
+
+class AICurateRequest(BaseModel):
+    """Body for POST /api/recommend/ai-curate — Chat-aligned Hindsight + multi-horizon curator."""
+
+    prompt: str = Field("", max_length=600)
+    window: str = Field("recent", pattern="^(today|week|month|year|all|recent)$")
+    mood: str | None = Field(None, max_length=32)
+    novelty: float = Field(0.5, ge=0.0, le=1.0)
+    diversity: float = Field(0.6, ge=0.0, le=1.0)
+    use_hindsight: bool = True
+    exclude_tracks: list[str] = Field(default_factory=list)
+    limit: int = Field(10, ge=4, le=20)
+
+
+@router.post(
+    "/ai-curate",
+    summary="Chat-aligned AI recommendations using multi-horizon listening + Hindsight memory",
+)
+async def ai_curate(
+    body: AICurateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Curate fresh tracks using day/week/month/year/all-time listening + Hindsight memories."""
+
+    def _gather_context() -> dict[str, Any]:
+        with sync_session_factory() as sdb:
+            memories = (
+                RecommendService._active_hindsight_memories(sdb, limit=18)
+                if body.use_hindsight
+                else []
+            )
+            horizons: dict[str, list[dict[str, Any]]] = {}
+            now = datetime.now(UTC)
+            for label, days in (
+                ("today", 1),
+                ("week", 7),
+                ("month", 30),
+                ("year", 365),
+                ("all_time", None),
+            ):
+                where = "WHERE lh.track_id IS NOT NULL" + (
+                    " AND lh.ts >= :since" if days is not None else ""
+                )
+                params: dict[str, Any] = {"lim": 6}
+                if days is not None:
+                    params["since"] = now - timedelta(days=days)
+                rows = (
+                    sdb.execute(
+                        text(
+                            f"""
+                            SELECT a.name AS artist_name,
+                                   COUNT(*) AS plays,
+                                   MAX(t.name) AS sample_track
+                            FROM listening_history lh
+                            JOIN tracks t ON t.id = lh.track_id
+                            JOIN artists a ON a.id = t.artist_id
+                            {where}
+                            GROUP BY a.id, a.name
+                            ORDER BY plays DESC
+                            LIMIT :lim
+                            """
+                        ),
+                        params,
+                    )
+                    .mappings()
+                    .all()
+                )
+                horizons[label] = [
+                    {
+                        "artist": str(r["artist_name"]),
+                        "plays": int(r["plays"] or 0),
+                        "sample_track": str(r["sample_track"] or ""),
+                    }
+                    for r in rows
+                ]
+            return {"memories": memories, "horizons": horizons}
+
+    ctx = await asyncio.to_thread(_gather_context)
+    memories = ctx["memories"]
+    horizons = ctx["horizons"]
+
+    horizon_lines: list[str] = []
+    for key, title in (
+        ("today", "TODAY (24h)"),
+        ("week", "THIS WEEK (7d)"),
+        ("month", "THIS MONTH (30d)"),
+        ("year", "THIS YEAR (365d)"),
+        ("all_time", "ALL-TIME"),
+    ):
+        entries = horizons.get(key) or []
+        if entries:
+            joined = ", ".join(
+                f"{e['artist']} ({e['plays']} plays, e.g. '{e['sample_track']}')"
+                for e in entries[:5]
+            )
+            horizon_lines.append(f"- {title}: {joined}")
+
+    mem_lines = [
+        f"- [{m.get('category') or 'memory'}] {m.get('content')}"
+        for m in memories[:14]
+        if m.get("content")
+    ]
+    exclude_str = ", ".join(body.exclude_tracks[:24]) if body.exclude_tracks else "None"
+    user_ask = (body.prompt or "").strip() or (
+        f"Curate a fresh mix grounded in my {body.window} listening"
+        + (f" with a {body.mood} vibe" if body.mood else "")
+        + "."
+    )
+
+    prompt_text = (
+        "You are SpotRecap's personal music curator — the same intelligence behind Chat & Hindsight.\n\n"
+        f"USER REQUEST: {user_ask}\n"
+        f"ACTIVE TIME FOCUS: {body.window}\n"
+        + (f"MOOD / VIBE FILTER: {body.mood}\n" if body.mood else "")
+        + f"NOVELTY (0=familiar favorites, 1=brand-new discoveries): {body.novelty:.2f}\n"
+        + f"DIVERSITY (0=cluster around top artists, 1=every track a different artist): {body.diversity:.2f}\n"
+        + f"DO NOT REPEAT THESE ALREADY-SHOWN TRACKS: {exclude_str}\n\n"
+        + "LISTENER MULTI-HORIZON HISTORY:\n"
+        + ("\n".join(horizon_lines) if horizon_lines else "- (Limited history)")
+        + "\n\nHINDSIGHT MEMORIES & PREFERENCES:\n"
+        + ("\n".join(mem_lines) if mem_lines else "- (No stored memories yet)")
+        + f"\n\nTASK: Recommend {body.limit} real, existing Spotify tracks tailored to the user's request, "
+        + "active time horizon, novelty/diversity settings, and Hindsight memories. "
+        + "Do NOT repeat any excluded tracks.\n\n"
+        + "Return STRICT JSON ONLY:\n"
+        + '{"reasoning_summary": "2-sentence summary referencing the listening horizon & memories used", '
+        + '"tracks": [{"name": "Track Title", "artist": "Artist Name", "lane": "new_ground or familiar", '
+        + '"match_score": 93, "reason": "Concise 1-sentence reason tying to recent listening, mood, or Hindsight"}]}'
+    )
+
+    llm = LLMClient()
+    reasoning_summary = ""
+    raw_tracks: list[dict[str, Any]] = []
+    llm_error: str | None = None
+
+    try:
+        reply = await llm.invoke(
+            "You are a precision music recommendation curator. Always output valid JSON "
+            "with real Spotify-catalog tracks. Never invent fake song titles.",
+            [{"role": "user", "content": prompt_text}],
+            temperature=0.75,
+            max_tokens=2400,
+        )
+        parsed = _extract_json_payload(reply if isinstance(reply, str) else str(reply))
+        if parsed:
+            reasoning_summary = str(parsed.get("reasoning_summary") or "").strip()
+            raw_tracks = [
+                t
+                for t in (parsed.get("tracks") or [])
+                if isinstance(t, dict) and t.get("name")
+            ]
+    except Exception as exc:  # noqa: BLE001
+        llm_error = str(exc)
+        logger.warning("ai_curate LLM call failed: %s", exc)
+
+    spotify_token: str | None = None
+    try:
+        from spotify_ai.api.spotify_routes import _owner_token
+
+        owner = await _owner_token(db)
+        spotify_token = owner.token
+    except Exception:  # noqa: BLE001
+        spotify_token = None
+
+    resolved_tracks: list[dict[str, Any]] = []
+    if raw_tracks and spotify_token:
+        async with httpx.AsyncClient() as hclient:
+            tasks = [
+                _resolve_spotify_track(
+                    hclient,
+                    spotify_token,
+                    str(t.get("name") or ""),
+                    str(t.get("artist") or ""),
+                )
+                for t in raw_tracks[: body.limit]
+            ]
+            lookups = await asyncio.gather(*tasks, return_exceptions=True)
+            for orig, found in zip(raw_tracks[: body.limit], lookups, strict=False):
+                base = {
+                    "name": str(orig.get("name") or ""),
+                    "artist": str(orig.get("artist") or ""),
+                    "lane": str(orig.get("lane") or "new_ground"),
+                    "match_score": int(orig.get("match_score") or 90),
+                    "reason": str(orig.get("reason") or ""),
+                    "spotify_id": "",
+                    "spotify_uri": "",
+                    "cover_url": None,
+                    "preview_url": None,
+                    "album": "",
+                }
+                if isinstance(found, dict) and found.get("spotify_uri"):
+                    base.update({k: v for k, v in found.items() if v is not None})
+                resolved_tracks.append(base)
+    else:
+        for orig in raw_tracks[: body.limit]:
+            resolved_tracks.append(
+                {
+                    "name": str(orig.get("name") or ""),
+                    "artist": str(orig.get("artist") or ""),
+                    "lane": str(orig.get("lane") or "new_ground"),
+                    "match_score": int(orig.get("match_score") or 90),
+                    "reason": str(orig.get("reason") or ""),
+                    "spotify_id": "",
+                    "spotify_uri": "",
+                    "cover_url": None,
+                    "preview_url": None,
+                    "album": "",
+                }
+            )
+
+    return {
+        "prompt": user_ask,
+        "window": body.window,
+        "mood": body.mood,
+        "reasoning_summary": reasoning_summary
+        or (
+            "Curated from your multi-horizon listening history and Hindsight memories."
+            if resolved_tracks
+            else "AI curator unavailable right now — showing taste-ranked picks."
+        ),
+        "memories_used": [
+            {
+                "id": m.get("id"),
+                "category": m.get("category"),
+                "content": m.get("content"),
+            }
+            for m in memories[:6]
+        ],
+        "horizons_summary": {
+            k: [e["artist"] for e in (v or [])[:3]] for k, v in horizons.items() if v
+        },
         "tracks": resolved_tracks,
         "error": llm_error,
     }
