@@ -53,6 +53,10 @@
         <a class="v6-track-title-link" href="/track/{{ t.track_id }}">{{ t.name }}</a>
         <span class="v6-track-sub">{{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}</span>
       </div>
+      <a class="ui-btn ui-btn-ghost v6-track-more"
+         href="/chat?q={{ ('Find 8 songs similar to ' ~ t.name ~ ' by ' ~ (t.artist or ''))|urlencode }}"
+         title="Explore similar tracks in Chat"
+         aria-label="Explore similar to {{ t.name }} in Chat">💬</a>
       <button class="ui-btn ui-btn-ghost v6-track-heart" type="button" data-track-save
               data-spotify-id="{{ t.spotify_id or t.track_id }}" data-spotify-uri="{{ t.uri or '' }}"
               aria-label="Toggle save {{ t.name }}" aria-pressed="false">♥</button>

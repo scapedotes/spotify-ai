@@ -13,12 +13,18 @@
    reader can check the claim rather than take the year's word for it.  The
    plays render through the one track-row partial/macro the history page uses,
    so an anniversary row and a history row cannot drift apart. #}
-{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import track_actions, ask_chat_link with context %}
 <header class="page-header">
   <div class="page-header-left">
     <h1 class="page-title">Time machine</h1>
     <p class="page-subtitle">What you were playing this week, in every year of the history — and the tracks you have left behind</p>
   </div>
+  {% if machine %}
+  <div class="page-header-right" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    {{ ask_chat_link("Compare what I listened to around " ~ machine.window_label ~ " across the years and recommend tracks bridging those eras", label="💬 Compare Eras in Chat", context_kind="time-machine", context_label="Time Machine") }}
+    {{ ask_chat_link("Build a Time Machine throwback playlist from my plays around " ~ machine.window_label, label="＋ Throwback Playlist", context_kind="time-machine", context_label="Time Machine Playlist") }}
+  </div>
+  {% endif %}
 </header>
 
 {% if db_offline %}
@@ -66,17 +72,25 @@
       <li class="ui-card" data-time-machine-year="{{ year.year }}"
           data-window-start="{{ year.window_start.isoformat() }}"
           data-window-end="{{ year.window_end.isoformat() }}">
-        <div class="ui-card-header">
+        <div class="ui-card-header" style="flex-wrap:wrap;gap:8px;">
           <h3 class="ui-card-title">
             {{ year.year }}
             {% if year.years_ago == 0 %}· this year{% else %}· {{ year.years_ago }} year{{ '' if year.years_ago == 1 else 's' }} ago{% endif %}
           </h3>
-          <span class="ui-text-muted" data-time-machine-year-window>
-            {{ year.window_start.isoformat() }} → {{ year.window_end.isoformat() }}
-            · {{ year.plays }} play{{ '' if year.plays == 1 else 's' }}
-            · {{ '%.1f'|format(year.hours) }} h
-            · {{ year.distinct_tracks }} track{{ '' if year.distinct_tracks == 1 else 's' }}
-          </span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span class="ui-text-muted" data-time-machine-year-window>
+              {{ year.window_start.isoformat() }} → {{ year.window_end.isoformat() }}
+              · {{ year.plays }} play{{ '' if year.plays == 1 else 's' }}
+              · {{ '%.1f'|format(year.hours) }} h
+              · {{ year.distinct_tracks }} track{{ '' if year.distinct_tracks == 1 else 's' }}
+            </span>
+            {% if year.matches %}
+            <a class="ui-btn ui-btn-ghost" style="min-height:32px;padding:2px 8px;font-size:12px;"
+               href="/chat?q={{ ('Explore the vibe of what I played in ' ~ year.year ~ ' around ' ~ machine.window_label ~ ' and suggest similar tracks')|urlencode }}">💬 Explore {{ year.year }}</a>
+            <a class="ui-btn ui-btn-ghost" style="min-height:32px;padding:2px 8px;font-size:12px;"
+               href="/chat?q={{ ('Build a 15-track throwback playlist inspired by my ' ~ year.year ~ ' listening around ' ~ machine.window_label)|urlencode }}">＋ {{ year.year }} Playlist</a>
+            {% endif %}
+          </div>
         </div>
         {% if year.matches %}
         <ol class="ranked-list" data-time-machine-plays>

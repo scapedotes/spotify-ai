@@ -91,8 +91,11 @@
     <h1 class="page-title">Year in review</h1>
     <p class="page-subtitle">One calendar year, counted from its own plays — top artists, tracks and genres, and an export you can keep.</p>
   </div>
-  <div class="page-header-right">
+  <div class="page-header-right" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
     {% if review %}
+    {% from "_macros.html" import ask_chat_link with context %}
+    {{ ask_chat_link("Tell the story of my " ~ review.year ~ " listening era and how my taste evolved since then", label="💬 Ask Chat about " ~ review.year, context_kind="year-review", context_label=review.year ~ " Review") }}
+    {{ ask_chat_link("Build a 20-track " ~ review.year ~ " throwback playlist from my top artists and hidden gems of " ~ review.year, label="＋ " ~ review.year ~ " Playlist", context_kind="year-review", context_label=review.year ~ " Playlist") }}
     <a class="ui-btn ui-btn-primary"
        data-testid="export-svg"
        href="/year-in-review/export.svg?year={{ review.year }}"

@@ -1,0 +1,35 @@
+{# Shared "Recent Pulse · Today / This Week / This Month" widget for /insights & /discover.
+   Hydrates live from /api/recommend/listening-seeds with 1-tap Play, Save, Explore Similar in Chat,
+   and Create Playlist from the active window's songs. #}
+<section class="dashboard-section recent-pulse-section" data-recent-pulse data-testid="recent-pulse">
+  <div class="card">
+    <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+      <div>
+        <h2 class="card-title">Recent Pulse — Today &amp; This Week</h2>
+        <p class="card-subtitle" data-rp-subtitle>Songs and artists you actually played right now, ready to play, explore in Chat, or turn into a playlist.</p>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="ui-btn ui-btn-primary" data-rp-create-playlist>＋ Turn Into Playlist</button>
+        <a class="ui-btn ui-btn-secondary" data-rp-explore-chat href="/chat?q=Explore+music+similar+to+what+I+played+this+week">💬 Explore Similar in Chat</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;" role="tablist" aria-label="Recent Pulse time window">
+          <button type="button" class="ui-btn ui-btn-ghost" data-rp-window="today" aria-selected="false">Today</button>
+          <button type="button" class="ui-btn ui-btn-ghost is-active" data-rp-window="week" aria-selected="true">This Week</button>
+          <button type="button" class="ui-btn ui-btn-ghost" data-rp-window="month" aria-selected="false">This Month</button>
+        </div>
+        <div style="display:flex;gap:6px;" role="tablist" aria-label="Recent Pulse item type">
+          <button type="button" class="ui-btn ui-btn-ghost is-active" data-rp-kind="tracks" aria-selected="true">Songs</button>
+          <button type="button" class="ui-btn ui-btn-ghost" data-rp-kind="artists" aria-selected="false">Artists</button>
+        </div>
+      </div>
+      <p class="ui-text-muted" data-rp-status style="margin:0 0 8px;font-size:13px;" hidden></p>
+      <ol class="ranked-list" data-rp-list style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;">
+        <li class="ui-text-muted" style="padding:8px 0;">Loading your recent listening…</li>
+      </ol>
+    </div>
+  </div>
+</section>
+<script src="/static/js/recent-pulse.js" defer></script>

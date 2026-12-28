@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -122,8 +124,65 @@ async def set_signal_settings(
     return current
 
 
-async def learning_narrative(db: AsyncSession, *, limit: int = 8) -> dict[str, Any]:
-    """Recent learned memories + honest provenance label for /insights."""
+_NOISY_MEMORY_RE = re.compile(
+    r"^(created spotify playlist .+ \(1 tracks?\)|you skipped .+ early)",
+    re.IGNORECASE,
+)
+_ACTIVITY_MEMORY_RE = re.compile(
+    r"(created (spotify )?playlist|saved .+ to (liked songs|your library)|spotify sync|you skipped)",
+    re.IGNORECASE,
+)
+
+
+def _dedupe_and_rank_memories(
+    rows: list[Any], *, provenance: str, limit: int = 10
+) -> list[dict[str, Any]]:
+    """Collapse duplicate memories, prioritize rich taste/chat insights over noise."""
+    grouped: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for r in rows:
+        preview = _clean_memory_preview(str(getattr(r, "memory_text", "") or ""))
+        if not preview:
+            continue
+        norm_key = re.sub(r"\s+", " ", preview).strip().casefold()
+        if norm_key in grouped:
+            grouped[norm_key]["count"] += 1
+            continue
+        mtype = str(getattr(r, "memory_type", None) or "observation")
+        pinned = getattr(r, "pinned_at", None) is not None
+        is_noisy = bool(_NOISY_MEMORY_RE.search(preview))
+        is_activity = bool(_ACTIVITY_MEMORY_RE.search(preview))
+        bucket = "activity" if is_activity else "taste"
+        # Priority: pinned (3) > rich taste/chat insight (2) > normal activity (1) > noisy duplicate log (0)
+        priority = 3 if pinned else (0 if is_noisy else (2 if bucket == "taste" else 1))
+        created = getattr(r, "created_at", None)
+        grouped[norm_key] = {
+            "id": getattr(r, "id", None),
+            "text": preview,
+            "type": mtype,
+            "bucket": bucket,
+            "count": 1,
+            "created_at": created.isoformat() if created else None,
+            "pinned": pinned,
+            "provenance": provenance,
+            "_priority": priority,
+            "_idx": len(order),
+        }
+        order.append(norm_key)
+
+    ranked = sorted(
+        grouped.values(),
+        key=lambda item: (-int(item["_priority"]), int(item["_idx"])),
+    )[:limit]
+    for item in ranked:
+        item.pop("_priority", None)
+        item.pop("_idx", None)
+    return ranked
+
+
+async def learning_narrative(db: AsyncSession, *, limit: int = 10) -> dict[str, Any]:
+    """Deduplicated, signal-ranked learned memories + honest provenance for /insights."""
+    fetch_limit = max(24, min(limit * 5, 80))
     rows = (
         (
             await db.execute(
@@ -133,7 +192,7 @@ async def learning_narrative(db: AsyncSession, *, limit: int = 8) -> dict[str, A
                     ConversationMemory.pinned_at.desc().nullslast(),
                     ConversationMemory.created_at.desc(),
                 )
-                .limit(max(1, min(limit, 25)))
+                .limit(fetch_limit)
             )
         )
         .scalars()
@@ -152,33 +211,24 @@ async def learning_narrative(db: AsyncSession, *, limit: int = 8) -> dict[str, A
         .__len__()
     )
     # Honest provenance: Hindsight is only claimed when it is configured.
-    import os
-
     hindsight_configured = bool(
         os.getenv("HINDSIGHT_API_URL") or os.getenv("HINDSIGHT_MCP_URL")
     )
     provenance = "Hindsight" if hindsight_configured else "Local Memory (pgvector)"
-    items = [
-        {
-            "id": r.id,
-            "text": _clean_memory_preview(str(r.memory_text or "")),
-            "type": str(r.memory_type or "observation"),
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "pinned": r.pinned_at is not None,
-            "provenance": provenance,
-        }
-        for r in rows
-    ]
+    items = _dedupe_and_rank_memories(rows, provenance=provenance, limit=limit)
+    taste_count = sum(1 for i in items if i.get("bucket") == "taste")
+    activity_count = sum(1 for i in items if i.get("bucket") == "activity")
     return {
         "total": total,
         "items": items,
         "provenance": provenance,
         "pending_hindsight_sync": hindsight_queue_depth(),
         "narrative": (
-            f"SpotRecap has learned {total} durable memory item(s) from your listening, "
-            f"likes, skips and prompt feedback."
+            f"SpotRecap has {total} active memory item(s) — showing {len(items)} deduplicated "
+            f"highlights ({taste_count} taste & chat insights, {activity_count} recent library actions). "
+            "Tap any memory to explore similar tracks in Chat or spin up a playlist."
             if total
-            else "SpotRecap has not learned any durable memory yet — play, like or refine a playlist to begin."
+            else "SpotRecap has not learned any durable memory yet — play, like or chat to begin."
         ),
     }
 

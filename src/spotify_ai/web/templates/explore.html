@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {# B-6 · the one dual-action row, rendered by the shared macro #}
-{% from "_macros.html" import track_actions with context %}
+{% from "_macros.html" import track_actions, ask_chat_link with context %}
 
 {% block title %}Explore — Spotify AI Analytics{% endblock %}
 
@@ -17,7 +17,9 @@
       {% if period %}&mdash; last <strong>{{ period }}</strong> days{% endif %}
     </p>
   </div>
-  <div class="page-header-right">
+  <div class="page-header-right" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    {{ ask_chat_link("Analyze my listening patterns over the last " ~ (period or '30') ~ " days and recommend fresh music to explore next", label="💬 Ask Chat", context_kind="explore", context_label="Explore") }}
+    {{ ask_chat_link("Build a curated 15-track playlist based on my top tracks and genres over the last " ~ (period or '30') ~ " days", label="＋ Build Playlist", context_kind="explore", context_label="Explore Playlist") }}
     <a href="/api/export?format=csv&amp;period={{ period_slug }}&amp;limit=100"
        class="btn btn-primary" id="export-csv-btn"
        download>
