@@ -75,6 +75,21 @@
 
     var chat = surface();
     if (!chat) return null;
+    if (opts.context && opts.context.label && sheet) {
+      var ctxEl = sheet.querySelector('[data-chat-role="context"]');
+      var ctxName = sheet.querySelector('[data-chat-role="context-name"]');
+      if (ctxEl && ctxName) {
+        ctxEl.setAttribute("data-chat-context-kind", opts.context.kind || "surface");
+        ctxEl.setAttribute("data-chat-context-label", opts.context.label);
+        ctxEl.hidden = false;
+        ctxName.textContent = opts.context.label;
+      }
+    }
+    var fullLink = sheet && sheet.querySelector('[data-chat-role="open-fullscreen"]');
+    if (fullLink) {
+      var tid = sheet.getAttribute("data-chat-thread-id") || "";
+      fullLink.setAttribute("href", tid ? "/?thread=" + encodeURIComponent(tid) : "/");
+    }
     if (opts.question) {
       seed(chat, opts.question, opts.track);
     } else {
@@ -99,7 +114,7 @@
         sheet.setAttribute("data-chat-seed-artist", track.artistName || track.artist || "");
       }
     }
-    if (chat && typeof chat.setTrackContext === "function") {
+    if (chat && typeof chat.setTrackContext === "function" && track) {
       chat.setTrackContext(track);
     }
     chat.ask(question, track);
@@ -213,6 +228,18 @@
     if (dy <= -SWIPE_MIN) open();
   }
 
+  function questionFromAskLink(link) {
+    var q = link.getAttribute("data-ask-question");
+    if (q) return q;
+    var href = link.getAttribute("href") || "";
+    try {
+      var parsed = new URL(href, window.location.origin);
+      return parsed.searchParams.get("q") || "";
+    } catch (_err) {
+      return "";
+    }
+  }
+
   function onClick(event) {
     var target = event.target;
     if (!target || typeof target.closest !== "function") return;
@@ -220,6 +247,20 @@
     if (ask) {
       seedFromAsk(ask);
       return;
+    }
+    var askLink = target.closest("[data-ask-chat]");
+    if (askLink && sheet) {
+      var question = questionFromAskLink(askLink);
+      if (question) {
+        event.preventDefault();
+        var ctxKind = askLink.getAttribute("data-ask-context-kind") || "";
+        var ctxLabel = askLink.getAttribute("data-ask-context-label") || "";
+        open({
+          question: question,
+          context: ctxLabel ? { kind: ctxKind || "surface", label: ctxLabel } : null,
+        });
+        return;
+      }
     }
     if (target.closest("[data-chat-open]")) toggle();
   }

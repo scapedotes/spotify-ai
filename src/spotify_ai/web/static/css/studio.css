@@ -3901,3 +3901,46 @@ body.has-mini-player .scroll-top-btn {
     transform: none;
   }
 }
+
+/* =========================================================================
+   Roadmap v6 — Phase 1: Universal Contextual Chat & Mobile You Hub
+   ========================================================================= */
+
+.ask-chat-link,
+.ui-chat-fullscreen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+
+@media (max-width: 767px) {
+  /* Enforce >=8px spacing between adjacent 5-tab bottom nav items */
+  .tabbar {
+    gap: var(--space-xs);
+  }
+
+  /* You hub: surface Memory, Blend, Status, Digest, Jobs, Settings & Sign Out cleanly without clipping */
+  body .section-bar[data-section="you"] {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: var(--space-xs);
+    padding-block: var(--space-xs);
+  }
+
+  body .section-bar[data-section="you"] .section-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+  }
+
+  body .section-bar[data-section="you"] .section-link,
+  body .section-bar[data-section="you"] .section-theme .ui-btn {
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+

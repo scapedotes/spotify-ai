@@ -163,8 +163,13 @@
 {{- count }} play{{ "" if count == 1 else "s" -}}
 {%- endmacro -%}
 
-{% macro ask_chat_link(question, label="Ask Chat about this") -%}
-<a class="ask-chat-link" href="/chat?q={{ question|urlencode }}" data-ask-chat>{{ label }}</a>
+{% macro ask_chat_link(question, label="Ask Chat about this", context_kind="", context_label="") -%}
+<a class="ask-chat-link"
+   href="/chat?q={{ question|urlencode }}"
+   data-ask-chat
+   data-ask-question="{{ question }}"{% if context_kind %}
+   data-ask-context-kind="{{ context_kind }}"{% endif %}{% if context_label %}
+   data-ask-context-label="{{ context_label }}"{% endif %}>{{ label }}</a>
 {%- endmacro %}
 
 {% macro surface_state_block(state, message, surface="", title="") -%}

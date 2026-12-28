@@ -354,6 +354,7 @@ class TestBaseTemplateWiring:
         # sheets, then studio.css (the shared overlay), then one file per page
         # lane.  Order matters — every later sheet may override an earlier one.
         ROSTER = (
+            "/static/css/fonts.css",
             "/static/css/design-tokens.css",
             "/static/css/components.css",
             "/static/style.css",

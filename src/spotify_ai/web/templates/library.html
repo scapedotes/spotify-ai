@@ -28,6 +28,7 @@
 
 {% block content %}
 {% from "partials/_play_button.html" import play_pause_button, card_transport with context %}
+{% from "_macros.html" import ask_chat_link with context %}
 <style>
   .library-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-md); }
   .library-search { display: flex; align-items: center; gap: var(--space-xs); margin-inline-start: auto; }
@@ -152,6 +153,7 @@
     {% endfor %}
     <button class="ui-btn ui-btn-secondary" type="submit">Search</button>
   </form>
+  {{ ask_chat_link("Summarize my playlists and suggest what to listen to or clean up", label="Ask Chat about Library", context_kind="library", context_label="Library") }}
 </header>
 
 {% if db_offline %}

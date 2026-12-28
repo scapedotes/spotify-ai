@@ -6080,3 +6080,133 @@ body[data-chat-page="true"] .chat-composer {
   display: none;
 }
 
+/* =========================================================================
+   Roadmap v6 — Phase 1: Slim Mobile Chat Shell & Model Bottom Sheet
+   ========================================================================= */
+
+.chat-header-model-pill {
+  display: none;
+}
+
+.chat-messages .chat-jump-latest {
+  width: auto;
+  max-width: fit-content;
+  margin-top: var(--space-xs);
+}
+
+@media (max-width: 767px) {
+  /* Slim 1-row mobile header: [←] [Chat|Memory] [Model pill] [⚙] [Clear] with >=8px gaps */
+  body[data-chat-page="true"] .chat-rails,
+  body[data-chat-page="true"] #chat-verbose-btn,
+  body[data-chat-page="true"] #chat-focus-btn {
+    display: none;
+  }
+
+  body[data-chat-page="true"] .chat-railbar {
+    padding-block: var(--space-2xs);
+    padding-inline: 0;
+  }
+
+  body[data-chat-page="true"] .chat-railbar-row {
+    gap: var(--space-xs);
+    align-items: center;
+  }
+
+  body[data-chat-page="true"] .chat-tabs {
+    gap: var(--space-xs);
+  }
+
+  body[data-chat-page="true"] .chat-railbar-actions {
+    gap: var(--space-xs);
+    margin-inline-start: auto;
+  }
+
+  body[data-chat-page="true"] .chat-header-model-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    min-height: var(--tap-min);
+    max-width: 7.5rem;
+    padding: 0 var(--space-xs);
+    border: var(--hairline) solid var(--border-subtle);
+    border-radius: var(--radius-full);
+    background: var(--surface-tint);
+    color: var(--color-text);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-2xs);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  body[data-chat-page="true"] .chat-header-model-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Collapse secondary composer bands on phones to reclaim >=500px reading viewport */
+  body[data-chat-page="true"] .chat-telemetry-strip,
+  body[data-chat-page="true"] .chat-composer-tools,
+  body[data-chat-page="true"] .chat-composer-hint {
+    display: none;
+  }
+
+  body[data-chat-page="true"] .chat-config-bar {
+    display: block !important;
+    height: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+  }
+
+  body[data-chat-page="true"] .chat-config-bar .chat-config-field {
+    display: none !important;
+  }
+
+  /* Fix real follow-up rail touch targets (>=44x44px) and >=8px spacing */
+  body[data-chat-page="true"] .chat-followups {
+    gap: var(--space-xs);
+    padding-block: var(--space-3xs) var(--space-2xs);
+    padding-inline: 0;
+  }
+
+  body[data-chat-page="true"] .chat-followup-chips {
+    gap: var(--space-xs);
+  }
+
+  body[data-chat-page="true"] .chat-followups-refresh,
+  body[data-chat-page="true"] .chat-followups-showall {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  body[data-chat-page="true"] .chat-followups-refresh:not(.chat-followups-showall) {
+    width: var(--tap-min);
+  }
+
+  body[data-chat-page="true"] .chat-followups-showall {
+    width: auto;
+    padding: 0 var(--space-sm);
+  }
+
+  /* Ensure Memory tab 'New memory text' input stays visible & full-width on phones */
+  body[data-chat-page="true"] .chat-memory-add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+  }
+
+  body[data-chat-page="true"] .chat-memory-add-input {
+    flex: 1 1 100%;
+    min-height: var(--tap-min);
+  }
+}
+
+

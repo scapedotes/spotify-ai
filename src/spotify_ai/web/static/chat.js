@@ -730,7 +730,7 @@
       var btn = jumpLatestElement();
       if (!btn) return;
       var overflows = messagesEl.scrollHeight - messagesEl.clientHeight > NEAR_BOTTOM_PX;
-      if (!overflows || atBottom()) {
+      if (!overflows || atBottom() || pinned) {
         btn.hidden = true;
         return;
       }
@@ -4229,20 +4229,31 @@
       });
     }
 
-    /** The active model, in the composer's own row. */
+    /** The active model, in the composer's own row and mobile header pill. */
     function paintModelPill() {
-      if (!modelPill) return;
       var label = runtimeModel
         ? runtimeModel.model
         : defaultModel || "deployment default";
-      modelPill.textContent = label;
-      modelPill.setAttribute(
-        "data-model",
-        runtimeModel ? runtimeModel.provider + "/" + runtimeModel.model : ""
-      );
-      modelPill.title = runtimeModel
+      var modelAttr = runtimeModel
+        ? runtimeModel.provider + "/" + runtimeModel.model
+        : "";
+      var titleText = runtimeModel
         ? "Answering with " + providerLabel(runtimeModel.provider) + " · " + runtimeModel.model
         : "Answering with the deployment default" + (defaultModel ? " · " + defaultModel : "");
+      if (modelPill) {
+        modelPill.textContent = label;
+        modelPill.setAttribute("data-model", modelAttr);
+        modelPill.title = titleText;
+      }
+      var headerPill = role(root, "header-model-pill");
+      if (headerPill) {
+        var shortLabel = label.length > 16 ? label.slice(0, 15) + "\u2026" : label;
+        var labelSpan = headerPill.querySelector('[data-chat-role="header-model-label"]');
+        if (labelSpan) labelSpan.textContent = shortLabel;
+        else headerPill.textContent = shortLabel;
+        headerPill.setAttribute("data-model", modelAttr);
+        headerPill.title = titleText;
+      }
       if (modelModeEl) {
         modelModeEl.textContent = runtimeModel
           ? "Pin model: " + providerLabel(runtimeModel.provider) + " · " + runtimeModel.model
@@ -5521,6 +5532,12 @@
 
     if (modelPill) {
       modelPill.addEventListener("click", function () {
+        openModelPanel();
+      });
+    }
+    var headerModelPillBtn = role(root, "header-model-pill");
+    if (headerModelPillBtn) {
+      headerModelPillBtn.addEventListener("click", function () {
         openModelPanel();
       });
     }

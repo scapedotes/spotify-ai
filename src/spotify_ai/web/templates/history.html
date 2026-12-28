@@ -14,6 +14,10 @@
     <h1 class="page-title">Playback history</h1>
     <p class="page-subtitle">Every play, newest first — and our own view of any track one tap away</p>
   </div>
+  <div class="page-header-right">
+    {% from "_macros.html" import ask_chat_link with context %}
+    {{ ask_chat_link("What patterns stand out in my recent playback history?", label="Ask Chat about history", context_kind="history", context_label="Playback history") }}
+  </div>
 </header>
 
 {% if db_offline %}
