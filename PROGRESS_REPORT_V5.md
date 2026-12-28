@@ -95,5 +95,23 @@
 
 ---
 
-## Next Up on Roadmap v5
-- **Phase 6**: `.github/workflows/` cleanup & automated mobile Playwright CI gate (`390×844` & `375×667`).
+## Phase 6 — GitHub Workflows Cleanup & Automated Mobile QA Gate (`feat/roadmap-v5-phase6-workflows-qa`)
+- **Date**: 2026-12-28
+- **Verification**: `uv run ruff format --check && uv run ruff check` (0 errors) · **141 passed, 0 failed** across all 7 Roadmap v5 test suites (`phase6_mobile_qa_gate`, `phase5_mcp`, `phase4_llm`, `phase3_hindsight`, `phase2_poller`, `phase1_auth`, `mobile_fixes`) plus `test_github_agents_workflows.py` and `test_n8n_and_github_layout.py`.
+- **Delivered**:
+  - **GitLab Mirror Guard (`P6.1`)** (`.github/workflows/gitlab-mirror.yml`): Added a `Check GitLab mirror token` step so pushes to `master` and 15-minute scheduled runs skip cleanly with a `::notice::` when `GITLAB_MIRROR_TOKEN` is unset instead of failing red.
+  - **Issue Queue Hygiene (`P6.1`)**: Closed all 9 stale `[aw]` agentic-workflow quota/OAuth/stale-lock alert issues (`#11`, `#12`, `#13`, `#15`, `#16`, `#19`, `#21`, `#22`, `#24`).
+  - **Automated Mobile QA & Workflow Hygiene Gate (`P6.2`)** (`tests/test_roadmap_v5_phase6_mobile_qa_gate.py`): Added CI regression tests validating YAML syntax across all `.github/workflows/*.yml`, enforcing mobile `390×844` / `375×667` Chat invariants (bottom nav on `/`, `0px` table/SQL overflow, `≥ 44×44px` touch targets, non-occluded composer, opaque Memory header), and smoke-testing all P1–P5 subsystems.
+
+---
+
+## Roadmap v5 Complete Delivery Ledger (P0–P6)
+| Phase | Scope | PR / Commit | Status |
+|---|---|---|---|
+| **P0** | Mobile Chat Overhaul, Streaming, Memory Tab & Dashboard KPI Fixes | PR #23 (`f37f7d3`) | Merged |
+| **P1** | Lightweight Owner Auth Gate (`OWNER_SPOTIFY_USER_ID`, `OWNER_ACCESS_PIN`, `/mcp` 401, loopback redaction) | PR #25 (`4edbdff`) | Merged |
+| **P2** | Centralized Adaptive Spotify Poller, 429 Shield & Real-Time Play/Skip/Repeat Scrobbler | PR #25 (`4edbdff`) | Merged |
+| **P3** | Event-Driven Hindsight Write-Back, Live-Grounded Prompts & Compact `/api/memory/graph` | PR #26 (`7e0f1f4`) | Merged |
+| **P4** | LLM Dead-Rail Auto-Skip Circuit Breaker (`RailCircuitBreaker`) & Turn Telemetry | PR #27 (`f201e40`) | Merged |
+| **P5** | Bidirectional Runtime MCP Client Registry (`RuntimeMCPRegistry`) & Owner-Gated `/mcp` Server | PR #28 (`f5cb7b2`) | Merged |
+| **P6** | GitHub Workflows Cleanup (`gitlab-mirror.yml`, closed `#11–#24`) & Automated Mobile QA Gate | `feat/roadmap-v5-phase6-workflows-qa` | Ready for Merge |

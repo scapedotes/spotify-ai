@@ -33,7 +33,20 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Check GitLab mirror token
+        id: token
+        env:
+          GITLAB_MIRROR_TOKEN: ${{ secrets.GITLAB_MIRROR_TOKEN }}
+        run: |
+          if [ -n "${GITLAB_MIRROR_TOKEN}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GITLAB_MIRROR_TOKEN is not configured; skipping GitLab mirror sync."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Configure GitLab remote
+        if: steps.token.outputs.configured == 'true'
         env:
           GITLAB_MIRROR_TOKEN: ${{ secrets.GITLAB_MIRROR_TOKEN }}
         run: |
@@ -44,7 +57,7 @@ jobs:
           git remote add gitlab "https://oauth2:${GITLAB_MIRROR_TOKEN}@gitlab.com/spotrecaps-group/spotify-ai.git"
 
       - name: Sync master
-        if: github.ref == 'refs/heads/master' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: steps.token.outputs.configured == 'true' && (github.ref == 'refs/heads/master' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           set -euo pipefail
           git fetch --no-tags gitlab master
@@ -64,7 +77,7 @@ jobs:
           fi
 
       - name: Push tags to GitLab
-        if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: steps.token.outputs.configured == 'true' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           set -euo pipefail
           git push gitlab --tags

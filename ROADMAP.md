@@ -185,8 +185,9 @@ flowchart TD
 
 ---
 
-### Phase 6 — GitHub Workflows Cleanup & Automated Mobile QA Gate
+### Phase 6 — GitHub Workflows Cleanup & Automated Mobile QA Gate (**Implemented — `feat/roadmap-v5-phase6-workflows-qa`, 2026-12-28**)
 **Goal**: Stop noisy CI failures and AI credit burn, and lock in mobile quality with automated visual & touch-target regression tests.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — guarded `gitlab-mirror.yml` against missing `GITLAB_MIRROR_TOKEN`, closed all 9 stale `[aw]` alert issues (#11–#24), and added automated Mobile QA & Workflow Hygiene Gate (`tests/test_roadmap_v5_phase6_mobile_qa_gate.py`) verified with **141 passed, 0 failed** (`ruff` clean). **All 7 phases of Roadmap v5 (P0–P6) are now implemented.**
 
 - **P6.1 — Consolidate & Repair `.github/workflows/`**
   - Fix `gitlab-mirror.yml` push failure.
