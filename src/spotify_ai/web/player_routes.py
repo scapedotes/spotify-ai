@@ -42,6 +42,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from spotify_ai.db.models import Track
 from spotify_ai.db.session import get_db
@@ -242,7 +243,12 @@ async def _strip_context(
                 "player state with"
             ),
         }
-    state = client.read_state()
+    poller = getattr(request.app.state, "playback_poller", None)
+    state = poller.get_snapshot() if poller is not None else None
+    if state is None:
+        state = await run_in_threadpool(client.read_state)
+        if poller is not None:
+            await poller.observe_and_dispatch(state)
     if not state.available:
         return {"now_playing": None, "now_playing_error": state.error}
     if not state.has_device and not state.devices:

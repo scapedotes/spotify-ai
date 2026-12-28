@@ -351,8 +351,57 @@ def active_claims(request: Request, settings: Settings) -> SessionClaims | None:
     )
 
 
+def _configured_owner_secrets(settings: Settings) -> tuple[str, ...]:
+    """Return all configured owner login credentials (password and/or PIN)."""
+    creds: list[str] = []
+    if settings.session_password:
+        creds.append(settings.session_password)
+    if settings.owner_access_pin:
+        creds.append(settings.owner_access_pin)
+    return tuple(creds)
+
+
+def is_spotify_user_allowed(spotify_user_id: str | None, settings: Settings) -> bool:
+    """Return True if *spotify_user_id* is allowed by ``OWNER_SPOTIFY_USER_ID``.
+
+    When ``owner_spotify_user_id`` is unset, any Spotify account is permitted
+    (preserving local dev and test behaviour).  When set, the authenticated
+    Spotify profile must match (case-insensitively).
+    """
+    allowed = (settings.owner_spotify_user_id or "").strip().lower()
+    if not allowed:
+        return True
+    actual = (spotify_user_id or "").strip().lower()
+    return bool(actual) and hmac.compare_digest(actual, allowed)
+
+
+def is_request_authenticated(request: Request, settings: Settings) -> bool:
+    """Return True if *request* carries a valid session cookie or API key."""
+    if active_claims(request, settings) is not None:
+        return True
+    api_key = settings.api_key
+    if not api_key:
+        return False
+    provided = request.headers.get("x-api-key", "")
+    if not provided:
+        authorization = request.headers.get("authorization", "")
+        if authorization.startswith("Bearer "):
+            provided = authorization[len("Bearer ") :]
+    return bool(provided) and hmac.compare_digest(provided, api_key)
+
+
+def redact_internal_url(url: str, *, authenticated: bool) -> str:
+    """Mask loopback gateway URLs (127.0.0.1 / localhost) for unauthenticated callers."""
+    if authenticated or not url:
+        return url
+    lowered = url.lower()
+    if "127.0.0.1" in lowered or "localhost" in lowered or "[::1]" in lowered:
+        return "[local-gateway]"
+    return url
+
+
 def session_gate_enabled(settings: Settings) -> bool:
-    """Whether the session gate is active: a signing secret **and** a password.
+    """Whether the session gate is active: a signing secret **and** a password or PIN.
 
     Both halves are required on purpose.  ``SESSION_SECRET`` is a name other
     tools on this host already use (it is set in ``~/.config/ai/unified.env``),
@@ -362,20 +411,21 @@ def session_gate_enabled(settings: Settings) -> bool:
     a warning naming the missing variable, and is the first thing ``A-8``'s
     startup validation should refuse to boot with in production.
     """
-    return bool(settings.session_secret) and bool(settings.session_password)
+    return bool(settings.session_secret) and bool(_configured_owner_secrets(settings))
 
 
 def gate_misconfiguration(settings: Settings) -> str | None:
     """A description of a half-configured gate, or ``None`` when it is fine."""
-    if settings.session_secret and not settings.session_password:
+    has_cred = bool(_configured_owner_secrets(settings))
+    if settings.session_secret and not has_cred:
         return (
-            "SESSION_SECRET is set but SESSION_PASSWORD is not — the session "
-            "gate stays OFF and every request is served as before. Set both."
+            "SESSION_SECRET is set but SESSION_PASSWORD is not (nor OWNER_ACCESS_PIN) — "
+            "the session gate stays OFF and every request is served as before. Set both."
         )
-    if settings.session_password and not settings.session_secret:
+    if has_cred and not settings.session_secret:
         return (
-            "SESSION_PASSWORD is set but SESSION_SECRET is not — the session "
-            "gate stays OFF and every request is served as before. Set both."
+            "SESSION_PASSWORD is set (or OWNER_ACCESS_PIN) but SESSION_SECRET is not — "
+            "the session gate stays OFF and every request is served as before. Set both."
         )
     return None
 
@@ -460,7 +510,7 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
 
     def _refusal(self, request: Request, path: str) -> Response:
         """The response for a request that is neither signed in nor keyed."""
-        if path.startswith("/api/"):
+        if path.startswith("/api/") or path == "/mcp" or path.startswith("/mcp/"):
             return Response(
                 content='{"detail":"Unauthorized"}',
                 status_code=401,
@@ -549,9 +599,12 @@ async def session_login(
         # half-configured pair warns about itself in the middleware.
         return RedirectResponse("/", status_code=303)
 
-    if not hmac.compare_digest(
-        password.encode("utf-8"), settings.session_password.encode("utf-8")
-    ):
+    provided_bytes = password.encode("utf-8")
+    matched = any(
+        hmac.compare_digest(provided_bytes, secret.encode("utf-8"))
+        for secret in _configured_owner_secrets(settings)
+    )
+    if not matched:
         # Logged: a run of these is the only visible signal that someone is
         # guessing, and the category budget is what stops the guess.
         log.warning("Login failed from %s", client)

@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from spotify_ai.api.session import (
+    is_spotify_user_allowed,
     issue_spotify_session,
     sanitize_next,
     session_spotify_account,
@@ -902,6 +903,15 @@ async def spotify_callback(
         logger.warning(
             "Spotify login completed without an account identity (%s)",
             profile_error or "no id in the profile",
+        )
+    if not is_spotify_user_allowed(spotify_user_id, _settings):
+        logger.warning(
+            "Rejected Spotify OAuth callback for non-owner account '%s'",
+            spotify_user_id or "<unknown>",
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="This Spotify account is not authorized to access this instance.",
         )
 
     token = None

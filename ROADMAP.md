@@ -98,8 +98,9 @@ flowchart TD
 
 ---
 
-### Phase 1 — Lightweight Owner Auth Gate & Security Hardening
+### Phase 1 — Lightweight Owner Auth Gate & Security Hardening (**Implemented — `feat/roadmap-v5-phase1-2`, 2026-12-28**)
 **Goal**: Protect personal Spotify history, live playback controls, LLM settings, and future `/mcp` endpoints without adding friction to daily mobile PWA use.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — `OWNER_SPOTIFY_USER_ID` allowlist, `OWNER_ACCESS_PIN` fallback, `/mcp` `401` JSON refusal, and unauthenticated loopback gateway URL redaction shipped and verified (`tests/test_roadmap_v5_phase1_auth.py` + `tests/test_session_auth.py`).
 
 - **P1.1 — Single-Owner Session Middleware** (`M-06`)
   - Allowlist owner Spotify user ID (`willexmen`, configurable via env `OWNER_SPOTIFY_USER_ID`) during OAuth login to issue a signed, HTTP-only, `SameSite=Lax` session cookie valid for **30+ days** on mobile PWA.
@@ -112,8 +113,9 @@ flowchart TD
 
 ---
 
-### Phase 2 — Spotify 429 Resilience, Adaptive Scrobbler & Built-In Mobile Player
+### Phase 2 — Spotify 429 Resilience, Adaptive Scrobbler & Built-In Mobile Player (**Implemented — `feat/roadmap-v5-phase1-2`, 2026-12-28**)
 **Goal**: Eliminate `HTTP 429 QUOTA_EXCEEDED` outages, capture every play/skip/like reliably, and make Spotify playback a first-class native experience inside mobile Chat.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — centralized `AdaptivePlaybackPoller`, `PlaybackTransitionTracker` (live play/skip/repeat scrobbling into `listening_history` + `app_feedback`), quota/429 backoff shield, and shared poller snapshots wired into `/api/spotify/player/state` and `/dashboard/now-playing` (`tests/test_roadmap_v5_phase2_poller.py`).
 
 - **P2.1 — Centralized Adaptive Server Poller & Quota Shield** (`M-07`)
   - Eliminate per-tab browser polling of `/me/player`; run **one centralized server-side playback state cache** pushed to clients via SSE/lightweight cached reads.

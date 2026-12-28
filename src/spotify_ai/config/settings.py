@@ -536,9 +536,16 @@ class Settings(BaseSettings):
     #      AND every in-flight login dies, because the key that verified them is
     #      gone.  Rotating it also means anyone mid-login has to start over.
     session_secret: str = ""
-    #: The owner's login password.  A secret with no password means no login can
-    #: succeed — the gate fails closed and the log says so.
+    #: The owner's login password.  A secret with no password (or PIN) means no
+    #: login can succeed — the gate fails closed and the log says so.
     session_password: str = ""
+    #: Optional fallback owner PIN (``OWNER_ACCESS_PIN``) accepted on /signin
+    #: so the owner can unlock even if Spotify OAuth or /me is unavailable.
+    owner_access_pin: str = ""
+    #: Optional Spotify user ID allowlist (``OWNER_SPOTIFY_USER_ID``).  When
+    #: set, Spotify OAuth rejects any other Spotify account before storing a
+    #: token or issuing a session cookie.
+    owner_spotify_user_id: str = ""
     #: Cookie lifetime in days.  Long by design and rolled forward on every
     #: authenticated request: "a session that's long, without logging out".
     session_ttl_days: int = 90

@@ -234,6 +234,20 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("Learning scheduler failed to start (%s).", exc)
         app.state.learning_scheduler = None
 
+    # Attach centralized adaptive Spotify playback poller & live scrobbler (P2).
+    try:
+        from spotify_ai.services.playback_poller import (
+            build_live_poller,
+            poller_enabled_by_env,
+        )
+
+        app.state.playback_poller = build_live_poller()
+        if poller_enabled_by_env():
+            await app.state.playback_poller.start()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Adaptive playback poller failed to initialize (%s).", exc)
+        app.state.playback_poller = None
+
     # A-11: what the owner's Spotify token actually grants, read once at startup
     # from the broker (the path the deployed service uses) with a small budget.
     # Every scope-dependent affordance is hidden unless its scope is *measured*
@@ -270,6 +284,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
     # Shutdown: stop schedulers, then dispose of the connection pool.
+    playback_poller = getattr(app.state, "playback_poller", None)
+    if playback_poller is not None:
+        await playback_poller.stop()
     learning_scheduler = getattr(app.state, "learning_scheduler", None)
     if learning_scheduler is not None:
         await learning_scheduler.stop()

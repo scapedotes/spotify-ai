@@ -337,6 +337,11 @@ async def player_state(
     now = _time.monotonic()
     tok_key = _token_cache_key(access.token)
     bypass = request.query_params.get("fresh") in ("1", "true")
+    poller = getattr(request.app.state, "playback_poller", None)
+    if not bypass and poller is not None:
+        poller_state = poller.get_snapshot()
+        if poller_state is not None and poller_state.available:
+            return _conditional_json(request, state_payload(poller_state))
     cached_state = getattr(request.app.state, "_player_state_cache", None)
     if (
         not bypass
@@ -349,6 +354,8 @@ async def player_state(
     if breaker_s > 0:
         return _conditional_json(request, _rate_limited_payload(math.ceil(breaker_s)))
     state = await run_in_threadpool(client.read_state)
+    if poller is not None:
+        await poller.observe_and_dispatch(state)
     if not state.available:
         remaining = spotify_rate_limit.is_quota_blocked("read") or 0
         rate_limited = remaining > 0 or "429" in str(state.error or "")

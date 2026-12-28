@@ -30,6 +30,11 @@ from pydantic import BaseModel, Field
 
 from spotify_ai.ai import runtime_llm
 from spotify_ai.ai.client import LLMClient
+from spotify_ai.api.session import (
+    is_request_authenticated,
+    redact_internal_url,
+    session_gate_enabled,
+)
 from spotify_ai.config.settings import Settings
 
 router = APIRouter(prefix="/api/system/llm", tags=["llm"])
@@ -975,7 +980,21 @@ async def rail_health(request: Request) -> dict[str, Any]:
     """
     settings = _settings(request)
     selection = runtime_llm.get_selection(settings)
-    return await _compute_health_payload(settings, selection)
+    payload = await _compute_health_payload(settings, selection)
+    if session_gate_enabled(settings) and not is_request_authenticated(
+        request, settings
+    ):
+        redacted_rails = [
+            {
+                **rail,
+                "base_url": redact_internal_url(
+                    str(rail.get("base_url") or ""), authenticated=False
+                ),
+            }
+            for rail in payload.get("rails", [])
+        ]
+        return {**payload, "rails": redacted_rails}
+    return payload
 
 
 @router.post("", summary="Set the runtime LLM provider/model")

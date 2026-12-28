@@ -45,8 +45,27 @@
 
 ---
 
+## Phase 1 — Lightweight Owner Auth Gate & Security Hardening (`feat/roadmap-v5-phase1-2`)
+- **Date**: 2026-12-28 · **Commit**: `be09b70`
+- **Verification**: `uv run ruff format --check && uv run ruff check` (0 errors) · **95 passed** across `test_roadmap_v5_phase1_auth.py`, `test_session_auth.py`, and `test_spotify_oauth.py`.
+- **Delivered**:
+  - `OWNER_SPOTIFY_USER_ID` allowlist in `src/spotify_ai/config/settings.py` + `src/spotify_ai/api/session.py` (`is_spotify_user_allowed`) enforced in `src/spotify_ai/api/spotify_routes.py` before persisting tokens or issuing a session cookie (returns `403` for non-owner accounts).
+  - `OWNER_ACCESS_PIN` fallback credential accepted alongside `SESSION_PASSWORD` on `/signin` (`/api/session/login`), activating the gate when paired with `SESSION_SECRET`.
+  - `/mcp` and `/mcp/*` now receive `401` JSON `{"detail":"Unauthorized"}` in `SessionAuthMiddleware._refusal()` instead of HTML redirects.
+  - Loopback gateway URLs (`127.0.0.1` / `localhost`) are masked to `[local-gateway]` in `/api/system/llm/health` (`src/spotify_ai/api/llm_routes.py`) when the session gate is enabled and the caller is unauthenticated.
+
+---
+
+## Phase 2 — Spotify 429 Resilience, Adaptive Scrobbler & Built-In Mobile Player (`feat/roadmap-v5-phase1-2`)
+- **Date**: 2026-12-28
+- **Verification**: `uv run ruff format --check && uv run ruff check` (0 errors) · **235 passed, 0 failed** across 10 Phase 1–2 suites (`test_roadmap_v5_phase1_auth.py`, `test_roadmap_v5_phase2_poller.py`, `test_roadmap_v5_mobile_fixes.py`, `test_session_auth.py`, `test_spotify_oauth.py`, `test_player_api.py`, `test_player_routes.py`, `test_playback_service.py`, `test_chat_player_bar.py`, `test_app_lifespan.py`).
+- **Delivered**:
+  - **Centralized Adaptive Poller & Quota Shield** (`src/spotify_ai/services/playback_poller.py`): Single process-wide `AdaptivePlaybackPoller` polling at `20s` while playing, backing off to `180s` when paused/idle, and skipping Spotify reads cleanly during active `spotify_rate_limit.is_quota_blocked("read")` / HTTP 429 windows.
+  - **Real-Time Play / Skip / Repeat Scrobbler** (`PlaybackTransitionTracker` + `persist_scrobble_event`): Detects completed plays (`>= 30s` or `>= 50%`), skips (`2s..30s`), and immediate repeats across consecutive playback snapshots; writes deduplicated `ListeningHistory` rows (`data_source="live_poller"`) matched on `Track.spotify_uri` and records live signals via `FeedbackService().record(db, ...)`.
+  - **Shared Snapshot & Non-Blocking Reads** (`src/spotify_ai/api/player_api.py`, `src/spotify_ai/web/player_routes.py`, `src/spotify_ai/api/main.py`): Both `/api/spotify/player/state` and `/dashboard/now-playing` serve fresh poller snapshots first, offload live reads to `run_in_threadpool`, feed live reads back into the transition tracker, and manage poller lifecycle in FastAPI lifespan (`ENABLE_LIVE_PLAYBACK_POLLER`).
+
+---
+
 ## Next Up on Roadmap v5
-- **Phase 1**: Lightweight Owner Auth Gate (Spotify allowlist + fallback PIN, 30-day mobile PWA cookie).
-- **Phase 2**: Centralized Adaptive Spotify Poller, real-time play/skip/repeat/like capture, sticky mobile mini-player & in-chat interactive Spotify cards.
 - **Phase 3**: Event-driven Hindsight write-back & `<300ms` + async LLM dynamic prompt engine.
 - **Phase 4–6**: LLM latency/rail auto-skip, bidirectional runtime MCP (client + `/mcp` server), and `.github/workflows/` cleanup + automated mobile Playwright CI gate.
