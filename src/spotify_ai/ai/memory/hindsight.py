@@ -198,6 +198,7 @@ class HindsightMemoryStore:
         sentiment_score: float | None = None,
         mood_tag: str | None = None,
     ) -> int:
+        mirror_enabled = hindsight_mirroring_enabled()
         memory_id = await self._local.store_memory(
             session_id,
             memory_type,
@@ -205,8 +206,9 @@ class HindsightMemoryStore:
             provenance=provenance,
             sentiment_score=sentiment_score,
             mood_tag=mood_tag,
+            mirror_to_hindsight=mirror_enabled,
         )
-        if not hindsight_mirroring_enabled():
+        if not mirror_enabled:
             # Per-turn Hindsight switch is off: keep the local Postgres write
             # but do not mirror/retain it in Hindsight.
             return memory_id
@@ -350,15 +352,22 @@ class HindsightMemoryStore:
             "async": False,
         }
         try:
-            await self._post(
+            response = await self._post(
                 f"/v1/default/banks/{self._bank}/memories",
                 body,
                 timeout=self._mirror_timeout,
             )
-            return True
+            if response.get("success") is not True or response.get("items_count") != 1:
+                raise ValueError("Hindsight did not confirm retention")
         except Exception as exc:  # noqa: BLE001 - never break a write over this
             log.warning("hindsight retain failed (%s); memory stays in postgres", exc)
+            if (memory_id := tag_fields.get("memory_id")) is not None:
+                await self._local.record_hindsight_delivery(memory_id, success=False)
             return False
+        self._recall_cache.clear()
+        if (memory_id := tag_fields.get("memory_id")) is not None:
+            await self._local.record_hindsight_delivery(memory_id, success=True)
+        return True
 
     async def mirror_batch(
         self, memories: list[dict[str, Any]], *, batch_size: int = 4
@@ -392,11 +401,15 @@ class HindsightMemoryStore:
             if not items:
                 continue
             try:
-                await self._post(
+                response = await self._post(
                     f"/v1/default/banks/{self._bank}/memories",
                     {"items": items, "async": False},
                     timeout=self._mirror_timeout,
                 )
+                if response.get("success") is not True or response.get(
+                    "items_count"
+                ) != len(items):
+                    raise ValueError("Hindsight did not confirm batch retention")
                 mirrored += len(items)
             except Exception as exc:  # noqa: BLE001
                 log.warning("hindsight mirror_batch failed (%s)", exc)

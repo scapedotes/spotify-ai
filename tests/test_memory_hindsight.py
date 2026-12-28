@@ -26,6 +26,7 @@ def _client(handler) -> httpx.AsyncClient:
 def _local_store() -> MagicMock:
     store = MagicMock()
     store.store_memory = AsyncMock(return_value=42)
+    store.record_hindsight_delivery = AsyncMock()
     store.recall_hybrid = AsyncMock(
         return_value=[{"id": 1, "memory_text": "from postgres"}]
     )
@@ -42,7 +43,15 @@ class TestStoreMemory:
 
         def handler(request: httpx.Request) -> httpx.Response:
             captured.append(json.loads(request.content))
-            return httpx.Response(200, json={"ok": True})
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "bank_id": "spotify-ai",
+                    "items_count": 1,
+                    "async": False,
+                },
+            )
 
         local = _local_store()
         store = HindsightMemoryStore(
@@ -63,6 +72,8 @@ class TestStoreMemory:
 
         assert asyncio.run(run()) == 42
         local.store_memory.assert_awaited_once()
+        assert local.store_memory.await_args.kwargs["mirror_to_hindsight"] is True
+        local.record_hindsight_delivery.assert_awaited_once_with(42, success=True)
         assert len(captured) == 1
         assert captured[0]["items"][0]["content"] == "likes jazz"
         tag = captured[0]["document_tags"][0]
@@ -89,6 +100,31 @@ class TestStoreMemory:
 
         assert asyncio.run(run()) == 42
         local.store_memory.assert_awaited_once()
+        local.record_hindsight_delivery.assert_awaited_once_with(42, success=False)
+
+    def test_unsuccessful_retention_response_keeps_delivery_pending(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "success": False,
+                    "bank_id": "spotify-ai",
+                    "items_count": 0,
+                    "async": False,
+                },
+            )
+
+        local = _local_store()
+        store = HindsightMemoryStore(
+            local,
+            url="http://hindsight.test",
+            bank="spotify-ai",
+            inline_mirror=True,
+            client=_client(handler),
+        )
+
+        assert asyncio.run(store.store_memory("s1", "preference", "likes jazz")) == 42
+        local.record_hindsight_delivery.assert_awaited_once_with(42, success=False)
 
 
 class TestRecall:

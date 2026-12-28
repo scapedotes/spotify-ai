@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from typing import Any
 
 import httpx
@@ -122,54 +123,31 @@ def get_custom_agent(name: str, agents_dir: Path = AGENTS_DIR) -> AgentDefinitio
 
 
 def default_byok_endpoints() -> list[ByokEndpoint]:
-    """Build the ordered multi-agent BYOK failover chain from environment."""
-    bridge_base = os.environ.get(
-        "COPILOT_BRIDGE_URL", "http://127.0.0.1:4097/smart/v1"
-    ).rstrip("/")
-    litellm_base = os.environ.get(
-        "LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"
-    ).rstrip("/")
-    router9_base = os.environ.get(
-        "ROUTER9_BASE_URL", "http://127.0.0.1:20128/v1"
-    ).rstrip("/")
+    """Build the ordered BYOK failover chain: OpenCode Go (DeepSeek -> GLM-5).
 
-    endpoints: list[ByokEndpoint] = [
+    Only providers the project actually uses are included: OpenCode Go is the
+    primary hosted backend, with GLM-5.3 as the second OpenCode model. Local
+    bridges (Litellm/9Router/Hermes) are intentionally not assumed to exist.
+    """
+    opencode_base = os.environ.get("OPENCODE_BASE_URL", "").strip().rstrip("/")
+    if not opencode_base and os.environ.get("OPENCODE_API_KEY", "").strip():
+        opencode_base = "https://opencode.ai/zen/go/v1"
+    if not opencode_base:
+        return []
+    return [
         ByokEndpoint(
-            name="copilot-model-bridge",
-            url=f"{bridge_base}/chat/completions",
-            model=os.environ.get("MESH_BRIDGE_MODEL", "hermes-auto"),
-            api_key_env="COPILOT_BRIDGE_TOKEN",
+            name="opencode-deepseek",
+            url=f"{opencode_base}/chat/completions",
+            model=os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash"),
+            api_key_env="OPENCODE_API_KEY",
+        ),
+        ByokEndpoint(
+            name="opencode-glm",
+            url=f"{opencode_base}/chat/completions",
+            model=os.environ.get("OPENCODE_GLM_MODEL", "glm-5.3"),
+            api_key_env="OPENCODE_API_KEY",
         ),
     ]
-
-    opencode_base = os.environ.get("OPENCODE_BASE_URL", "").strip().rstrip("/")
-    if opencode_base:
-        endpoints.append(
-            ByokEndpoint(
-                name="opencode-deepseek",
-                url=f"{opencode_base}/chat/completions",
-                model=os.environ.get("OPENCODE_MODEL", "deepseek-v4.1-flash"),
-                api_key_env="OPENCODE_API_KEY",
-            )
-        )
-
-    endpoints.extend(
-        [
-            ByokEndpoint(
-                name="litellm",
-                url=f"{litellm_base}/chat/completions",
-                model=os.environ.get("LITELLM_MODEL", "deepseek-v4.1-flash"),
-                api_key_env="OPENAI_API_KEY",
-            ),
-            ByokEndpoint(
-                name="9router",
-                url=f"{router9_base}/chat/completions",
-                model=os.environ.get("ROUTER9_MODEL", "auto"),
-                api_key_env="ROUTER9_API_KEY",
-            ),
-        ]
-    )
-    return endpoints
 
 
 def detect_available_engines() -> dict[str, bool]:
@@ -224,6 +202,8 @@ async def _call_byok_endpoint(
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
+    if "opencode" in endpoint.name.lower() or "opencode.ai" in endpoint.url:
+        headers.setdefault("x-opencode-session", "ses_mesh_" + uuid.uuid4().hex)
     payload = {
         "model": endpoint.model,
         "temperature": 0.2,
@@ -237,7 +217,7 @@ async def _call_byok_endpoint(
             endpoint.url, json=payload, headers=headers, timeout=timeout_s
         )
     except httpx.HTTPError as exc:
-        return False, "", endpoint.model, f"HTTP error: {exc}"
+        return False, "", endpoint.model, f"HTTP error: {type(exc).__name__}: {exc}"
 
     if resp.status_code != 200:
         return False, "", endpoint.model, f"HTTP {resp.status_code}: {resp.text[:200]}"
@@ -383,7 +363,11 @@ async def run_mesh_task(
         async with httpx.AsyncClient(transport=transport) as client:
             for ep in endpoints:
                 ok, text, actual_model, err = await _call_byok_endpoint(
-                    client, ep, agent.instructions, user_prompt
+                    client,
+                    ep,
+                    agent.instructions,
+                    user_prompt,
+                    timeout_s=90.0 if "opencode" in ep.name else 45.0,
                 )
                 attempts.append(
                     {

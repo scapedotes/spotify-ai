@@ -644,7 +644,7 @@ async def seed_database(settings: Settings | None = None) -> int:
             "hourly_patterns",
             "platform_usage",
         ]:
-            await session.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {mv}"))
+            await session.execute(text(f"REFRESH MATERIALIZED VIEW {mv}"))
         await session.commit()
 
         cnt = (
@@ -726,14 +726,14 @@ async def seed_database(settings: Settings | None = None) -> int:
                 ["happy", "excited", "neutral", "thoughtful", "energetic"]
             )
             sentiment = random.uniform(0.3, 0.95)
-            vec_256 = (
-                "[" + ",".join(f"{random.uniform(-1, 1):.6f}" for _ in range(256)) + "]"
+            vec_768 = (
+                "[" + ",".join(f"{random.uniform(-1, 1):.6f}" for _ in range(768)) + "]"
             )
             await session.execute(
                 text(
                     "INSERT INTO conversation_memory "
                     "(session_id, memory_type, memory_text, memory_vector, sentiment_score, mood_tag) "
-                    f"VALUES (:sid, :typ, :txt, '{vec_256}'::vector, :sent, :mood)"
+                    f"VALUES (:sid, :typ, :txt, '{vec_768}'::vector, :sent, :mood)"
                 ),
                 {
                     "sid": session_id,
@@ -826,8 +826,8 @@ async def seed_database(settings: Settings | None = None) -> int:
             await session.execute(
                 text(
                     "INSERT INTO cultural_references "
-                    "(artist_name, source_type, source_url, reference_text) "
-                    "VALUES (:artist, :src, :url, :txt)"
+                    "(artist_name, source_type, source_url, reference_text, active) "
+                    "VALUES (:artist, :src, :url, :txt, true)"
                 ),
                 {
                     "artist": artist_name,

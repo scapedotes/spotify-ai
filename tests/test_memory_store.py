@@ -1,5 +1,6 @@
 """Tests for MemoryStore — conversation_memory CRUD with vector search."""
 
+import asyncio
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -18,6 +19,31 @@ _PROVENANCE = MemoryProvenance(
 class TestMemoryStore:
     """Verify MemoryStore CRUD and vector similarity operations."""
 
+    def test_embedding_does_not_imply_hindsight_delivery(self) -> None:
+        embed = MagicMock()
+        embed.embed_text = AsyncMock(return_value=[0.1] * 768)
+        session = AsyncMock()
+        session.begin_nested = MagicMock(return_value=AsyncMock())
+        result = MagicMock()
+        result.scalar_one.return_value = 42
+        session.execute.return_value = result
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value = session
+        store = MemoryStore(embed_service=embed, session_factory=factory)
+
+        asyncio.run(
+            store.store_memory("s1", "preference", "Likes jazz", provenance=_PROVENANCE)
+        )
+        writes = [
+            call
+            for call in session.execute.await_args_list
+            if "INSERT INTO lifecycle.hindsight_sync_state" in str(call.args[0])
+        ]
+        assert len(writes) == 1
+        assert writes[0].args[1]["vready"] is True
+        assert writes[0].args[1]["status"] == "local_only"
+        assert "VALUES (:mid, :status, :vready, NULL, :now)" in str(writes[0].args[0])
+
     def test_store_memory_returns_id(self):
         mock_embed = MagicMock()
         mock_embed.embed_text = AsyncMock(return_value=[0.0] * 768)
@@ -28,6 +54,9 @@ class TestMemoryStore:
             return_value=mock_exec_result
         )
         mock_session.__aenter__.return_value.commit = AsyncMock()
+        mock_session.__aenter__.return_value.begin_nested = MagicMock(
+            return_value=AsyncMock()
+        )
         store = MemoryStore(
             embed_service=mock_embed,
             session_factory=MagicMock(return_value=mock_session),
@@ -284,6 +313,9 @@ class TestMemoryStore:
             return_value=mock_exec_result
         )
         mock_session.__aenter__.return_value.commit = AsyncMock()
+        mock_session.__aenter__.return_value.begin_nested = MagicMock(
+            return_value=AsyncMock()
+        )
         store = MemoryStore(
             embed_service=mock_embed,
             session_factory=MagicMock(return_value=mock_session),
