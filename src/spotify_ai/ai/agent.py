@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 from sqlalchemy import text
 
-from spotify_ai.ai import runtime_llm
+from spotify_ai.ai import fast_path, runtime_llm
 from spotify_ai.ai.abstract.interfaces import LLMResponse, ToolCall
 from spotify_ai.ai.handlers import HandlerResult, Intent
 from spotify_ai.ai.handlers.playback_handler import PlaybackHandler, owner_access
@@ -762,6 +762,51 @@ def _is_simple_chat_question(question: str) -> bool:
     return bool(_SIMPLE_CHAT_RE.search(q))
 
 
+_MAX_CONVO_TURNS = 10
+_MAX_HISTORY_MSG_CHARS = 1200
+_MAX_SYSTEM_CONTEXT_CHARS = 3500
+
+
+def _trim_system_context(messages: list[str]) -> list[str]:
+    """Keep system/memory context bounded so input prompts stay lean (<3.5k tokens)."""
+    trimmed: list[str] = []
+    remaining = _MAX_SYSTEM_CONTEXT_CHARS
+    for msg in messages:
+        text_val = (msg or "").strip()
+        if not text_val or remaining <= 0:
+            continue
+        if len(text_val) > remaining:
+            trimmed.append(text_val[:remaining].rstrip() + "…")
+            remaining = 0
+        else:
+            trimmed.append(text_val)
+            remaining -= len(text_val)
+    return trimmed
+
+
+def _trim_convo_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the most recent conversation turns and cap verbose historical replies."""
+    recent = list(messages[-_MAX_CONVO_TURNS:])
+    out: list[dict[str, Any]] = []
+    for idx, msg in enumerate(recent):
+        content = msg.get("content")
+        is_last = idx == len(recent) - 1
+        if (
+            not is_last
+            and isinstance(content, str)
+            and len(content) > _MAX_HISTORY_MSG_CHARS
+        ):
+            out.append(
+                {
+                    **msg,
+                    "content": content[:_MAX_HISTORY_MSG_CHARS].rstrip() + "…",
+                }
+            )
+        else:
+            out.append(msg)
+    return out
+
+
 class ToolCallingAgent:
     """Unified multi-tool chat execution loop over ``LLMClient.invoke_with_tools``."""
 
@@ -848,6 +893,15 @@ class ToolCallingAgent:
         tool-execution beats, and ``on_curation`` receives per-track interactive
         playlist-curation updates (what is being added and why).
         """
+        # Roadmap v7 P2.1 · Deterministic <1s fast-path for bare transport
+        # commands & simple top-artist/track stats (0 LLM tokens).
+        fast_hit = await fast_path.try_fast_path(question, llm=self.llm)
+        if fast_hit is not None:
+            fast_intent, fast_result = fast_hit
+            if on_text is not None and fast_result.answer:
+                await on_text(fast_result.answer)
+            return fast_intent, fast_result
+
         if _is_simple_chat_question(question):
             try:
                 simple_hist = [
@@ -959,11 +1013,13 @@ class ToolCallingAgent:
                 logger.warning("Fast-path chat failed (%s); using full agent loop", exc)
 
         history: list[dict[str, Any]] = list(context or [])
-        system_messages = [
-            m["content"]
-            for m in history
-            if m.get("role") == "system" and m.get("content")
-        ]
+        system_messages = _trim_system_context(
+            [
+                str(m["content"])
+                for m in history
+                if m.get("role") == "system" and m.get("content")
+            ]
+        )
         provider, model, persona = self._active_provider_model()
         system_prompt = build_agent_system_prompt(
             provider,
@@ -972,9 +1028,9 @@ class ToolCallingAgent:
             recalled_context=system_messages,
             persona=persona,
         )
-        convo_messages: list[dict[str, Any]] = [
-            m for m in history if m.get("role") in ("user", "assistant")
-        ]
+        convo_messages = _trim_convo_messages(
+            [m for m in history if m.get("role") in ("user", "assistant")]
+        )
         if not convo_messages or convo_messages[-1].get("content") != question:
             convo_messages.append({"role": "user", "content": question})
 
