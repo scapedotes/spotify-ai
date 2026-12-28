@@ -13,6 +13,13 @@ and the *work* was roadmap Phase 0.
 > automatically on every deploy.
 
 
+## Production deploy record (2026-12-28)
+
+- `spotrecap.com` / `spotrecap.cloud` are served by the onecom VPS (`164.37.124.101`, `cloud-server-10763069`) from `/home/ubuntu/repos/my-repo`: Traefik → `127.0.0.1:8770` systemd **user** unit `spotify-ai.service`.
+- Deployed revision: `master` @ `ecd8df4` (PR #20 merge, 2026-12-28). Production `origin` is `https://github.com/spotrecaps/spotify-ai.git`, local `master` tracks `origin/master`, and the `gh` CLI on onecom is authenticated as the `spotrecaps` account (not `devtailer`).
+- Future deploys (run on onecom): `cd /home/ubuntu/repos/my-repo && git pull --ff-only origin master && ~/.local/bin/uv sync && systemctl --user restart spotify-ai.service`, then verify `curl -s https://spotrecap.com/health` returns `{"status":"ok","db_available":true,"ai_available":true}`.
+- Note: the migration ledger still lists `023_semantic_memory_service`, `024_hindsight_memory_sync` and `025_chat_and_query_perf_indexes` as pending because the `spotify_ai` DB role cannot `CREATE SCHEMA`; all required tables, columns and indexes from those files are already present in production (verified 2026-12-28).
+
 ## Current deployment (verified 2026-12-18)
 
 **Live topology (2026-12-18):** production is served directly by the onecom VPS
