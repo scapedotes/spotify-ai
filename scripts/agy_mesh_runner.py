@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from typing import Any
 
 import httpx
@@ -224,6 +225,8 @@ async def _call_byok_endpoint(
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
+    if "opencode" in endpoint.name.lower() or "opencode.ai" in endpoint.url:
+        headers.setdefault("x-opencode-session", "ses_mesh_" + uuid.uuid4().hex)
     payload = {
         "model": endpoint.model,
         "temperature": 0.2,

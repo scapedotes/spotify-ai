@@ -274,7 +274,7 @@ class MemoryStore:
                     },
                 )
                 await session.commit()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning(
                 "Could not record Hindsight delivery for memory %s",
                 memory_id,

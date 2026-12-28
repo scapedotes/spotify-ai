@@ -210,7 +210,7 @@ jobs:
               exit 1
             fi
             if BASE_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_TO_CHECKOUT}" --jq '.base.sha' 2>/dev/null)"; then
-              git fetch origin "pull/${PR_TO_CHECKOUT}/head:refs/heads/pr-${PR_TO_CHECKOUT}"
+              git fetch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "pull/${PR_TO_CHECKOUT}/head:refs/heads/pr-${PR_TO_CHECKOUT}"
               git checkout "pr-${PR_TO_CHECKOUT}"
               echo "Checked out PR #${PR_TO_CHECKOUT} head (base ${BASE_SHA})"
             else
@@ -534,7 +534,7 @@ jobs:
           BASE_BRANCH="master"
           if [ "$ISSUE_IS_PR" = "true" ] && [ -n "$ISSUE_NUMBER" ]; then
             PR_HEAD_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${ISSUE_NUMBER}" --jq '.head.ref')"
-            git fetch origin "pull/${ISSUE_NUMBER}/head:refs/heads/pr-base-${ISSUE_NUMBER}"
+            git fetch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "pull/${ISSUE_NUMBER}/head:refs/heads/pr-base-${ISSUE_NUMBER}"
             git checkout "pr-base-${ISSUE_NUMBER}"
             BASE_BRANCH="$PR_HEAD_REF"
           fi

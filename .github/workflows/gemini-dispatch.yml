@@ -7,9 +7,6 @@ on:
   pull_request_review:
     types:
       - 'submitted'
-  pull_request:
-    types:
-      - 'opened'
   issues:
     types:
       - 'opened'
@@ -51,6 +48,7 @@ jobs:
     # For issues: only on open/reopen
     # For comments: only if user types @gemini-cli and is OWNER/MEMBER/COLLABORATOR
     if: |-
+      vars.ENABLE_GEMINI == 'true' &&
       github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' && (
         (
           github.event_name == 'pull_request' &&
