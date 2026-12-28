@@ -26,6 +26,7 @@
 
   var API = {
     state: "/api/spotify/player/state",
+    stream: "/api/spotify/player/stream",
     devices: "/api/spotify/player/devices",
     tokenUrl: "/api/spotify/player/token",
     command: "/api/spotify/player/command",
@@ -37,7 +38,7 @@
     playlistTracks: "/api/spotify/playlists/"
   };
 
-  var POLL_MS = 30 * 1000; // the roadmap's interval; the server enforces its own budget
+  var POLL_MS = 20 * 1000; // 20s polling fallback; SSE pushes state faster when available
 
   var EMPTY_ART_SRC = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E";
 
@@ -103,6 +104,8 @@
   var previewState = null;
   var pickerSheet = null;
   var pickerTrack = null;
+  var streamSource = null;    // EventSource for /api/spotify/player/stream
+  var pendingWake = false;    // idle mini-player connect tapped before SDK ready
 
   function extractTrackId(trackOrUri) {
     if (!trackOrUri) return "";
@@ -486,14 +489,15 @@
     if (!bar) return;
     var track = state && state.track;
     var hasTrack = !!(track && track.name);
-    var idleDevice = !hasTrack && state && state.available ? firstDevice(state) : null;
+    var connected = !!(state && (state.available || state.connected));
+    var idleDevice = !hasTrack && connected ? firstDevice(state) : null;
 
-    setText($("mp-title"), hasTrack ? track.name : (state && state.available ? "Nothing playing" : "Player unavailable"));
+    setText($("mp-title"), hasTrack ? track.name : (connected ? "Tap to connect / resume" : "Nothing playing"));
     setText($("mp-artist"), hasTrack
       ? (track.artist || "")
       : (state && state.error
         ? String(state.error)
-        : (idleDevice ? "Tap \u25B6 to play on " + idleDevice.name : "No active Spotify device")));
+        : (idleDevice ? idleDevice.name + " · tap to connect" : (connected ? "Choose a Spotify device" : "No active Spotify device"))));
 
     var art = $("mp-art");
     if (art) {
@@ -519,7 +523,7 @@
 
     if (drawerOpen) paintDrawer(state);
     paintPlayButtons(state);
-    if (hasTrack || playing) {
+    if (hasTrack || playing || connected) {
       show(bar);
     } else {
       hide(bar);
@@ -571,6 +575,17 @@
       repeat.setAttribute("aria-pressed", mode === "off" ? "false" : "true");
       setText(repeat, "Repeat: " + mode);
     }
+
+    var likeBtn = $("pd-like");
+    var likeId = track && track.spotify_id;
+    var liked = !!(likeId && savedCache[likeId]);
+    if (likeBtn) {
+      likeBtn.disabled = !likeId;
+      likeBtn.setAttribute("aria-pressed", liked ? "true" : "false");
+      likeBtn.setAttribute("aria-label", liked ? "Remove from Liked Songs" : "Save to Liked Songs");
+    }
+    var askBtn = $("pd-ask");
+    if (askBtn) askBtn.disabled = !hasTrack;
 
     if (state && !state.available && (state.error || state.detail)) {
       showReason(state.error || state.detail);
@@ -761,9 +776,11 @@
     if (drawerOpen && uri !== lastTrackUri) {
       lastTrackUri = uri;
       refreshFeatures(id);
+      if (id) checkSaved([id]);
     } else if (drawerOpen && !lastTrackUri && id) {
       lastTrackUri = uri;
       refreshFeatures(id);
+      checkSaved([id]);
     }
   }
 
@@ -847,6 +864,53 @@
 
   function pollIfVisible() {
     if (document.visibilityState === "visible") poll(false);
+  }
+
+  function stopStream() {
+    if (!streamSource) return;
+    try { streamSource.close(); } catch (_) { /* ignore */ }
+    streamSource = null;
+  }
+
+  // P2.1 · SSE push with the 20s poll above as automatic fallback.  Any
+  // proxy/browser failure closes the EventSource; polling is never stopped and
+  // reconnects the stream on the next online event.
+  function startStream() {
+    if (streamSource || typeof EventSource === "undefined") return;
+    try {
+      streamSource = new EventSource(API.stream);
+    } catch (_) {
+      streamSource = null;
+      return;
+    }
+    streamSource.addEventListener("state", function (event) {
+      var payload = null;
+      try { payload = JSON.parse(event.data || "{}"); } catch (_) { return; }
+      if (!payload) return;
+      if (payload.reason === "rate_limited") {
+        applyRateLimitBackoff(payload);
+      } else {
+        rateLimitStreak = 0;
+        rateLimitedUntil = 0;
+      }
+      if (payload.available === false) {
+        var notice = payload.detail || payload.error || reasonText(payload);
+        var localActive = Boolean(
+          lastState &&
+          (lastState.source === "preview" || isSdkActiveDevice())
+        );
+        if (!localActive) applyState(payload, "stream");
+        if (drawerOpen && notice) showReason(notice);
+      } else {
+        applyState(payload, "stream");
+        hide($("pd-reason"));
+      }
+      log("stream", { available: payload.available, playing: payload.is_playing });
+    });
+    streamSource.onerror = function () {
+      log("stream disconnected; polling fallback remains active");
+      stopStream();
+    };
   }
 
   // ── commands (instant optimistic UX + Web SDK + preview fallback) ────────
@@ -1100,6 +1164,10 @@
           applyState(Object.assign({}, lastState, { devices: devs }), "sdk-ready");
         }
         if (drawerOpen) refreshDevices();
+        if (pendingWake && sdkDeviceId) {
+          pendingWake = false;
+          command("transfer", { device_id: sdkDeviceId, start_playing: true });
+        }
       });
       player.addListener("not_ready", function (event) {
         log("sdk not ready", { device_id: event && event.device_id });
@@ -1239,6 +1307,27 @@
     else openDrawer();
   }
 
+  // P2.2 · one tap from the idle bar: wake the browser player (Hermes Web
+  // Player) or transfer to the best available Connect device and start playing.
+  function wakePlayback() {
+    if (sdkDeviceId) {
+      command("transfer", { device_id: sdkDeviceId, start_playing: true });
+      return;
+    }
+    var device = firstDevice(lastState);
+    maybeStartSDK();
+    if (device && device.id) {
+      command("transfer", { device_id: device.id, start_playing: true });
+      return;
+    }
+    pendingWake = true;
+    var note = $("pd-sdk");
+    if (note) {
+      setText(note, "Waking browser audio as “Hermes Web Player”…");
+      show(note);
+    }
+  }
+
   // ── binding ──────────────────────────────────────────────────────────────
   function bind() {
     var on = function (id, event, handler) {
@@ -1249,6 +1338,28 @@
     on("mp-open", "click", openDrawer);
     on("mp-expand", "click", toggleDrawer);
     on("pd-collapse", "click", closeDrawer);
+    on("pd-wake", "click", wakePlayback);
+    on("pd-like", "click", function () {
+      if (!lastState || !lastState.track) return;
+      toggleLike(lastState.track).then(function () {
+        if (drawerOpen) paintDrawer(lastState);
+      });
+    });
+    on("pd-ask", "click", function () {
+      var track = lastState && lastState.track;
+      if (!track || !track.name) return;
+      var label = track.name + (track.artist ? " — " + track.artist : "");
+      if (window.SpotifyChatSheet && typeof window.SpotifyChatSheet.open === "function") {
+        window.SpotifyChatSheet.open({
+          question: "Tell me about this track",
+          context: { kind: "track", label: label }
+        });
+        closeDrawer();
+      }
+    });
+    window.addEventListener("hermes:saved-updated", function () {
+      if (drawerOpen) paintDrawer(lastState || { available: false, controls: [] });
+    });
 
     ["mp-prev", "pd-prev"].forEach(function (id) { on(id, "click", function () { command("previous"); }); });
     ["mp-next", "pd-next"].forEach(function (id) { on(id, "click", function () { command("next"); }); });
@@ -1408,9 +1519,12 @@
     if (!$("mini-player")) return; // a page without the partial (none today)
     bind();
     poll();
+    startStream();
     maybeStartSDK();
     startProgressTicker();
     window.setInterval(pollIfVisible, adaptivePollMs());
+    window.addEventListener("online", startStream);
+    window.addEventListener("pagehide", stopStream);
   }
 
   if (document.readyState === "loading") {

@@ -1,71 +1,79 @@
-# spotrecap.cloud Overhaul & Mobile PWA Transformation — Campaign Ledger
+# Roadmap v6 TODO — Mobile-First Universal Chat, Full Spotify Player, Active Hindsight & End-to-End Polish
 
-Repo `/home/hoffe/repos/my-repo`. Target `https://spotrecap.cloud/` (local `http://127.0.0.1:8767`).
-Heartbeat daemon: `scripts/heartbeat_progress.sh --loop` (600s interval → OpenCode Telegram Bot).
-Critic Gate: Headless browser mobile (390x844) & desktop (1440x900) + Adversarial Critic **>= 8.5/10**.
+Authoritative plan: [`ROADMAP.md`](ROADMAP.md) (Roadmap v6 committed at `f4966fb`, baseline `master` @ `0f1c76c`).
+Work queue authority remains GitHub issues, PRs, and checks (tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58)).
 
-## Track 0: R7 — Bootstrap & Telegram Telemetry
+**Current branch**: `feat/roadmap-v6-phase2-player`, based on
+`origin/feat/roadmap-v6-phase0-foundation` (PR #30 / #31 code) with `origin/master` docs merged in.
 
-- [x] [R7-Bootstrap] Initialize `TODO.md` and `PROGRESS.json` with 6-track overhaul plan (R1–R7) at 5% progress and launch 600s background heartbeat loop.
+## Phase 0 — Foundation, Auth/401 Fixes, Dark-First PWA & Initial Workflow Prune
 
-## Track 1: R1 — Infrastructure, Ingest & Model Routing (@infra-ingest-lead)
+Implemented on `feat/roadmap-v6-phase0-foundation` (PR #30, open). Regression suite:
+`tests/test_roadmap_v6_phase0.py`.
 
-- [x] [R1-1] Fix `https://spotrecap.cloud/` CORS web origins, disable SSE proxy buffering (`proxy_buffering off`), and align Spotify OAuth callback redirect URI.
-- [x] [R1-2] Repair background ingest worker crash (Liked Songs & Playlists sync) and add inline `POST /api/ingest/sync-now` endpoint returning HTTP 200.
-- [x] [R1-3] Fix model router runtime selection and expose `/api/models` across LiteLLM, OpenCode Go, 9Router, Google Gemini, and DeepSeek.
+- [x] Fix `httpx2` typo in `api/ui_routes.py`.
+- [x] Honor `X-Forwarded-Host`, allow `/api/mcp/`, attach session claims, exempt manifest.
+- [x] Add `get_daily_trend_live` fallback when materialized views lag.
+- [x] Deduplicate Connect devices by `(name, kind)`.
+- [x] Dark-first theme default, self-hosted fonts, root manifest, prune noisy workflows.
 
-## Track 2: R2 — 60fps Motion System, Mobile Shell & Mobile PWA (@ui-animation-pwa-lead)
+## Phase 1 — Mobile-First Chat Shell, Universal Contextual Chat & You Hub
 
-- [x] [R2-1] Configure installable Mobile PWA (`public/manifest.webmanifest`, `public/sw.js` offline cache, maskable icons, shortcuts, `beforeinstallprompt` banner).
-- [x] [R2-2] Enforce mobile viewport layout: `100dvh`, `env(safe-area-inset-bottom)`, `overflow-x: hidden`, `>=44px` touch targets, and `>=16px` mobile inputs.
-- [x] [R2-3] Implement hardware-accelerated 60fps spring page transitions, animated pill segmented controls (`layoutId`), and staggered list entrances.
-- [x] [R2-4] Build swipeable mobile bottom sheets, prevent Now Playing mini-player from clipping bottom navigation, and auto-hide green Ask FAB in Chat / sheets.
+Implemented on `feat/roadmap-v6-phase1-mobile-chat-shell` (PR #31, merged into phase 0 branch).
+Regression suite: `tests/test_roadmap_v6_phase1.py`.
 
-## Track 3: R3 — Dashboard Bento Grid, Top Artists Deduplication & Discover Sliders (@data-views-lead)
+- [x] Slim mobile chat header, model pill, hide Jump to latest at bottom, ≥500px reading height.
+- [x] Contextual Ask Chat sheet/drawer + full-screen handoff.
+- [x] Ask Chat triggers across Library, Playlists, Discover, History, Settings; You hub spacing.
 
-- [x] [R3-1] Convert 5 Dashboard KPI cards into a 2-column mobile Bento grid with count-up animations.
-- [x] [R3-2] Deduplicate Top Artists SQL aggregation query (eliminate duplicate artist rows like Thrice) and replace right-clipped green bars with full-width progress bars.
-- [x] [R3-3] Align Discover Novelty and Diversity range slider labels directly above sliders and connect `0%–100%` dragging to real-time recommendation re-ranking.
+## Phase 2 — Unified Sticky Spotify Player & Direct In-Chat Music Actions (in progress)
 
-## Track 4: R4 — Memory <-> Hindsight Unification & You Tab (@memory-hindsight-lead)
+Regression suite: `tests/test_roadmap_v6_phase2.py`.
 
-- [x] [R4-1] Build automated backfill and real-time synthesis pipeline (`POST /api/hindsight/synthesize`) linking atomic Memories (`source_memory_ids`) into behavioral insights.
-- [x] [R4-2] Refactor You tab into segmented mobile view (`Unified Timeline` | `Hindsight Insights` | `Raw Memory Vault`) with collapsed read-only cards and expandable bottom-sheet editor.
-- [x] [R4-3] Fix sentiment score and timestamp badge spacing to eliminate text concatenation artifacts.
+- [x] **P2.1 — Player SSE Stream**: `GET /api/spotify/player/stream` (`text/event-stream`)
+  backed by `AdaptivePlaybackPoller` snapshot changes, bearer/quota refusal gates,
+  heartbeat, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`; `player.js`
+  consumes `EventSource` and keeps a 20s polling fallback.
+- [x] **P2.2 — Always-On Sticky Mini-Player & Expanded Sheet (code)**: mini bar stays visible
+  when Spotify is connected even idle (`Tap to connect / resume`), drawer has
+  `Tap to connect / resume playback` wake button, Heart/Like, and `Ask Chat about this track`.
+- [ ] **P2.2b — Visual verification**: verify idle + playing player at `390×844` and
+  `1440×900`, safe-area clearance, and reconcile with `/` chat player in a real browser.
+- [ ] **P2.3 — Interactive In-Chat Track Cards**: verify/complete compact `~56px` cards for
+  every `spotify:track:` URI and recommendation list; never leak raw URIs; Queue /
+  Add to Existing / Add to New Playlist action sheet.
+- [ ] **P2.4 — Preview-First NL Playlist Diff + Batched Write + 24h Undo**: proposed
+  adds/removes, per-track Accept/Swap/Reject, Confirm, read-back verification, Postgres
+  snapshot migration + 24h Undo endpoint.
+- [ ] **P2.5 — Player & Playlist Rate-Limit Hygiene**: honor `Retry-After`, separate 30s
+  rolling 429s from 24h `QUOTA_EXCEEDED` across player/playlist write paths.
 
-## Track 5: R5 — Chat AI, Model Picker, Live Spotify Player & Settings/Debug Console (@chat-player-settings-lead)
+## Phase 3 — Active Hindsight Learning Loop Across Chat, Insights & Settings
 
-- [x] [R5-1] Remove raw bottom text inputs (`Provider`, `Model id`, `API key`) and add top Active Model Pill opening Searchable Model Picker Bottom Sheet.
-- [x] [R5-2] Add track card chat action sending `{ trackId, artistId, trackName, artistName }` with quote normalization, fuzzy ILIKE search, and Memory + Hindsight context badge.
-- [x] [R5-3] Connect live Spotify transport controls (Play, Pause, Skip, Queue) on mini-player and track cards, and render inline playable playlist cards in chat.
-- [x] [R5-4] Implement `/settings` Debug / Verbose Mode toggle mounting persistent floating debug console drawer streaming live API, SQL, AI intent, and playback logs.
+- [ ] P3.1 Schema & persistence hardening (`pinned` / `retired` columns, persistent prompt dismissals).
+- [ ] P3.2 Prompt feedback & memory graph wiring (`POST /api/chat/suggestions/feedback`, `/api/memory/graph`).
+- [ ] P3.3 Native Liked Songs 15-minute diff poller + manual "Sync Liked".
+- [ ] P3.4 Visible learning UX (`✦ Learned` chips, Directives in `/settings#learning`, Insights narrative/provenance).
 
-## Track 6: R6 — Browser Subagent & Adversarial Critic Loop (@qa-critic-lead)
+## Phase 4 — Playlist Studio Hub, Library/History Compaction, Insights & Unified Settings
 
-- [x] [R6-1] Execute automated headless browser verification across mobile (`390x844`) and desktop (`1440x900`) viewports with zero errors.
-- [x] [R6-2] Run adversarial critic loop and update `CRITIC_REPORT.md` until independent score reaches >= 8.5/10.
+- [ ] P4.1 Dedicated `/playlists` Studio Hub (browse/filter/merge/split/dedupe/normalize/Undo/Refine).
+- [ ] P4.2 Compact `~68px` Library/History rows + multi-select bulk toolbar.
+- [ ] P4.3 Insights mobile interactivity (`375px` heatmap, drilldowns, Chat/Playlist CTAs).
+- [ ] P4.4 Unified `/settings` panels + copy fixes (`avg_tempo`, LiteLLM port), chat turn footer rails.
 
+## Phase 5 — Quota Circuit Breaker, Live Runtime MCP, Expanded `/mcp` & Playwright CI Gate
 
-## Track 7: M6 — Mobile & Android Optimization Pass (2026-12-15)
+- [ ] P5.1 Split 30s rolling 429 vs 24h `QUOTA_EXCEEDED` breaker; quiet background backoff.
+- [ ] P5.2 Live `RuntimeMCPRegistry` in `ChatAgent`, persistent CRUD + `PATCH`/`DELETE`.
+- [ ] P5.3 Expanded owner-gated `/mcp` playback/queue + preview-first playlist tools.
+- [ ] P5.4 Prune workflows to ≤4 core files + real Playwright mobile/desktop CI gate.
 
-- [x] [M6-1] Wave 4 mobile/Android capabilities: keyboard `visualViewport`, `mediaSession`, PWA share target, swipe gestures, ETag/304 adaptive polling.
-- [x] [M6-2] Offload player state/devices/command and owner-token broker reads to the threadpool so mobile polling cannot stall page navigation.
-- [x] [M6-3] Fix mobile chat play bar (title + controls layout), Time machine controls/actions/timestamps, header ingest pill/brand fit, 16 px inputs, chat rail overflow, mobile Sign out.
-- [x] [M6-4] Verify 24 pages at 390×844 and 375×667 in headless Chromium: zero horizontal overflow, zero sub-16 px inputs.
-- [x] [M6-5] Fix test-sync gaps (migration 023 ledger, `/api/ingest/sync-now` disposition, image-hygiene scanner false positive) and add `PROGRESS_REPORT.md`.
+## Verification ledger
 
-**Working on / next:** deploy branch to AWS and re-verify live; add local test-DB credentials; real-device Android pass; resolve Appwrite 402.
-
-## Track 8: R8 — New Replica VPS, n8n, VS Code Local Models & Mobile Copilot (2026-12-18)
-
-- [x] [R8-1] Sync new-vps (`cloudy`, `164.37.124.45`) to parity: OpenCode 2.5.1 + dynamic workflows/subagent-router/swarm/etc plugins, Hermes, Copilot CLI + host + model bridge, T3 Code, LiteLLM, 9Router, VS Code Web, Hindsight, Docker/n8n, secrets/configs, repos, `.claude`/`.agents`/`.gcp`, 4 GB swapfile.
-- [x] [R8-2] Recover new-vps after memory pressure: rebooted via one.com dashboard, killed stale OpenCode processes, added 4 GB swap, verified all user services active.
-- [x] [R8-3] n8n on new-vps: 28 real credentials and 10 active workflows; default local LLM routes `hermes-auto` / `deepseek-v4.1-flash`; added/dev-tested `/webhook/ai-chat`, `/webhook/phone-notify`, `/webhook/github-repo-lookup`, `/webhook/ai-stack-health`.
-- [x] [R8-4] Add n8n MCP server to OpenCode and Copilot configs (69 tools connected); verified all OpenCode MCP servers connected on new-vps.
-- [x] [R8-5] Build and deploy Copilot Mobile PWA (`scripts/copilot_mobile/`) on `127.0.0.1:8099`, exposed via Tailscale Serve as `https://cloudy.tailb9956.ts.net:8452/`; verified DeepSeek/Hermes Auto chat end-to-end.
-- [x] [R8-6] Verify VS Code local BYOK model providers (`chatLanguageModels.json`: Hermes Smart Router, OpenCode Go, LiteLLM, 9Router, Azure, Hermes Agent, Antigravity, Ollama), ACP agents, local n8n MCP and VS Code Web tailnet access `:8458`.
-- [x] [R8-7] Confirm Spotify domain-related config parity (84-key `.env`, `SPOTIFY_REDIRECT_URI=https://spotrecap.com/api/spotify/callback`, Appwrite settings); public DNS remains on `164.37.124.101`.
-- [x] [R8-8] Update repository README/TODO with new replica topology, endpoints and Android usage.
-- [ ] [R8-9] Approve T3 Connect device-code login for the new `cloudy` identity so it appears in T3 Code Mobile (code + Telegram link delivered).
-- [ ] [R8-10] Refresh invalid Discord bot token (one.com had HTTP 403) and Anthropic API key (HTTP 401) in n8n; all other tested credentials pass.
-- [ ] [R8-11] Optional cutover: move `spotrecap.com` / `spotrecap.cloud` / `vscode.domenode.cloud` DNS and public Traefik from `164.37.124.101` to new-vps `164.37.124.45` once ready.
+- `uv run ruff format --check` — clean (668 files).
+- `uv run ruff check` — clean.
+- `node --check src/spotify_ai/web/static/js/player.js` — clean.
+- `uv run pytest -q tests/test_roadmap_v6_phase0.py tests/test_roadmap_v6_phase1.py tests/test_roadmap_v6_phase2.py tests/test_player_api.py tests/test_player_routes.py tests/test_chat_player_bar.py tests/test_mobile_android_wave4.py tests/test_settings_debug.py tests/test_ui_accessibility_fixes.py tests/test_http_perf_and_rate_limit.py` — 194 passed.
+- Full-suite/DB-backed tests, browser matrix captures, and `graphify update .` still pending
+  (environment lacks test Postgres / graphify CLI; verify in CI or a provisioned environment).

@@ -114,6 +114,16 @@
       </button>
     </div>
 
+    <div class="player-toggles" role="group" aria-label="Track actions">
+      <button class="player-toggle" id="pd-like" type="button" aria-pressed="false"
+              aria-label="Save to Liked Songs">
+        &#9829; Like
+      </button>
+      <button class="player-toggle" id="pd-ask" type="button" disabled>
+        Ask Chat about this track
+      </button>
+    </div>
+
     <div class="player-toggles" role="group" aria-label="Playback modes">
       <button class="player-toggle" id="pd-shuffle" type="button" aria-pressed="false">
         Shuffle
@@ -133,6 +143,9 @@
 
     <div class="player-devices">
       <h3 class="player-section-title" id="pd-devices-heading">Play on</h3>
+      <button class="player-device" id="pd-wake" type="button">
+        Tap to connect / resume playback
+      </button>
       <ul class="player-device-list" id="pd-devices">
         <li class="player-note" id="pd-devices-empty">Reading the account&rsquo;s devices&hellip;</li>
       </ul>

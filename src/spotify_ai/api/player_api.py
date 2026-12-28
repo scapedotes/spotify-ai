@@ -32,6 +32,7 @@ client the strip already uses — rather than copying them, so the HTML strip an
 the JSON player can never disagree about what a token may do.
 """
 
+import asyncio
 import time as _time
 from datetime import UTC, datetime
 import hashlib
@@ -43,7 +44,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Body, Depends, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -377,6 +378,137 @@ async def player_state(
     payload = state_payload(state)
     setattr(request.app.state, "_player_state_cache", (now, tok_key, payload))
     return _conditional_json(request, payload)
+
+
+#: Server-sent player state pushes at most one frame per changed snapshot; a
+#: silent stream gets a heartbeat so proxies do not time it out.
+_PLAYER_STREAM_TICK_SECONDS = 1.0
+_PLAYER_STREAM_HEARTBEAT_SECONDS = 15.0
+
+
+def _stream_state_payload(state: PlaybackState) -> dict[str, Any]:
+    """State payload, folding a Spotify 429 into the honest rate-limited shape."""
+    remaining = spotify_rate_limit.is_quota_blocked("read") or 0
+    if remaining > 0 or (not state.available and "429" in str(state.error or "")):
+        return _rate_limited_payload(
+            int(math.ceil(remaining or _retry_after_hint(state.error)))
+        )
+    return state_payload(state)
+
+
+async def _initial_stream_payload(
+    request: Request,
+    poller: Any,
+    client: ConnectPlaybackClient | None,
+) -> dict[str, Any] | None:
+    """The first SSE frame: fresh poller snapshot, breaker, then one live read."""
+    if poller is not None:
+        snapshot = poller.get_snapshot()
+        if snapshot is not None:
+            return _stream_state_payload(snapshot)
+    breaker_s = _breaker_remaining(request)
+    if breaker_s > 0:
+        return _rate_limited_payload(math.ceil(breaker_s))
+    quota_s = spotify_rate_limit.is_quota_blocked("read") or 0
+    if quota_s > 0:
+        return _rate_limited_payload(math.ceil(quota_s))
+    if client is None:  # pragma: no cover - token gating covers real requests
+        return None
+    state = await run_in_threadpool(client.read_state)
+    if poller is not None:
+        await poller.observe_and_dispatch(state)
+    return _stream_state_payload(state)
+
+
+async def _player_state_stream(
+    request: Request,
+    poller: Any,
+    client: ConnectPlaybackClient | None,
+    *,
+    tick_s: float = _PLAYER_STREAM_TICK_SECONDS,
+    heartbeat_s: float = _PLAYER_STREAM_HEARTBEAT_SECONDS,
+    max_frames: int | None = None,
+):
+    """Yield SSE ``state`` frames whenever the shared playback snapshot changes."""
+    last_encoded: str | None = None
+    last_emit = 0.0
+    frames = 0
+    initial = await _initial_stream_payload(request, poller, client)
+    if initial is not None:
+        last_encoded = json.dumps(initial, sort_keys=True)
+        last_emit = _time.monotonic()
+        frames += 1
+        yield (
+            "event: state\ndata: " + json.dumps(initial, separators=(",", ":")) + "\n\n"
+        )
+        if max_frames is not None and frames >= max_frames:
+            return
+
+    while True:
+        is_disconnected = getattr(request, "is_disconnected", None)
+        if callable(is_disconnected):
+            try:
+                if await is_disconnected():
+                    return
+            except Exception:  # noqa: BLE001 - a synthetic request may not track it
+                pass
+        payload: dict[str, Any] | None = None
+        if poller is not None:
+            breaker_s = _breaker_remaining(request)
+            if breaker_s > 0:
+                payload = _rate_limited_payload(math.ceil(breaker_s))
+            else:
+                snapshot = poller.get_snapshot()
+                if snapshot is not None:
+                    payload = _stream_state_payload(snapshot)
+        now = _time.monotonic()
+        if payload is not None:
+            encoded = json.dumps(payload, sort_keys=True)
+            if encoded != last_encoded:
+                last_encoded = encoded
+                last_emit = now
+                frames += 1
+                yield (
+                    "event: state\ndata: "
+                    + json.dumps(payload, separators=(",", ":"))
+                    + "\n\n"
+                )
+                if max_frames is not None and frames >= max_frames:
+                    return
+        if now - last_emit >= heartbeat_s:
+            last_emit = now
+            frames += 1
+            yield ": heartbeat\n\n"
+            if max_frames is not None and frames >= max_frames:
+                return
+        await asyncio.sleep(tick_s)
+
+
+@router.get(f"{BASE}/stream")
+async def player_stream(
+    request: Request,
+    access: PlaybackAccess = Depends(get_playback_access),
+    client: ConnectPlaybackClient | None = Depends(get_playback_client),
+) -> Any:
+    """Server-Sent Events stream of the shared player snapshot (20s poll fallback)."""
+    for refusal in (
+        _token_gate(access),
+        _scope_gate(access, "now_playing"),
+    ):
+        if refusal is not None:
+            return refusal
+    poller = getattr(request.app.state, "playback_poller", None)
+    if poller is None and client is None:  # pragma: no cover - token gate covers this
+        return _error(503, "no Spotify client could be built", reason="no_token")
+    return StreamingResponse(
+        _player_state_stream(request, poller, client),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 def _dedupe_devices(devices: list[Any]) -> list[Any]:
