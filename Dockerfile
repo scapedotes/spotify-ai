@@ -44,7 +44,7 @@ COPY src/ ./src/
 RUN uv sync --frozen --no-dev --extra aws
 
 # ── Stage 2: Runtime image ───────────────────────────────────────────
-FROM python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7 AS runtime
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS runtime
 
 WORKDIR /app
 
