@@ -36,6 +36,10 @@
     <h1 class="page-title">Settings</h1>
     <p class="page-subtitle">Models, data, memory and appearance.</p>
   </div>
+  <div class="page-header-right">
+    {% from "_macros.html" import ask_chat_link with context %}
+    {{ ask_chat_link("Summarize my SpotRecap setup, active model rail, and memory health", label="Ask Chat about setup", context_kind="settings", context_label="Settings") }}
+  </div>
 </header>
 
 {# S5 · the in-page sub-nav: five large blocks, each one anchor away, and

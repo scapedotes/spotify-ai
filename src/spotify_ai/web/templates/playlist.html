@@ -103,6 +103,8 @@
     {# D-7 · bulk like / follow sync — IMG-7's six syncing tools, each previewed
        with its exact count; the write itself is scope-gated and dry-run first. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-sync-link" href="/playlist/{{ playlist.id }}/sync">Sync likes &amp; follows</a>
+    {% from "_macros.html" import ask_chat_link with context %}
+    {{ ask_chat_link("Analyze my playlist \"" ~ playlist.name ~ "\" and suggest tracks to add or trim", label="Ask Chat about playlist", context_kind="playlist", context_label=playlist.name) }}
     {# D-3 · *Create similar* — a new playlist generated from the taste model and
        the vibe vectors, previewed before anything is created. #}
     <a class="ui-btn ui-btn-secondary" data-testid="playlist-create-similar-link" href="/recommend/similar?playlist={{ playlist.id }}">Create similar</a>

@@ -151,6 +151,10 @@
     <h1 class="page-title">{{ hub_title }}</h1>
     <p class="page-subtitle">{{ hub_subtitle }}</p>
   </div>
+  <div class="page-header-right">
+    {% from "_macros.html" import ask_chat_link with context %}
+    {{ ask_chat_link("Recommend fresh tracks and overlooked artists based on my recent listening", label="Ask Chat for picks", context_kind="discover", context_label="Discover") }}
+  </div>
 </header>
 
 {# Live Discover Stats Ribbon (hydrated from /api/recommend/discover-stats; hub stays data-free on initial render) #}
