@@ -54,6 +54,7 @@ ROLLBACK_NAMES = {
     "023_spotify_account_rollback.sql",
     "024_hindsight_memory_sync_rollback.sql",
     "025_chat_and_query_perf_indexes_rollback.sql",
+    "027_roadmap_v7_perf_and_memory_rollback.sql",
 }
 
 
@@ -156,6 +157,7 @@ class TestOrderingRule:
             "024_hindsight_memory_sync.sql",
             "025_chat_and_query_perf_indexes.sql",
             "026_roadmap_v6.sql",
+            "027_roadmap_v7_perf_and_memory.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:
