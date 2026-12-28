@@ -50,6 +50,7 @@ UI_API_PREFIXES = (
     "/api/memory",  # memory.html — RAG memory browser
     "/api/hindsight/",  # memory.html & chat — Hindsight background synthesis & status
     "/api/mcp/",  # settings.html — runtime MCP server management
+    "/api/learning/",  # settings.html & insights.html — directives, signal toggles, narrative
     "/api/quiz/",  # quiz.html — questions, submit, export
     "/api/compatibility/",  # compatibility.html — compare, blend
     "/api/cultural/",  # cultural.html — references, scrape-now

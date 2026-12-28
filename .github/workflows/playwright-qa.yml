@@ -1,0 +1,47 @@
+name: playwright-qa
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright:
+    runs-on: ${{ vars.TESTS_RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      CLOUD_PROVIDER: aws
+      RDS_HOST: localhost
+      RDS_USER: spotify_admin
+      RDS_PASSWORD: test_password
+      RDS_DB: spotify
+      RDS_PORT: "5432"
+      SPOTIFY_CLIENT_ID: test_client_id
+      SPOTIFY_CLIENT_SECRET: test_client_secret
+      SPOTIFY_REDIRECT_URI: http://localhost:8765/api/spotify/callback
+      API_KEY: ""
+      E2E_VIEWPORTS: "390x844,375x667,1440x900"
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
+        env:
+          POSTGRES_USER: spotify_admin
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: spotify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U spotify_admin -d spotify"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --extra ai
+      - run: uv run playwright install --with-deps chromium
+      - run: uv run pytest -q tests/e2e/test_roadmap_v6_viewports.py -m e2e

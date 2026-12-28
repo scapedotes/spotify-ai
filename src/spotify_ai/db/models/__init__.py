@@ -333,6 +333,18 @@ class ConversationMemory(Base):
         nullable=True,
         doc="Mood label: happy, sad, excited, frustrated, neutral, etc.",
     )
+    pinned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+        doc="When the owner pinned this memory (Roadmap v6 P3.1)",
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+        doc="When the owner retired this memory (soft, reversible)",
+    )
 
     def __repr__(self) -> str:
         return f"<ConversationMemory id={self.id} type={self.memory_type!r} session={self.session_id!r}>"
@@ -1791,6 +1803,87 @@ class MemoryLifecycleEntry(Base):
             f"<MemoryLifecycleEntry memory_id={self.memory_id} "
             f"importance={self.importance} merges={self.merge_count}>"
         )
+
+
+class PromptFeedback(Base):
+    """Persistent suggested-prompt tap/dismiss feedback (P3.1/P3.2)."""
+
+    __tablename__ = "prompt_feedback"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    session_key: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    query: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    kind: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class LearningDirective(Base):
+    """Natural-language instruction that steers active Hindsight learning (P3.4)."""
+
+    __tablename__ = "learning_directive"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    directive: Mapped[str] = mapped_column(String(500), nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class PlaylistUndoSnapshot(Base):
+    """Pre-edit playlist URI snapshot for 24h DB-backed Undo (P2.4)."""
+
+    __tablename__ = "playlist_undo_snapshot"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    playlist_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    playlist_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    previous_uris: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    new_uris: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    reason: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    undone_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class McpServer(Base):
+    """Persisted runtime HTTP MCP server config (P5.2)."""
+
+    __tablename__ = "mcp_server"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    url: Mapped[str] = mapped_column(String(512), nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    bearer_token: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    description: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 @event.listens_for(Base.metadata, "before_create")

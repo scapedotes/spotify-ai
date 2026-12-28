@@ -53,11 +53,18 @@ from starlette.concurrency import run_in_threadpool
 
 from spotify_ai.ai.memory.provenance import MemoryProvenance, MemorySource
 from spotify_ai.ai.memory.scorer import score_memory_text
-from spotify_ai.db.models import SavedTrack, Track, TrackFeatures
+from spotify_ai.db.models import (
+    PlaylistUndoSnapshot,
+    SavedTrack,
+    Track,
+    TrackFeatures,
+)
 from spotify_ai.db.session import async_session_factory, get_db
 from spotify_ai.services import (
+    liked_sync,
     playback,
     playlist_creation,
+    playlist_undo,
     prompt_playlist,
     spotify_rate_limit,
     spotify_scopes,
@@ -1065,6 +1072,7 @@ class PromptPlaylistRequest(BaseModel):
 
     prompt: str = Field(min_length=5, max_length=2000)
     create: bool = True
+    preview: bool = False
     previous_tracks: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -1074,6 +1082,15 @@ class RefinePlaylistRequest(BaseModel):
     prompt: str = Field(default="", max_length=2000)
     instruction: str = Field(min_length=2, max_length=1000)
     previous_tracks: list[dict[str, Any]] = Field(default_factory=list)
+    preview: bool = False
+    accepted_uris: list[str] | None = Field(default=None, max_length=100)
+    rejected_uris: list[str] = Field(default_factory=list, max_length=100)
+
+
+class UndoPlaylistRequest(BaseModel):
+    """Optional explicit snapshot id; omitted means the latest active one."""
+
+    snapshot_id: int | None = None
 
 
 class RenamePlaylistRequest(BaseModel):
@@ -1156,6 +1173,54 @@ async def player_saved_tracks(
     local_result = {"saved": await _local_saved_map(clean_ids), "source": "local"}
     saved_cache[cache_key] = (now, local_result)
     return local_result
+
+
+@router.post(f"{BASE}/sync-liked")
+async def player_sync_liked(
+    request: Request,
+    access: PlaybackAccess = Depends(get_playback_access),
+) -> Any:
+    """Manually run the top-50 native Liked Songs diff (P3.3)."""
+    gate = _token_gate(access)
+    if gate is not None:
+        return gate
+    if access.report.measured and not access.report.grants_raw("user-library-read"):
+        return _error(
+            403,
+            "Syncing Liked Songs requires user-library-read",
+            reason="missing_scope",
+            missing_scopes=["user-library-read"],
+        )
+    memory_store = _memory_store_from(request)
+
+    async def _mirror(item: dict[str, Any]) -> None:
+        await _mirror_taste_signal(
+            memory_store,
+            f"Liked \u201c{item.get('name')}\u201d by {item.get('artist')} in native Spotify.",
+            rule="native liked diff",
+        )
+
+    try:
+        async with async_session_factory() as session:
+            result = await liked_sync.sync_liked_tracks(
+                session, access.token or "", on_new_liked=_mirror
+            )
+            await session.commit()
+    except SQLAlchemyError as exc:
+        logger.warning("Native liked sync failed: %s", exc)
+        return _error(
+            503,
+            "Could not persist the Liked Songs diff right now.",
+            reason="db_unavailable",
+        )
+    if not result.get("ok"):
+        return _error(
+            int(result.get("status") or 502),
+            "Could not read Liked Songs from Spotify.",
+            reason=str(result.get("reason") or "spotify_status"),
+            detail=result.get("detail"),
+        )
+    return result
 
 
 @router.put(f"{BASE}/like")
@@ -1466,6 +1531,17 @@ async def create_prompted_playlist(
 
     created: dict[str, Any] | None = None
     create_error: dict[str, Any] | None = None
+    diff = prompt_playlist.compute_playlist_diff(body.previous_tracks, plan["tracks"])
+    if body.preview:
+        return {
+            "ok": True,
+            "preview": True,
+            "created": False,
+            "plan": plan,
+            "diff": diff,
+            "playlist": None,
+            "create_error": None,
+        }
     if body.create and plan.get("uris"):
         created = await playlist_creation.create_playlist(
             access.token or "",
@@ -1497,7 +1573,9 @@ async def create_prompted_playlist(
 
     return {
         "ok": created is not None and bool(created.get("ok")),
+        "preview": False,
         "plan": plan,
+        "diff": diff,
         "created": bool(created and created.get("ok")),
         "playlist": created if created and created.get("ok") else None,
         "create_error": create_error,
@@ -1547,14 +1625,73 @@ async def refine_prompted_playlist(
             },
         )
 
+    diff = prompt_playlist.compute_playlist_diff(previous, plan["tracks"])
+    if body.preview:
+        return {
+            "ok": True,
+            "preview": True,
+            "updated": False,
+            "plan": plan,
+            "diff": diff,
+            "playlist_id": clean_pid,
+            "url": f"https://open.spotify.com/playlist/{clean_pid}",
+            "update_error": None,
+        }
+
+    proposed_uris = [
+        uri
+        for uri in (_normalise_track_uri(raw) for raw in plan.get("uris") or [])
+        if uri
+    ]
+    accepted = (
+        {
+            uri
+            for uri in (_normalise_track_uri(raw) for raw in (body.accepted_uris or []))
+            if uri
+        }
+        if body.accepted_uris is not None
+        else None
+    )
+    rejected = {
+        uri for uri in (_normalise_track_uri(raw) for raw in body.rejected_uris) if uri
+    }
+    target_uris = [
+        uri
+        for uri in proposed_uris
+        if (accepted is None or uri in accepted) and uri not in rejected
+    ]
     updated = await playlist_creation.replace_playlist_tracks(
-        access.token or "", clean_pid, plan["uris"]
+        access.token or "", clean_pid, target_uris
     )
     update_error: dict[str, Any] | None = None
+    readback: list[dict[str, str]] = []
+    verified = False
+    undo_payload: dict[str, Any] | None = None
     if updated.get("ok"):
+        readback = await prompt_playlist.fetch_playlist_tracks(
+            access.token or "", clean_pid
+        )
+        readback_uris = [
+            str(row.get("uri") or "") for row in readback if row.get("uri")
+        ]
+        verified = readback_uris == target_uris
+        if not readback_uris and not target_uris:
+            verified = True
+        previous_uris = [str(row.get("uri")) for row in previous if row.get("uri")]
+        try:
+            undo_payload = await playlist_undo.record_snapshot(
+                db,
+                playlist_id=clean_pid,
+                playlist_name=(body.prompt or "playlist")[:100],
+                previous_uris=previous_uris,
+                new_uris=target_uris,
+                reason=body.instruction.strip()[:200],
+            )
+        except Exception as exc:  # noqa: BLE001 — snapshot must not lose the edit
+            logger.warning("Playlist undo snapshot could not be stored: %s", exc)
         note = (
             f"Refined prompted playlist {clean_pid} with: {body.instruction.strip()[:280]}. "
-            f"Now {plan['resolved_count']} tracks. Changes: {plan.get('changes', '')[:300]}"
+            f"Now {len(target_uris)} tracks. Changes: {plan.get('changes', '')[:300]}"
         )
         await _mirror_taste_signal(
             _memory_store_from(request),
@@ -1568,11 +1705,82 @@ async def refine_prompted_playlist(
         }
     return {
         "ok": bool(updated.get("ok")),
+        "preview": False,
         "plan": plan,
+        "diff": diff,
         "updated": bool(updated.get("ok")),
         "playlist_id": clean_pid,
         "url": f"https://open.spotify.com/playlist/{clean_pid}",
         "update_error": update_error,
+        "verified": verified,
+        "readback": readback,
+        "snapshot_id": updated.get("snapshot_id"),
+        "undo": undo_payload,
+        "undo_token": undo_payload.get("id") if undo_payload else None,
+    }
+
+
+@router.post("/api/spotify/playlists/{playlist_id}/undo")
+async def undo_owner_playlist_edit(
+    playlist_id: str,
+    request: Request,
+    body: UndoPlaylistRequest | None = Body(default=None),
+    access: PlaybackAccess = Depends(get_playback_access),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Restore the pre-edit track list from the latest 24h snapshot (P2.4)."""
+    for gate in (_token_gate(access), _scope_gate(access, "playlist_write")):
+        if gate is not None:
+            return gate
+    clean_pid = _normalise_playlist_id(playlist_id)
+    if not clean_pid:
+        return _error(422, "Invalid playlist id", reason="bad_parameters")
+
+    snapshot = None
+    if body and body.snapshot_id is not None:
+        snapshot = (
+            await db.execute(
+                select(PlaylistUndoSnapshot)
+                .where(
+                    PlaylistUndoSnapshot.id == body.snapshot_id,
+                    PlaylistUndoSnapshot.playlist_id == clean_pid,
+                    PlaylistUndoSnapshot.undone_at.is_(None),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    if snapshot is None:
+        snapshot = await playlist_undo.latest_active_snapshot(db, clean_pid)
+    if snapshot is None:
+        return _error(
+            404,
+            "No playlist Undo is available within the last 24 hours.",
+            reason="no_undo_snapshot",
+        )
+
+    restored = await playlist_creation.replace_playlist_tracks(
+        access.token or "", clean_pid, list(snapshot.previous_uris or [])
+    )
+    if not restored.get("ok"):
+        err = restored.get("error") or {}
+        return _error(
+            int(err.get("status") or 502),
+            str(err.get("detail") or "Could not restore the playlist"),
+            reason=str(err.get("reason") or "spotify_status"),
+            missing_scopes=err.get("missing") or [],
+        )
+    await playlist_undo.mark_undone(db, snapshot)
+    await _mirror_taste_signal(
+        _memory_store_from(request),
+        f"Undid a playlist edit on {clean_pid}; restored {len(snapshot.previous_uris or [])} tracks.",
+        rule="playlist undo",
+    )
+    return {
+        "ok": True,
+        "playlist_id": clean_pid,
+        "restored_count": len(snapshot.previous_uris or []),
+        "snapshot_id": snapshot.id,
+        "url": f"https://open.spotify.com/playlist/{clean_pid}",
     }
 
 
@@ -1641,7 +1849,9 @@ async def add_tracks_to_owner_playlist(
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
+            resp = await spotify_rate_limit.spotify_request_async(
+                client,
+                "POST",
                 f"{SPOTIFY_API_BASE}/playlists/{clean_pid}/items",
                 headers={
                     "Authorization": f"Bearer {access.token}",
@@ -1655,10 +1865,15 @@ async def add_tracks_to_owner_playlist(
         )
 
     if resp.status_code not in (200, 201):
+        extra: dict[str, Any] = {}
+        if resp.status_code == 429:
+            extra["retry_after"] = spotify_rate_limit.parse_retry_after(resp, 1)
+            extra["reason"] = "rate_limited"
         return _error(
             resp.status_code if resp.status_code >= 400 else 502,
             f"Spotify returned HTTP {resp.status_code}",
-            reason="spotify_status",
+            reason=str(extra.pop("reason", "spotify_status")),
+            **extra,
         )
 
     label = body.name.strip() or f"{len(clean_uris)} track(s)"

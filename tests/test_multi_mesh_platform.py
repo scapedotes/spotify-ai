@@ -408,7 +408,6 @@ class TestWorkflowsAndN8nBlueprints:
     def test_github_workflows_parse_and_prevent_bot_loops(self) -> None:
         wf_dir = REPO_ROOT / ".github" / "workflows"
         for name in (
-            "antigravity-mesh-autopilot.yml",
             "fleet-deploy-mesh.yml",
             "n8n-event-bridge.yml",
         ):
@@ -416,18 +415,8 @@ class TestWorkflowsAndN8nBlueprints:
             parsed = yaml.safe_load(raw)
             assert isinstance(parsed, dict), name
             assert "jobs" in parsed and parsed["jobs"], name
-
-        autopilot_raw = (wf_dir / "antigravity-mesh-autopilot.yml").read_text(
-            encoding="utf-8"
-        )
-        assert "[mesh-bot]" in autopilot_raw
-        assert "endsWith(github.actor, '[bot]')" in autopilot_raw
-        assert "scripts/agy_mesh_runner.py" in autopilot_raw
-        assert "CLOUDY_N8N_BASE_URL" in autopilot_raw
-        assert "REPLICA_N8N_BASE_URL" in autopilot_raw
-        assert "MAJOR_N8N_BASE_URL" in autopilot_raw
-        assert "REPLICA_WEBHOOK_TOKEN" in autopilot_raw
-        assert "astral-sh/setup-uv@" in autopilot_raw
+        # Roadmap v6 P5.4 pruned the workflow directory to four core workflows.
+        assert not (wf_dir / "antigravity-mesh-autopilot.yml").exists()
 
         deploy_raw = (wf_dir / "fleet-deploy-mesh.yml").read_text(encoding="utf-8")
         assert "/webhook/fleet-sync" in deploy_raw

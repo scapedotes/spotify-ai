@@ -97,6 +97,7 @@ from spotify_ai.observability.tracing import (
     SpanHandle,
 )
 from spotify_ai.services.chat_store import ChatStore
+from spotify_ai.services import prompt_feedback
 
 logger = logging.getLogger(__name__)
 
@@ -3157,6 +3158,12 @@ async def chat_suggestions(
     dismissed = _DISMISSED_SUGGESTIONS.get(key)
     if dismissed:
         excluded = excluded | dismissed
+    try:
+        persisted_dismissed = await prompt_feedback.dismissed_queries(key)
+        if persisted_dismissed:
+            excluded = excluded | persisted_dismissed
+    except Exception:  # noqa: BLE001 — persistence must never fail suggestions
+        pass
 
     # Ground suggestions in the server's live playback snapshot when the caller
     # did not pass active_track explicitly.
@@ -3374,6 +3381,16 @@ async def suggestion_feedback(
         if len(_DISMISSED_SUGGESTIONS) >= _ROTATION_MAX_KEYS:
             _DISMISSED_SUGGESTIONS.clear()
         _DISMISSED_SUGGESTIONS.setdefault(key, set()).add(body.query.strip())
+    try:
+        await prompt_feedback.record_feedback(
+            session_key=key,
+            action=action,
+            label=body.label,
+            query=body.query,
+            kind=body.kind,
+        )
+    except Exception:  # noqa: BLE001 — persistence is best-effort
+        pass
 
     clear_suggestion_facts_cache()
 

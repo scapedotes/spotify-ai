@@ -11,12 +11,16 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from spotify_ai.ai.handlers.playback_handler import owner_access
 from spotify_ai.ai.mcp_client import MCPServerConfig, RuntimeMCPRegistry
 from spotify_ai.analytics.service import AnalyticsService
 from spotify_ai.db.session import get_db
+from spotify_ai.services import mcp_store, prompt_playlist
+from spotify_ai.services.playback import ConnectPlaybackClient
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +74,48 @@ SPOTRECAP_MCP_TOOLS: list[dict[str, Any]] = [
         "name": "spotrecap_mcp_plugins",
         "description": "List configured runtime MCP plugin servers and their health status.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "spotrecap_playback_control",
+        "description": "Control the owner's Spotify playback (play, pause, next, previous, queue, seek, volume, transfer) with read-back verification.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "play",
+                        "pause",
+                        "next",
+                        "previous",
+                        "queue",
+                        "seek",
+                        "volume",
+                        "transfer",
+                        "resume",
+                    ],
+                },
+                "uri": {"type": "string", "description": "Track URI for play/queue"},
+                "device_id": {"type": "string"},
+                "position_ms": {"type": "integer"},
+                "volume_percent": {"type": "integer", "minimum": 0, "maximum": 100},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "spotrecap_preview_playlist_edit",
+        "description": "Preview-first natural-language playlist edit: returns proposed adds/removes and a diff without writing to Spotify.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "playlist_id": {"type": "string"},
+                "instruction": {"type": "string"},
+                "prompt": {"type": "string"},
+                "preview": {"type": "boolean", "default": True},
+            },
+            "required": ["playlist_id", "instruction"],
+        },
     },
 ]
 
@@ -159,6 +205,83 @@ async def _execute_mcp_tool(
         reg = _get_registry(request)
         return _tool_text({"servers": reg.list_servers()})
 
+    if name == "spotrecap_playback_control":
+        action = str(arguments.get("action") or "").strip().lower()
+        if action not in (
+            "play",
+            "resume",
+            "pause",
+            "next",
+            "previous",
+            "queue",
+            "seek",
+            "volume",
+            "transfer",
+        ):
+            raise ValueError("Unsupported action")
+        access = await owner_access()
+        if not access.token:
+            return _tool_text({"ok": False, "reason": "no_token"})
+        client = ConnectPlaybackClient(access.token)
+        key = action
+        kwargs: dict[str, Any] = {}
+        if arguments.get("device_id"):
+            kwargs["device_id"] = str(arguments["device_id"])
+        if arguments.get("uri"):
+            kwargs["uri"] = str(arguments["uri"])
+        if arguments.get("position_ms") is not None:
+            kwargs["position_ms"] = int(arguments["position_ms"])
+        if arguments.get("volume_percent") is not None:
+            kwargs["volume_percent"] = int(arguments["volume_percent"])
+        result = await run_in_threadpool(client.command, key, **kwargs)
+        return _tool_text(
+            {
+                "ok": bool(getattr(result, "accepted", False)),
+                "agrees": bool(getattr(result, "agrees", False)),
+                "action": action,
+                "detail": getattr(result, "failure", None)
+                or getattr(result, "observation", None),
+            }
+        )
+
+    if name == "spotrecap_preview_playlist_edit":
+        playlist_id = str(arguments.get("playlist_id") or "").strip()
+        instruction = str(arguments.get("instruction") or "").strip()
+        if not playlist_id or not instruction:
+            raise ValueError("playlist_id and instruction are required")
+        access = await owner_access()
+        if not access.token:
+            return _tool_text({"ok": False, "reason": "no_token"})
+        cs = getattr(request.app.state, "chat_services", None)
+        llm = getattr(cs, "llm", None) if cs is not None else None
+        if llm is None:
+            return _tool_text({"ok": False, "reason": "no_llm"})
+        previous = await prompt_playlist.fetch_playlist_tracks(
+            access.token, playlist_id
+        )
+        plan = await prompt_playlist.generate_plan(
+            llm,
+            prompt=str(arguments.get("prompt") or "Refine this playlist"),
+            db=db,
+            token=access.token,
+            refinement=instruction,
+            previous_tracks=previous,
+        )
+        if not plan.get("ok"):
+            return _tool_text({"ok": False, "reason": plan.get("reason")})
+        diff = prompt_playlist.compute_playlist_diff(previous, plan["tracks"])
+        return _tool_text(
+            {
+                "ok": True,
+                "preview": True,
+                "playlist_id": playlist_id,
+                "instruction": instruction,
+                "plan": plan,
+                "diff": diff,
+                "wrote": False,
+            }
+        )
+
     raise KeyError(f"Unknown tool: {name}")
 
 
@@ -222,8 +345,14 @@ class MCPServerUpsertRequest(BaseModel):
 
 
 @router.get("/api/mcp/servers", summary="List configured runtime MCP plugin servers")
-async def list_mcp_servers(request: Request) -> dict[str, Any]:
+async def list_mcp_servers(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     reg = _get_registry(request)
+    try:
+        await mcp_store.load_into_registry(db, reg)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("MCP persisted servers unavailable: %s", exc)
     return {"servers": reg.list_servers()}
 
 
@@ -231,9 +360,22 @@ async def list_mcp_servers(request: Request) -> dict[str, Any]:
     "/api/mcp/servers", summary="Register or update a runtime MCP plugin server"
 )
 async def upsert_mcp_server(
-    body: MCPServerUpsertRequest, request: Request
+    body: MCPServerUpsertRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     reg = _get_registry(request)
+    try:
+        await mcp_store.upsert_server(
+            db,
+            name=body.name,
+            url=body.url,
+            enabled=body.enabled,
+            bearer_token=body.bearer_token,
+            description=body.description,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("MCP server persistence failed: %s", exc)
     reg.register_server(
         MCPServerConfig(
             name=body.name,
@@ -244,6 +386,73 @@ async def upsert_mcp_server(
         )
     )
     return {"ok": True, "servers": reg.list_servers()}
+
+
+class MCPServerUpdateRequest(BaseModel):
+    url: str | None = Field(default=None, min_length=8, max_length=512)
+    enabled: bool | None = None
+    bearer_token: str | None = Field(default=None, max_length=512)
+    description: str | None = Field(default=None, max_length=200)
+
+
+@router.patch("/api/mcp/servers/{name}", summary="Update a runtime MCP server")
+async def patch_mcp_server(
+    name: str,
+    body: MCPServerUpdateRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    reg = _get_registry(request)
+    key = name.strip().lower()
+    row = None
+    try:
+        row = await mcp_store.update_server(
+            db,
+            key,
+            url=body.url,
+            enabled=body.enabled,
+            bearer_token=body.bearer_token,
+            description=body.description,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("MCP server update persistence skipped: %s", exc)
+    if row is None and not any(s["name"] == key for s in reg.list_servers()):
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{name}'")
+    existing = next((s for s in reg.list_servers() if s["name"] == key), None)
+    reg.register_server(
+        MCPServerConfig(
+            name=key,
+            url=body.url or (row.url if row else "") or (existing or {}).get("url", ""),
+            enabled=body.enabled
+            if body.enabled is not None
+            else bool((existing or {}).get("enabled", True)),
+            bearer_token=body.bearer_token or (row.bearer_token if row else ""),
+            description=body.description
+            if body.description is not None
+            else (
+                (row.description if row else "")
+                or (existing or {}).get("description", "")
+            ),
+        )
+    )
+    return {"ok": True, "servers": reg.list_servers()}
+
+
+@router.delete("/api/mcp/servers/{name}", summary="Delete a runtime MCP server")
+async def delete_mcp_server(
+    name: str, request: Request, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    reg = _get_registry(request)
+    key = name.strip().lower()
+    removed = reg.remove_server(key)
+    persisted = False
+    try:
+        persisted = await mcp_store.delete_server(db, key)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("MCP server delete persistence skipped: %s", exc)
+    if not removed and not persisted:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{name}'")
+    return {"ok": True, "removed": key, "servers": reg.list_servers()}
 
 
 @router.post(

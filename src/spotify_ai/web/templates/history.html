@@ -28,6 +28,14 @@
   </div>
 </div>
 {% else %}
+<div class="v6-bulk-toolbar" data-bulk-toolbar hidden role="region" aria-label="Bulk history actions">
+  <span class="v6-bulk-count" data-bulk-count>0 selected</span>
+  <button class="ui-btn ui-btn-secondary" type="button" data-bulk-action="save">Save</button>
+  <button class="ui-btn ui-btn-secondary" type="button" data-bulk-action="queue">Queue</button>
+  <button class="ui-btn ui-btn-secondary" type="button" data-bulk-action="add-playlist">Add to Playlist</button>
+  <button class="ui-btn ui-btn-ghost" type="button" data-bulk-action="clear">Clear</button>
+</div>
+
 <section class="dashboard-section" aria-labelledby="history-heading">
   <div class="ui-card">
     <div class="ui-card-header">

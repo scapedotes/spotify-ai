@@ -106,6 +106,16 @@ async def get_system_status(request: Request) -> dict[str, Any]:
 
     db_connected = bool(getattr(request.app.state, "db_available", False))
 
+    try:
+        from spotify_ai.ai.rail_circuit import global_rail_circuit
+        from spotify_ai.services import spotify_rate_limit
+
+        llm_rail_circuit = global_rail_circuit.snapshot()
+        spotify_quota = spotify_rate_limit.quota_state()
+    except Exception:  # noqa: BLE001
+        llm_rail_circuit = {}
+        spotify_quota = {}
+
     return {
         "status": "ok",
         "llm_provider": llm_provider,
@@ -115,6 +125,8 @@ async def get_system_status(request: Request) -> dict[str, Any]:
         "streams": stream_connections.snapshot(),
         "cache": cache_summary,
         "scheduler": scheduler_status,
+        "llm_rail_circuit": llm_rail_circuit,
+        "spotify_quota": spotify_quota,
     }
 
 

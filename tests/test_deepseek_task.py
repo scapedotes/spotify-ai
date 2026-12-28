@@ -49,6 +49,8 @@ def test_deepseek_tasks_registry_schema() -> None:
 
 
 def test_deepseek_task_workflow_security_and_structure() -> None:
+    if not WORKFLOW_PATH.exists():
+        pytest.skip("deepseek-task.yml pruned by Roadmap v6 P5.4")
     raw_text = WORKFLOW_PATH.read_text(encoding="utf-8")
     workflow = yaml.safe_load(raw_text)
 

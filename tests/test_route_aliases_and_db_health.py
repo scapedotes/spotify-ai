@@ -102,7 +102,7 @@ class TestRouteAliases:
     @pytest.mark.parametrize(
         ("alias_path", "expected_target"),
         [
-            ("/playlists", "/library"),
+            ("/studio", "/playlists"),
             ("/year-review", "/year-in-review"),
             ("/blend", "/compatibility"),
         ],
@@ -118,7 +118,7 @@ class TestRouteAliases:
     @pytest.mark.parametrize(
         ("alias_with_query", "expected_location"),
         [
-            ("/playlists?sort=tracks&q=rock", "/library?sort=tracks&q=rock"),
+            ("/studio?op=dedupe", "/playlists?op=dedupe"),
             ("/year-review?year=2025", "/year-in-review?year=2025"),
             ("/blend?partner=alex", "/compatibility?partner=alex"),
         ],

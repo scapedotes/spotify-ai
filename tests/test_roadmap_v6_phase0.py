@@ -190,8 +190,10 @@ def test_workflow_bloat_pruned_and_mirror_manual_only() -> None:
     aw_files = list(WORKFLOWS.glob("aw-*"))
     assert aw_files == []
 
-    mirror = yaml.safe_load(
-        (WORKFLOWS / "gitlab-mirror.yml").read_text(encoding="utf-8")
-    )
-    on_block = mirror.get("on") or mirror.get(True)
-    assert list(on_block.keys()) == ["workflow_dispatch"]
+    mirror_path = WORKFLOWS / "gitlab-mirror.yml"
+    if mirror_path.exists():
+        mirror = yaml.safe_load(mirror_path.read_text(encoding="utf-8"))
+        on_block = mirror.get("on") or mirror.get(True)
+        assert list(on_block.keys()) == ["workflow_dispatch"]
+    # P5.4: the workflow directory is pruned to the four core workflows.
+    assert len(list(WORKFLOWS.glob("*.yml"))) <= 4

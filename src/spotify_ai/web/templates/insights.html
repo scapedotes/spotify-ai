@@ -46,6 +46,26 @@
 </section>
 
 <!-- Interactive Charts Suite & Taste Drift / Era Explorer -->
+<section class="dashboard-section" data-testid="insights-learned" id="learned-card">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">What SpotRecap Learned</h2>
+        <p class="card-subtitle">Durable taste memories and how they are trending, with honest provenance.</p>
+      </div>
+      <span class="badge" data-learned-provenance>Local Memory (pgvector)</span>
+    </div>
+    <div class="card-body">
+      <p class="settings-hint" data-learned-narrative>Loading what SpotRecap learned…</p>
+      <ul class="learned-list" data-learned-items></ul>
+      <div class="learned-actions">
+        <a class="ui-btn ui-btn-secondary" href="/chat?q=What+have+you+learned+about+my+taste%3F">Explore in Chat</a>
+        <a class="ui-btn ui-btn-secondary" href="/chat?q=Turn+what+you+learned+about+my+taste+into+a+playlist">Turn into Playlist</a>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="dashboard-section" id="interactive-charts-root" data-testid="interactive-charts">
   <div class="ic-grid">
     <div class="card ic-card">
@@ -100,6 +120,7 @@
   </div>
 </section>
 <script src="/static/js/interactive-charts.js" defer></script>
+<script src="/static/js/learning-insights.js" defer></script>
 
 <!-- =================================================================== -->
 <!-- Stats home (C-2): Top artists · Top songs · Top genres, one window  -->
@@ -129,6 +150,8 @@
         Monthly Listening Trend
       </h2>
       {{ ask_chat_link("Explain my monthly listening trend over " ~ period_label) }}
+      <a class="ui-btn ui-btn-ghost" href="/chat?q=Explore my monthly listening trend in detail">Explore in Chat</a>
+      <a class="ui-btn ui-btn-ghost" href="/chat?q=Turn my monthly listening trend into a playlist">Turn into Playlist</a>
     </div>
     <div class="card-body">
       {% set trend = data.monthly_trend %}

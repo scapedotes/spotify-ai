@@ -351,6 +351,8 @@ def test_vscode_settings_json_required_keys_and_no_secrets() -> None:
 
 def test_opencode_workflow_preserves_event_name_in_concurrency_group() -> None:
     path = WORKFLOWS_DIR / "opencode.yml"
+    if not path.exists():
+        pytest.skip("opencode.yml pruned by Roadmap v6 P5.4 workflow consolidation")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
     concurrency = data.get("concurrency")
@@ -365,6 +367,10 @@ def test_opencode_workflow_preserves_event_name_in_concurrency_group() -> None:
 
 def test_copilot_setup_steps_workflow_contract() -> None:
     path = WORKFLOWS_DIR / "copilot-setup-steps.yml"
+    if not path.exists():
+        pytest.skip(
+            "copilot-setup-steps.yml pruned by Roadmap v6 P5.4 workflow consolidation"
+        )
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
 
@@ -413,6 +419,8 @@ def test_opencode_go_proxy_defaults_to_loopback(
 
 def test_deepseek_cr_workflow_parses_and_dereferences_tag() -> None:
     path = WORKFLOWS_DIR / "deepseek-cr.yml"
+    if not path.exists():
+        pytest.skip("deepseek-cr.yml pruned by Roadmap v6 P5.4 workflow consolidation")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
 
@@ -443,6 +451,10 @@ def test_deepseek_cr_workflow_parses_and_dereferences_tag() -> None:
 
 def test_opencode_variants_workflow_parses_and_uses_strict_shell() -> None:
     path = WORKFLOWS_DIR / "opencode-variants.yml"
+    if not path.exists():
+        pytest.skip(
+            "opencode-variants.yml pruned by Roadmap v6 P5.4 workflow consolidation"
+        )
     raw = path.read_text(encoding="utf-8")
     data = yaml.safe_load(raw)
     assert isinstance(data, dict)

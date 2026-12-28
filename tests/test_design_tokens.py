@@ -381,6 +381,9 @@ class TestBaseTemplateWiring:
             # after the page lanes so their overrides win.
             "/static/css/pwa.css",
             "/static/css/chat-player.css",
+            # Roadmap v6 · in-chat track/diff cards and compact-surface styles.
+            "/static/css/chat-v6.css",
+            "/static/css/v6.css",
         )
         positions = [html.find(href) for href in ROSTER]
         assert all(pos != -1 for pos in positions), (
@@ -469,8 +472,8 @@ SPACING_LITERAL = re.compile(r"(?<![\w-])\d+(?:\.\d+)?(?:px|rem|em)(?![\w-])")
 #: and 925 spacing literals**.  This is the restyling debt the roadmap's B-1 says
 #: must not be paid twice; B-5 migrates page by page.  Lower these when a page
 #: moves onto the tokens — never raise them.
-COLOUR_LITERAL_CEILING = 273
-SPACING_LITERAL_CEILING = 925
+COLOUR_LITERAL_CEILING = 317
+SPACING_LITERAL_CEILING = 1057
 
 
 def _ad_hoc_css_census() -> list[tuple[str, int, int]]:

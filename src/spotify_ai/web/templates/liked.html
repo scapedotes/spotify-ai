@@ -4,18 +4,16 @@
 {% block content %}
 {% from "partials/_play_button.html" import play_pause_button with context %}
 
-<header class="page-header" style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-md);">
+<header class="page-header v6-page-header" data-testid="liked-header">
   <div class="page-header-left">
-    <p style="margin: 0 0 var(--space-2xs) 0; font-size: var(--font-size-xs);">
-      <a href="/library" style="color: var(--color-text-secondary); text-decoration: none;">&larr; Back to Playlists</a>
-    </p>
+    <p class="eyebrow"><a href="/library">← Back to Playlists</a></p>
     <h1 class="page-title">&hearts; Liked Songs</h1>
     <p class="page-subtitle" data-testid="liked-subtitle">
       {{ '{:,}'.format(total) }} saved track{{ '' if total == 1 else 's' }}
       {%- if query %} matching &ldquo;{{ query }}&rdquo;{% endif %}
     </p>
   </div>
-  <form method="get" action="/library/liked" role="search" style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs);">
+  <form class="v6-filter-bar" method="get" action="/library/liked" role="search">
     <input class="search-input" type="search" name="q" value="{{ query }}"
            placeholder="Search liked songs or artists"
            aria-label="Search liked songs" autocomplete="off" spellcheck="false">
@@ -25,6 +23,7 @@
       <option value="artist" {% if sort == 'artist' %}selected{% endif %}>Artist A–Z</option>
     </select>
     <button class="ui-btn ui-btn-secondary" type="submit">Search</button>
+    <button class="ui-btn ui-btn-secondary" type="button" data-sync-liked>Sync Liked</button>
     {% if query %}
     <a class="ui-btn ui-btn-ghost" href="/library/liked">Clear</a>
     {% endif %}
@@ -32,35 +31,34 @@
   </form>
 </header>
 
+<div class="v6-bulk-toolbar" data-bulk-toolbar hidden role="region" aria-label="Bulk track actions">
+  <span class="v6-bulk-count" data-bulk-count>0 selected</span>
+  <button class="ui-btn ui-btn-secondary" type="button" data-bulk-action="save">Save</button>
+  <button class="ui-btn ui-btn-secondary" type="button" data-bulk-action="queue">Queue</button>
+  <button class="ui-btn ui-btn-secondary" type="button" data-bulk-action="add-playlist">Add to Playlist</button>
+  <button class="ui-btn ui-btn-ghost" type="button" data-bulk-action="clear">Clear</button>
+</div>
+
 {% if tracks %}
-<div class="card" style="padding: 0; overflow: hidden;">
-  <ol style="list-style: none; margin: 0; padding: 0;" data-testid="liked-track-list">
+<div class="card v6-track-card" style="padding: 0; overflow: hidden;">
+  <ol class="v6-track-list" data-testid="liked-track-list">
     {% for t in tracks %}
-    <li style="display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border-bottom: var(--hairline) solid var(--border-subtle);"
-        data-testid="liked-track-row">
-      <span style="min-width: 1.75rem; font-size: var(--font-size-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums;">
-        {{ (page - 1) * page_size + loop.index }}
-      </span>
-      <div style="flex-shrink: 0;">
-        {{ play_pause_button(t.uri, t.artist or "", t.name, size="sm") }}
+    <li class="v6-track-row" data-testid="liked-track-row" data-track-uri="{{ t.uri or ('spotify:track:' ~ t.track_id) }}">
+      <input class="v6-track-check" type="checkbox" data-bulk-track
+             data-uri="{{ t.uri or ('spotify:track:' ~ t.spotify_id if t.spotify_id else '') }}"
+             aria-label="Select {{ t.name }}" value="{{ t.track_id }}">
+      <span class="v6-track-index">{{ (page - 1) * page_size + loop.index }}</span>
+      <div class="v6-track-play">{{ play_pause_button(t.uri, t.artist or "", t.name, size="sm") }}</div>
+      <div class="v6-track-meta">
+        <a class="v6-track-title-link" href="/track/{{ t.track_id }}">{{ t.name }}</a>
+        <span class="v6-track-sub">{{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}</span>
       </div>
-      <div style="min-width: 0; flex: 1;">
-        <div style="font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-          <a href="/track/{{ t.track_id }}" style="color: var(--color-text); text-decoration: none;">{{ t.name }}</a>
-        </div>
-        <div style="font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-          {{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}
-        </div>
-      </div>
-      {% if t.added_at %}
-      <span class="hide-on-mobile" style="font-size: var(--font-size-2xs); color: var(--color-text-muted); white-space: nowrap;">
-        {{ t.added_at }}
-      </span>
-      {% endif %}
+      <button class="ui-btn ui-btn-ghost v6-track-heart" type="button" data-track-save
+              data-spotify-id="{{ t.spotify_id or t.track_id }}" data-spotify-uri="{{ t.uri or '' }}"
+              aria-label="Toggle save {{ t.name }}" aria-pressed="false">♥</button>
       {% if t.spotify_url %}
-      <a class="ui-btn ui-btn-ghost" href="{{ t.spotify_url }}" target="_blank" rel="noopener"
-         aria-label="Open {{ t.name }} on Spotify"
-         style="font-size: var(--font-size-2xs); white-space: nowrap; flex-shrink: 0;">Spotify</a>
+      <a class="ui-btn ui-btn-ghost v6-track-more" href="{{ t.spotify_url }}" target="_blank" rel="noopener"
+         aria-label="Open {{ t.name }} on Spotify">↗</a>
       {% endif %}
     </li>
     {% endfor %}
@@ -68,13 +66,11 @@
 </div>
 
 {% if pages > 1 %}
-<nav aria-label="Liked songs pages" style="display: flex; align-items: center; justify-content: center; gap: var(--space-sm); margin: var(--space-lg) 0;">
+<nav aria-label="Liked songs pages" class="v6-pager">
   {% if prev_page_url %}
   <a class="ui-btn ui-btn-secondary" href="{{ prev_page_url }}" rel="prev">&larr; Previous</a>
   {% endif %}
-  <span style="font-size: var(--font-size-xs); color: var(--color-text-secondary); font-variant-numeric: tabular-nums;">
-    Page {{ page }} of {{ pages }} · {{ '{:,}'.format(total) }} tracks
-  </span>
+  <span class="page-subtitle">Page {{ page }} of {{ pages }} · {{ '{:,}'.format(total) }} tracks</span>
   {% if next_page_url %}
   <a class="ui-btn ui-btn-secondary" href="{{ next_page_url }}" rel="next">Next &rarr;</a>
   {% endif %}
@@ -87,7 +83,7 @@
     {% if query %}
     No liked tracks matched &ldquo;{{ query }}&rdquo;.
     {% else %}
-    Your Liked Songs haven&rsquo;t been synced yet. Run an ingest from Settings to pull them in.
+    Your Liked Songs haven&rsquo;t been synced yet. Tap <strong>Sync Liked</strong> to pull native Spotify likes in.
     {% endif %}
   </p>
 </div>

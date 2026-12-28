@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Playlist Studio — Spotify AI Analytics{% endblock %}
+{% block content %}
+{% from "_macros.html" import ask_chat_link with context %}
+
+<header class="page-header v6-page-header" data-testid="playlist-hub-header">
+  <div class="page-header-left">
+    <p class="eyebrow">Playlist Studio Hub</p>
+    <h1 class="page-title">Playlists</h1>
+    <p class="page-subtitle">Browse, filter, merge, split, dedupe, normalize, preview-first edit, and undo.</p>
+  </div>
+  <div class="page-header-right v6-header-actions">
+    {{ ask_chat_link("Build a new playlist from my listening history", label="New playlist in Chat", context_kind="playlists", context_label="Playlist Studio") }}
+    <a class="ui-btn ui-btn-secondary" href="/library">Library</a>
+  </div>
+</header>
+
+<section class="dashboard-section">
+  <form class="card v6-filter-bar" method="get" action="/playlists" role="search" data-testid="playlist-hub-filters">
+    <input class="search-input" type="search" name="q" value="{{ query }}" placeholder="Search playlists" aria-label="Search playlists">
+    <select class="search-input" name="sort" aria-label="Sort playlists" onchange="this.form.submit()">
+      <option value="recency" {% if sort == 'recency' %}selected{% endif %}>Recently modified</option>
+      <option value="name" {% if sort == 'name' %}selected{% endif %}>Name A–Z</option>
+      <option value="custom" {% if sort == 'custom' %}selected{% endif %}>Custom order</option>
+    </select>
+    <select class="search-input" name="ownership" aria-label="Ownership" onchange="this.form.submit()">
+      <option value="owned" {% if ownership == 'owned' %}selected{% endif %}>Owned</option>
+      <option value="followed" {% if ownership == 'followed' %}selected{% endif %}>Following</option>
+      <option value="all" {% if ownership == 'all' %}selected{% endif %}>All</option>
+    </select>
+    <button class="ui-btn ui-btn-primary" type="submit">Filter</button>
+  </form>
+</section>
+
+<section class="dashboard-section" data-testid="playlist-hub" aria-label="Playlist Studio">
+  <p class="v6-hub-count">{{ cards|length }} playlist{{ '' if cards|length == 1 else 's' }}</p>
+  {% if cards %}
+  <div class="v6-hub-grid">
+    {% for card in cards %}
+    <article class="card v6-hub-card" data-testid="playlist-hub-card" data-playlist-id="{{ card.id }}">
+      <div class="v6-hub-card-head">
+        <h2 class="v6-hub-card-title">{{ card.name }}</h2>
+        <p class="v6-hub-card-meta">{{ '{:,}'.format(card.track_count or 0) }} track{{ '' if (card.track_count or 0) == 1 else 's' }}</p>
+      </div>
+      <div class="v6-hub-actions">
+        <a class="ui-btn ui-btn-primary" href="/playlist/{{ card.id }}/studio">Open Studio</a>
+        <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=dedupe">Dedupe</a>
+        <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=normalize">Normalize</a>
+        <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=split">Split</a>
+        <a class="ui-btn ui-btn-secondary" href="/playlist/{{ card.id }}/studio?op=merge">Merge</a>
+        <a class="ui-btn ui-btn-ghost v6-refine-chat" href="/chat?q={{ ('Refine playlist ' ~ card.name ~ ' — propose a preview-first edit')|urlencode }}">Refine in Chat</a>
+        <button class="ui-btn ui-btn-ghost" type="button" data-undo-playlist="{{ card.id }}">Undo last edit</button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state" data-testid="playlist-hub-empty">
+    <h2>No playlists yet</h2>
+    <p>Create or sync a Spotify playlist, then refine it here or in Chat.</p>
+  </div>
+  {% endif %}
+</section>
+
+<script>
+(function () {
+  document.addEventListener("click", function (event) {
+    var btn = event.target.closest && event.target.closest("[data-undo-playlist]");
+    if (!btn) return;
+    var pid = btn.getAttribute("data-undo-playlist");
+    btn.disabled = true;
+    fetch("/api/spotify/playlists/" + encodeURIComponent(pid) + "/undo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (body) {
+        btn.textContent = body && body.ok ? "Restored " + (body.restored_count || 0) : "No undo available";
+      })
+      .catch(function () { btn.textContent = "Undo failed"; });
+  });
+})();
+</script>
+{% endblock %}

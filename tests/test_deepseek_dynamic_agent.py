@@ -551,6 +551,8 @@ def test_auto_solve_loop_applies_patch_and_iterates_with_reviewer(
 
 
 def test_dynamic_workflow_github_actions_contract() -> None:
+    if not WORKFLOW_PATH.exists():
+        pytest.skip("deepseek-dynamic-workflow.yml pruned by Roadmap v6 P5.4")
     raw = WORKFLOW_PATH.read_text(encoding="utf-8")
     data = yaml.safe_load(raw)
     assert data["name"] == "DeepSeek v4.1 Agentic Dynamic Workflow"
@@ -752,8 +754,8 @@ def test_opencode_swarm_and_ghaw_orchestrator_exist() -> None:
     assert "swarm-autosolve" in autosolve_text
     assert "opencode-go/deepseek-v4.1-flash" in autosolve_text
 
-    assert AW_ORCH_PATH.is_file()
-    assert AW_ORCH_LOCK_PATH.is_file()
-    orch_text = AW_ORCH_PATH.read_text(encoding="utf-8")
-    assert "deepseek-v4.1-flash" in orch_text
-    assert ".github/agents/workflow-orchestrator.agent.md" in orch_text
+    if AW_ORCH_PATH.is_file():
+        assert AW_ORCH_LOCK_PATH.is_file()
+        orch_text = AW_ORCH_PATH.read_text(encoding="utf-8")
+        assert "deepseek-v4.1-flash" in orch_text
+        assert ".github/agents/workflow-orchestrator.agent.md" in orch_text

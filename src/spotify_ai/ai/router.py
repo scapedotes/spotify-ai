@@ -62,7 +62,13 @@ class Router:
         response = await router.generate_response(handler_result)
     """
 
-    def __init__(self, llm: LLMClient, memory_store: Any = None) -> None:
+    def __init__(
+        self,
+        llm: LLMClient,
+        memory_store: Any = None,
+        *,
+        mcp_registry: Any = None,
+    ) -> None:
         """Initialise the router.
 
         Args:
@@ -77,7 +83,9 @@ class Router:
         self.memory_store = memory_store
         self.classifier = IntentClassifier(llm=llm)
         self.gate_validator = WaveGateValidator()  # Instantiate the validator
-        self._agent = ToolCallingAgent(llm=llm, memory_store=memory_store)
+        self._agent = ToolCallingAgent(
+            llm=llm, memory_store=memory_store, mcp_registry=mcp_registry
+        )
         self._handlers: dict[Intent, HandlerBase] = {}
         self.post_process = (
             None  # Optional async callable(session_id, question, answer)

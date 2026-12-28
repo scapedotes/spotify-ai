@@ -35,6 +35,7 @@ from spotify_ai.db.queries import (
     get_avg_daily_plays,
     get_daily_skip_rate,
     get_daily_trend,
+    get_daily_trend_live,
     get_data_anchor,
     get_day_of_week_breakdown,
     get_genre_distribution,
@@ -251,6 +252,23 @@ class TestDailyTrend:
     def test_max_days(self) -> None:
         stmt = get_daily_trend(days=36500)
         _assert_textclause(stmt, "INTERVAL")
+
+
+class TestDailyTrendLiveFallback:
+    """Property-based invariants for the live ``get_daily_trend_live`` fallback."""
+
+    @given(days=positive_ints)
+    @settings(max_examples=50)
+    def test_returns_textclause_against_listening_history(self, days: int) -> None:
+        stmt = get_daily_trend_live(days=days)
+        _assert_textclause(stmt, "SELECT")
+        sql = str(stmt)
+        assert "listening_history" in sql
+        assert "ORDER BY" in sql
+
+    def test_min_and_max_days_bind_interval(self) -> None:
+        _assert_textclause(get_daily_trend_live(days=1), "INTERVAL")
+        _assert_textclause(get_daily_trend_live(days=36500), "INTERVAL")
 
 
 # ---------------------------------------------------------------------------

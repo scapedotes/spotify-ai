@@ -102,6 +102,8 @@
   <link rel="stylesheet" href="/static/css/debug.css">
   <link rel="stylesheet" href="/static/css/pwa.css">
   <link rel="stylesheet" href="/static/css/chat-player.css">
+  <link rel="stylesheet" href="/static/css/chat-v6.css">
+  <link rel="stylesheet" href="/static/css/v6.css">
   <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
   {# B-7 · the only thing the toggle needs a script for: remembering, in the
        ``spotify_theme`` cookie the server reads above, the choice the form
@@ -127,6 +129,7 @@
        so it also covers rows an HTMX fragment or a script adds later. #}
   <script src="/static/js/deep-link.js" defer></script>
   <script src="/static/js/track-actions.js" defer></script>
+  <script src="/static/js/track-bulk.js" defer></script>
   <script src="/static/js/spotify-link.js" defer></script>
   <script src="/static/js/prompt-playlist.js" defer></script>
   {# F-1 · the chat is a layer, so its engine loads on every page, not only on
@@ -239,9 +242,10 @@
       "id": "library",
       "label": "Library",
       "href": "/library",
-      "paths": ["/library", "/insights", "/year-in-review", "/explore", "/visualizer", "/history", "/time-machine"],
+      "paths": ["/library", "/playlists", "/insights", "/year-in-review", "/explore", "/visualizer", "/history", "/time-machine"],
       "pages": [
         {"href": "/library", "label": "Playlists"},
+        {"href": "/playlists", "label": "Playlist Studio"},
         {"href": "/insights", "label": "Insights"},
         {"href": "/year-in-review", "label": "Year in review"},
         {"href": "/explore", "label": "Explore"},

@@ -355,6 +355,52 @@
     return html;
   }
 
+  /**
+   * P2.3 · Replace raw `spotify:track:` URIs in rendered assistant text with
+   * compact track cards. The URI never remains visible as plain text.
+   */
+  function enhanceTrackUris(root) {
+    if (!root) return;
+    var cardApi = window.ChatPlaylistCard;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(function (node) {
+      var value = node.nodeValue || "";
+      if (value.indexOf("spotify:track:") === -1) return;
+      var parent = node.parentElement;
+      if (
+        parent &&
+        parent.closest &&
+        parent.closest("code, pre, .chat-track-uri-card, .chat-playlist-card")
+      ) {
+        return;
+      }
+      var parts = value.split(/(spotify:track:[A-Za-z0-9]{6,})/g);
+      var frag = document.createDocumentFragment();
+      parts.forEach(function (part) {
+        if (/^spotify:track:/.test(part)) {
+          var holder = document.createElement("span");
+          holder.className = "chat-track-uri-slot";
+          holder.setAttribute("data-track-uri", part);
+          frag.appendChild(holder);
+          if (cardApi && typeof cardApi.renderUriCards === "function") {
+            try {
+              cardApi.renderUriCards([part], holder);
+            } catch (err) {
+              holder.textContent = "♪ Track " + part.slice("spotify:track:".length);
+            }
+          } else {
+            holder.textContent = "♪ Track " + part.slice("spotify:track:".length);
+          }
+        } else if (part) {
+          frag.appendChild(document.createTextNode(part));
+        }
+      });
+      if (node.parentNode) node.parentNode.replaceChild(frag, node);
+    });
+  }
+
   /** The SQL block: a per-message toggle and its own copy button. */
   function sqlBlockMarkup(code) {
     return (
@@ -814,6 +860,7 @@
       content.className = "chat-msg-content";
       content.setAttribute("data-chat-role", "msg-content");
       if (text) content.innerHTML = markdownToHtml(text);
+      if (roleName === "assistant") enhanceTrackUris(content);
       div.appendChild(content);
 
       var actions = document.createElement("div");
@@ -908,6 +955,7 @@
       for (var j = 0; j < sqlNotices.length; j++) {
         content.appendChild(sqlNotices[j]);
       }
+      enhanceTrackUris(content);
       current.renderCount = (current.renderCount || 0) + 1;
       current.lastRenderAt = stampMs();
       scrollToBottom();
@@ -1441,6 +1489,7 @@
         span.className = className;
         span.textContent = text;
         el.appendChild(span);
+        return span;
       }
       if (meta.model) add("chat-telemetry-model", String(meta.model));
       if (meta.latency_ms != null) add("chat-telemetry-chip", Math.round(Number(meta.latency_ms)) + " ms");
@@ -1460,16 +1509,41 @@
       } else if (meta.cost_source === "unavailable" || meta.pricing_available === false) {
         add("chat-telemetry-chip", "cost n/a");
       }
+      if (meta.fallback_reason || (Array.isArray(meta.skipped_rails) && meta.skipped_rails.length)) {
+        var railNote = meta.fallback_reason
+          ? "fallback: " + meta.fallback_reason
+          : "skipped: " + meta.skipped_rails.join(", ");
+        var railChip = add("chat-telemetry-chip", railNote);
+        if (railChip) railChip.title = railNote;
+      }
 
       var saved = Number(meta.memories_saved || 0);
       if (saved > 0) {
         var pill = document.createElement("span");
         pill.className = "chat-memory-saved";
-        pill.setAttribute("data-chat-role", "memory-saved-pill");
+        pill.setAttribute("data-chat-role", "learned-chip");
+        pill.setAttribute("data-learned-chip", "true");
         var label = document.createElement("span");
-        label.textContent = "Saved " + saved + " to Memory";
+        label.textContent = "\u2726 Learned \u00B7 " + saved + " memory" + (saved === 1 ? "" : " items");
         pill.appendChild(label);
         var ids = Array.isArray(meta.memory_ids) ? meta.memory_ids.slice() : [];
+        if (ids.length) {
+          var inspect = document.createElement("button");
+          inspect.type = "button";
+          inspect.className = "chat-memory-saved-btn chat-learned-inspect";
+          inspect.textContent = "Inspect";
+          inspect.addEventListener("click", function () {
+            fetch("/api/memory/" + encodeURIComponent(ids[0]), {
+              headers: { Accept: "application/json" },
+            })
+              .then(function (response) { return response.ok ? response.json() : null; })
+              .then(function (memory) {
+                if (memory) toast("Learned: " + (memory.content || memory.memory_text || ""), "ok");
+              })
+              .catch(function () {});
+          });
+          pill.appendChild(inspect);
+        }
         var edit = document.createElement("button");
         edit.type = "button";
         edit.className = "chat-memory-saved-btn";
@@ -2154,6 +2228,37 @@
             } catch (err) {
               console.error("chat: tracks card failed", err);
               tracksSlot.remove();
+            }
+          }
+          clearToolPills(bubble);
+          setProgress(null);
+          scrollToBottom();
+          break;
+        }
+
+        case "playlist_diff": {
+          var diffPayload;
+          try {
+            diffPayload = JSON.parse(content);
+          } catch (_) {
+            diffPayload = null;
+          }
+          if (!diffPayload || typeof diffPayload !== "object") break;
+          var diffSlot = bubble.querySelector('[data-chat-role="playlist-diff-slot"]');
+          if (!diffSlot) {
+            diffSlot = document.createElement("div");
+            diffSlot.className = "chat-playlist-slot";
+            diffSlot.setAttribute("data-chat-role", "playlist-diff-slot");
+            var diffMsgActions = bubble.querySelector('[data-chat-role="msg-actions"]');
+            bubble.insertBefore(diffSlot, diffMsgActions || null);
+          }
+          var diffApi = window.ChatPlaylistCard;
+          if (diffApi && typeof diffApi.renderPlaylistDiff === "function") {
+            try {
+              if (!diffApi.renderPlaylistDiff(diffPayload, diffSlot)) diffSlot.remove();
+            } catch (err) {
+              console.error("chat: playlist diff card failed", err);
+              diffSlot.remove();
             }
           }
           clearToolPills(bubble);
@@ -3800,6 +3905,24 @@
       container.hidden = false;
     }
 
+    function sendSuggestionFeedback(action, chip, query) {
+      try {
+        fetch("/api/chat/suggestions/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: action,
+            label: (chip && chip.label) || "",
+            query: query || (chip && chip.query) || "",
+            kind: (chip && chip.kind) || null,
+            session_id: state.threadId || null,
+          }),
+        }).catch(function () {});
+      } catch (_) {
+        /* feedback is best-effort */
+      }
+    }
+
     function renderSuggestions(payload) {
       if (!suggestionsEl) return;
       if (!payload || !Array.isArray(payload.suggestions) || !payload.suggestions.length) {
@@ -3835,6 +3958,15 @@
           why.textContent = chip.why;
           button.appendChild(why);
         }
+        var dismiss = document.createElement("span");
+        dismiss.className = "suggestion-dismiss";
+        dismiss.setAttribute("role", "button");
+        dismiss.setAttribute("tabindex", "0");
+        dismiss.setAttribute("aria-label", "Dismiss suggestion");
+        dismiss.setAttribute("data-suggestion-dismiss", "true");
+        dismiss.title = "Not interested";
+        dismiss.textContent = "\u00D7";
+        button.appendChild(dismiss);
         suggestionsEl.appendChild(button);
       });
       state.lastSuggestionPayload = payload;
@@ -5616,9 +5748,24 @@
         }
         return;
       }
+      var dismissBtn = event.target.closest("[data-suggestion-dismiss]");
+      if (dismissBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        var hostChip = dismissBtn.closest(".suggestion-chip");
+        var dismissedQuery = hostChip ? hostChip.getAttribute("data-query") : "";
+        sendSuggestionFeedback("dismiss", { query: dismissedQuery }, dismissedQuery);
+        if (hostChip) hostChip.remove();
+        return;
+      }
       var chip = event.target.closest(".suggestion-chip");
       if (chip) {
         var query = chip.getAttribute("data-query");
+        sendSuggestionFeedback("click", {
+          label: (chip.querySelector(".suggestion-label") || chip).textContent,
+          query: query,
+          kind: chip.getAttribute("data-kind"),
+        }, query);
         if (query) {
           if (input) {
             input.value = query;

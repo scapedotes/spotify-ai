@@ -30,7 +30,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,14 +167,62 @@ async def _upsert_sync_map(
     return enabled
 
 
+async def _read_column_map(db: AsyncSession, column: Any) -> dict[int, str]:
+    """Read first-class pinned/retired timestamps; empty on pre-migration DBs."""
+    stmt = select(ConversationMemory.id, column).where(column.is_not(None))
+    rows = (await db.execute(stmt)).all()
+    out: dict[int, str] = {}
+    for memory_id, stamp in rows:
+        if stamp is None:
+            continue
+        out[int(memory_id)] = (
+            stamp.isoformat() if hasattr(stamp, "isoformat") else str(stamp)
+        )
+    return out
+
+
 async def read_retired(db: AsyncSession) -> dict[int, str]:
-    """Every retired memory id, mapped to the moment it was retired."""
-    return await _read_sync_map(db, RETIRED_SOURCE, _RETIRED_KEY)
+    """Every retired memory id, mapped to the moment it was retired.
+
+    Reads the first-class ``conversation_memory.retired_at`` column (Roadmap v6
+    P3.1), folding in legacy ``sync_state`` flags so rows retired before the
+    migration keep working.
+    """
+    legacy: dict[int, str] = {}
+    try:
+        legacy = await _read_sync_map(db, RETIRED_SOURCE, _RETIRED_KEY)
+    except Exception:  # noqa: BLE001 — legacy map is best-effort
+        legacy = {}
+    try:
+        rows = await _read_column_map(db, ConversationMemory.retired_at)
+    except Exception:  # noqa: BLE001 — pre-migration schema falls back to legacy
+        return legacy
+    return {**legacy, **rows}
 
 
 async def read_pinned(db: AsyncSession) -> dict[int, str]:
     """Every pinned memory id, mapped to the moment it was pinned."""
-    return await _read_sync_map(db, PINNED_SOURCE, _PINNED_KEY)
+    legacy: dict[int, str] = {}
+    try:
+        legacy = await _read_sync_map(db, PINNED_SOURCE, _PINNED_KEY)
+    except Exception:  # noqa: BLE001
+        legacy = {}
+    try:
+        rows = await _read_column_map(db, ConversationMemory.pinned_at)
+    except Exception:  # noqa: BLE001
+        return legacy
+    return {**legacy, **rows}
+
+
+async def _write_column_flag(
+    db: AsyncSession, memory_id: int, column: Any, enabled: bool
+) -> None:
+    value = datetime.now(UTC) if enabled else None
+    await db.execute(
+        update(ConversationMemory)
+        .where(ConversationMemory.id == int(memory_id))
+        .values({column.key: value})
+    )
 
 
 async def count_retired(db: AsyncSession) -> int:
@@ -197,13 +245,27 @@ async def count_retired(db: AsyncSession) -> int:
 
 
 async def set_retired(db: AsyncSession, memory_id: int, retired: bool) -> bool:
-    """Retire or restore *memory_id*; return the state that was written."""
-    return await _upsert_sync_map(db, RETIRED_SOURCE, _RETIRED_KEY, memory_id, retired)
+    """Retire or restore *memory_id*; return the state that was written.
+
+    Writes the first-class ``retired_at`` column and mirrors the legacy
+    ``sync_state`` map for pre-migration readers (P3.1).
+    """
+    try:
+        await _write_column_flag(db, memory_id, ConversationMemory.retired_at, retired)
+    except Exception as exc:  # noqa: BLE001 — legacy schema path
+        log.debug("retired_at column write skipped (%s)", exc)
+    await _upsert_sync_map(db, RETIRED_SOURCE, _RETIRED_KEY, memory_id, retired)
+    return retired
 
 
 async def set_pinned(db: AsyncSession, memory_id: int, pinned: bool) -> bool:
     """Pin or unpin *memory_id*; return the state that was written."""
-    return await _upsert_sync_map(db, PINNED_SOURCE, _PINNED_KEY, memory_id, pinned)
+    try:
+        await _write_column_flag(db, memory_id, ConversationMemory.pinned_at, pinned)
+    except Exception as exc:  # noqa: BLE001 — legacy schema path
+        log.debug("pinned_at column write skipped (%s)", exc)
+    await _upsert_sync_map(db, PINNED_SOURCE, _PINNED_KEY, memory_id, pinned)
+    return pinned
 
 
 def filter_unretired(

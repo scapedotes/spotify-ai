@@ -937,10 +937,18 @@
       try {
         let items = itemsOverride;
         if (!Array.isArray(items)) {
-          const resp = await fetch("/api/memory?limit=200", { headers: { Accept: "application/json" } });
+          const resp = await fetch("/api/memory/graph", { headers: { Accept: "application/json" } });
           if (!resp.ok) throw new Error("HTTP " + resp.status);
           const payload = await resp.json();
-          items = payload.items || payload.memories || [];
+          const nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
+          items = nodes.map((n) => ({
+            id: n.id,
+            content: n.label || n.content || "",
+            memory_type: n.type || n.memory_type || "observation",
+            confidence: n.confidence,
+            pinned: !!n.pinned,
+            created_at: n.month && n.month !== "unknown" ? n.month + "-01" : "",
+          }));
         }
         data = buildGraphData(items);
         updateFilterCounts();

@@ -342,6 +342,45 @@ async def fetch_playlist_tracks(token: str, playlist_id: str) -> list[dict[str, 
     return out
 
 
+def _track_key(row: Mapping[str, Any]) -> str:
+    uri = str(row.get("uri") or "").strip().lower()
+    if uri:
+        return uri
+    name = str(row.get("name") or row.get("track") or "").strip().lower()
+    artist = str(row.get("artist") or "").strip().lower()
+    return f"{name}::{artist}"
+
+
+def compute_playlist_diff(
+    current_tracks: Sequence[Mapping[str, Any]],
+    proposed_tracks: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Preview-first diff between a playlist's current and proposed tracks (P2.4)."""
+    current_rows = [dict(t) for t in current_tracks if isinstance(t, Mapping)]
+    proposed_rows = [dict(t) for t in proposed_tracks if isinstance(t, Mapping)]
+    current_keys = {_track_key(t) for t in current_rows}
+    proposed_keys = {_track_key(t) for t in proposed_rows}
+    adds = [t for t in proposed_rows if _track_key(t) not in current_keys]
+    removes = [t for t in current_rows if _track_key(t) not in proposed_keys]
+    kept = [t for t in proposed_rows if _track_key(t) in current_keys]
+    for row in adds:
+        row.setdefault("change", "add")
+        row.setdefault("accepted", True)
+    for row in removes:
+        row.setdefault("change", "remove")
+        row.setdefault("accepted", True)
+    return {
+        "adds": adds,
+        "removes": removes,
+        "kept": kept,
+        "add_count": len(adds),
+        "remove_count": len(removes),
+        "keep_count": len(kept),
+        "current_count": len(current_rows),
+        "proposed_count": len(proposed_rows),
+    }
+
+
 async def generate_prompt_examples(llm: Any, db: AsyncSession) -> list[str]:
     """LLM-generated prompt-idea chips grounded in the owner's context."""
     context = await _candidate_catalogue(db)

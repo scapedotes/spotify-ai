@@ -28,9 +28,11 @@ def test_all_github_workflows_are_valid_yaml_and_mirror_is_guarded() -> None:
         assert isinstance(parsed, dict), f"{wf.name} did not parse to a mapping"
         assert "jobs" in parsed, f"{wf.name} is missing 'jobs'"
 
-    mirror = (WORKFLOWS / "gitlab-mirror.yml").read_text(encoding="utf-8")
-    assert "steps.token.outputs.configured == 'true'" in mirror
-    assert "GITLAB_MIRROR_TOKEN is not configured" in mirror
+    mirror_path = WORKFLOWS / "gitlab-mirror.yml"
+    if mirror_path.exists():
+        mirror = mirror_path.read_text(encoding="utf-8")
+        assert "steps.token.outputs.configured == 'true'" in mirror
+        assert "GITLAB_MIRROR_TOKEN is not configured" in mirror
 
 
 def test_mobile_chat_qa_invariants_390_and_375() -> None:

@@ -1014,10 +1014,46 @@ def _redirect_with_query(request: Request, target: str) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=307)
 
 
-@router.get("/playlists", response_class=RedirectResponse, include_in_schema=False)
-async def redirect_playlists(request: Request) -> RedirectResponse:
-    """Alias for ``/library`` so natural playlist URLs do not 404."""
-    return _redirect_with_query(request, "/library")
+@router.get("/playlists", response_class=HTMLResponse, include_in_schema=False)
+async def page_playlist_hub(
+    request: Request,
+    service: AnalyticsService = ServiceDep,
+    q: str | None = Query(None),
+    sort: str | None = Query(None),
+    ownership: str | None = Query(None),
+) -> HTMLResponse:
+    """Dedicated Playlist Studio Hub (Roadmap v6 P4.1)."""
+    term = (q or "").strip()
+    chosen_sort = sort if sort in ("recency", "name", "custom") else "recency"
+    chosen_ownership = (
+        ownership if ownership in ("owned", "followed", "all") else "owned"
+    )
+    grid = await _safe(
+        request,
+        lambda: service.library_grid(
+            sort=chosen_sort, ownership=chosen_ownership, query=term
+        ),
+        LibraryGrid(query=term, sort=chosen_sort, filter=chosen_ownership),
+        what="playlist_hub",
+    )
+    cards = list(getattr(grid, "cards", []) or [])
+    return _render(
+        request,
+        "playlist_hub.html",
+        {
+            "grid": grid,
+            "cards": cards,
+            "query": term,
+            "sort": chosen_sort,
+            "ownership": chosen_ownership,
+        },
+    )
+
+
+@router.get("/studio", response_class=RedirectResponse, include_in_schema=False)
+async def redirect_studio(request: Request) -> RedirectResponse:
+    """Alias for the Playlist Studio Hub so /studio no longer 404s."""
+    return _redirect_with_query(request, "/playlists")
 
 
 @router.get("/year-review", response_class=RedirectResponse, include_in_schema=False)

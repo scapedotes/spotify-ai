@@ -871,11 +871,274 @@
     ));
   }
 
+  function initLearningSection() {
+    var list = one("[data-learning-directives]");
+    var form = one("[data-learning-directive-form]");
+    var input = one("[data-learning-directive-input]");
+    var status = one("[data-learning-status]");
+    var health = one("[data-learning-health]");
+    var settingsRoot = one("[data-learning-signals]");
+
+    function getJSON(url) {
+      return fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; });
+    }
+
+    function renderDirectives(rows) {
+      if (!list) return;
+      list.innerHTML = "";
+      if (!rows || !rows.length) {
+        var empty = el("li", "settings-hint", "No directives yet — add one above.");
+        list.appendChild(empty);
+        return;
+      }
+      rows.forEach(function (row) {
+        var li = el("li", "settings-directive-item");
+        var text = el("span", "settings-directive-text", row.directive);
+        li.appendChild(text);
+        var toggle = el("button", "ui-btn ui-btn-ghost", row.enabled ? "On" : "Off");
+        toggle.type = "button";
+        toggle.setAttribute("aria-pressed", row.enabled ? "true" : "false");
+        toggle.addEventListener("click", function () {
+          fetch("/api/learning/directives/" + row.id, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ enabled: !row.enabled }),
+          }).then(loadDirectives).catch(function () {});
+        });
+        li.appendChild(toggle);
+        var del = el("button", "ui-btn ui-btn-ghost", "Delete");
+        del.type = "button";
+        del.addEventListener("click", function () {
+          fetch("/api/learning/directives/" + row.id, {
+            method: "DELETE",
+            credentials: "same-origin",
+          }).then(loadDirectives).catch(function () {});
+        });
+        li.appendChild(del);
+        list.appendChild(li);
+      });
+    }
+
+    function loadDirectives() {
+      return getJSON("/api/learning/directives").then(function (data) {
+        renderDirectives(data && data.directives);
+      });
+    }
+
+    function loadSignals() {
+      return getJSON("/api/learning/signals").then(function (data) {
+        var signals = (data && data.signals) || {};
+        if (!settingsRoot) return;
+        Array.prototype.forEach.call(settingsRoot.querySelectorAll("[data-learning-signal]"), function (box) {
+          var key = box.getAttribute("data-learning-signal");
+          if (key in signals) box.checked = !!signals[key];
+        });
+      });
+    }
+
+    if (settingsRoot) {
+      settingsRoot.addEventListener("change", function () {
+        var payload = {};
+        Array.prototype.forEach.call(settingsRoot.querySelectorAll("[data-learning-signal]"), function (box) {
+          payload[box.getAttribute("data-learning-signal")] = !!box.checked;
+        });
+        fetch("/api/learning/signals", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(payload),
+        }).catch(function () {});
+      });
+    }
+
+    if (form) {
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var value = (input && input.value ? input.value : "").trim();
+        if (!value) return;
+        fetch("/api/learning/directives", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ directive: value, enabled: true }),
+        }).then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          if (input) input.value = "";
+          if (status) status.textContent = "Directive saved.";
+          return loadDirectives();
+        }).catch(function () {
+          if (status) status.textContent = "Could not save directive.";
+        });
+      });
+    }
+
+    var rebuild = one("[data-learning-rebuild]");
+    if (rebuild) {
+      rebuild.addEventListener("click", function () {
+        rebuild.disabled = true;
+        if (status) status.textContent = "Rebuilding learning memory…";
+        fetch("/api/hindsight/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ background: false }),
+        }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+          if (status) status.textContent = data ? "Learning rebuild requested." : "Rebuild unavailable.";
+        }).catch(function () {
+          if (status) status.textContent = "Rebuild unavailable.";
+        }).finally(function () { rebuild.disabled = false; });
+      });
+    }
+
+    getJSON("/api/hindsight/status").then(function (data) {
+      if (!health) return;
+      if (!data) {
+        health.textContent = "Hindsight status unavailable.";
+        return;
+      }
+      var enabled = data.enabled != null ? (data.enabled ? "enabled" : "disabled") : "unknown";
+      health.textContent = "Hindsight: " + enabled + (data.healthy === false ? " · degraded" : "");
+    });
+    loadDirectives();
+    loadSignals();
+  }
+
+  function initMcpSection() {
+    var list = one("[data-mcp-servers]");
+    var form = one("[data-mcp-form]");
+    var status = one("[data-mcp-status]");
+
+    function render(servers) {
+      if (!list) return;
+      list.innerHTML = "";
+      (servers || []).forEach(function (srv) {
+        var li = el("li", "settings-mcp-item");
+        li.appendChild(el("strong", null, srv.name));
+        li.appendChild(document.createTextNode(" — " + (srv.url || "") + (srv.enabled ? "" : " (disabled)")));
+        var test = el("button", "ui-btn ui-btn-ghost", "Test");
+        test.type = "button";
+        test.addEventListener("click", function () {
+          if (status) status.textContent = "Discovering " + srv.name + "…";
+          fetch("/api/mcp/servers/" + encodeURIComponent(srv.name) + "/test", {
+            method: "POST",
+            credentials: "same-origin",
+          }).then(function (r) { return r.json(); }).then(function (data) {
+            if (status) status.textContent = data && data.ok
+              ? srv.name + ": " + ((data.tools || []).length) + " tool(s)"
+              : srv.name + ": unreachable";
+          }).catch(function () { if (status) status.textContent = "Test failed."; });
+        });
+        li.appendChild(test);
+        var del = el("button", "ui-btn ui-btn-ghost", "Delete");
+        del.type = "button";
+        del.addEventListener("click", function () {
+          fetch("/api/mcp/servers/" + encodeURIComponent(srv.name), {
+            method: "DELETE",
+            credentials: "same-origin",
+          }).then(load).catch(function () {});
+        });
+        li.appendChild(del);
+        list.appendChild(li);
+      });
+      if (!servers || !servers.length) {
+        list.appendChild(el("li", "settings-hint", "No MCP plugins configured."));
+      }
+    }
+
+    function load() {
+      fetch("/api/mcp/servers", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) { render(data && data.servers); })
+        .catch(function () { render([]); });
+    }
+
+    if (form) {
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var name = (one("[data-mcp-name]") || {}).value || "";
+        var url = (one("[data-mcp-url]") || {}).value || "";
+        var token = (one("[data-mcp-token]") || {}).value || "";
+        fetch("/api/mcp/servers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ name: name.trim(), url: url.trim(), bearer_token: token.trim(), enabled: true }),
+        }).then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          if (status) status.textContent = "MCP server saved.";
+          form.reset();
+          load();
+        }).catch(function () { if (status) status.textContent = "Could not save MCP server."; });
+      });
+    }
+    load();
+  }
+
+  function initHealthSection() {
+    var rail = one("[data-settings-rail-circuit]");
+    var quota = one("[data-settings-quota]");
+    var poller = one("[data-settings-poller]");
+    if (!rail && !quota && !poller) return;
+    fetch("/api/system/status", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) throw new Error("unavailable");
+        if (rail) {
+          var circuits = data.llm_rail_circuit || {};
+          var openKeys = Object.keys(circuits).filter(function (k) {
+            return circuits[k] && circuits[k].circuit_open;
+          });
+          rail.textContent = openKeys.length
+            ? "LLM rail circuit open: " + openKeys.join(", ")
+            : "LLM rail circuit: all rails closed";
+        }
+        if (quota && data.spotify_quota) {
+          var q = data.spotify_quota;
+          quota.textContent = q.quota_blocked
+            ? "Spotify 24h QUOTA_EXCEEDED breaker open — " + Math.round(q.quota_24h_seconds || 0) + "s left"
+            : q.rolling_blocked
+              ? "Spotify 30s rolling 429 cooldown — " + Math.round(q.rolling_429_seconds || 0) + "s left"
+              : "Spotify quota breaker: closed";
+        }
+        if (poller && data.scheduler) {
+          poller.textContent = "Playback poller: " + (data.scheduler.running ? "running" : "idle");
+        }
+      })
+      .catch(function () {
+        if (rail) rail.textContent = "Runtime health unavailable.";
+      });
+  }
+
+  function initSecuritySection() {
+    var lock = one("[data-settings-lock]");
+    var status = one("[data-settings-security-status]");
+    if (!lock) return;
+    lock.addEventListener("click", function () {
+      lock.disabled = true;
+      fetch("/api/session/logout", { method: "POST", credentials: "same-origin" })
+        .then(function () {
+          if (status) status.textContent = "Signed out — redirecting…";
+          window.location.href = "/signin";
+        })
+        .catch(function () {
+          lock.disabled = false;
+          if (status) status.textContent = "Sign out failed.";
+        });
+    });
+  }
+
   function boot() {
     init();
     initDebugSection();
     initSpotifyScopes();
     initSession();
+    initLearningSection();
+    initMcpSection();
+    initHealthSection();
+    initSecuritySection();
   }
 
   if (document.readyState === 'loading') {

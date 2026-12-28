@@ -444,7 +444,9 @@ async def update_playlist_details(
     if description is not None:
         payload["description"] = description
     try:
-        response = await spotify.client.put(
+        response = await spotify_request_async(
+            spotify.client,
+            "PUT",
             f"{SPOTIFY_API_BASE}/playlists/{playlist_id}",
             headers=spotify.headers,
             json=payload,
@@ -474,38 +476,54 @@ async def replace_playlist_tracks(
     playlist_id: str,
     track_uris: Sequence[str],
 ) -> dict[str, Any]:
-    """Replace a playlist's tracks with *track_uris* (up to 100).
+    """Replace a playlist's tracks with *track_uris* in batches of 100.
 
-    Used by the prompted-playlist "Refine" flow: one PUT replaces the whole
-    playlist, so removed tracks really disappear instead of accumulating.
+    Used by the prompted-playlist "Refine" flow: the first PUT replaces the
+    whole playlist, so removed tracks really disappear instead of accumulating;
+    any URIs beyond 100 are appended in further POST chunks.  All calls honour
+    Spotify's ``Retry-After`` and Development-Mode quota breaker via
+    :func:`spotify_rate_limit.spotify_request_async`.
     """
     spotify = _caller(client_or_token)
     if spotify is None:
         return no_token_error()
-    clean = [uri for uri in track_uris if isinstance(uri, str) and uri][:TRACK_CHUNK]
-    try:
-        response = await spotify.client.put(
-            f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items",
-            headers=spotify.headers,
-            json={"uris": clean},
-        )
-    except httpx.HTTPError as exc:
-        return {
-            "ok": False,
-            "error": {
-                "reason": REASON_SPOTIFY_STATUS,
-                "status": 502,
-                "endpoint": f"/playlists/{playlist_id}/items",
-                "detail": str(exc)[:BODY_EXCERPT_LIMIT],
-            },
-        }
-    if response.status_code not in (200, 201):
-        return status_error(response, f"/playlists/{playlist_id}/items")
-    try:
-        snapshot = response.json().get("snapshot_id")
-    except ValueError:
-        snapshot = None
-    return {"ok": True, "snapshot_id": snapshot, "count": len(clean), "uris": clean}
+    clean = [uri for uri in track_uris if isinstance(uri, str) and uri]
+    endpoint = f"/playlists/{playlist_id}/items"
+    snapshot = None
+    for index in range(0, max(len(clean), 1), TRACK_CHUNK):
+        chunk = clean[index : index + TRACK_CHUNK]
+        method = "PUT" if index == 0 else "POST"
+        try:
+            response = await spotify_request_async(
+                spotify.client,
+                method,
+                f"{SPOTIFY_API_BASE}{endpoint}",
+                headers=spotify.headers,
+                json={"uris": chunk},
+            )
+        except httpx.HTTPError as exc:
+            return {
+                "ok": False,
+                "error": {
+                    "reason": REASON_SPOTIFY_STATUS,
+                    "status": 502,
+                    "endpoint": endpoint,
+                    "detail": str(exc)[:BODY_EXCERPT_LIMIT],
+                },
+            }
+        if response.status_code not in (200, 201):
+            return status_error(response, endpoint)
+        try:
+            snapshot = response.json().get("snapshot_id") or snapshot
+        except ValueError:
+            pass
+    return {
+        "ok": True,
+        "snapshot_id": snapshot,
+        "count": len(clean),
+        "uris": clean,
+        "batches": max(1, (len(clean) + TRACK_CHUNK - 1) // TRACK_CHUNK),
+    }
 
 
 async def find_track_uris(

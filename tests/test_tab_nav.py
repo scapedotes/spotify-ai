@@ -63,6 +63,7 @@ PAGE_SECTION: dict[str, str] = {
     "/dashboard": "home",
     "/onboarding": "home",
     "/library": "library",
+    "/playlists": "library",
     "/insights": "library",
     # C-12's year in review is an insight surface, so it lives beside Insights
     # in the Library tab rather than behind a sixth destination.
@@ -99,6 +100,7 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "home": ("/dashboard", "/onboarding"),
     "library": (
         "/library",
+        "/playlists",
         "/insights",
         "/year-in-review",
         "/explore",
@@ -318,7 +320,7 @@ class TestTheMapping:
         # C-12's /year-in-review (the export routes are two-segment downloads,
         # so they are not pages here); 21 with S5's /settings, the system
         # surface the header gear opens.
-        assert len(served) == 21, sorted(served)
+        assert len(served) == 22, sorted(served)
         assert served == set(PAGE_SECTION), (
             "a page in the router without a tab, or a tab without a page: "
             f"{served ^ set(PAGE_SECTION)}"

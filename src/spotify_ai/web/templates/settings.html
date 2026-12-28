@@ -50,6 +50,9 @@
   <a class="settings-subnav-link" href="#ingest">Ingest</a>
   <a class="settings-subnav-link" href="#spotify">Spotify</a>
   <a class="settings-subnav-link" href="#memory">Memory</a>
+  <a class="settings-subnav-link" href="#learning">Learning</a>
+  <a class="settings-subnav-link" href="#mcp">MCP</a>
+  <a class="settings-subnav-link" href="#security">Security</a>
   <a class="settings-subnav-link" href="#appearance">Appearance</a>
   <a class="settings-subnav-link" href="#debug">Debug</a>
   <a class="settings-subnav-link" href="#shortcuts">Keys</a>
@@ -602,6 +605,93 @@
       scheme.
     </p>
     {% endif %}
+  </div>
+</section>
+
+{# ────────────────────────── 5b · #learning ────────────────────────────── #}
+<section class="card settings-section" id="learning" data-testid="settings-learning">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Learning &amp; Hindsight</h3>
+      <p class="settings-section-lede">
+        Teach SpotRecap in plain language. Directives steer what it learns from
+        plays, skips, repeats, likes and prompt dismissals.
+      </p>
+    </div>
+  </div>
+  <div class="card-body">
+    <p class="settings-hint" data-learning-health>Checking Hindsight learning health…</p>
+    <div class="settings-switch-row">
+      <div class="settings-switch-copy"><p class="settings-switch-label">Signals</p></div>
+      <div class="settings-signal-toggles" data-learning-signals>
+        <label><input type="checkbox" data-learning-signal="plays" checked> Plays</label>
+        <label><input type="checkbox" data-learning-signal="skips" checked> Skips</label>
+        <label><input type="checkbox" data-learning-signal="repeats" checked> Repeats</label>
+        <label><input type="checkbox" data-learning-signal="likes" checked> Likes</label>
+        <label><input type="checkbox" data-learning-signal="prompt_feedback" checked> Prompt feedback</label>
+      </div>
+    </div>
+    <form class="settings-directive-form" data-learning-directive-form>
+      <input class="ui-input" type="text" maxlength="500" placeholder="e.g. Prefer late-night post-punk and avoid radio hits"
+             aria-label="New learning directive" data-learning-directive-input>
+      <button class="ui-btn ui-btn-primary" type="submit" data-learning-directive-add>Add directive</button>
+    </form>
+    <ul class="settings-directive-list" data-learning-directives></ul>
+    <div class="settings-learning-actions">
+      <button class="ui-btn ui-btn-secondary" type="button" data-learning-rebuild>Rebuild learning memory</button>
+      <span class="settings-hint" data-learning-status role="status"></span>
+    </div>
+  </div>
+</section>
+
+{# ────────────────────────── 5c · #mcp ─────────────────────────────────── #}
+<section class="card settings-section" id="mcp" data-testid="settings-mcp">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">MCP plugins</h3>
+      <p class="settings-section-lede">Connect runtime HTTP MCP servers; the Chat Agent can use their tools live.</p>
+    </div>
+  </div>
+  <div class="card-body">
+    <ul class="settings-mcp-list" data-mcp-servers><li class="settings-hint">Loading MCP servers…</li></ul>
+    <form class="settings-mcp-form" data-mcp-form>
+      <input class="ui-input" type="text" name="name" placeholder="Server name" aria-label="MCP server name" data-mcp-name required>
+      <input class="ui-input" type="url" name="url" placeholder="https://mcp.example.com/mcp" aria-label="MCP server URL" data-mcp-url required>
+      <input class="ui-input" type="password" name="token" placeholder="Bearer token (optional)" aria-label="MCP bearer token" data-mcp-token>
+      <button class="ui-btn ui-btn-primary" type="submit" data-mcp-add>Add server</button>
+    </form>
+    <p class="settings-hint" data-mcp-status role="status"></p>
+  </div>
+</section>
+
+<section class="card settings-section" id="health" data-testid="settings-health">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Runtime health</h3>
+      <p class="settings-section-lede">LLM rail circuit breakers and Spotify quota / playback poller telemetry.</p>
+    </div>
+  </div>
+  <div class="card-body">
+    <p class="settings-hint" data-settings-rail-circuit>LLM rail circuit: loading…</p>
+    <p class="settings-hint" data-settings-quota>Spotify quota breaker: loading…</p>
+    <p class="settings-hint" data-settings-poller>Playback poller: loading…</p>
+  </div>
+</section>
+
+{# ────────────────────────── 5d · #security ────────────────────────────── #}
+<section class="card settings-section" id="security" data-testid="settings-security">
+  <div class="card-header">
+    <div class="settings-section-head">
+      <h3 class="card-title">Security &amp; owner lock</h3>
+      <p class="settings-section-lede">Sign out of this browser or lock the owner session. The PIN gate is enforced server-side when enabled.</p>
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="settings-security-actions">
+      <button class="ui-btn ui-btn-secondary" type="button" data-settings-lock>Lock / sign out</button>
+      <a class="ui-btn ui-btn-primary" href="/signin" data-settings-pin>Owner PIN sign-in</a>
+      <span class="settings-hint" data-settings-security-status role="status"></span>
+    </div>
   </div>
 </section>
 

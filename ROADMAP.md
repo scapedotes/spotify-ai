@@ -110,7 +110,7 @@ Decisions confirmed during the Roadmap v6 grill session:
 
 ---
 
-### Phase 2 — Unified Sticky Spotify Player & Direct In-Chat Music Actions (**Next**)
+### Phase 2 — Unified Sticky Spotify Player & Direct In-Chat Music Actions (**Implemented — `feat/roadmap-v6-phase2-player`**)
 **Goal**: Make Spotify playback and direct in-chat track/playlist curation rock-solid, real-time, and quota-safe on phone and desktop.
 
 - **Targets**: `src/spotify_ai/api/player_api.py`, `src/spotify_ai/services/playback_poller.py`, `src/spotify_ai/services/playlist_creation.py`, `src/spotify_ai/services/prompt_playlist.py`, `src/spotify_ai/services/spotify_rate_limit.py`, `src/spotify_ai/web/templates/partials/_mini_player.html`, `src/spotify_ai/web/static/js/player.js`, `src/spotify_ai/web/static/css/player.css`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/chat-playlist-card.js`, new DB migration for 24h playlist undo snapshots.
@@ -124,7 +124,7 @@ Decisions confirmed during the Roadmap v6 grill session:
 
 ---
 
-### Phase 3 — Active Hindsight Learning Loop Across Chat, Insights & Settings
+### Phase 3 — Active Hindsight Learning Loop Across Chat, Insights & Settings (**Implemented — `feat/roadmap-v6-phase2-player`**)
 **Goal**: Upgrade Hindsight from passive background storage into a transparent, controllable, continuously adapting learning loop.
 
 - **Targets**: `src/spotify_ai/ai/memory/lifecycle.py`, `src/spotify_ai/ai/memory/write_back.py`, `src/spotify_ai/ai/routes.py`, `src/spotify_ai/db/models.py`, `src/spotify_ai/services/playback_poller.py`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/hindsight-graph.js`, `src/spotify_ai/web/templates/insights.html`, `src/spotify_ai/web/templates/settings.html`, new DB migration (`pinned`/`retired` columns, prompt dismissals, directives).
@@ -137,7 +137,7 @@ Decisions confirmed during the Roadmap v6 grill session:
 
 ---
 
-### Phase 4 — Playlist Studio Hub, Library/History Compaction, Insights & Unified Settings
+### Phase 4 — Playlist Studio Hub, Library/History Compaction, Insights & Unified Settings (**Implemented — `feat/roadmap-v6-phase2-player`**)
 **Goal**: Close every desktop/mobile parity gap and polish every non-chat surface into a fast, thumb-friendly mobile experience.
 
 - **Targets**: `src/spotify_ai/web/pages.py`, `src/spotify_ai/web/templates/studio.html`, `src/spotify_ai/web/templates/liked.html`, `src/spotify_ai/web/templates/partials/_history_rows.html`, `src/spotify_ai/web/templates/insights.html`, `src/spotify_ai/web/templates/partials/_hourly_heatmap.html`, `src/spotify_ai/web/templates/settings.html`, `src/spotify_ai/web/templates/discover.html`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/css/studio.css`, `src/spotify_ai/web/static/css/settings.css`.
@@ -150,7 +150,7 @@ Decisions confirmed during the Roadmap v6 grill session:
 
 ---
 
-### Phase 5 — Quota Circuit Breaker, Live Runtime MCP, Expanded `/mcp` & Playwright CI Gate
+### Phase 5 — Quota Circuit Breaker, Live Runtime MCP, Expanded `/mcp` & Playwright CI Gate (**Implemented — `feat/roadmap-v6-phase2-player`**)
 **Goal**: Complete the agent/MCP ecosystem, harden Spotify Development-Mode quota survival, and enforce mobile + desktop quality automatically in CI.
 
 - **Targets**: `src/spotify_ai/services/spotify_rate_limit.py`, `src/spotify_ai/ai/agent.py`, `src/spotify_ai/ai/mcp_client.py`, `src/spotify_ai/api/mcp_routes.py`, `.github/workflows/`, `tests/e2e/` (Playwright mobile+desktop suite).

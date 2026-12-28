@@ -155,6 +155,7 @@ class TestOrderingRule:
             "023_spotify_account.sql",
             "024_hindsight_memory_sync.sql",
             "025_chat_and_query_perf_indexes.sql",
+            "026_roadmap_v6.sql",
         ]
 
     def test_001b_sorts_between_001_and_002(self) -> None:

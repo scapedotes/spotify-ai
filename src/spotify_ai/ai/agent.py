@@ -730,10 +730,47 @@ class ToolCallingAgent:
         memory_store: Any = None,
         *,
         max_steps: int = _MAX_STEPS,
+        mcp_registry: Any = None,
     ) -> None:
         self.llm = llm
         self.memory_store = memory_store
         self.max_steps = max_steps
+        self.mcp_registry = mcp_registry
+        self._default_mcp_registry: Any = None
+
+    def _resolve_mcp_registry(self) -> Any:
+        if self.mcp_registry is not None:
+            return self.mcp_registry
+        if self._default_mcp_registry is None:
+            try:
+                from spotify_ai.ai.mcp_client import RuntimeMCPRegistry
+
+                self._default_mcp_registry = RuntimeMCPRegistry.from_env()
+            except Exception:  # noqa: BLE001
+                self._default_mcp_registry = None
+        return self._default_mcp_registry
+
+    async def _runtime_mcp_schemas(self) -> list[dict[str, Any]]:
+        """Discover live runtime MCP tools dynamically alongside core schemas (P5.2)."""
+        registry = self._resolve_mcp_registry()
+        if registry is None:
+            return []
+        try:
+            specs = await asyncio.wait_for(registry.discover_tools(), timeout=6.0)
+        except Exception as exc:  # noqa: BLE001 — offline MCP never stalls a chat turn
+            logger.warning("Runtime MCP discovery failed: %s", exc)
+            return []
+        schemas: list[dict[str, Any]] = []
+        for spec in specs or []:
+            schemas.append(
+                {
+                    "name": spec.qualified_name,
+                    "description": f"[{spec.server} MCP] {spec.description}".strip(),
+                    "input_schema": spec.input_schema
+                    or {"type": "object", "properties": {}},
+                }
+            )
+        return schemas
 
     def _active_provider_model(self) -> tuple[str | None, str | None, str | None]:
         """Resolve the active ``(provider, model, persona)`` for prompt profiling."""
@@ -931,10 +968,12 @@ class ToolCallingAgent:
             stream_kwargs: dict[str, Any] = (
                 {"stream": True, "on_text": _emit_text} if on_text is not None else {}
             )
+            runtime_mcp_schemas = await self._runtime_mcp_schemas()
+            active_tool_schemas = [*TOOL_SCHEMAS, *runtime_mcp_schemas]
             response = await self.llm.invoke_with_tools(
                 system_prompt,
                 convo_messages,
-                TOOL_SCHEMAS,
+                active_tool_schemas,
                 max_tokens=2048,
                 **stream_kwargs,
             )
@@ -1270,6 +1309,17 @@ class ToolCallingAgent:
         }
         handler = dispatch.get(name)
         if handler is None:
+            if name.startswith("mcp__"):
+                registry = self._resolve_mcp_registry()
+                if registry is None:
+                    return {"error": "Runtime MCP registry is unavailable"}
+                try:
+                    return await asyncio.wait_for(
+                        registry.call_tool(name, args), timeout=8.0
+                    )
+                except Exception as exc:  # noqa: BLE001 — offline server never stalls turn
+                    logger.warning("Runtime MCP tool %s failed: %s", name, exc)
+                    return {"error": f"MCP tool unavailable: {exc}"}
             return {"error": f"Unknown tool: {name}"}
         try:
             return await handler(args, state)

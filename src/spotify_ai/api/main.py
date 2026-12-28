@@ -47,6 +47,7 @@ from spotify_ai.api.spotify_routes import router as spotify_router
 from spotify_ai.api.system_routes import router as system_router
 from spotify_ai.api.taste_routes import router as taste_router
 from spotify_ai.api.ui_routes import router as ui_router
+from spotify_ai.api.learning_routes import router as learning_router
 from spotify_ai.api.visualizer_routes import router as visualizer_router
 
 from spotify_ai.db.session import async_engine
@@ -215,6 +216,33 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("AI services unavailable (%s) — chat features disabled.", exc)
         app.state.chat_services = None
 
+    # P5.2 · Runtime MCP registry shared by ChatAgent and /api/mcp CRUD.
+    try:
+        from spotify_ai.ai.mcp_client import RuntimeMCPRegistry
+        from spotify_ai.services import mcp_store
+
+        app.state.mcp_registry = RuntimeMCPRegistry.from_env()
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from spotify_ai.db.session import async_session_factory
+
+                async with async_session_factory() as mcp_session:
+                    await mcp_store.load_into_registry(
+                        mcp_session, app.state.mcp_registry
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Persisted MCP servers not loaded at startup: %s", exc)
+        cs_mcp = getattr(app.state, "chat_services", None)
+        router_mcp = getattr(cs_mcp, "router", None) if cs_mcp is not None else None
+        agent_mcp = (
+            getattr(router_mcp, "_agent", None) if router_mcp is not None else None
+        )
+        if agent_mcp is not None:
+            agent_mcp.mcp_registry = app.state.mcp_registry
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Runtime MCP registry failed to initialize (%s).", exc)
+        app.state.mcp_registry = None
+
     # Start background enrichment scheduler (disabled by default).
     try:
         from spotify_ai.services.background_scheduler import BackgroundScheduler
@@ -248,6 +276,19 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Adaptive playback poller failed to initialize (%s).", exc)
         app.state.playback_poller = None
+
+    # P3.3 · 15-minute native Liked Songs diff poller (disabled under pytest).
+    try:
+        from spotify_ai.services.liked_sync import LikedDiffPoller
+
+        app.state.liked_poller = LikedDiffPoller()
+        if not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get(
+            "LIKED_SYNC_ENABLED", "true"
+        ).lower() not in ("0", "false", "no"):
+            await app.state.liked_poller.start()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Liked diff poller failed to initialize (%s).", exc)
+        app.state.liked_poller = None
 
     # A-11: what the owner's Spotify token actually grants, read once at startup
     # from the broker (the path the deployed service uses) with a small budget.
@@ -288,6 +329,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     playback_poller = getattr(app.state, "playback_poller", None)
     if playback_poller is not None:
         await playback_poller.stop()
+    liked_poller = getattr(app.state, "liked_poller", None)
+    if liked_poller is not None:
+        await liked_poller.stop()
     learning_scheduler = getattr(app.state, "learning_scheduler", None)
     if learning_scheduler is not None:
         await learning_scheduler.stop()
@@ -530,6 +574,7 @@ def create_app() -> FastAPI:
     app.include_router(llm_router)
     app.include_router(taste_router)
     app.include_router(ui_router)
+    app.include_router(learning_router)
     app.include_router(mcp_router)
     app.include_router(visualizer_router)
 

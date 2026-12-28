@@ -209,6 +209,20 @@ def is_quota_blocked(scope: str = "read") -> float:
     return remaining if remaining > 0 else 0.0
 
 
+def quota_state() -> dict[str, Any]:
+    """Serializable split-breaker state for /settings and /system-status (P5.1)."""
+    now = time.monotonic()
+    rolling = max(0.0, _blocked_until - now)
+    quota = is_quota_blocked("read")
+    return {
+        "rolling_429_seconds": round(rolling, 1),
+        "quota_24h_seconds": round(quota, 1),
+        "quota_blocked": quota > 0,
+        "rolling_blocked": rolling > 0,
+        "calls": spotify_call_stats(),
+    }
+
+
 def mark_quota_blocked(seconds: float, scope: str = "read") -> float:
     # Trip the quota breaker for read or write scope; return bounded pause.
     global _quota_blocked_until, _write_quota_blocked_until

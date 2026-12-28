@@ -25,7 +25,9 @@
 {% set _rows = history.rows if history else none %}
 {% set _state = surface_state(_rows, db_offline) %}
 {% for play in history.rows %}
-<li class="ranked-item history-row" data-history-row data-play-id="{{ play.play_id }}">
+<li class="ranked-item history-row v6-track-row v6-history-row" data-history-row data-play-id="{{ play.play_id }}" data-track-uri="{{ play.spotify_uri or '' }}">
+  <input class="v6-track-check" type="checkbox" data-bulk-track data-uri="{{ play.spotify_uri or '' }}"
+         aria-label="Select {{ play.name }}" value="{{ play.play_id }}">
   <div class="ranked-info">
     <span class="ranked-name">{{ play.name }}</span>
     <span class="ranked-sub">{{ play.artist_name }}</span>
