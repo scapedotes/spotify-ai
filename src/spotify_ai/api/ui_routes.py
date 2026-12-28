@@ -551,8 +551,13 @@ async def memory_graph(
         for k, v in sorted(cluster_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     ]
     timeline = [{"month": k, "count": v} for k, v in sorted(timeline_counts.items())]
+    insights_count = sum(
+        v for k, v in cluster_counts.items() if k in ("insight", "behavioral_pattern")
+    )
     return {
         "total": total,
+        "total_memories": total,
+        "insights_count": insights_count,
         "returned": len(nodes),
         "nodes": nodes,
         "edges": edges,
