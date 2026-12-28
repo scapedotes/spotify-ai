@@ -171,8 +171,9 @@ flowchart TD
 
 ---
 
-### Phase 5 — Bidirectional Runtime MCP & Plugin System
+### Phase 5 — Bidirectional Runtime MCP & Plugin System (**Implemented — `feat/roadmap-v5-phase5-mcp`, 2026-12-28**)
 **Goal**: Turn SpotRecap's Chat Agent into an extensible MCP host and expose SpotRecap's music intelligence to external agents.
+**Progress Report**: See [`PROGRESS_REPORT_V5.md`](PROGRESS_REPORT_V5.md) — `RuntimeMCPRegistry` (`mcp_client.py`) with Hindsight/n8n env pre-wiring + per-server circuit breaker, and owner-authenticated SpotRecap JSON-RPC 2.0 MCP server at `POST /mcp` + `/api/mcp/servers` management API (`mcp_routes.py`, mounted in `main.py`) verified with 25 passing tests (`ruff` clean).
 
 - **P5.1 — Runtime MCP Client in Chat Agent**
   - Add an async MCP client registry alongside `src/spotify_ai/ai/agent.py` that dynamically discovers and registers tools from configured HTTP/stdio MCP servers with per-server timeouts and circuit breakers.

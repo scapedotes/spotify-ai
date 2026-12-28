@@ -42,6 +42,7 @@ from spotify_ai.api.recommend_routes import router as recommend_router
 
 
 from spotify_ai.api.spotify_routes import root_router as spotify_root_router
+from spotify_ai.api.mcp_routes import router as mcp_router
 from spotify_ai.api.spotify_routes import router as spotify_router
 from spotify_ai.api.system_routes import router as system_router
 from spotify_ai.api.taste_routes import router as taste_router
@@ -515,6 +516,7 @@ def create_app() -> FastAPI:
     app.include_router(llm_router)
     app.include_router(taste_router)
     app.include_router(ui_router)
+    app.include_router(mcp_router)
     app.include_router(visualizer_router)
 
     # ── robots.txt ───────────────────────────────────────────────────────

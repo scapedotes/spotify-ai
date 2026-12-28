@@ -86,6 +86,14 @@
 
 ---
 
+## Phase 5 — Bidirectional Runtime MCP & Plugin System (`feat/roadmap-v5-phase5-mcp`)
+- **Date**: 2026-12-28
+- **Verification**: `uv run ruff format --check && uv run ruff check` (0 errors) · **25 passed, 0 failed** across all Roadmap v5 suites (`test_roadmap_v5_phase5_mcp.py`, `test_roadmap_v5_phase4_llm.py`, `test_roadmap_v5_phase3_hindsight.py`, `test_roadmap_v5_phase2_poller.py`, `test_roadmap_v5_phase1_auth.py`, `test_roadmap_v5_mobile_fixes.py`) plus `test_app_lifespan.py`.
+- **Delivered**:
+  - **Runtime MCP Client Registry (`P5.1`)** (`src/spotify_ai/ai/mcp_client.py`): Created `RuntimeMCPRegistry` (`MCPServerConfig`, `MCPToolSpec`) with env pre-wiring for Hindsight MCP (`HINDSIGHT_MCP_URL`) and n8n MCP (`N8N_MCP_URL`), JSON-RPC 2.0 `tools/list` discovery + OpenAI function schema conversion (`mcp__<server>__<tool>`), token masking in public listings, and a per-server circuit breaker (`60s` cooldown after 2 consecutive failures).
+  - **Owner-Authenticated SpotRecap MCP Server (`P5.2`)** (`src/spotify_ai/api/mcp_routes.py`, mounted in `src/spotify_ai/api/main.py`): Added `POST /mcp` implementing JSON-RPC 2.0 `initialize`, `ping`, `tools/list`, and `tools/call` (`spotrecap_now_playing`, `spotrecap_top_analytics`, `spotrecap_recall_memory`, `spotrecap_mcp_plugins`), gated by Phase 1's `SessionAuthMiddleware` (`401` JSON), plus `/api/mcp/servers` list/upsert/test endpoints for the Settings UI.
+
+---
+
 ## Next Up on Roadmap v5
-- **Phase 5**: Bidirectional runtime MCP (client in `agent.py` + SpotRecap `/mcp` server).
-- **Phase 6**: `.github/workflows/` cleanup & automated mobile Playwright CI gate.
+- **Phase 6**: `.github/workflows/` cleanup & automated mobile Playwright CI gate (`390×844` & `375×667`).
