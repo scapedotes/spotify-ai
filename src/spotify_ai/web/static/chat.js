@@ -5984,6 +5984,150 @@
       window.visualViewport.addEventListener("scroll", schedulePageKeyboard, { passive: true });
     }
 
+    // ── Roadmap v7 P4.1 · Slide-over Thread Switcher & Continuity ────────
+    var threadsToggleBtn = role(root, "threads-toggle");
+    var threadsDrawer = role(root, "threads-drawer");
+    var threadsDrawerList = role(root, "threads-drawer-list");
+    var threadsCloseBtn = role(root, "threads-close");
+    var drawerNewThreadBtn = role(root, "drawer-new-thread");
+
+    function persistActiveThread(tid) {
+      if (!tid) return;
+      try {
+        window.localStorage.setItem("spotrecap_active_thread_id", String(tid));
+      } catch (_) {
+        /* ignore storage errors */
+      }
+    }
+
+    function renderThreadsDrawer() {
+      if (!threadsDrawerList || !urls.threads) return;
+      fetch(urls.threads, {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (body) {
+          var list = (body && (body.threads || body.items)) || [];
+          threadsDrawerList.innerHTML = "";
+          if (!list.length) {
+            var empty = document.createElement("li");
+            empty.className = "settings-hint";
+            empty.textContent = "No saved threads yet.";
+            threadsDrawerList.appendChild(empty);
+            return;
+          }
+          list.forEach(function (t) {
+            var tid = t.session_id || t.id || "";
+            if (!tid) return;
+            var li = document.createElement("li");
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className =
+              "chat-threads-item-btn" + (tid === state.threadId ? " is-active" : "");
+            btn.textContent = t.title || t.preview || ("Thread " + tid.slice(0, 8));
+            btn.addEventListener("click", function () {
+              state.threadId = tid;
+              root.setAttribute("data-chat-thread-id", tid);
+              persistActiveThread(tid);
+              if (threadsDrawer) threadsDrawer.hidden = true;
+              if (threadsToggleBtn) threadsToggleBtn.setAttribute("aria-expanded", "false");
+              hideError();
+              resetShownSuggestions();
+              hideFollowups();
+              loadThread(tid).then(function () {
+                restoreDraft();
+              });
+            });
+            li.appendChild(btn);
+            threadsDrawerList.appendChild(li);
+          });
+        })
+        .catch(function () {});
+    }
+
+    if (threadsToggleBtn && threadsDrawer) {
+      threadsToggleBtn.addEventListener("click", function () {
+        var opening = threadsDrawer.hidden;
+        threadsDrawer.hidden = !opening;
+        threadsToggleBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+        if (opening) renderThreadsDrawer();
+      });
+    }
+    if (threadsCloseBtn && threadsDrawer) {
+      threadsCloseBtn.addEventListener("click", function () {
+        threadsDrawer.hidden = true;
+        if (threadsToggleBtn) threadsToggleBtn.setAttribute("aria-expanded", "false");
+      });
+    }
+    if (drawerNewThreadBtn) {
+      drawerNewThreadBtn.addEventListener("click", function () {
+        if (threadsDrawer) threadsDrawer.hidden = true;
+        if (threadsToggleBtn) threadsToggleBtn.setAttribute("aria-expanded", "false");
+        startNewThread().then(function (thread) {
+          if (thread && thread.session_id) persistActiveThread(thread.session_id);
+        });
+      });
+    }
+
+    // ── Roadmap v7 P4.2 · Dismissible Proactive Taste Pulse Card ─────────
+    var tastePulseEl = role(root, "taste-pulse");
+    var tastePulseText = role(root, "taste-pulse-text");
+    var tastePulseDismiss = role(root, "taste-pulse-dismiss");
+    var tastePulseExplore = role(root, "taste-pulse-explore");
+    var tastePulsePlaylist = role(root, "taste-pulse-playlist");
+
+    if (tastePulseDismiss && tastePulseEl) {
+      tastePulseDismiss.addEventListener("click", function () {
+        tastePulseEl.hidden = true;
+        try {
+          window.sessionStorage.setItem("spotrecap_taste_pulse_dismissed", "1");
+        } catch (_) {
+          /* ignore */
+        }
+      });
+    }
+    if (tastePulseExplore) {
+      tastePulseExplore.addEventListener("click", function () {
+        ask("Summarize what you've learned about my recent taste and what's shifting");
+      });
+    }
+    if (tastePulsePlaylist) {
+      tastePulsePlaylist.addEventListener("click", function () {
+        ask("Build a preview-first playlist based on my recent taste pulse");
+      });
+    }
+
+    function loadTastePulse() {
+      if (!tastePulseEl || !tastePulseText) return;
+      try {
+        if (window.sessionStorage.getItem("spotrecap_taste_pulse_dismissed") === "1") {
+          return;
+        }
+      } catch (_) {
+        /* ignore */
+      }
+      fetch("/api/learning/summary?limit=2", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (data) {
+          if (!data || !data.narrative) return;
+          var latest =
+            Array.isArray(data.items) && data.items[0] && data.items[0].text
+              ? " Latest: " + data.items[0].text
+              : "";
+          tastePulseText.textContent = data.narrative + latest;
+          tastePulseEl.hidden = false;
+        })
+        .catch(function () {});
+    }
+
     // ── M3 · Android PWA Web Share Target & query pre-seeding ────────────
     function seedFromShareParams() {
       if (root.getAttribute("data-chat-surface") !== "page") return null;
@@ -6060,6 +6204,7 @@
         // still showing — the endpoint rotates, so two opens differ.  The
         // deterministic pass renders immediately, then an LLM pass upgrades it.
         loadSuggestions(false, true);
+        loadTastePulse();
         var seeded = seedFromShareParams();
         if (!seeded) restoreDraft();
         paintModelPill();

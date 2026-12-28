@@ -139,6 +139,22 @@
 <!-- =================================================================== -->
 {% include "partials/_sound_radar.html" %}
 
+<!-- Roadmap v7 P4.2 · Daily Listening Trend on /insights -->
+<section class="dashboard-section" aria-labelledby="insights-daily-trend-heading" data-testid="insights-daily-trend">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title" id="insights-daily-trend-heading">Daily Listening Trend</h2>
+      {{ ask_chat_link("Analyze my daily listening trend over " ~ period_label, label="Ask Chat", context_kind="insights", context_label="Daily Trend") }}
+    </div>
+    <div class="card-body"
+         hx-get="/dashboard/daily-trend?period={{ period }}&amp;days={{ period_days }}"
+         hx-trigger="load"
+         hx-swap="innerHTML">
+      <p class="ui-text-muted">Loading daily listening trend…</p>
+    </div>
+  </div>
+</section>
+
 <!-- =================================================================== -->
 <!-- Monthly Trend — SVG bar chart                                       -->
 <!-- =================================================================== -->

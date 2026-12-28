@@ -10,7 +10,9 @@
   const ROUTES = [
     { label: "Chat", hint: "/", href: "/", icon: "◌" },
     { label: "Dashboard", hint: "/dashboard", href: "/dashboard", icon: "▦" },
-    { label: "Playlists", hint: "/library", href: "/library", icon: "▤" },
+    { label: "Playlists Studio", hint: "/playlists", href: "/playlists", icon: "▤" },
+    { label: "Library", hint: "/library", href: "/library", icon: "▤" },
+    { label: "Liked Songs", hint: "/library/liked", href: "/library/liked", icon: "♥" },
     { label: "Insights", hint: "/insights", href: "/insights", icon: "▥" },
     { label: "Explore", hint: "/explore", href: "/explore", icon: "◎" },
     { label: "Visualizer", hint: "/visualizer", href: "/visualizer", icon: "≋" },
@@ -21,7 +23,7 @@
     { label: "Quiz", hint: "/quiz", href: "/quiz", icon: "?" },
     { label: "Memory", hint: "/memory", href: "/memory", icon: "◉" },
     { label: "Blend", hint: "/compatibility", href: "/compatibility", icon: "◍" },
-    { label: "Status", hint: "/system-status", href: "/system-status", icon: "◈" },
+    { label: "System Status", hint: "/system-status", href: "/system-status", icon: "◈" },
     { label: "Digest", hint: "/digest", href: "/digest", icon: "▧" },
     { label: "Jobs", hint: "/jobs", href: "/jobs", icon: "▩" },
     { label: "Settings", hint: "/settings", href: "/settings", icon: "⚙" },
@@ -50,6 +52,7 @@
       label: "Toggle sidebar",
       hint: "Collapse / expand navigation",
       icon: "⇤",
+      available: () => !!document.getElementById("sidebar-collapse"),
       run: () => {
         const btn = document.getElementById("sidebar-collapse");
         if (btn) btn.click();
@@ -96,7 +99,9 @@
       (r) => !term || normalize(r.label).includes(term) || normalize(r.hint).includes(term),
     ).slice(0, term ? 6 : 8);
     const commandHits = COMMANDS.filter(
-      (c) => !term || normalize(c.label).includes(term) || normalize(c.hint).includes(term),
+      (c) =>
+        (!c.available || c.available()) &&
+        (!term || normalize(c.label).includes(term) || normalize(c.hint).includes(term)),
     );
     const external = term ? searchResults : [];
 
@@ -180,25 +185,28 @@
     }
     if (searchController) searchController.abort();
     searchController = new AbortController();
-    fetch("/api/search?q=" + encodeURIComponent(term) + "&limit=6", {
+    fetch("/api/search?q=" + encodeURIComponent(term) + "&limit=8", {
       signal: searchController.signal,
+      credentials: "same-origin",
       headers: { Accept: "application/json" },
     })
       .then((res) => (res.ok ? res.json() : []))
       .then((hits) => {
         if (normalize(input.value) !== term) return;
-        searchResults = (Array.isArray(hits) ? hits : []).map((hit) => {
+        const rows = Array.isArray(hits) ? hits : (hits && hits.results) || [];
+        searchResults = rows.map((hit) => {
           const kind = hit.kind || "track";
           let href = null;
           if (kind === "artist" && hit.id) href = "/artist/" + hit.id;
           else if (kind === "track" && hit.id) href = "/track/" + hit.id;
+          else if (kind === "playlist" && hit.id) href = "/playlist/" + hit.id;
           const spotifyHref = hit.spotify_id
             ? "https://open.spotify.com/" + kind + "/" + hit.spotify_id
             : "https://open.spotify.com/search/" + encodeURIComponent(hit.name || "");
           return {
             label: hit.name || "",
             hint: hit.subtitle || hit.artist_name || kind,
-            icon: kind === "artist" ? "☺" : "♪",
+            icon: kind === "artist" ? "☺" : kind === "playlist" ? "▤" : "♪",
             kind,
             href: href,
             spotifyHref: href ? null : spotifyHref,

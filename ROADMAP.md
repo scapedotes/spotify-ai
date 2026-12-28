@@ -78,7 +78,7 @@ flowchart TD
 
 ## 4. Phased Delivery Plan (P0 → P4)
 
-### Phase 0 — Full-Screen Mobile Chat & P0 Live Defect Stabilization (**Next — Priority #1**)
+### Phase 0 — Full-Screen Mobile Chat & P0 Live Defect Stabilization (**Implemented — PR #33, `5260567`**)
 **Goal**: Fix the mobile chat dead-space bug so Chat takes almost the entire screen, resolve the `/playlists` freeze, repair 30-day KPI & `/history` data contradictions, unstick Desktop `/settings` & Memory panels, and fix Ask Chat handoff + mini-player crowding.
 
 - **Targets**: `src/spotify_ai/web/static/css/chat.css`, `src/spotify_ai/web/static/css/chat-v6.css`, `src/spotify_ai/web/static/css/player.css`, `src/spotify_ai/web/static/css/v6.css`, `src/spotify_ai/web/static/css/studio.css`, `src/spotify_ai/web/templates/chat.html`, `src/spotify_ai/web/templates/partials/_mini_player.html`, `src/spotify_ai/web/templates/partials/_chat_sheet.html`, `src/spotify_ai/web/templates/playlist_hub.html`, `src/spotify_ai/web/templates/studio.html`, `src/spotify_ai/web/templates/settings.html`, `src/spotify_ai/web/templates/discover.html`, `src/spotify_ai/web/templates/partials/_history_rows.html`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/chat-page.js`, `src/spotify_ai/web/static/js/chat-sheet.js`, `src/spotify_ai/web/static/js/player.js`, `src/spotify_ai/web/static/js/settings.js`, `src/spotify_ai/web/static/js/hindsight-graph.js`, `src/spotify_ai/web/pages.py`, `src/spotify_ai/db/queries.py`, `src/spotify_ai/analytics/service.py`.
@@ -92,7 +92,7 @@ flowchart TD
 
 ---
 
-### Phase 1 — Automated Natural-Language Spotify DJ & Universal In-Chat Track/Playlist Actions
+### Phase 1 — Automated Natural-Language Spotify DJ & Universal In-Chat Track/Playlist Actions (**Implemented — PR #34, `4d1969f`**)
 **Goal**: Turn Chat into a seamless, zero-friction Spotify remote and curator where natural language plays music, wakes devices, and builds/edits playlists safely.
 
 - **Targets**: `src/spotify_ai/ai/agent.py`, `src/spotify_ai/ai/router.py`, `src/spotify_ai/ai/handlers/`, `src/spotify_ai/api/player_api.py`, `src/spotify_ai/services/playback.py`, `src/spotify_ai/services/prompt_playlist.py`, `src/spotify_ai/services/playlist_creation.py`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/chat-playlist-card.js`, `src/spotify_ai/web/static/js/player.js`.
@@ -104,7 +104,7 @@ flowchart TD
 
 ---
 
-### Phase 2 — Fast-Path Latency Engine & Slow DB Query Elimination
+### Phase 2 — Fast-Path Latency Engine & Slow DB Query Elimination (**Implemented — PR #35, `d9508eb`**)
 **Goal**: Drop simple chat turns from `28–34s` (`6k–13.7k` input tokens) down to **`< 2s` first token / `< 5s` total** and eliminate the `145+` slow DB queries (`> 200ms`, peak `2.29s`).
 
 - **Targets**: `src/spotify_ai/ai/intent_classifier.py`, `src/spotify_ai/ai/router.py`, `src/spotify_ai/ai/agent.py`, `src/spotify_ai/ai/client.py`, `src/spotify_ai/db/queries.py`, `migrations/027_roadmap_v7_perf_and_memory.sql`.
@@ -116,7 +116,7 @@ flowchart TD
 
 ---
 
-### Phase 3 — Living Companion Memory, Offline-Resilient Hindsight & Auto-Collapsing Dynamic Suggestions
+### Phase 3 — Living Companion Memory, Offline-Resilient Hindsight & Auto-Collapsing Dynamic Suggestions (**Implemented — PR #36, `fab2aa7`**)
 **Goal**: Make SpotRecap noticeably learn from every play, skip, like, feedback tap, and chat turn—even when the external Hindsight VPS is temporarily unreachable.
 
 - **Targets**: `src/spotify_ai/ai/memory/write_back.py`, `src/spotify_ai/ai/memory/lifecycle.py`, `src/spotify_ai/services/learning_service.py`, `src/spotify_ai/services/prompt_feedback.py`, `src/spotify_ai/ai/routes.py`, `src/spotify_ai/api/ui_routes.py`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/hindsight-graph.js`, `src/spotify_ai/web/static/css/chat-v6.css`.
@@ -128,7 +128,7 @@ flowchart TD
 
 ---
 
-### Phase 4 — Unified Multi-Thread Continuity, Proactive Taste Pulse & Command Palette Search
+### Phase 4 — Unified Multi-Thread Continuity, Proactive Taste Pulse & Command Palette Search (**Implemented — Phase 4 PR**)
 **Goal**: Unify Chat threads across every page, make Insights proactive and actionable, fix Command Palette entity search, and lock in real browser CI quality gates.
 
 - **Targets**: `src/spotify_ai/api/ui_routes.py`, `src/spotify_ai/web/pages.py`, `src/spotify_ai/web/templates/chat.html`, `src/spotify_ai/web/templates/insights.html`, `src/spotify_ai/web/templates/system_status.html`, `src/spotify_ai/web/static/js/command-palette.js`, `src/spotify_ai/web/static/js/chat-sheet.js`, `src/spotify_ai/web/static/chat.js`, `tests/e2e/test_roadmap_v7_mobile_desktop.py`, `.github/workflows/playwright-qa.yml`.

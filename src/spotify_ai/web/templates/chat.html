@@ -67,6 +67,7 @@
   <div class="chat-railbar" data-chat-role="railbar">
     <div class="chat-railbar-row">
       <a class="chat-home-link" href="/dashboard" aria-label="Back to dashboard" title="Back to dashboard">←</a>
+      <button type="button" class="chat-tool-btn chat-threads-btn" id="chat-threads-toggle" data-chat-role="threads-toggle" aria-label="Chat threads" aria-expanded="false" aria-controls="chat-threads-drawer" title="Switch or start a chat thread">☰</button>
       <div class="chat-tabs" role="group" aria-label="Chat views">
         <button type="button" class="chat-tab is-active" data-chat-role="tab-chat" aria-pressed="true">Chat</button>
         <button type="button" class="chat-tab" data-chat-role="tab-memory" aria-pressed="false">Memory</button>
@@ -186,10 +187,32 @@
 
   <!-- Chat messages -->
   <div class="chat-messages" id="chat-messages" data-chat-role="messages" role="log" aria-label="Chat messages" aria-live="polite">
+    <aside class="chat-threads-drawer" id="chat-threads-drawer" data-chat-role="threads-drawer" aria-label="Chat threads" hidden>
+      <div class="chat-threads-drawer-head">
+        <strong>Threads</strong>
+        <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="drawer-new-thread">+ New</button>
+        <button type="button" class="chat-threads-close" data-chat-role="threads-close" aria-label="Close threads">&times;</button>
+      </div>
+      <ul class="chat-threads-list" data-chat-role="threads-drawer-list">
+        <li class="settings-hint">Loading threads…</li>
+      </ul>
+    </aside>
+
     <div class="chat-welcome">
       <div class="chat-welcome-mark" aria-hidden="true">♪</div>
       <h2 class="chat-welcome-title">Ask about your music</h2>
       <p class="chat-welcome-copy">Your listening history, answered in plain language — with the numbers behind it.</p>
+      <section class="chat-taste-pulse" id="chat-taste-pulse" data-testid="taste-pulse" data-chat-role="taste-pulse" hidden>
+        <div class="chat-taste-pulse-head">
+          <span class="chat-taste-pulse-kicker">&#10022; Taste Pulse</span>
+          <button type="button" class="chat-taste-pulse-dismiss" data-chat-role="taste-pulse-dismiss" aria-label="Dismiss Taste Pulse">&times;</button>
+        </div>
+        <p class="chat-taste-pulse-text" data-chat-role="taste-pulse-text"></p>
+        <div class="chat-taste-pulse-actions">
+          <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="taste-pulse-explore">Explore in Chat</button>
+          <button type="button" class="ui-btn ui-btn-ghost" data-chat-role="taste-pulse-playlist">Build Playlist</button>
+        </div>
+      </section>
       {#
         L2 · the starters are *derived*, not typed here: ``chat.js`` replaces
         this server-rendered set with ``GET /api/chat/suggestions`` on load, and
