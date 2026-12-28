@@ -2,8 +2,6 @@
 name: "AW: DeepSeek v4.1 PR Review"
 description: "GitHub Agentic Workflow (Copilot BYOK -> OpenCode Go DeepSeek v4.1 Flash) using code-reviewer custom agent."
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr_number:

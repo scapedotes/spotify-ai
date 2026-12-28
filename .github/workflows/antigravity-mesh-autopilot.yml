@@ -185,12 +185,17 @@ jobs:
         id: run_mesh
         run: |
           set -euo pipefail
+          set +e
           uv run python scripts/agy_mesh_runner.py \
             --agent "${{ steps.resolve.outputs.agent }}" \
             --mode "${{ steps.resolve.outputs.mode }}" \
             --objective "${{ steps.resolve.outputs.objective }}" \
             --json > /tmp/mesh_result.json
+          MESH_RC=$?
+          set -e
           cat /tmp/mesh_result.json >> "$GITHUB_STEP_SUMMARY" || true
+          cat /tmp/mesh_result.json || true
+          exit $MESH_RC
 
       - name: Verify PRISM gates and open PR when code changed
         if: steps.resolve.outputs.open_pr == 'true'
