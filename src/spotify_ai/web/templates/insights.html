@@ -150,7 +150,7 @@
       {{ ask_chat_link("Analyze my daily listening trend over " ~ period_label, label="Ask Chat", context_kind="insights", context_label="Daily Trend") }}
     </div>
     <div class="card-body"
-         hx-get="/dashboard/daily-trend?period={{ period }}&amp;days={{ period_days }}"
+         hx-get="/dashboard/daily-trend?period={{ period|default(30) }}&amp;days={{ period|default(30) }}"
          hx-trigger="load"
          hx-swap="innerHTML">
       <p class="ui-text-muted">Loading daily listening trend…</p>

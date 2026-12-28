@@ -153,3 +153,26 @@
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   }
 }
+
+/* Fix /explore narrow left-rail period pill clipping */
+.explore-filters .period-selector,
+.explore-filters .period-pills {
+  display: flex;
+  flex-wrap: wrap !important;
+  gap: 6px;
+  max-width: 100%;
+}
+.explore-filters .period-selector a,
+.explore-filters .period-selector button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Keep floating scroll-top button clear of Recent Pulse row actions */
+.recent-pulse-section {
+  padding-bottom: 12px;
+}
+.scroll-top-btn {
+  right: 14px !important;
+  bottom: calc(var(--tabbar-height, 64px) + 56px) !important;
+}

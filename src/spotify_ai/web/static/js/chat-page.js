@@ -683,10 +683,27 @@
       } catch (_) {
         /* ignore */
       }
-      memHeaderToggle.addEventListener("click", function () {
-        setMemHeaderMinimized(!memHeaderBar.classList.contains("is-minimized"));
-      });
     }
+
+    document.addEventListener("click", function (ev) {
+      var toggleHit =
+        ev.target && ev.target.closest ? ev.target.closest("[data-mem-header-toggle]") : null;
+      if (toggleHit && memHeaderBar) {
+        ev.preventDefault();
+        setMemHeaderMinimized(!memHeaderBar.classList.contains("is-minimized"));
+        return;
+      }
+      var threadToggle =
+        ev.target && ev.target.closest ? ev.target.closest("#chat-threads-toggle") : null;
+      if (threadToggle) {
+        var drawer = document.getElementById("chat-threads-drawer");
+        if (drawer && !threadToggle.dataset.v7DrawerHandled) {
+          var opening = drawer.hidden;
+          drawer.hidden = !opening;
+          threadToggle.setAttribute("aria-expanded", opening ? "true" : "false");
+        }
+      }
+    });
 
     var subtabs = memPanel.querySelectorAll("[data-hindsight-tab]");
     var panes = memPanel.querySelectorAll("[data-hindsight-pane]");

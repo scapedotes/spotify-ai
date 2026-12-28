@@ -4212,7 +4212,44 @@
       }
     }
 
-    function loadSuggestions(useLlm, allowUpgrade) {
+    function getLiveConversationContext() {
+      if (!messagesEl) return { lastUser: "", lastAssistant: "", turns: 0 };
+      var userMsgs = messagesEl.querySelectorAll(".chat-msg-user");
+      var assistantMsgs = messagesEl.querySelectorAll(".chat-msg-assistant");
+      var lastUserNode = userMsgs.length ? userMsgs[userMsgs.length - 1] : null;
+      var lastAssistantNode = assistantMsgs.length
+        ? assistantMsgs[assistantMsgs.length - 1]
+        : null;
+      var extractText = function (node, maxLen) {
+        if (!node) return "";
+        var body =
+          node.querySelector(".chat-msg-body, .chat-prose, .message-content") || node;
+        return String(body.textContent || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, maxLen);
+      };
+      return {
+        lastUser: extractText(lastUserNode, 400),
+        lastAssistant: extractText(lastAssistantNode, 900),
+        turns: Math.max(userMsgs.length, assistantMsgs.length),
+      };
+    }
+
+    function appendLiveConversationParams(params, forceRefresh) {
+      var ctx = getLiveConversationContext();
+      if (ctx.lastUser) params.push("last_user=" + encodeURIComponent(ctx.lastUser));
+      if (ctx.lastAssistant) {
+        params.push("last_assistant=" + encodeURIComponent(ctx.lastAssistant));
+      }
+      if (ctx.turns > 0) params.push("turn_count=" + String(ctx.turns));
+      if (state.suggestionNonce > 0) {
+        params.push("nonce=" + String(state.suggestionNonce));
+      }
+      if (forceRefresh) params.push("refresh=1");
+    }
+
+    function loadSuggestions(useLlm, allowUpgrade, forceRefresh) {
       if (!suggestionsEl) return Promise.resolve(null);
       // The chips belong to the welcome; a transcript with turns has no place
       // to put them.  Each activation re-asks so two opens differ (the server
@@ -4233,6 +4270,7 @@
         "session_id=" + encodeURIComponent(state.threadId || ""),
       ];
       appendLivePlayerParams(params);
+      appendLiveConversationParams(params, !!forceRefresh);
       appendExcludeParam(params);
       if (useLlm) params.push("llm=1");
       var url =
@@ -4241,6 +4279,7 @@
         params.join("&");
       var request = fetch(url, {
         headers: { Accept: "application/json" },
+        credentials: "same-origin",
         cache: "no-store",
       })
         .then(function (response) {
@@ -4354,12 +4393,79 @@
       state.lastFollowups = chosen.map(function (chip) {
         return chip.query;
       });
+      renderInlineFollowups(chosen);
       rememberShownQueries(chosen);
       paintDynamicPlaceholder(chosen);
       return payload;
     }
 
-    function loadFollowups(force, useLlm) {
+    /** Mount 3-4 contextual next-step chips right beneath the latest assistant reply. */
+    function renderInlineFollowups(chosen) {
+      if (!messagesEl) return;
+      Array.prototype.forEach.call(
+        messagesEl.querySelectorAll("[data-inline-followups]"),
+        function (old) {
+          if (old.parentNode) old.parentNode.removeChild(old);
+        }
+      );
+      if (!Array.isArray(chosen) || !chosen.length) return;
+      var assistants = messagesEl.querySelectorAll(".chat-msg-assistant");
+      if (!assistants.length) return;
+      var latest = assistants[assistants.length - 1];
+      var wrap = document.createElement("div");
+      wrap.className = "chat-inline-followups";
+      wrap.setAttribute("data-inline-followups", "true");
+      wrap.setAttribute("role", "group");
+      wrap.setAttribute("aria-label", "Suggested next prompts");
+
+      var lbl = document.createElement("span");
+      lbl.className = "chat-inline-followups-label";
+      lbl.textContent = "Next ✦";
+      wrap.appendChild(lbl);
+
+      chosen.slice(0, 4).forEach(function (chip) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chat-inline-followup-chip";
+        btn.setAttribute("data-query", chip.query);
+        btn.setAttribute("data-kind", chip.kind || "followup");
+        if (chip.why) btn.title = chip.why;
+        btn.textContent = chip.label || chip.query;
+        btn.addEventListener("click", function () {
+          if (typeof sendMessage === "function") {
+            sendMessage(chip.query);
+          } else if (input) {
+            input.value = chip.query;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            if (form) form.requestSubmit();
+          }
+        });
+        wrap.appendChild(btn);
+      });
+
+      var refreshBtn = document.createElement("button");
+      refreshBtn.type = "button";
+      refreshBtn.className = "chat-inline-followup-refresh";
+      refreshBtn.title = "Load fresh suggestions";
+      refreshBtn.setAttribute("aria-label", "Reload suggestions");
+      refreshBtn.textContent = "↻";
+      refreshBtn.addEventListener("click", function () {
+        state.suggestionNonce = (state.suggestionNonce || 0) + 1;
+        refreshBtn.disabled = true;
+        loadFollowups(true, false, true)
+          .then(function () {
+            return loadFollowups(true, true, true);
+          })
+          .finally(function () {
+            refreshBtn.disabled = false;
+          });
+      });
+      wrap.appendChild(refreshBtn);
+
+      latest.appendChild(wrap);
+    }
+
+    function loadFollowups(force, useLlm, forceRefresh) {
       if (!followupsEl || !followupChips) return Promise.resolve(null);
       if (!force && !messagesEl.querySelector(".chat-msg")) {
         followupsEl.hidden = true;
@@ -4370,7 +4476,11 @@
       // LLM pass wins if both are queued.
       if (state.followupLoading) {
         if (!state.followupPending || useLlm) {
-          state.followupPending = { force: force, useLlm: !!useLlm };
+          state.followupPending = {
+            force: force,
+            useLlm: !!useLlm,
+            forceRefresh: !!forceRefresh,
+          };
         }
         return Promise.resolve(null);
       }
@@ -4395,24 +4505,8 @@
           "context_reference=" + encodeURIComponent(state.context.reference || "")
         );
       }
-      if (window.Store && typeof window.Store.get === "function") {
-        try {
-          var livePlayer = window.Store.get("player");
-          if (livePlayer && typeof livePlayer === "object") {
-            if (livePlayer.track && livePlayer.track.name) {
-              params.push("active_track=" + encodeURIComponent(livePlayer.track.name));
-              if (livePlayer.track.artists) {
-                params.push("active_artist=" + encodeURIComponent(livePlayer.track.artists));
-              }
-            }
-            if (livePlayer.device && livePlayer.device.name) {
-              params.push("active_device=" + encodeURIComponent(livePlayer.device.name));
-            }
-          }
-        } catch (_) {
-          /* ignore storage read error */
-        }
-      }
+      appendLivePlayerParams(params);
+      appendLiveConversationParams(params, !!forceRefresh);
       appendExcludeParam(params);
       if (useLlm) params.push("llm=1");
       var url =
@@ -4428,7 +4522,11 @@
         followupsEl.removeAttribute("data-followups-loading");
         return true;
       };
-      return fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
+      return fetch(url, {
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+      })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
           return response.json();
@@ -4449,7 +4547,11 @@
             var pending = state.followupPending;
             state.followupPending = null;
             if (pending) {
-              return loadFollowups(pending.force, pending.useLlm).then(function () {
+              return loadFollowups(
+                pending.force,
+                pending.useLlm,
+                pending.forceRefresh
+              ).then(function () {
                 return result;
               });
             }
@@ -5427,6 +5529,7 @@
     if (suggestionsRefresh) {
       suggestionsRefresh.addEventListener("click", function () {
         if (!suggestionsEl) return;
+        state.suggestionNonce = (state.suggestionNonce || 0) + 1;
         if (messagesEl.querySelector(".chat-welcome")) {
           suggestionsRefresh.disabled = true;
           var chipSignature = function () {
@@ -5443,26 +5546,27 @@
               : Promise.resolve(null);
           inFlight
             .then(function () {
-              return loadSuggestions(false, false);
+              return loadSuggestions(false, false, true);
             })
             .then(function () {
-              // A deterministic rotation usually changes the set immediately.
-              // If the pool happens to land on the same chips, ask the LLM
-              // rail for a fresh grounded set instead of leaving the button
-              // looking dead.
-              if (chipSignature() === before) return loadSuggestions(true, false);
-              return null;
+              if (chipSignature() === before) return loadSuggestions(true, false, true);
+              return loadSuggestions(true, false, false);
             })
             .then(function () {
               suggestionsRefresh.disabled = false;
             });
+        } else {
+          loadFollowups(true, false, true).then(function () {
+            return loadFollowups(true, true, true);
+          });
         }
       });
     }
     if (followupsRefresh) {
       followupsRefresh.addEventListener("click", function () {
-        loadFollowups(true, false).then(function () {
-          return loadFollowups(true, true);
+        state.suggestionNonce = (state.suggestionNonce || 0) + 1;
+        loadFollowups(true, false, true).then(function () {
+          return loadFollowups(true, true, true);
         });
       });
     }
@@ -6039,6 +6143,9 @@
               hideFollowups();
               loadThread(tid).then(function () {
                 restoreDraft();
+                if (messagesEl.querySelector(".chat-msg")) {
+                  loadFollowups(true, false, false);
+                }
               });
             });
             li.appendChild(btn);
@@ -6049,6 +6156,7 @@
     }
 
     if (threadsToggleBtn && threadsDrawer) {
+      threadsToggleBtn.dataset.v7DrawerHandled = "1";
       threadsToggleBtn.addEventListener("click", function () {
         var opening = threadsDrawer.hidden;
         threadsDrawer.hidden = !opening;

@@ -2023,6 +2023,246 @@ def build_insights(facts: SuggestionFacts) -> list[dict[str, Any]]:
     return insights[:4]
 
 
+_ENTITY_BOLD_RE = re.compile(r"\*\*([^*\n]{2,48})\*\*")
+_ENTITY_QUOTE_RE = re.compile(r'["“]([^"\n”]{2,48})["”]')
+_ENTITY_STOPWORDS = frozenset(
+    {
+        "summary",
+        "tracks",
+        "artists",
+        "playlist",
+        "playlists",
+        "note",
+        "tip",
+        "result",
+        "results",
+        "total",
+        "plays",
+        "hours",
+        "genres",
+        "memory",
+        "hindsight",
+        "spotify",
+        "recommendations",
+        "next",
+        "why",
+    }
+)
+
+
+def _extract_conversation_entities(text_val: str, limit: int = 4) -> list[str]:
+    """Extract likely artist/track/playlist entities from recent chat text."""
+    raw = (text_val or "").strip()
+    if not raw:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for pattern in (_ENTITY_QUOTE_RE, _ENTITY_BOLD_RE):
+        for match in pattern.findall(raw):
+            cleaned = _clean_name(match).strip(" :.-,;")
+            low = cleaned.casefold()
+            if (
+                len(cleaned) < 2
+                or len(cleaned) > 46
+                or low in _ENTITY_STOPWORDS
+                or low in seen
+                or cleaned.isdigit()
+            ):
+                continue
+            seen.add(low)
+            found.append(cleaned)
+            if len(found) >= limit:
+                return found
+    return found
+
+
+def _build_conversational_and_hindsight_chips(
+    facts: SuggestionFacts,
+    *,
+    nonce: int = 0,
+) -> list[dict[str, Any]]:
+    """Synthesize dynamic suggestions from live chat turns, Hindsight memories & recent trends."""
+    chips: list[dict[str, Any]] = []
+
+    last_assistant = next(
+        (
+            str(m.get("content") or "").strip()
+            for m in reversed(facts.recent_messages or [])
+            if isinstance(m, dict)
+            and str(m.get("role") or "") == "assistant"
+            and str(m.get("content") or "").strip()
+        ),
+        "",
+    )
+    last_user = _clean_name(facts.last_message)
+    entities = _extract_conversation_entities(
+        last_assistant
+    ) or _extract_conversation_entities(last_user)
+
+    # 1. Live conversation follow-ups tied directly to what was just discussed
+    if entities:
+        primary = entities[0]
+        chips.extend(
+            [
+                {
+                    "label": f"Playlist around {primary}"[:44],
+                    "query": f'Build a 15-track Spotify playlist inspired by "{primary}" and my Hindsight taste',
+                    "kind": "chat_followup",
+                    "why": f"continues this thread from {primary}",
+                },
+                {
+                    "label": f"Play a mix like {primary}"[:44],
+                    "query": f'Play an instant mood mix inspired by "{primary}"',
+                    "kind": "chat_followup",
+                    "why": "one-tap Instant DJ from this conversation",
+                },
+                {
+                    "label": f"Deeper cuts like {primary}"[:44],
+                    "query": f'Find 8 overlooked deep cuts similar to "{primary}" I rarely play',
+                    "kind": "chat_followup",
+                    "why": "goes deeper into what we just discussed",
+                },
+                {
+                    "label": f"Memory on {primary}"[:44],
+                    "query": f'What do my Hindsight memories and listening history say about "{primary}"?',
+                    "kind": "hindsight",
+                    "why": "connects this chat to your Hindsight memory",
+                },
+            ]
+        )
+        if len(entities) >= 2:
+            second = entities[1]
+            chips.append(
+                {
+                    "label": f"Blend {primary} & {second}"[:44],
+                    "query": f'Create a transition mix bridging "{primary}" and "{second}"',
+                    "kind": "chat_followup",
+                    "why": "blends two picks from this conversation",
+                }
+            )
+    elif last_user or last_assistant:
+        chips.extend(
+            [
+                {
+                    "label": "Turn this into a playlist",
+                    "query": "Turn what we just discussed into a 15-track Spotify playlist",
+                    "kind": "chat_followup",
+                    "why": "acts directly on this conversation",
+                },
+                {
+                    "label": "Go deeper & surprise me",
+                    "query": "Go deeper on this topic with 6 surprising tracks from my taste profile",
+                    "kind": "chat_followup",
+                    "why": "expands the current thread with fresh cuts",
+                },
+                {
+                    "label": "Connect to my recent week",
+                    "query": "How does what we just talked about connect to what I played this week?",
+                    "kind": "recent_trend",
+                    "why": "ties this thread to your live weekly pulse",
+                },
+            ]
+        )
+
+    # 2. Hindsight memory continuity chips (specific snippets, not generic)
+    for mem in (facts.memories or [])[:4]:
+        if not isinstance(mem, dict):
+            continue
+        m_text = _clean_name(mem.get("text"))
+        if len(m_text) < 12:
+            continue
+        short = m_text[:34].rstrip(" ,.;:-")
+        chips.append(
+            {
+                "label": f"✦ {short}…"[:44] if len(m_text) > 34 else f"✦ {short}"[:44],
+                "query": f'Using my Hindsight memory ("{m_text[:110]}"), recommend 6 fresh tracks right now',
+                "kind": "hindsight",
+                "why": "personalized from your Hindsight memory",
+            }
+        )
+
+    # 3. Rotating recent-trend & multi-horizon knowledge angles
+    top_a = [
+        _clean_name(r.get("name"))
+        for r in (facts.top_artists or [])[:5]
+        if _clean_name(r.get("name"))
+    ]
+    top_t = [
+        (_clean_name(r.get("name")), _clean_name(r.get("artist")))
+        for r in (facts.top_tracks or [])[:5]
+        if _clean_name(r.get("name"))
+    ]
+    trend_angles: list[dict[str, Any]] = [
+        {
+            "label": "This week's rising trend",
+            "query": "What artists or vibes have been trending up in my listening this week vs last month?",
+            "kind": "recent_trend",
+            "why": "spot shifts in your recent listening",
+        },
+        {
+            "label": "Turn my week into a playlist",
+            "query": "Build a 15-track playlist expanding on the songs I played most this week",
+            "kind": "recent_trend",
+            "why": "recent listening → instant playlist",
+        },
+        {
+            "label": "This month vs last year",
+            "query": "Compare my music taste this month against the same time last year",
+            "kind": "knowledge",
+            "why": "multi-year taste evolution insight",
+        },
+        {
+            "label": "Late-night Hindsight DJ",
+            "query": "Play a late-night mood mix tuned to my Hindsight memories and recent saves",
+            "kind": "hindsight",
+            "why": "instant playback tuned to your memory",
+        },
+        {
+            "label": "Hidden gems I forgot",
+            "query": "Surface 8 tracks I loved in previous years that I haven't played in 6 months",
+            "kind": "knowledge",
+            "why": "rediscovery from your full history",
+        },
+        {
+            "label": "What have you learned lately?",
+            "query": "Summarize the most interesting things Hindsight has learned about my music taste lately",
+            "kind": "hindsight",
+            "why": "inspect your evolving taste model",
+        },
+    ]
+    if top_a:
+        artist_pick = top_a[nonce % len(top_a)]
+        trend_angles.insert(
+            0,
+            {
+                "label": f"Fresh picks beyond {artist_pick}"[:44],
+                "query": f"I've been playing {artist_pick} lately — recommend 8 fresh artists with a similar energy",
+                "kind": "recent_trend",
+                "why": f"expands on your recent {artist_pick} streak",
+            },
+        )
+    if top_t:
+        t_name, t_art = top_t[nonce % len(top_t)]
+        by = f" by {t_art}" if t_art else ""
+        trend_angles.insert(
+            1,
+            {
+                "label": f"Deep cuts like {t_name}"[:44],
+                "query": f'Find 8 tracks with the same sonic texture as "{t_name}"{by}',
+                "kind": "recent_trend",
+                "why": "sonic expansion from your top recent track",
+            },
+        )
+
+    # Rotate trend_angles deterministically by nonce so Reload always surfaces new angles
+    if nonce > 0 and len(trend_angles) > 1:
+        shift = (nonce * 2) % len(trend_angles)
+        trend_angles = trend_angles[shift:] + trend_angles[:shift]
+
+    chips.extend(trend_angles)
+    return chips
+
+
 def build_suggestions(
     facts: SuggestionFacts,
     *,
@@ -2030,8 +2270,9 @@ def build_suggestions(
     limit: int = 4,
     offset: int = 0,
     exclude: str | Sequence[str] | None = None,
+    nonce: int = 0,
 ) -> list[dict[str, Any]]:
-    """Turn *facts* into at most *limit* chips, rotated by *offset*.
+    """Turn *facts* into at most *limit* chips, rotated by *offset* and *nonce*.
 
     Pure: no database, no clock, no randomness.  Every chip is
     ``{"label", "query", "kind", "why"}``; a chip that can act without a chat
@@ -2043,6 +2284,12 @@ def build_suggestions(
     surface = surface if surface in SUGGESTION_SURFACES else "page"
     excluded = _parse_exclude(exclude)
     pool: list[dict[str, Any]] = []
+
+    # Prioritize live conversational, Hindsight & recent-trend chips when in an
+    # active thread or when the user explicitly clicks Reload (nonce > 0).
+    living_chips = _build_conversational_and_hindsight_chips(facts, nonce=nonce)
+    if surface == "context" or facts.turn_count > 0 or facts.last_message or nonce > 0:
+        pool.extend(living_chips)
 
     # ── Live currently playing Spotify track & active device ─────────────
     now_track = _clean_name(facts.active_track_name)
@@ -3146,16 +3393,33 @@ async def chat_suggestions(
         False,
         description="Bypass and refresh the 5-minute suggestion input cache.",
     ),
+    last_user: str | None = Query(
+        None,
+        max_length=600,
+        description="Live latest user prompt in this chat thread for real-time follow-ups",
+    ),
+    last_assistant: str | None = Query(
+        None,
+        max_length=1400,
+        description="Live latest assistant reply in this chat thread for entity-grounded follow-ups",
+    ),
+    turn_count: int | None = Query(
+        None,
+        ge=0,
+        le=500,
+        description="Current conversation turn depth",
+    ),
+    nonce: int = Query(
+        0,
+        ge=0,
+        le=100000,
+        description="Monotonic reload counter incremented on Reload clicks so chips always rotate",
+    ),
 ) -> JSONResponse:
-    """The suggested prompts for a welcome screen, rotated per open.
-
-    ``Cache-Control: no-store`` is part of the contract: a chip is a statement
-    about the owner's data *now*, and a cached one would be a stale claim
-    about what they listened to.
-    """
+    """The suggested prompts for a welcome screen or active chat thread, rotated per open/reload."""
     surface = surface if surface in SUGGESTION_SURFACES else "page"
     key = _rotation_key(request, session_id)
-    offset = _next_rotation_offset(key)
+    offset = _next_rotation_offset(key) + (nonce * 2 if nonce > 0 else 0)
     excluded = _parse_exclude(exclude)
     dismissed = _DISMISSED_SUGGESTIONS.get(key)
     if dismissed:
@@ -3193,6 +3457,20 @@ async def chat_suggestions(
     else:
         try:
             facts = await load_suggestion_facts(session_id)
+            # Inject live client-supplied turn context immediately so follow-ups
+            # never lag behind DB flush or the 5-minute facts cache.
+            if last_user and last_user.strip():
+                facts.last_message = last_user.strip()[:600]
+                facts.recent_messages = list(facts.recent_messages or []) + [
+                    {"role": "user", "content": facts.last_message}
+                ]
+            if last_assistant and last_assistant.strip():
+                facts.recent_messages = list(facts.recent_messages or []) + [
+                    {"role": "assistant", "content": last_assistant.strip()[:1400]}
+                ]
+            if turn_count is not None and turn_count > facts.turn_count:
+                facts.turn_count = turn_count
+
             cs_ctx = getattr(request.app.state, "chat_services", None)
             store_ctx = (
                 getattr(cs_ctx, "memory_store", None) if cs_ctx is not None else None
@@ -3205,7 +3483,7 @@ async def chat_suggestions(
             if callable(recall_ctx):
                 try:
                     recall_query = (
-                        facts.last_message
+                        f"{facts.last_message or ''} {(last_assistant or '')[:180]}".strip()
                         or facts.active_context_label
                         or "recent music taste and listening patterns"
                     )[:300]
@@ -3213,7 +3491,7 @@ async def chat_suggestions(
                         recall_ctx(
                             session_id=session_id or "default",
                             query_text=recall_query,
-                            top_k=4,
+                            top_k=5,
                         ),
                         timeout=1.2,
                     )
@@ -3227,11 +3505,12 @@ async def chat_suggestions(
                         ).strip()
                         if h_text and h_text not in seen_h:
                             seen_h.add(h_text)
-                            facts.memories.append(
+                            facts.memories.insert(
+                                0,
                                 {
                                     "text": h_text,
                                     "type": h_row.get("memory_type") or "hindsight",
-                                }
+                                },
                             )
                 except Exception:  # noqa: BLE001
                     pass
@@ -3304,6 +3583,7 @@ async def chat_suggestions(
                 limit=limit,
                 offset=offset,
                 exclude=excluded,
+                nonce=nonce,
             )
 
     # A rotation can only repeat when the pool is smaller than it looks
@@ -3312,13 +3592,14 @@ async def chat_suggestions(
     # a row" true rather than likely.
     fingerprint = tuple(chip["query"] for chip in selected)
     if _ROTATION_LAST.get(key) == fingerprint and not degraded:
-        for bump in range(1, 6):
+        for bump in range(1, 8):
             candidate = build_suggestions(
                 facts,
                 surface=surface,
                 limit=limit,
                 offset=offset + bump,
                 exclude=excluded,
+                nonce=nonce + bump,
             )
             candidate_fp = tuple(chip["query"] for chip in candidate)
             if candidate_fp != fingerprint:

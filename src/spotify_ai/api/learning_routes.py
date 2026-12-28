@@ -102,3 +102,20 @@ async def narrative(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
             "provenance": "Local Memory (pgvector)",
             "narrative": "Learning memory is unavailable while the database cannot be read.",
         }
+
+
+@router.get("/summary", summary="Compact summary of recent learned memories for Chat")
+async def summary(
+    limit: int = 4,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        clamped = max(1, min(limit, 20))
+        return await learning_service.learning_narrative(db, limit=clamped)
+    except Exception:  # noqa: BLE001
+        return {
+            "total": 0,
+            "items": [],
+            "provenance": "Local Memory (pgvector)",
+            "narrative": "",
+        }
