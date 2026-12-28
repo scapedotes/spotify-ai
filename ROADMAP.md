@@ -1,6 +1,154 @@
-# Roadmap v6 — Mobile-First Universal Chat, Full Spotify Player, Active Hindsight & End-to-End Polish
+# Roadmap v7 — Seamless Full-Screen Mobile Chat, Automated Spotify DJ & Living Memory Companion
 
-> **Status**: Active (**2026-12-28**, baseline `master` @ `0f1c76c`, audited live on `https://spotrecap.com` across Mobile `390×844` / `375×667` Dark & Light and Desktop `1440×900`). Supersedes Roadmap v5, v4, and v3.1 (preserved as historical archive below).
+> **Status**: Active (**2026-12-28**, baseline `master` @ `50f85c3`, audited live on `https://spotrecap.com` across Mobile `390×844` / `375×667` Dark & Light and Desktop `1440×900`). Supersedes Roadmap v6, v5, v4, and v3.1 (preserved as historical archive below).
+> **Work Queue Authority**: GitHub issues, PRs, and checks remain authoritative (see tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58)).
+> **North Star**: Transform `spotrecap.com` into a **full-screen, ultra-fast, memory-induced Spotify companion** on mobile and desktop—eliminating every post-v6 live defect first, then delivering hands-free natural-language Spotify DJ & playlist creation, `<5s` fast-path chat latency, offline-resilient active learning (`pgvector` + Hindsight auto-sync), continuously adapting dynamic suggestions, and seamless cross-page thread continuity.
+
+---
+
+## 1. Post-v6 Live Audit Baseline (`https://spotrecap.com`, 2026-12-28)
+
+### Verified Live Scorecard (Mobile-First Focus + Desktop Parity)
+
+| Surface | Mobile (`390×844` / `375×667`) | Desktop (`1440×900`) | Verified Post-v6 Live Findings |
+|---|:---:|:---:|---|
+| **Chat (`/`)** | **4.5 / 10** | **6.0 / 10** | `.chat-layout` capped at `612px` (`531px` @ 375px), crushing reading area to **`285.9px` (34% of screen)** and leaving a `162–243px` blank void above the bottom nav. Header `"Clear"` overflows `+42.5px` offscreen at `390px`. Top-bar `Model` button is dead on desktop; `"OpenCode Go"` duplicated; raw `spotify:track:` URIs leak as plain text; turns take `28–34s` (`6k–13.7k` input tokens). |
+| **Spotify Player** | **5.5 / 10** | **6.0 / 10** | SSE `/api/spotify/player/stream` & Web Playback SDK (`Hermes Web Player`) work cleanly, **but** 5 transport buttons squeeze mobile track title/artist into **`52px` wide** (`"Tap to ..."`), desktop floating pill occludes controls on `/dashboard`, `/playlists`, `/library/liked`, `/settings`, and player is absent on `/`. |
+| **Playlists (`/playlists`, Studio)** | **3.5 / 10** | **4.5 / 10** | Renders all **1,139 playlists unpaginated** (`254,845px` tall, ~8,000 DOM buttons → `>10s` timeouts), many `0 tracks`/duplicates; optimistic `"Undo last edit"` fires `404` on every card; desktop filter bar stacks vertically; `/playlist/*/studio` still displays `"write-back is D-9"` and raw schema IDs (`tracks.id`, `D-11`). |
+| **Memory & Hindsight** | **5.0 / 10** | **4.0 / 10** | Hindsight unreachable in prod (`0` Learned chips, `0` Live Log entries); Mobile Vault (`432` / `125` Insights) contradicts Graph (`250` / `0` Insights) and Graph canvas (`y=23`) collides behind sticky tabs; Desktop Memory Vault/Graph/AI Lab on `/` hang on `Loading…`. |
+| **Insights & Dashboard** | **5.5 / 10** | **6.0 / 10** | **30-day KPI mismatch**: `/dashboard` & `/insights` show **`16 plays` across `239 tracks`** (only 1 day) while `Top Artists` shows `Metric: 25 plays` and `/discover` & `Taste Drift` show **`331 plays`**. `Daily Listening Trend` missing on `/insights`; `375px` heatmap cells shrink to `41.5px`; `/chat?q=...` strips `?q=` on redirect. |
+| **Library & History** | **6.0 / 10** | **6.5 / 10** | `/library/liked` (`77px` rows, bulk toolbar) improved, but checkboxes are `22×22px`. `/history` bloats to **`212px`/row** on mobile (`140px` desktop), leaks `"live_poller Smartphone"`, and duplicates recent plays across `live_poller` & `Spotify`. |
+| **Settings, Discover & Status** | **6.0 / 10** | **5.0 / 10** | Desktop `/settings` async sections (`#learning`, `#mcp`, `Runtime health`) stay stuck on `Loading…` despite `200 OK` APIs; LiteLLM `:8000` URL vs `:4000` description mismatch; duplicated Spotify Scopes table; `/discover` leaks `"Mood: avg_tempo · happy · intense"`; Command Palette entity search (`Metric`) returns 0 results; `/system-status` flags `145–146` slow DB queries (`>200ms`, peak `2289ms`). |
+| **Ask Chat Sheet & Continuity** | **5.0 / 10** | **5.5 / 10** | Mobile sheet reading log compressed to `192.5px`; `↗` full-screen handoff drops the active prompt; Desktop renders centered mobile sheet instead of right-side drawer; inline `"Ask Chat"` links navigate to `/chat?q=...` which loses `?q=`. |
+
+---
+
+## 2. Target Architecture (Full-Screen Mobile Chat + Automated DJ + Living Memory)
+
+```mermaid
+flowchart TD
+    subgraph Client["Full-Screen Mobile-First Dark PWA (390×844 / 375×667) + Desktop (1440×900)"]
+        ChatFull["Edge-to-Edge Full-Height Chat (/) ≥520px Reading Area + Slide-Over Thread Drawer"]
+        SugRail["Auto-Collapsing 36px Dynamic Suggestion Pill Strip (Zero Overlap)"]
+        Sheet["Unified Persistent 'Ask Chat' Sheet (Mobile) / Right Drawer (Desktop) + Lossless Handoff"]
+        Mini["2-Button Mobile Mini-Player (Play/Pause + Heart) + '/' Header Now Playing Pill"]
+        Studio["Paginated Playlist Studio (/playlists) + Real Write-Back + 24h Undo"]
+    end
+
+    subgraph FastAI["Fast-Path Chat & Automated Spotify DJ Engine"]
+        Router["Fast-Path Intent Router (<2s First Token for Play / Queue / Stats)"]
+        Agent["Trimmed-Context ChatAgent (<3.5k Tokens) + Parallel Tools + Runtime MCP"]
+        DJ["Instant Mood / Radio DJ + Auto-Device Wakeup (Hermes Web Player / Last Active)"]
+        Diff["Preview-First Playlist Diff Cards (Swap/Remove/Preview + Confirm + Optional Auto-Create)"]
+        Hydrate["Universal In-Chat Track Card Hydrator (Zero Raw spotify:track: URIs)"]
+    end
+
+    subgraph LivingMemory["Offline-Resilient Living Memory & Data Truth"]
+        PG["Postgres + pgvector (Single Truth Source + Indexed Fast Queries + Deduplicated Plays)"]
+        Learn["Local + Hindsight Active Learner (✦ Learned Pills + 👍/👎 Feedback + Auto-Retry Queue)"]
+        Pulse["Proactive 'Taste Pulse' Insights + Dynamic Prompt Ranker"]
+    end
+
+    ChatFull --> Router
+    Sheet <-->|"Unified Thread Sync"| ChatFull
+    Router -->|"Playback / Quick Stats"| DJ
+    Router -->|"Deep Analysis / Curation"| Agent
+    Agent --> Diff
+    Agent --> Hydrate
+    DJ --> Mini
+    DJ --> Learn
+    Diff --> Studio
+    Learn --> PG
+    PG --> Pulse
+    Pulse --> SugRail
+```
+
+---
+
+## 3. Locked Product & Architectural Decisions (Roadmap v7 Grill Session)
+
+1. **Stabilization First (Phase 0)**: Eliminate all live P0/P1 defects before building new automation layers—with **full-screen mobile Chat height (zero dead space below the composer)** as Priority #1.
+2. **Mobile Chat + Mini-Player Ergonomics**: Make `/` Chat fill the full viewport down to the bottom tab bar (`≥ 520px` reading space at `390×844`, `0px` blank void). Slim non-chat mobile mini-player to 2 primary buttons (`Play/Pause` + `Heart`, full-width legible track title/artist; tap/swipe up for Skip/Queue/Devices/Ask Chat) and surface a compact Now Playing pill inside the `/` Chat header so Chat loses zero bottom height. Reserve bottom padding on desktop so the player never occludes page controls.
+3. **Autonomous NL Spotify Playback + Safe Playlist Curation**: Auto-execute reversible playback actions immediately from natural language (Play, Queue, Skip, Mood/Radio mix, Auto-Device Wakeup/Transfer) with a live inline Now Playing/Queue card; keep 1-tap Preview → Confirm + 24h Undo for playlist creates/edits (with an optional `"Auto-create playlists"` toggle in Chat); auto-hydrate every mentioned track or `spotify:track:` URI into a compact interactive track card everywhere in Chat.
+4. **Full Latency Stack**: Fast-path intent router (`<2s` first token, `<5s` total for play/queue/quick stats), context trimming (`13.7k → <3.5k` tokens), parallel read-only tool execution, and DB indexes eliminating the 145+ slow queries.
+5. **Living Companion Memory & Auto-Collapsing Suggestions**: Rich 2×2 prompt cards on empty chat collapsing to a single sleek `~36px` horizontally scrollable pill strip (refresh pill at the end, zero overlap, auto-hiding while typing) that updates after every play, skip, like, or turn. Compact 1-tap `✦ Learned` pill (max 1/turn → inspect/Pin/Edit/Undo) + inline 👍/👎 on recommendation cards. Full local `pgvector` parity for Insights & Live Log when external Hindsight is unreachable, plus an automatic retry/sync queue.
+6. **Unified Continuity, Proactive Insights & Clean Data**: Unified persistent thread synced across `/` and Ask Chat sheet/drawer + slide-over Thread Switcher with auto-titled threads + lossless `/chat?q=` and `↗` handoff. Dismissible `"Taste Pulse"` card on `/` empty state & `/insights`, unified Daily Trend chart on `/insights`, 1-tap `"Explore in Chat"` & `"Build Playlist from this Insight"`, and live artist/track/playlist search in Command Palette (`Ctrl+K`).
+
+---
+
+## 4. Phased Delivery Plan (P0 → P4)
+
+### Phase 0 — Full-Screen Mobile Chat & P0 Live Defect Stabilization (**Next — Priority #1**)
+**Goal**: Fix the mobile chat dead-space bug so Chat takes almost the entire screen, resolve the `/playlists` freeze, repair 30-day KPI & `/history` data contradictions, unstick Desktop `/settings` & Memory panels, and fix Ask Chat handoff + mini-player crowding.
+
+- **Targets**: `src/spotify_ai/web/static/css/chat.css`, `src/spotify_ai/web/static/css/chat-v6.css`, `src/spotify_ai/web/static/css/player.css`, `src/spotify_ai/web/static/css/v6.css`, `src/spotify_ai/web/static/css/studio.css`, `src/spotify_ai/web/templates/chat.html`, `src/spotify_ai/web/templates/partials/_mini_player.html`, `src/spotify_ai/web/templates/partials/_chat_sheet.html`, `src/spotify_ai/web/templates/playlist_hub.html`, `src/spotify_ai/web/templates/studio.html`, `src/spotify_ai/web/templates/settings.html`, `src/spotify_ai/web/templates/discover.html`, `src/spotify_ai/web/templates/partials/_history_rows.html`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/chat-page.js`, `src/spotify_ai/web/static/js/chat-sheet.js`, `src/spotify_ai/web/static/js/player.js`, `src/spotify_ai/web/static/js/settings.js`, `src/spotify_ai/web/static/js/hindsight-graph.js`, `src/spotify_ai/web/pages.py`, `src/spotify_ai/db/queries.py`, `src/spotify_ai/analytics/service.py`.
+- **Deliverables**:
+  - **P0.1 — Edge-to-Edge Full-Height Mobile Chat (`0px` Dead Void)**: Fix `.main-content:has(.chat-layout)` / `.page-shell` / `.chat-layout` flex height chain so `/` fills `100dvh` cleanly down to the bottom tab bar (`≥ 520px` reading height at `390×844`, `0px` blank void). Move `"Clear"` into header `⋯` menu on mobile (`0px` overflow at `390px` & `375px`), wire top-bar `Model` button on Desktop & Mobile, fix duplicate `"OpenCode Go"` provider label (`OpenCode Zen` vs `OpenCode Go`), shrink `"Jump to latest ↓"` to a compact floating pill, and fix Memory Graph sticky-header collision.
+  - **P0.2 — Compact Mini-Player & Zero Occlusion**: Slim mobile mini-player to 2 primary buttons (`Play/Pause` + `Heart`) so track title/artist get full legible width (tap/swipe up for full drawer); add a compact Now Playing pill in `/` Chat header; reserve bottom padding on Desktop so the floating mini-player never covers interactive page elements.
+  - **P0.3 — Paginated `/playlists` Hub & Clean Studio**: Paginate `/playlists` (default 24/page) with `"Hide empty (0-track)"` toggle (default on), single-row desktop filter toolbar, hide/disable `"Undo last edit"` unless an actual 24h snapshot exists (zero `404` clicks), and remove raw internal spec notes (`D-9`, `D-11`, `tracks.id`) from `/playlist/*/studio` while wiring real write-back + Undo.
+  - **P0.4 — Data Truth & Copy Hygiene**: Fix 30-day Total Plays & Hours query so `/dashboard`, `/insights`, and `/discover` agree (`331` vs `16` bug); deduplicate `live_poller` + `Spotify` plays in `/history`, map `live_poller` to `"Live Player"`, and compact `/history` rows (`212px` → `~68px` mobile, `140px` → `~56px` desktop); replace raw `avg_tempo` in `/discover` (`taste_engine.py` / template); fix `/settings` LiteLLM `:4000` vs `:8000` copy and duplicate Scopes table; enlarge `< 44×44px` mobile touch targets.
+  - **P0.5 — Unstick Async Panels & Lossless `/chat?q=` Handoff**: Fix Desktop `/settings` (`#learning`, `#mcp`, `Runtime health`) and `/` Memory Vault/Graph/AI Lab hanging on `Loading…`; preserve `?q=` on `/chat?q=...` and carry in-progress Ask Chat sheet turns seamlessly across `↗` full-screen handoff; render Desktop Ask Chat as a proper right-side drawer instead of a centered mobile sheet.
+- **Acceptance Criteria**: `≥ 520px` Chat reading log height and `0px` blank void at `390×844`; `0px` horizontal overflow on all routes at `390×844` and `375×667`; `/playlists` loads `< 1s` with ≤ 24 cards/page and zero `404` Undo clicks; 30-day KPIs match across `/dashboard`, `/insights`, and `/discover`; Desktop `/settings` and `/` Memory tabs resolve cleanly with zero stuck `Loading…` text.
+
+---
+
+### Phase 1 — Automated Natural-Language Spotify DJ & Universal In-Chat Track/Playlist Actions
+**Goal**: Turn Chat into a seamless, zero-friction Spotify remote and curator where natural language plays music, wakes devices, and builds/edits playlists safely.
+
+- **Targets**: `src/spotify_ai/ai/agent.py`, `src/spotify_ai/ai/router.py`, `src/spotify_ai/ai/handlers/`, `src/spotify_ai/api/player_api.py`, `src/spotify_ai/services/playback.py`, `src/spotify_ai/services/prompt_playlist.py`, `src/spotify_ai/services/playlist_creation.py`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/chat-playlist-card.js`, `src/spotify_ai/web/static/js/player.js`.
+- **Deliverables**:
+  - **P1.1 — Universal In-Chat Track Card Hydrator**: Upgrade `chat.js` + `chat-playlist-card.js` to hydrate `spotify:track:` URIs and structured track mentions inside prose, lists, tables, and `<code>` blocks into sleek `~56px` interactive cards (`Art · Title/Artist · ▶ Play · ♥ Like · ⋯ Queue / Add to Existing / Add to New Playlist`). Zero raw `spotify:track:` URIs ever rendered as plain text.
+  - **P1.2 — Instant Mood / Radio DJ & Auto-Device Wakeup**: Natural-language playback intents (*"play something chill like late-night Metric"*, *"queue 6 upbeat 2010s tracks"*) immediately resolve matching tracks from library + taste profile, auto-wake `Hermes Web Player` or transfer to the last active Connect device, start/queue playback, and render a live inline Now Playing + Queue control card inside Chat.
+  - **P1.3 — Conversational Playlist Diff Cards + Optional Auto-Create**: Natural-language playlist create/edit returns an interactive diff card with per-track Accept/Swap/Remove/Preview, 1-tap Confirm to Spotify, read-back verification, 24h Undo button, and an optional `"Auto-create playlists"` toggle in Chat settings for hands-free creation + Undo.
+- **Acceptance Criteria**: Asking Chat *"play 5 late-night Metric-style tracks"* starts playback within 1 turn (waking Web Player automatically if idle) and renders playable inline cards; zero raw `spotify:track:` strings in any assistant response; NL playlist creation previews, commits, verifies, and undoes cleanly on mobile and desktop.
+
+---
+
+### Phase 2 — Fast-Path Latency Engine & Slow DB Query Elimination
+**Goal**: Drop simple chat turns from `28–34s` (`6k–13.7k` input tokens) down to **`< 2s` first token / `< 5s` total** and eliminate the `145+` slow DB queries (`> 200ms`, peak `2.29s`).
+
+- **Targets**: `src/spotify_ai/ai/intent_classifier.py`, `src/spotify_ai/ai/router.py`, `src/spotify_ai/ai/agent.py`, `src/spotify_ai/ai/client.py`, `src/spotify_ai/db/queries.py`, `migrations/027_roadmap_v7_perf_and_memory.sql`.
+- **Deliverables**:
+  - **P2.1 — Fast-Path Intent Router**: Short-circuit direct playback commands, Now Playing queries, and standard top-artist/track/recent stats into direct typed handlers without multi-step LLM agent loops.
+  - **P2.2 — Prompt Context Trimming & Parallel Read Tools**: Bound system prompt + conversation history window (`< 3.5k` input tokens typical), compact tool schemas, and execute independent read-only DB/memory tool calls concurrently via `asyncio.gather`.
+  - **P2.3 — Slow Query Indexing & SQL Tuning**: Profile and add targeted Postgres indexes (`migrations/027_roadmap_v7_perf_and_memory.sql`) for the top slow listening-history, trend, and memory queries so `/system-status` slow-query count approaches zero.
+- **Acceptance Criteria**: Simple stat and playback turns stream first token in `< 2s` and complete in `< 5s` p50; typical turn input tokens `< 3.5k`; slow DB queries `> 200ms` drop by `≥ 80%`.
+
+---
+
+### Phase 3 — Living Companion Memory, Offline-Resilient Hindsight & Auto-Collapsing Dynamic Suggestions
+**Goal**: Make SpotRecap noticeably learn from every play, skip, like, feedback tap, and chat turn—even when the external Hindsight VPS is temporarily unreachable.
+
+- **Targets**: `src/spotify_ai/ai/memory/write_back.py`, `src/spotify_ai/ai/memory/lifecycle.py`, `src/spotify_ai/services/learning_service.py`, `src/spotify_ai/services/prompt_feedback.py`, `src/spotify_ai/ai/routes.py`, `src/spotify_ai/api/ui_routes.py`, `src/spotify_ai/web/static/chat.js`, `src/spotify_ai/web/static/js/hindsight-graph.js`, `src/spotify_ai/web/static/css/chat-v6.css`.
+- **Deliverables**:
+  - **P3.1 — Smart Auto-Collapsing Dynamic Suggestion Rail**: Render rich 2×2 prompt cards on empty chat; once active, collapse to a single `~36px` horizontally scrollable pill strip (refresh pill at the end, zero `↻`/`Show all` overlap, auto-hides while typing) that refreshes automatically after every track change, like, or chat turn.
+  - **P3.2 — Local `pgvector` Parity & Hindsight Auto-Retry Queue**: Unify Memory Vault and Memory Graph totals from one DB truth query (fixing `432` vs `250`), synthesize local `pgvector` Insights and Live Log entries whenever external Hindsight is unreachable, and enqueue pending retentions for automatic background reconciliation once Hindsight recovers.
+  - **P3.3 — Inline `✦ Learned` Pills & 👍/👎 Recommendation Feedback**: Render at most 1 compact `✦ Learned: <summary>` pill per turn (1-tap inspect, Pin, Edit, or Undo/Retire directly from Chat) and subtle 👍/👎 buttons on track/recommendation cards that immediately re-rank suggestions and persist to Postgres + Hindsight queue.
+- **Acceptance Criteria**: Active chat keeps `≥ 520px` reading height with a clean non-overlapping 36px suggestion strip; Vault & Graph report identical memory & insight totals; `✦ Learned` pills and Live Log work 100% reliably in both Hindsight-online and local `pgvector`-fallback modes.
+
+---
+
+### Phase 4 — Unified Multi-Thread Continuity, Proactive Taste Pulse & Command Palette Search
+**Goal**: Unify Chat threads across every page, make Insights proactive and actionable, fix Command Palette entity search, and lock in real browser CI quality gates.
+
+- **Targets**: `src/spotify_ai/api/ui_routes.py`, `src/spotify_ai/web/pages.py`, `src/spotify_ai/web/templates/chat.html`, `src/spotify_ai/web/templates/insights.html`, `src/spotify_ai/web/templates/system_status.html`, `src/spotify_ai/web/static/js/command-palette.js`, `src/spotify_ai/web/static/js/chat-sheet.js`, `src/spotify_ai/web/static/chat.js`, `tests/e2e/test_roadmap_v7_mobile_desktop.py`, `.github/workflows/playwright-qa.yml`.
+- **Deliverables**:
+  - **P4.1 — Unified Thread Continuity & Slide-Over Thread Switcher**: Sync one active thread across `/` and the Ask Chat sheet/drawer with auto-titled threads accessible via a mobile slide-over drawer and desktop collapsible left rail.
+  - **P4.2 — Proactive `"Taste Pulse"` Insights & Action Loops**: Add a dismissible `"Taste Pulse"` card on `/` empty state and `/insights`, surface `Daily Listening Trend` on `/insights`, and wire every Insight card & Heatmap drilldown directly into the Ask Chat sheet + 1-tap `"Build Playlist from this Insight"`.
+  - **P4.3 — Command Palette Entity Search, Status Observability & Playwright E2E Gate**: Wire live artist/track/playlist search into `Ctrl+K` Command Palette (fixing `"Metric"` → 0 results); add Playback Poller, Hindsight, MCP, and LLM Circuit Breaker cards + clean 4-column grid to `/system-status`; add live Mobile (`390×844` / `375×667`) + Desktop (`1440×900`) Playwright regression checks in `playwright-qa.yml`.
+- **Acceptance Criteria**: Starting a turn in Ask Chat sheet and tapping `↗` continues seamlessly on `/`; Command Palette finds artists/tracks/playlists in `< 200ms`; Playwright CI gate verifies `≥ 520px` mobile chat reading height, `0px` horizontal overflow, `≥ 44×44px` touch targets, and zero `404`/`401` errors across all routes.
+
+---
+
+## 5. Historical Archive (Superseded by Roadmap v7)
+
+> The sections below (**Roadmap v6**, **Roadmap v5**, **Roadmap v4**, and **Roadmap v3.1**) are retained for historical traceability.
+
+---
+
+# Roadmap v6 — Mobile-First Universal Chat, Full Spotify Player, Active Hindsight & End-to-End Polish (Archived)
+
+> **Status**: Archived (**2026-12-28**, implemented in PRs #30, #31 and commits `0922ca3` / `50f85c3`). Superseded by Roadmap v7 above.
 > **Work Queue Authority**: GitHub issues, PRs, and checks remain authoritative (see tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58)).
 > **North Star**: Deliver an effortless, daily-driver **dark-first mobile PWA** where **Chat is woven into every surface**, the **Spotify player and direct in-chat music/playlist actions actually work end-to-end** without hitting quota storms, **Hindsight actively learns and visibly evolves** across Chat, Insights, and Settings, and **Desktop + Mobile achieve strict feature parity** with zero horizontal overflow and `≥ 44×44px` touch targets.
 
