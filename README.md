@@ -216,6 +216,26 @@ Deploy checklist: run migrations (`scripts/apply_migrations.py`, incl. 027) → 
 
 ### GCP + Heroku deployment (migrated 2026-12-29)
 
+**Live endpoints**
+
+| Service | URL |
+|---|---|
+| SpotRecap (Cloud Run, IAM-private) | `https://spotify-ai-uousjhgyea-ma.a.run.app` |
+| Hindsight (Cloud Run) | `https://hindsight-uousjhgyea-ma.a.run.app` |
+| LiteLLM proxy (Heroku EU) | `https://spotrecap-litellm-67da2061f8ac.herokuapp.com` |
+| n8n automation hub (Heroku EU) | `https://spotrecap-n8n-0f25b3ff98bc.herokuapp.com/` |
+| Cloud SQL connection | `project-fd9154a1-b4b1-47b5-8d2:europe-north2:spotify-ai-db` (private IP `10.75.0.3`) |
+| Database backups | `gs://project-fd9154a1-b4b1-47b5-8d2-exports/backups/` |
+
+**Changes in this migration**
+
+- Created Cloud SQL Postgres 17 (Enterprise, `db-g1-small`, backups + PITR) with `spotify` and `hindsight` databases; restored both VPS database dumps and applied migrations through `027_roadmap_v7_perf_and_memory.sql`.
+- Copied the required app, LLM, broker, and OAuth secrets into Google Secret Manager and Heroku Config Vars; no secret values are committed.
+- Updated `scripts/deploy.sh`, `deploy/gcp/cloudbuild.yaml`, `deploy/gcp/jobs.sh`, `deploy/gcp/verify_deploy.sh`, `smoke/test_deployed.py`, monitoring/backup scripts, and local docs for the new project, URLs, private IP, and Heroku LiteLLM/background LLM rails.
+- Deployed SpotRecap and Hindsight to Cloud Run plus 10 Cloud Run Jobs and 10 Cloud Scheduler triggers in `europe-north2`.
+- Deployed Heroku EU sidecars: LiteLLM proxy, n8n, Heroku Postgres `essential-0`, and Heroku Key-Value Store `mini`.
+- Updated this README and `deploy/gcp/README.md` with endpoints, resources, verification, DNS cutover records, and costs.
+
 - **Project / region:** `project-fd9154a1-b4b1-47b5-8d2` — `europe-north2` (Stockholm).
 - **SpotRecap Cloud Run:** `https://spotify-ai-uousjhgyea-ma.a.run.app` — 2 vCPU / 2 GiB, min 0, max 3, request timeout 3600 s; runtime SA `spotify-ai-run@project-fd9154a1-b4b1-47b5-8d2.iam.gserviceaccount.com`. The service stays **IAM-private** (anonymous → 403) until an access decision is made for the public cutover.
 - **Cloud SQL:** `spotify-ai-db` — PostgreSQL 17 Enterprise, `db-g1-small`, ZONAL, 20 GiB, backups + PITR on, private IP `10.75.0.3`. Databases: `spotify` with `vector`; `hindsight` with `vector`, `btree_gin`, `pg_trgm`.

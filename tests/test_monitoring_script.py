@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MONITORING_SH = REPO_ROOT / "deploy" / "gcp" / "monitoring.sh"
 
 #: The one project and service this script exists for.
-PROJECT = "project-a6cd5f66-cb83-4cbd-a21"
+PROJECT = "project-fd9154a1-b4b1-47b5-8d2"
 SERVICE = "spotify-ai"
 
 #: The markers the jobs actually write (FAILURE_MARKER in

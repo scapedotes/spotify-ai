@@ -23,7 +23,7 @@
 # Exit codes: 0 = restore verified, 1 = a step failed, 2 = verification mismatch.
 set -euo pipefail
 
-PROJECT="project-a6cd5f66-cb83-4cbd-a21"
+PROJECT="project-fd9154a1-b4b1-47b5-8d2"
 REGION="europe-north2"
 SOURCE="spotify-ai-db"
 SCRATCH="${SCRATCH:-spotify-ai-restore-drill}"

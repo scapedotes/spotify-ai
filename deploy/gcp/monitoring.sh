@@ -50,7 +50,7 @@
 # Exit codes: 0 = every configured surface is in place, 1 = a step failed.
 set -euo pipefail
 
-PROJECT="${GCP_PROJECT:-project-a6cd5f66-cb83-4cbd-a21}"
+PROJECT="${GCP_PROJECT:-project-fd9154a1-b4b1-47b5-8d2}"
 REGION="${GCP_REGION:-europe-north2}"
 SERVICE="spotify-ai"
 #: Where the owner reads.  Empty means "the channel is created by whoever knows
