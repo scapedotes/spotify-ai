@@ -1,248 +1,252 @@
-# Spotify AI Analytics
+# SpotRecap — Spotify AI Analytics
 
-Personal Spotify analytics, listening-memory (PostgreSQL + `pgvector`), and natural-language music assistant — integrated with a self-sufficient **Replica VPS + GitHub Copilot + DeepSeek v4.1 Flash Multi-Agent** automation stack.
+[🌐 Live site](https://spotrecap.com) · [📦 GitHub](https://github.com/spotrecaps/spotify-ai) · [🗺️ Roadmap](ROADMAP.md) · [📈 Progress report](PROGRESS_REPORT_V5.md) · [🏗️ Architecture](docs/architecture.md) · [🔌 API](docs/api.md) · [☁️ Cloud Run deploy](deploy/gcp/README.md) · [🤖 Dev automation](docs/dev-automation.md) · [📜 Changelog](CHANGELOG.md)
 
-**Stack:** Python 3.14 · FastAPI · PostgreSQL 17 + `pgvector` · SQLAlchemy 2.0 · HTMX · `uv` · OpenCode · GitHub Agentic Workflows (`gh-aw`) · Replica VPS (`cloud-server-replica-main`)
+**SpotRecap** is a personal, mobile-first Spotify analytics and music-assistant app. It stores your full listening history in PostgreSQL + `pgvector`, learns your taste over time, and lets you talk to it: ask questions about your history, get dynamic recommendations, build playlists and control playback — with a memory layer (Hindsight + local pgvector) that makes every answer more personal.
 
-> **Copilot Studio / Codebase Orchestrator:** see [`.github/copilot-workflows/README.md`](.github/copilot-workflows/README.md) for published Copilot Studio agents, the callable Human Review & Extract workflow, VS Code MCP setup, quick-open Copilot Studio links, and the GitHub App / Actions / MCP roadmap.
+**Stack:** Python 3.14 · FastAPI · PostgreSQL 17 + `pgvector` · SQLAlchemy 2.0 · Jinja2 + HTMX + vanilla JS · `uv` · multi-provider LLM rails (LiteLLM, OpenCode, Vertex AI, …) · Hindsight memory · Hypothesis + Playwright tests.
 
----
-
-## 1. Talk to AI Directly in GitHub & Copilot (Quick Reference)
-
-You can talk to the models and trigger autonomous multi-agent coding directly from **any GitHub PR, Issue comment, or VS Code Copilot Chat** — routed primarily through your always-on **Replica VPS (`cloud-server-replica-main`)** with automatic OpenCode Go fallback.
-
-| Command (GitHub Comment or Copilot Chat) | What It Does | Execution Rail |
-|---|---|---|
-| **`@deepseek <question>`** | Fast direct DeepSeek v4.1 answer, code explanation, or diff critique | Replica VPS Bridge + Hindsight (primary) |
-| **`@deepseek fix <task>`** | Direct escalation from mention to autonomous coding + Draft PR | Replica VPS Hub + OpenCode |
-| **`/autoagent <task>`** *(aliases: `/auoagent`, `/auto-agent`)* | Full autonomous **Plan → Peer Debate → Code → Ruff/Pytest → Draft PR** | Replica VPS Hub + OpenCode |
-| **`/automated [scope]`** *(alias: `/auto`)* | Hands-free CI/review repair, lockfile check, and verification (`review`/`audit` for read-only) | Replica VPS Hub + OpenCode |
-| **`/autosolve <objective>`** | Iterative **Coder ↔ Adversarial Reviewer ↔ Test** solve loop | Replica VPS + DeepSeek v4.1 |
-| **`/swarm [review\|task\|debate\|consensus\|audit]`** | 5-phase concurrent specialist swarm with inter-agent peer dialogue bus | Replica VPS + DeepSeek v4.1 / GLM 5.3 |
-| **`/debate <topic>`** | Architect vs Risk Challenger vs Pragmatist peer rebuttal & verdict | Replica VPS + DeepSeek v4.1 |
-| **`/triage-ci [details]`** | Diagnose failing CI checks and propose minimal verified fixes | Replica VPS + DeepSeek v4.1 |
-| **`/deepseek-task <name>`** | Run a configured task from [`.github/deepseek-tasks.yml`](.github/deepseek-tasks.yml) (`cleaner-pass`, `spotify-health-audit`, …) | DeepSeek v4.1 / GLM 5.3 |
-
-**GitHub UI Experience:**
-- **Instant feedback:** Every PR/Issue command gets an immediate `👀` reaction on pickup and `🚀` when finished.
-- **Rich PR reports:** Verdict badges (`✅ Ready` / `⚠️ Review Suggestions` / `❌ Action Required`), Replica VPS primary backend telemetry, collapsible **Inter-Agent Dialogue Bus** and **Execution Trace**, plus a quick-command bar in every comment.
-- **Structured templates:** Use the **"🤖 AutoAgent / @deepseek Task"** Issue Form (`.github/ISSUE_TEMPLATE/ai-autoagent-task.yml`), the **"🤖 Microsoft Copilot Orchestrator"** Issue Form (`.github/ISSUE_TEMPLATE/microsoft-copilot-orchestrator.yml`), or the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with direct links to Replica VS Code Web & n8n Agent Hub. Select **Microsoft Copilot Orchestrator** when creating a new issue to run the Copilot Studio Codebase Orchestrator across repository/database files, PRs, issues, checks, and Actions workflows.
+> ⚠️ This is a **personal tool**. Non-Spotify endpoints are open (`CORS: *`, no app-level auth) — do not expose an instance publicly without a gateway in front of it.
 
 ---
 
-## 2. Replica VPS (`cloud-server-replica-main`) — Primary Integrated AI Hub
+## Contents
 
-The always-on **Replica VPS (`164.37.124.101`, `cloud-server-replica-main`)** acts as the primary AI control plane behind GitHub Actions, Copilot, and cloud VS Code:
+1. [Feature tour](#1-feature-tour)
+2. [How it works](#2-how-it-works)
+3. [The learning loop](#3-the-learning-loop)
+4. [API highlights](#4-api-highlights)
+5. [Data model & migrations](#5-data-model--migrations)
+6. [Spotify integration & quotas](#6-spotify-integration--quotas)
+7. [Configuration](#7-configuration)
+8. [Local development](#8-local-development)
+9. [Testing & CI](#9-testing--ci)
+10. [Deployment](#10-deployment)
+11. [Project status & roadmap](#11-project-status--roadmap)
+12. [Contributing rules](#12-contributing-rules)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Further docs](#14-further-docs)
+
+---
+
+## 1. Feature tour
+
+### 💬 Chat (`/`)
+The home screen is a full-screen, mobile-first chat with a tool-calling agent (`ToolCallingAgent`, [`ai/agent.py`](src/spotify_ai/ai/agent.py)).
+- **Natural-language analytics & control** — "what did I play most in 2024?", "play something mellow", "make a playlist of my late-night songs".
+- **Deterministic fast path** ([`ai/fast_path.py`](src/spotify_ai/ai/fast_path.py)) — bare playback commands and top-N stats answer in under a second with zero LLM tokens.
+- **Instant Mood / Radio DJ** — `play_mood_mix` tool + `POST /api/spotify/player/dj`, streamed as a `dj_mix` SSE card, with automatic device wake-up.
+- **Track cards** hydrated from Spotify URIs with 👍/👎 feedback, and a live-diff **Swap** action for playlist tracks.
+- **Living suggestions** — chips that change with the conversation, recent listening, trends and Hindsight recall; inline **"Next ✦"** follow-ups with ↻ appear under the latest assistant reply and get more personal as the thread grows.
+- **Thread switcher** drawer, **Taste Pulse** card, inline **✦ Learned** pill (Pin / Undo), slim mobile mini-player and Now Playing pill.
+- **Ask Chat everywhere** — most pages have an "Ask Chat" action; on desktop it opens a docked drawer, and `/chat?q=` hands context over losslessly.
+- **Multi-rail LLMs** with circuit breakers and fallbacks ([`ai/runtime_llm.py`](src/spotify_ai/ai/runtime_llm.py)), switchable at runtime from Settings.
+
+### 🧠 Memory (Chat → Memory tab)
+- **Memory Vault**, **Hindsight Graph** (memories, hubs and links), **Live Log**, **AI Lab** and **Settings** sub-tabs; tabs can be hidden/shown on small screens.
+- Unified totals and honest provenance labels (`Hindsight` vs `Local Memory (pgvector)`).
+- Offline retry queue for Hindsight writes so nothing learned is lost during outages.
+
+### 🎯 Recommendations (`/recommend`)
+- `RecommendService.for_you` ([`services/recommend_service.py`](src/spotify_ai/services/recommend_service.py)) blends pgvector similarity with dynamic re-ranking.
+- Controls: **time horizon** (recent / today / week / month / year / all), **mood presets** (late-night, high-energy, focus, chill, melancholy, upbeat, deep-cuts), **Hindsight toggle**, **Novelty / Diversity** sliders, Fresh Picks, Play Mix, ＋Playlist and per-track Chat handoff.
+- **AI Curate** — LLM-driven picks using multi-horizon history + Hindsight, resolved to real Spotify tracks.
+- Dismiss / feedback signals feed back into ranking.
+
+### 🔭 Discover (`/discover`)
+Similar songs (with reasoning), artist discography, explore genres, discover unknown artists and new releases, plus the shared **Recent Pulse** strip.
+
+### 📊 Insights (`/insights`)
+Period selector, KPIs, daily/monthly trend, day-of-week, skip rate, mood map, sound radar, taste drift & era explorer, interactive heatmap, **Recent Pulse** (Today/Week/Month × Songs/Artists with Play / Save / Similar / Turn into Playlist) and **What SpotRecap Learned** (deduped, ranked narrative with filters and per-item Explore/Playlist actions).
+
+### 📚 Library, playlists & studio
+- `/library`, `/library/liked` (Sync Liked, bulk toolbar), paginated `/playlists` with hide-empty and a 24-hour undo snapshot.
+- **Playlist Studio** with write-back and read-back verification against Spotify.
+- `/history`, `/time-machine`, `/year-in-review`, `/explore` — each with Chat / Playlist actions.
+
+### ⚙️ Settings & observability
+- `/settings`: LLM rails, MCP servers (CRUD), Hindsight and active-learning controls, Spotify OAuth/quota, learning signal toggles (plays / skips / repeats / likes / prompt feedback) and taste directives.
+- `/system-status`: Runtime Observability — playback poller (incl. `QUOTA_EXCEEDED`), Hindsight engine, MCP plugins, LLM rail circuits.
+- Command palette, PWA shell, and SpotRecap's own `/mcp` server for external agents.
+
+---
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+  UI["Browser / PWA<br/>Jinja2 + HTMX + JS"] --> API["FastAPI<br/>REST + SSE"]
+  API --> AN["AnalyticsService"]
+  API --> AI["AI router + ToolCallingAgent"]
+  API --> REC["RecommendService"]
+  AI --> LLM["LLMClient → LLM rails<br/>LiteLLM / OpenCode / Vertex / …"]
+  AI --> MEM["Memory: Hindsight + pgvector"]
+  AN --> DB[("PostgreSQL + pgvector")]
+  REC --> DB
+  MEM --> DB
+  API --> SP["Spotify Web API<br/>(+ OAuth broker)"]
+  POLL["AdaptivePlaybackPoller"] --> SP
+  POLL --> DB
+  JOBS["Jobs: discover_daily, enrichment"] --> DB
+```
+
+**Chat flow:** `POST /api/chat/query` → intent classifier / fast path → router → handler or tool-calling agent → SSE stream → memory extractor.
 
 ```text
-GitHub PR / Issue (@deepseek, /autoagent, /automated, /swarm)  ──┐
-VS Code Web & Copilot Chat (https://vscode.domenode.cloud)     ──┼──► Replica VPS (cloud-server-replica-main)
-Local Workstation / CLI / Tailscale Tailnet                    ──┘      ├── n8n GitHub Agent Hub (:5678 / HTTPS)
-                                                                        │     ├── POST /webhook/github-agent-hub  (auth X-Replica-Token)
-                                                                        │     ├── POST /webhook/multi-agent-swarm
-                                                                        │     ├── POST /webhook/copilot-maintainer
-                                                                        │     ├── GET  /webhook/ai-stack-health
-                                                                        │     └── Instance-level MCP Server (enabled)
-                                                                        ├── Copilot Model Bridge  (:4097) ──► 8 providers / 30 models
-                                                                        ├── Dynamic Workflow MCP  (:4098) ──► fanout / pipeline / DAG / MoA
-                                                                        ├── Hindsight Memory      (:8888 / :9999) ──► pgvector repo memory
-                                                                        ├── OpenCode v2.5.1       (:4096) · LiteLLM (:8000) · 9Router (:20128)
-                                                                        ├── Hermes Agent          (:8642) · T3 Code (:3773) · Antigravity (agy)
-                                                                        └── VS Code Web Server    (:8458 -> Traefik HTTPS + Tailscale)
+src/spotify_ai/
+├── ai/          LLM client, agent, intent classifier, router, handlers, memory (store/extractor/injector/scorer), SSE
+├── analytics/   AnalyticsService + Pydantic schemas
+├── api/         App factory, REST/SSE routes, Spotify OAuth, MCP routes, system status
+├── cli/         CLI subcommands (analytics, query, import, enrich, cloud)
+├── cloud/ · db/ · config/   Provider-agnostic storage, DB session/queries/ORM, Pydantic settings
+├── enrichment/  Lyrics (LRCLIB), cultural, vibe, stats, sentiment pipeline + scrapers
+├── services/    Recommend, taste engine, instant DJ, feedback, Spotify rate limiting, playlists
+└── web/         Templates, static JS/CSS (chat, recent-pulse, discover hub, command palette)
+migrations/      Numbered SQL migrations (latest: 027)
+deploy/          gcp/ (Cloud Run + Cloud SQL), aws/ (systemd + Docker), local/
 ```
-
-### Cloud & Remote Access Endpoints
-
-| Service | URL / Access | Notes |
-|---|---|---|
-| **Replica VS Code Web (Primary HTTPS)** | `https://vscode.domenode.cloud` *(also `https://vscode.spotrecap.com` & `https://vscode-164-37-124-101.sslip.io`)* | Token-protected (`?tkn=...` from `~/.config/ai/vscode-web.token` on replica); built-in Copilot Chat + MCP + Python/Ruff |
-| **Replica VS Code Web (Tailnet)** | `https://cloud-server-10763069.tailb9956.ts.net:8458` | Private Tailscale HTTPS |
-| **Desktop VS Code Remote-SSH** | `vscode://vscode-remote/ssh-remote+onecom-vps/home/ubuntu/repos/my-repo` | Opens full repo or `github-repos.code-workspace` |
-| **Replica n8n Agent Hub** | `https://n8nwithpostgrescs2456083nyf3a3-n8nwithpo-5733bd-164-37-124-101.sslip.io` | Authenticated multi-agent & Copilot webhooks + Instance-level MCP |
-| **Replica Hermes Dashboard** | `https://hermescs2456083r8n0dm-hermes-19c1be-164-37-124-101.sslip.io` | Hermes runtime & gateway status |
-| **T3 Code & Hindsight UI (Tailnet)** | `https://cloud-server-10763069.tailb9956.ts.net:8446` · `:8448` | Private Tailscale HTTPS |
-
-### GitHub Actions ↔ Replica VPS Wiring
-Set once at the repository level (`gh variable set` / `gh secret set`):
-- `vars.REPLICA_N8N_BASE_URL` — Replica VPS n8n base URL
-- `vars.REPLICA_VSCODE_URL` — `https://vscode.domenode.cloud`
-- `vars.REPLICA_PRIMARY_ENABLED` — `true` (falls back automatically to GitHub Actions OpenCode Go proxy if the VPS is offline)
-- `secrets.REPLICA_WEBHOOK_TOKEN` — shared `X-Replica-Token` authenticating GitHub Actions → Replica VPS n8n Hub
 
 ---
 
-## 3. Repository Setup & Quick Start
+## 3. The learning loop
 
-### Local Dev Stack (Zero Secrets / Throwaway Docker DB)
+1. **Signals** — plays, skips, repeats, likes, 👍/👎, dismissals, and chat prompts (each toggleable in Settings).
+2. **Taste engine** ([`services/taste_engine.py`](src/spotify_ai/services/taste_engine.py)) — versioned `taste_profiles` with snapshots and drift.
+3. **Memory** — facts extracted from chat are stored in Hindsight (primary) with a local pgvector fallback and an offline retry queue.
+4. **Directives** — user-pinned preferences (`/api/learning/directives`).
+5. **Application** — memory and taste are injected into chat, living suggestions, recommendation re-ranking and AI Curate; the UI shows what influenced a result.
+
+See [docs/personalization-learning-loop.md](docs/personalization-learning-loop.md) and [docs/memory-strategy.md](docs/memory-strategy.md).
+
+---
+
+## 4. API highlights
+
+Full list in [docs/api.md](docs/api.md); interactive docs at `/docs` when running.
+
+| Area | Endpoints |
+|---|---|
+| Chat | `POST /api/chat/query` (SSE), `GET /api/chat/suggestions` (`last_user`, `last_assistant`, `turn_count`, `nonce`, `refresh`), `POST /api/chat/suggestions/feedback` |
+| Recommendations | `GET /api/recommend/for-you`, `POST /api/recommend/ai-curate`, `POST /api/recommend/similar-reasoning`, `/api/recommend/listening-seeds`, `/api/recommend/discover-stats` |
+| Learning | `/api/learning/narrative`, `/api/learning/summary`, `/api/learning/directives`, `/api/learning/signals` |
+| Spotify | `/api/spotify/connect`, `/api/spotify/player/dj`, `/api/spotify/playlists/swap-track` |
+| Dashboard | `/dashboard/daily-trend` and other analytics routes |
+| Platform | `/api/mcp/servers`, `/system-status`, `/mcp` |
+
+---
+
+## 5. Data model & migrations
+
+- ORM models and ~24 direct-SQL query helpers live in [`src/spotify_ai/db/`](src/spotify_ai/db); all DB access goes through `session.py`.
+- Vector dimensions are fixed: `feature_vector` = 12d, `semantic_vibe_vector` = 128d, `memory_vector` = 256d. Changing them requires model, query and service updates.
+- Apply migrations with `uv run python scripts/apply_migrations.py`. Multi-statement functions must use `$$` quoting.
+- Latest: [`027_roadmap_v7_perf_and_memory.sql`](migrations/027_roadmap_v7_perf_and_memory.sql) (six B-tree indexes) — **apply on deploy**.
+- Dataset counts and coverage: [docs/dataset-and-operations.md](docs/dataset-and-operations.md). Listening data in the reference dataset ends March 2026 — prefer `--period 365` or explicit date ranges.
+
+---
+
+## 6. Spotify integration & quotas
+
+- OAuth either through the in-app PKCE flow (`SPOTIFY_CLIENT_ID/SECRET/REDIRECT_URI`) or via the **OAuth broker** (`SPOTIFY_BROKER_URL` + `APPWRITE_*`; leave empty for PKCE).
+- `AdaptivePlaybackPoller` tracks playback; `services/spotify_rate_limit.py` honours `Retry-After` and surfaces `QUOTA_EXCEEDED` in `/system-status` rather than hammering the API.
+- Playlist write-back is verified by reading the playlist back.
+- Lyrics come from LRCLIB (key-less; requires a descriptive `User-Agent`, set via `LYRICS_USER_AGENT`).
+
+---
+
+## 7. Configuration
+
+Copy `.env.example` to `.env` and fill in your provider values. Never commit real secrets.
+
+| Variable | Purpose |
+|---|---|
+| `CLOUD_PROVIDER` | `aws` / `oracle` / `alibaba` / `azure` / `google` (DB + storage backend) |
+| `RDS_*`, `ORACLE_*`, … | Database credentials for the chosen provider |
+| `LLM_PROVIDER`, `PROXY_ENDPOINT`, `PROXY_TOKEN`, `PROXY_MODEL` | LLM rail / LiteLLM proxy |
+| `HINDSIGHT_URL`, `HINDSIGHT_BANK`, `HINDSIGHT_API_URL`, `HINDSIGHT_MCP_URL` | Hindsight memory |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` | Spotify OAuth |
+| `SPOTIFY_BROKER_URL`, `APPWRITE_*` | Optional OAuth broker |
+| `NEWSAPI_API_KEY` | Optional cultural enrichment |
+| `LYRICS_USER_AGENT` | LRCLIB identity |
+| `S3_BUCKET`, `ORACLE_NAMESPACE`, `ORACLE_BUCKET`, `CLOUD_STORAGE_PROVIDER` | Optional exports |
+
+Settings are defined in [`config/settings.py`](src/spotify_ai/config/settings.py).
+
+---
+
+## 8. Local development
 
 ```bash
-uv sync                    # Install Python 3.14 dependencies
-bash scripts/dev_up.sh     # Starts pgvector DB (:5433) -> migrations -> fixture -> serves :8765
+uv sync                                  # install deps
+bash scripts/dev_up.sh                   # throwaway pgvector DB (:5433) → migrations → fixture → serves :8765
+# or against a real DB:
+cp .env.example .env
+uv run uvicorn spotify_ai.api.main:create_app --factory --host 0.0.0.0 --port 8765
 ```
 
-### Real Database (Cloud SQL / `.env`)
+Always use `uv run …` (never bare `python`/`pytest`). More: [docs/running-locally.md](docs/running-locally.md).
 
-```bash
-cp .env.example .env       # Fill in CLOUD_PROVIDER, DB, Spotify OAuth, and LLM keys
-uv sync
-uv run uvicorn spotify_ai.api.main:create_app --factory --host 127.0.0.1 --port 8765
-```
+---
 
-### Quality Gates (Required Before Every Commit)
+## 9. Testing & CI
 
 ```bash
 uv run ruff format --check && uv run ruff check
 uv run pytest -v --tb=short --ignore=tests/e2e --ignore=smoke
+uv run pytest -v --tb=short tests/test_queries_property.py   # Hypothesis
+uv run pytest -v --tb=short smoke/ -m live                    # live smoke (real DB)
 ```
 
-> Always invoke Python via `uv run` (never bare `python`/`pytest`). Do not use `from __future__ import annotations` or `# type: ignore`. If you edit `.github/workflows/aw-*.md` or any imported `.github/agents/*.agent.md`, recompile lockfiles with `gh aw compile`. See [AGENTS.md](AGENTS.md) for the full rulebook and [docs/dataset-and-operations.md](docs/dataset-and-operations.md) for dataset counts, migrations, and deployment details.
-
-### GitHub.com Remote Copilot & Remote VS Code Environments
-
-There are three ways to run Copilot and VS Code remotely against `spotrecaps/spotify-ai`, depending on your GitHub Copilot plan and remote-control policy:
-
-#### Option 1 — GitHub Codespaces Custom Environment (`.devcontainer/devcontainer.json`)
-The [devcontainer configuration](.devcontainer/devcontainer.json) installs GitHub's stable Copilot host feature (`ghcr.io/github/copilot-host/copilotd:0`), `uv`, VS Code Copilot/Python/Ruff extensions, and all required Python 3.14 extras (`uv sync --frozen --extra aws --extra oracle --extra gcp --extra alibaba --extra ai`).
-
-1. Create or rebuild a Codespace for `spotrecaps/spotify-ai` on this branch from GitHub's **Code** menu or via:
-   ```bash
-   gh codespace create -r spotrecaps/spotify-ai -b master
-   ```
-2. Wait for `postCreateCommand` and `copilotd` to finish starting and registering the host.
-3. Validate inside the Codespace: `uv run ruff check && uv run python scripts/sync_mcp_configs.py --check`.
-4. On GitHub.com, open **Copilot → Environments → Remote** and select the registered Codespace.
-
-#### Option 2 — Direct Remote VPS Host (`code agent host --github-environment`)
-To expose your existing VPS (`cloudy` or `onecom-vps`, with all local MCP servers, BYOK bridges, and DB access) directly inside GitHub.com Copilot **Environments** without Codespaces:
-
-```bash
-# One-off test from the repo directory on your VPS:
-code agent host --github-environment
-
-# Or run persistently as a systemd user service:
-cp config/systemd/vscode-agent-host.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now vscode-agent-host.service
-```
-
-In VS Code Copilot Chat, `"github.copilot.chat.cli.remote.enabled": true` is enabled in `.vscode/settings.json` — run `/remote on` in any Copilot CLI session and click **Open on GitHub** to steer it from GitHub.com or GitHub Mobile.
-
-> **Account / Policy Requirement:** Options 1 and 2 require a paid Copilot plan with remote-control / environment-hosting enabled. If Copilot reports `Request host.start failed: GitHub environment hosting is disabled by remote-control policy` (common on Copilot Free or restricted org policies), repository files cannot override that account policy — use Option 3 below.
-
-#### Option 3 — Working Alternatives (Bypass `host.start` Policy Restrictions)
-- **VS Code Remote Tunnel (`vscode.dev`):** Run [config/systemd/vscode-tunnel.service](config/systemd/vscode-tunnel.service) (`code tunnel --accept-server-license-terms --name spotrecap-vps`) on `cloudy` or `onecom-vps`, then open `https://vscode.dev/tunnel/spotrecap-vps` in any browser with full VS Code + Copilot + MCP + terminal access.
-- **Hosted VPS VS Code Web:** Open your existing `https://vscode.domenode.cloud/` (`onecom-vps`) or `https://cloudy.tailb9956.ts.net:8458/` (`cloudy`).
-- **GitHub.com Cloud Agents & PR Commands:** Assign any issue to `@copilot` (pre-warmed by [.github/workflows/copilot-setup-steps.yml](.github/workflows/copilot-setup-steps.yml)) or comment `@mesh <task>` / `@deepseek <task>` on any issue or PR to dispatch directly to your 3-VPS n8n + Antigravity + DeepSeek mesh.
+- Async tests use `asyncio.run()` inside sync tests; no `conftest.py` (fixtures per file); HTTP mocked with `httpx.MockTransport`.
+- DB-backed tests skip when no Postgres is reachable.
+- GitHub Actions ([`.github/workflows/`](.github/workflows)): `tests.yml`, `playwright-qa.yml` (mobile + desktop e2e), `n8n-event-bridge.yml`, `fleet-deploy-mesh.yml`. See [docs/ci.md](docs/ci.md).
 
 ---
 
-## 4. Copilot, Dynamic Workflows & Multi-Agent Architecture
+## 10. Deployment
 
-| Layer | Files / Endpoint | Primary Model(s) | Capabilities |
-|---|---|---|---|
-| **Copilot Custom Agents** | `.github/agents/*.agent.md` | Replica Bridge / Copilot | `@deepseek` (`deepseek`), `swarm-coordinator`, `workflow-orchestrator`, `auto-coder`, `code-reviewer`, `codebase-auditor`, `cleaner`, `hermes-bridge`, `multi-repo-ops`, `repo-analyst`. |
-| **Copilot Slash Prompts** | `.github/prompts/*.prompt.md` | Bound to specialist agents | `/deepseek`, `/autoagent`, `/automated`, `/swarm`, `/autosolve`, `/agent-debate`, `/swarm-review`, `/ci-autofix`, `/dynamic-workflow`, `/pr-autopilot`, `/deepseek-task`, `/cleaner`, `/model-router-check`. |
-| **DeepSeek v4.1 Agentic Dynamic Workflow** | `.github/workflows/deepseek-dynamic-workflow.yml`<br>`.github/scripts/deepseek_dynamic_agent.py` | Replica VPS Hub + `deepseek-v4.1-flash` + `glm-5.3-flash` | Auto-reviews every PR and handles `@deepseek`, `/autoagent`, `/automated`, `/autosolve`, `/swarm`, `/debate`, and `/triage-ci` with instant `👀`/`🚀` reactions, Replica VPS primary briefing, 5-phase peer dialogue, adversarial verification, and autonomous draft PR coding. |
-| **Configured DeepSeek Tasks** | `.github/deepseek-tasks.yml`<br>`.github/scripts/run_deepseek_task.py` | `deepseek-v4.1-flash` / `glm-5.3-flash` | Secret-safe bounded context assembly + one-shot audits (`spotify-health-audit`, `repo-health-audit`, `analytics-query-review`, `ui-chat-review`, `ci-test-triage`, `docs-consistency`, `cleaner-pass`, `custom`). |
-| **OpenCode Dynamic Workflows** | `.opencode/workflows/ai-tools/*.ts`<br>`.opencode/agent/*.md` | `opencode-go/deepseek-v4.1-flash` + `glm-5.3-flash` | TypeScript multi-phase swarms: `agentic-deepseek-swarm.ts`, `swarm-autosolve.ts`, `review-diff.ts`, `model-consensus.ts`, `qa-smoke.ts`. |
-| **GitHub Agentic Workflows (`gh-aw`)** | `.github/workflows/aw-*.md` + `.lock.yml` | Copilot BYOK → `deepseek-v4.1-flash` | Sandboxed AWF workflows (`aw-dynamic-orchestrator`, `aw-coding`, `aw-review`, `aw-analysis`, `aw-ui-audit`). |
-| **GitHub UI Templates** | `.github/ISSUE_TEMPLATE/*`<br>`.github/PULL_REQUEST_TEMPLATE.md` | — | Structured AutoAgent Issue Form, Replica VPS quick-launch links, and PR command cheat-sheet. |
-| **GitLab Duo (Advanced Cross-Vendor)** | `.gitlab/duo/chat-rules.md`<br>`.gitlab/duo/mcp.json`<br>`.gitlab/duo/agent-config.yml`<br>`.gitlab/duo/flows/*.yml` | GitLab Duo + DeepSeek v4.1 + GLM 5.3 | Native Duo Chat custom rules, Duo Agent Platform sandbox, MCP wiring (`dynamic-workflow`, `hindsight`, `codegraph`, `memory`, `context7`), and 3 multi-phase cross-vendor flows (`autoagent-swarm`, `automated-ci-healer`, `deepseek-cross-review`) using the exact same `@deepseek`, `/autoagent`, `/automated`, `/swarm`, and `/debate` commands. |
-| **Runtime App LLM Rails** | `src/spotify_ai/ai/runtime_llm.py`<br>`src/spotify_ai/api/llm_routes.py` | 12 provider rails | Live chat/model picker supporting `opencode_go`, `opencode`, `hermes`, `ollama`, `litellm`, `9router`, `deepseek`, `vertex_ai`, `openai`, `anthropic`, `xai`, and `openrouter`. |
-| **Cross-Repo Pack Migrator** | `.github/scripts/migrate_ai_config.py` | Stack-aware | Clones this Copilot / OpenCode / DeepSeek workflow pack into any other repo. |
-
-### Direct CLI Examples (Replica VPS or Local Bridge `127.0.0.1:4097`)
-
-```bash
-# 1. Fast @deepseek question routed through Replica VPS (or local bridge fallback)
-DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
-  uv run python .github/scripts/deepseek_dynamic_agent.py \
-  --mode ask --objective "Explain how runtime_llm.py selects fallback providers"
-
-# 2. Full 5-phase PR review with inter-agent peer dialogue
-DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
-  uv run python .github/scripts/deepseek_dynamic_agent.py \
-  --mode pr-review --base origin/master
-
-# 3. Trigger GitHub Actions manually for any mode
-gh workflow run deepseek-dynamic-workflow.yml -f mode=ask -f objective="Audit OAuth routes"
-gh workflow run deepseek-dynamic-workflow.yml -f mode=autonomous-code -f objective="Add unit test for health endpoint"
-
-# 4. Run any configured DeepSeek / GLM cleaner task
-uv run python .github/scripts/run_deepseek_task.py --list
-DEEPSEEK_TASK_BASE_URL=http://127.0.0.1:4097/opencode/v1 \
-  uv run python .github/scripts/run_deepseek_task.py --task cleaner-pass
-```
-
----
-
-## 5. Setting Up Your Own Tasks & Workflows
-
-1. **Add a configured DeepSeek / GLM task:** Append an entry under `tasks:` in [`.github/deepseek-tasks.yml`](.github/deepseek-tasks.yml) and verify with `uv run python .github/scripts/run_deepseek_task.py --task <your-task> --dry-run`.
-2. **Add a Copilot custom agent or slash prompt:** Create `.github/agents/<name>.agent.md` or `.github/prompts/<name>.prompt.md` with YAML frontmatter (`name`, `description`, `tools`, optional `agent`/`handoffs`), then run:
-   ```bash
-   uv run pytest -q tests/test_github_agents_workflows.py tests/test_deepseek_task.py tests/test_deepseek_dynamic_agent.py
-   ```
-3. **Modify a `gh-aw` workflow or imported `.agent.md`:** Always run `gh aw compile` so `.github/workflows/aw-*.lock.yml` hashes stay in sync.
-
----
-
-## 6. Further Documentation
-
-- [docs/dataset-and-operations.md](docs/dataset-and-operations.md) — Full dataset inventory, migration commands, deployment topology, and coverage details
-- [docs/running-locally.md](docs/running-locally.md) — Local environment setup and migration flags
-- [docs/architecture.md](docs/architecture.md) — Backend architecture, data flow, and Cloud Run Jobs
-- [docs/deployment-status.md](docs/deployment-status.md) — Live deployment notes and Spotify broker wiring
-- [docs/vscode-copilot-byok.md](docs/vscode-copilot-byok.md) — Fresh VS Code + Native Copilot BYOK + Mobile Hub setup
-- [docs/github-and-n8n-architecture.md](docs/github-and-n8n-architecture.md) — GitHub layout, self-hosted VPS runners, and dual-VPS n8n integration
-- [AGENTS.md](AGENTS.md) — Enforced coding conventions, testing patterns, and workflows
-
----
-
-## 7. Replica VPS Fleet (`cloudy` + `cloud-server-10763069`) — verified 2026-12-18
-
-Two one.com Cloud Server M instances share the workload:
-
-- **`cloud-server-10763069`** (`164.37.124.101`, Tailscale `100.79.12.88`) — **public edge**. Traefik owns `:80/:443` and proxies `spotrecap.com`, `spotrecap.cloud`, `domenode.cloud` and `vscode.domenode.cloud` to the enabled systemd user unit `spotify-ai.service` on `0.0.0.0:8770`. The WSL reverse-SSH relay (`spotrecap-cloud-relay.service`) is stopped and disabled, so production no longer depends on the local WSL machine.
-- **`cloudy`** (`164.37.124.45`, Tailscale `100.74.24.115`, order `10764095`) — **automation replica** for n8n, Hindsight, Hermes, VS Code Web, T3 Code, OpenCode, Copilot Mobile and the Copilot model bridge.
-- **AWS `spotrecap-origin`** (`52.23.169.220`, Amazon Linux 2023) — **warm mirror**; nginx proxies to `https://spotrecap.com`. Legacy broken `:8081` configs are archived under `/etc/nginx/conf.d/backup-origin/`.
-
-`tailscale serve` on `cloudy` binds only `:8446`, `:8447`, `:8452`, `:8458`; port `:443` stays
-free for Dokploy Traefik (binding Tailscale Serve on `:443` makes Traefik exit with
-`address already in use` on reboot).
-
-### Tailnet endpoints (phone-friendly, no public exposure)
-
-| Surface | URL |
+| Target | How |
 |---|---|
-| **Copilot Mobile PWA** (local LLM chat) | `https://cloudy.tailb9956.ts.net:8452/` |
-| **OpenCode 2.5.1** | `https://cloudy.tailb9956.ts.net:8447/` |
-| **VS Code Web** (local/BYOK models) | `https://cloudy.tailb9956.ts.net:8458/` |
-| **T3 Code** | `https://cloudy.tailb9956.ts.net:8446/` |
-| **n8n Agent Hub** | `https://n8nwithpostgrescs2459327jvkc4a-n8nwithpo-045ed2-164-37-124-45.sslip.io` |
-| Legacy onecom Tailscale proxies for new-vps | `https://cloud-server-10763069.tailb9956.ts.net:8449` (OpenCode), `:8450` (VS Code), `:8451` (T3) |
+| **Google Cloud Run + Cloud SQL** | `scripts/deploy.sh` — Cloud Build → Cloud Run service `spotify-ai`, then `deploy/gcp/verify_deploy.sh` and `smoke/test_deployed.py`. Guide: [deploy/gcp/README.md](deploy/gcp/README.md), plan: [docs/gcp-deployment-plan.md](docs/gcp-deployment-plan.md) |
+| **VPS (current production)** | systemd + Docker under [`deploy/aws/`](deploy/aws); Hindsight runs as a container. See [docs/aws-deploy.md](docs/aws-deploy.md) |
+| **Local** | [`deploy/local/`](deploy/local) and `scripts/dev_up.sh` |
 
-### Local model stack & defaults
+Deploy checklist: run migrations (`scripts/apply_migrations.py`, incl. 027) → deploy → verify script → smoke test. Cost notes: [docs/cost-ladder.md](docs/cost-ladder.md), [docs/cloudsql-cost-and-restore.md](docs/cloudsql-cost-and-restore.md).
 
-- **Default model:** Hermes Auto / DeepSeek v4.1 Flash (`hermes-auto`, `deepseek-v4.1-flash`) through the local bridge at `http://127.0.0.1:4097` (also on both VPSes; `POST /opencode/v1/chat/completions` verified on local, onecom and cloudy).
-- **Bridge routes:** `/smart/v1` (Hermes auto/fast/deep/review), `/opencode/v1` (DeepSeek v4.1 Flash, GLM 5.3, MiMo 2.6), `/hermes/v1`, `/litellm/v1`, `/9router/v1`, `/azure/v1`.
-- **Copilot Mobile PWA:** `scripts/copilot_mobile/` (stdlib Python proxy + mobile-first single-file UI, voice input via Web Speech, PWA manifest/service worker, model picker for Auto/DeepSeek/Hermes/Fast/Deep/Review). Runs as user systemd service `copilot-mobile.service` on `127.0.0.1:8099`, exposed only via Tailscale Serve.
-- **VS Code:** `~/.vscode-server/data/User/chatLanguageModels.json` registers local BYOK providers (Hermes Smart Router, OpenCode Go, LiteLLM Proxy, 9Router, Azure Foundry Direct, Hermes Agent, Antigravity, Ollama); ACP agents for Hermes, OpenCode, Antigravity and Copilot CLI are configured in `settings.json`; n8n MCP is added to both OpenCode and Copilot MCP configs. VS Code Web serves `~/repos/my-repo` on `127.0.0.1:8444` (Tailscale 8458), without connection token; local workbench loads with 0 console errors.
-- **n8n:** 28 credentials and 10 active workflows on each node, including `[H] GitHub Repo Inspector`, `[H] Phone Notify (Telegram)`, the Universal Self-Hosted LLM API, multi-model smart router, Copilot PR Maintainer, Hermes Agent Chat, Multi-Agent Swarm, GitHub Agent Hub and Replica Health Monitor. Local model credentials use `hermes-auto` / `deepseek-v4.1-flash`. Both public `/healthz` URLs return 200.
-- **Spotify domain config:** `~/repos/my-repo/.env` on cloudy has the same 84-key schema as the onecom production host, including `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI=https://spotrecap.com/api/spotify/callback` and Appwrite settings. DNS and public Traefik for `spotrecap.com` / `spotrecap.cloud` remain on `164.37.124.101`; cloudy is ready for cutover after DNS is moved.
+---
 
-### Fleet reliability & limits (applied 2026-12-18)
+## 11. Project status & roadmap
 
-- **Swap:** both one.com VPSes have 12 GB total (`/swapfile` 4 GB + `/swapfile2` 8 GB, persisted in `/etc/fstab`). This prevents the memory-pressure SSH freezes seen before the fix.
-- **Memory limits:** systemd user services are capped (`vscode-web` 1.5G, `opencode-serve` 1.5G, `t3code` 1.2G, `hermes-gateway` 700M, `litellm` 700M, `9router` 400M, `copilot-model-bridge` 768M, `hermes-workflow-mcp` 512M, `copilot-host` 512M, `copilot-mobile` 256M, `tunnel-onecom` 128M). Docker limits are persisted in Dokploy compose and enforced with `docker update`: n8n 1536M / 2560M swap, postgres 512M / 1024M, Hermes 1G / 1.5G, Hindsight 2G–2.5G, Dokploy 512M / 1G.
-- **SSH hardening:** fail2ban sshd jail active, UFW `22/tcp` ALLOW (do not add UFW `limit 22/tcp` — legitimate automation hits the 6-connections/30s rate and gets refused), sshd drop-in `/etc/ssh/sshd_config.d/00-vps-hardening.conf` (`PasswordAuthentication no`, `MaxAuthTries 3`, `LoginGraceTime 20`, `MaxStartups 10:30:60`), and `ssh.service.d/99-oom.conf` (`OOMScoreAdjust=-1000`).
-- **Self-hosted Actions runner:** both one.com VPSes host runners (`cloudy-vps` with labels `vps-runner,cloudy`, `onecom-vps` with `vps-runner`); repo variable `RUNNER_LABEL=vps-runner` routes `deepseek-dynamic-workflow.yml` to either, and `TESTS_RUNNER_LABEL=cloudy` pins `tests.yml` to cloudy where Docker service port `5432` is free (onecom runs a local postgres on `127.0.0.1:5432`). Unset the variables to fall back to `ubuntu-latest`.
-- **Secrets hygiene:** Hindsight compose files on the VPSes contain inline API keys and n8n encryption keys live in Dokploy `.env`; keep them mode-600 and rotate before sharing the hosts.
+- **Delivered:** Roadmap v6 and v7 (performance indexes, instant DJ, fast path, thread switcher, memory/Hindsight hardening, system status) and follow-ups #38–#41: Memory tab layout fix, dynamic Recommendations/Discover, Insights dedupe + Recent Pulse, living mid-chat suggestions.
+- **Known issues:** see [docs/known-issues.md](docs/known-issues.md) (e.g. Spotify daily quota exhaustion, Hindsight shown as degraded on `/system-status` when unreachable, some LLM rails with open circuits when keys are missing).
+- **Next:** planned migration from the VPS to Google Cloud, keeping portable services (n8n, LiteLLM, Hindsight) external. See [ROADMAP.md](ROADMAP.md), [docs/roadmap-history.md](docs/roadmap-history.md) and tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58).
 
-Mobile-friendly Android usage:
-1. Install Tailscale on Android, join the tailnet and open any `cloudy.tailb9956.ts.net` URL above.
-2. Open the Copilot Mobile URL in Chrome → menu → **Add to Home screen** for a standalone PWA chat with DeepSeek/Hermes models; microphone button uses Android speech recognition.
-3. In VS Code Web choose a local BYOK model in Chat, or use an ACP agent (Hermes / OpenCode / Copilot CLI) from the agent picker. No GitHub Copilot subscription is needed for local models.
-4. Approve T3 Connect once from a device link; then the `cloudy` environment appears in the T3 Code Android app.
-5. n8n webhooks for phone automation: `POST /webhook/ai-chat` (`{"prompt":"...","provider":"auto"}`), `POST /webhook/phone-notify` (`{"message":"..."}`), `POST /webhook/github-repo-lookup` (`{"repo":"owner/name"}`), `GET /webhook/ai-stack-health`.
-6. Avoid recursive `code --extensions-dir ... ext list` CLI commands (VS Code CLI bug observed on 1.151); swap and memory limits above keep the stack responsive.
+---
+
+## 12. Contributing rules
+
+Full rulebook: [AGENTS.md](AGENTS.md) (mirrored in `CLAUDE.md` / `GEMINI.md`).
+
+- Branch from `master`; no direct pushes; one logical change per commit.
+- `uv run` for everything; type hints everywhere; no `from __future__ import annotations`, no `# type: ignore`, no local imports or `TYPE_CHECKING`.
+- Write tests alongside code; run ruff + pytest before committing.
+- AI-assisted commits end with `Co-Authored-By: Claude <noreply@anthropic.com>`.
+- Never commit secrets.
+
+---
+
+## 13. Troubleshooting
+
+| Symptom | Likely cause / fix |
+|---|---|
+| Empty analytics for short periods | Data ends March 2026 — use `--period 365` or explicit dates |
+| Chat answers fail / slow | Check `/system-status` for open LLM circuits; verify `PROXY_ENDPOINT` / keys |
+| Memory shows "Local Memory (pgvector)" | Hindsight unreachable; writes are queued and retried |
+| Spotify actions fail with quota error | `QUOTA_EXCEEDED` — wait for the `Retry-After` window |
+| DB tests skipped | No Postgres reachable; run `scripts/dev_up.sh` |
+
+---
+
+## 14. Further docs
+
+[docs/dataset-and-operations.md](docs/dataset-and-operations.md) · [docs/architecture.md](docs/architecture.md) · [docs/database-architecture.md](docs/database-architecture.md) · [docs/deployment-status.md](docs/deployment-status.md) · [docs/github-and-n8n-architecture.md](docs/github-and-n8n-architecture.md) · [docs/dev-automation.md](docs/dev-automation.md) (Copilot / DeepSeek / Replica VPS fleet notes, previously in this README)
