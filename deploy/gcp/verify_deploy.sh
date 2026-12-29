@@ -31,7 +31,7 @@ set -euo pipefail
 PROJECT="project-fd9154a1-b4b1-47b5-8d2"
 REGION="europe-north2"
 SERVICE="spotify-ai"
-SERVICE_URL="https://spotify-ai-rhstl3e6ra-ma.a.run.app"
+SERVICE_URL="https://spotify-ai-uousjhgyea-ma.a.run.app"
 
 #: A-5's favicon criterion, verbatim: the redirect, not a followed page.
 EXPECTED_FAVICON_STATUS=307

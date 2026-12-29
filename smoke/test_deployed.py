@@ -37,7 +37,7 @@ import httpx
 PROJECT = "project-fd9154a1-b4b1-47b5-8d2"
 REGION = "europe-north2"
 SERVICE = "spotify-ai"
-SERVICE_URL = "https://spotify-ai-rhstl3e6ra-ma.a.run.app"
+SERVICE_URL = "https://spotify-ai-uousjhgyea-ma.a.run.app"
 
 #: The viewport A-10 mandates, verbatim from the roadmap: "a response rendered
 #: at 380 px with no horizontal scroll".
