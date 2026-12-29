@@ -547,7 +547,16 @@ def test_gitlab_duo_config_mcp_flows_and_templates_valid() -> None:
     assert {"dynamic-workflow", "hindsight", "codegraph"}.issubset(servers.keys())
 
     cfg_data = yaml.safe_load(agent_cfg.read_text(encoding="utf-8"))
-    assert isinstance(cfg_data, dict) and isinstance(cfg_data.get("setup"), list)
+    assert isinstance(cfg_data, dict)
+    assert isinstance(cfg_data.get("setup_script"), list)
+    # GitLab rejects the whole file on any unsupported top-level key.
+    assert set(cfg_data) <= {
+        "image",
+        "setup_script",
+        "network_policy",
+        "cache",
+        "git_strategy",
+    }
 
     flow_files = sorted(flows_dir.glob("*.yml"))
     assert {f.name for f in flow_files} >= {
