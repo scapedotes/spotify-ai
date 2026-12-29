@@ -2060,7 +2060,7 @@
               "</code></span></div></div>";
             var toolStep = document.createElement("details");
             toolStep.className = "thinking-step";
-            toolStep.open = true;
+            toolStep.open = false;
             toolStep.innerHTML = "<summary>Tool: " + esc(name) + "</summary>" + body;
             container.appendChild(toolStep);
             // S3 · the visible half: one line saying what is happening to the
@@ -2639,6 +2639,20 @@
               .join("\n");
             memoryContainer(bubble).appendChild(chip);
           }
+          // Broadcast recalled memories so Hindsight Live Log updates in real time.
+          try {
+            window.dispatchEvent(
+              new CustomEvent("spotify:memory-recalled", {
+                detail: {
+                  count: usedCount,
+                  memories: usedPayload.memories || [],
+                  source: (railbar && railbar.getAttribute("data-memory-source")) || "hindsight",
+                },
+              })
+            );
+          } catch (_) {
+            /* ignore CustomEvent failures */
+          }
           // The progress pill said "Recalling memories…" before the count was
           // known; now it is known, so it says the number.
           var progress = bubble.querySelector('[data-chat-role="tool-progress"]');
@@ -2665,21 +2679,33 @@
           }
           if (memoryStatus) {
             memoryStatus.textContent =
-              memSource === "hindsight"
+              memSource === "hindsight" || memSource === "hindsight_cache"
                 ? "Hindsight active"
                 : "Local memory fallback (" + (memStatus.reason || "Hindsight offline") + ")";
             memoryStatus.setAttribute(
               "data-state",
-              memSource === "hindsight" ? "ok" : "warn"
+              memSource === "hindsight" || memSource === "hindsight_cache" ? "ok" : "warn"
             );
           }
           if (window.HermesMemory && typeof window.HermesMemory.updateSource === "function") {
             window.HermesMemory.updateSource(bubble, memSource);
           }
-          if (memSource !== "hindsight") {
+          recordVerbose(
+            "memory_status",
+            JSON.stringify({
+              source: memSource,
+              reason: memStatus.reason || null,
+            })
+          );
+          if (
+            memSource !== "hindsight" &&
+            memSource !== "hindsight_cache" &&
+            !state.hindsightFallbackNotified
+          ) {
+            state.hindsightFallbackNotified = true;
             toast(
-              "Using local memory fallback (" + (memStatus.reason || "Hindsight unreachable") + ")",
-              "error"
+              "Using local memory fallback (" + (memStatus.reason || "Hindsight offline") + ")",
+              "info"
             );
           }
           break;
@@ -2693,7 +2719,7 @@
 
         case "sql_none":
           if (!current) break;
-          insertSqlNotice(content);
+          recordVerbose("sql_none", String(content || "No SQL generated for this turn"));
           break;
 
         case "text":
@@ -2771,16 +2797,8 @@
             state.retryQuestion = null;
             state.retryCount = 0;
           }
-          window.setTimeout(function () {
-            // Never let a superseded turn paint stale chips over a newer ask.
-            if (state.streaming || state.lastQuery !== trimmed) return;
-            loadFollowups(true, false).then(function () {
-              return loadFollowups(true, true);
-            });
-            if (messagesEl.querySelector(".chat-welcome")) {
-              loadSuggestions(false, false);
-            }
-          }, 180);
+          if (current) current.needsFollowups = true;
+          scrollToBottom();
           break;
       }
     }
@@ -4214,8 +4232,12 @@
 
     function getLiveConversationContext() {
       if (!messagesEl) return { lastUser: "", lastAssistant: "", turns: 0 };
-      var userMsgs = messagesEl.querySelectorAll(".chat-msg-user");
-      var assistantMsgs = messagesEl.querySelectorAll(".chat-msg-assistant");
+      var userMsgs = messagesEl.querySelectorAll(
+        '[data-chat-msg-role="user"], .chat-msg.user, .chat-msg-user'
+      );
+      var assistantMsgs = messagesEl.querySelectorAll(
+        '[data-chat-msg-role="assistant"], .chat-msg.assistant, .chat-msg-assistant'
+      );
       var lastUserNode = userMsgs.length ? userMsgs[userMsgs.length - 1] : null;
       var lastAssistantNode = assistantMsgs.length
         ? assistantMsgs[assistantMsgs.length - 1]
@@ -4223,7 +4245,9 @@
       var extractText = function (node, maxLen) {
         if (!node) return "";
         var body =
-          node.querySelector(".chat-msg-body, .chat-prose, .message-content") || node;
+          node.querySelector(
+            '[data-chat-role="msg-content"], .chat-msg-content, .chat-msg-body, .chat-prose, .message-content'
+          ) || node;
         return String(body.textContent || "")
           .replace(/\s+/g, " ")
           .trim()
@@ -4409,7 +4433,9 @@
         }
       );
       if (!Array.isArray(chosen) || !chosen.length) return;
-      var assistants = messagesEl.querySelectorAll(".chat-msg-assistant");
+      var assistants = messagesEl.querySelectorAll(
+        '[data-chat-msg-role="assistant"], .chat-msg.assistant, .chat-msg-assistant'
+      );
       if (!assistants.length) return;
       var latest = assistants[assistants.length - 1];
       var wrap = document.createElement("div");
@@ -4423,17 +4449,52 @@
       lbl.textContent = "Next ✦";
       wrap.appendChild(lbl);
 
+      var kindLabels = {
+        followup: "Follow-up",
+        memory: "Memory",
+        hindsight: "Memory",
+        insight: "Data",
+        explore: "Explore",
+      };
+
       chosen.slice(0, 4).forEach(function (chip) {
         var btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "chat-inline-followup-chip";
+        var chipKind = String(chip.kind || "followup").toLowerCase();
+        btn.className = "chat-inline-followup-chip is-kind-" + chipKind;
         btn.setAttribute("data-query", chip.query);
-        btn.setAttribute("data-kind", chip.kind || "followup");
+        btn.setAttribute("data-kind", chipKind);
         if (chip.why) btn.title = chip.why;
-        btn.textContent = chip.label || chip.query;
+        var badgeText = kindLabels[chipKind];
+        if (badgeText) {
+          var badge = document.createElement("span");
+          badge.className = "chat-inline-followup-kind";
+          badge.textContent = badgeText;
+          btn.appendChild(badge);
+        }
+        var txt = document.createElement("span");
+        txt.className = "chat-inline-followup-text";
+        txt.textContent = chip.label || chip.query;
+        btn.appendChild(txt);
         btn.addEventListener("click", function () {
-          if (typeof sendMessage === "function") {
-            sendMessage(chip.query);
+          try {
+            fetch("/api/chat/suggestions/feedback", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              body: JSON.stringify({
+                action: "click",
+                label: chip.label || "",
+                query: chip.query || "",
+                kind: chipKind,
+                session_id: state.threadId || null,
+              }),
+            }).catch(function () {});
+          } catch (_) {
+            /* best-effort feedback */
+          }
+          if (typeof ask === "function") {
+            ask(chip.query);
           } else if (input) {
             input.value = chip.query;
             input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -5293,6 +5354,7 @@
           if (retrying) return;
           setStreaming(false);
           state.controller = null;
+          var shouldRefreshFollowups = false;
           if (current && current.bubble === bubble) {
             var turn = current;
             // A stream can close without a done frame (proxy timeout, dropped
@@ -5307,10 +5369,24 @@
                 appendIncompleteNote(bubble);
               }
             }
+            shouldRefreshFollowups =
+              !turn.failed &&
+              !turn.stopped &&
+              (turn.doneSeen || turn.needsFollowups || bubbleHasAnswer(bubble));
             recordTurnTiming(turn);
             current = null;
           } else {
             cancelContentRender();
+          }
+          if (shouldRefreshFollowups && state.lastQuery === trimmed) {
+            // Fast grounded chips first, then non-blocking LLM+Hindsight upgrade.
+            loadFollowups(true, false).then(function () {
+              if (state.streaming || state.lastQuery !== trimmed) return null;
+              return loadFollowups(true, true);
+            });
+            if (messagesEl.querySelector(".chat-welcome")) {
+              loadSuggestions(false, false);
+            }
           }
           if (sendBtn) sendBtn.disabled = !(input && input.value.trim());
           updateInputHeight();

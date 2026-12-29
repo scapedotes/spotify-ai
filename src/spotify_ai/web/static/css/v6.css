@@ -176,3 +176,26 @@
   right: 14px !important;
   bottom: calc(var(--tabbar-height, 64px) + 56px) !important;
 }
+
+/* Prevent sticky mini-player + mobile bottom nav from obscuring bottom controls */
+main,
+.page-shell,
+.settings-shell,
+.memory-shell {
+  padding-bottom: calc(var(--tabbar-height, 64px) + 84px);
+}
+
+/* Mobile horizontal sub-nav scroll affordance */
+@media (max-width: 768px) {
+  .subnav,
+  .settings-tabs,
+  .memory-tabs,
+  .chat-hindsight-tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+    padding-inline-end: 24px;
+  }
+}

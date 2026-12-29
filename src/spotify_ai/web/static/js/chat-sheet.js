@@ -122,6 +122,14 @@
   function seed(chat, question, track) {
     var input = chat.root.querySelector('[data-chat-role="input"]');
     if (input) {
+      var prevDraft = (input.value || "").trim();
+      if (prevDraft && prevDraft !== String(question || "").trim()) {
+        try {
+          window.sessionStorage.setItem("spotify_chat_stashed_draft", prevDraft);
+        } catch (_) {
+          /* ignore storage quota errors */
+        }
+      }
       input.value = question;
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }
@@ -281,6 +289,21 @@
         });
         return;
       }
+    }
+    var exploreBtn = target.closest("[data-chat-explore]");
+    if (exploreBtn && sheet) {
+      event.preventDefault();
+      var exKind = exploreBtn.getAttribute("data-chat-explore-kind") || "insight";
+      var exLabel = exploreBtn.getAttribute("data-chat-explore-label") || "";
+      var exRef = exploreBtn.getAttribute("data-chat-explore-reference") || "";
+      var exPrompt = exploreBtn.getAttribute("data-chat-explore-prompt") || "";
+      open({
+        question: exPrompt || undefined,
+        context: exLabel
+          ? { kind: exKind, label: exLabel, reference: exRef || exLabel }
+          : null,
+      });
+      return;
     }
     if (target.closest("[data-chat-open]")) toggle();
   }

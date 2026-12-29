@@ -89,6 +89,64 @@ def hindsight_mirroring_enabled() -> bool:
     return _HINDSIGHT_MIRROR_ENABLED.get()
 
 
+_SHARED_SESSION_IDS: frozenset[str] = frozenset(
+    {"global", "default", "learning", "hindsight", "system"}
+)
+
+_HINDSIGHT_MEMORY_SCOPE: ContextVar[str] = ContextVar(
+    "spotify_ai_hindsight_memory_scope", default="all"
+)
+
+
+def set_hindsight_memory_scope(scope: str) -> Token[str]:
+    """Set the recall scope ('all' | 'global' | 'thread') for the current task."""
+    normalized = str(scope or "all").strip().lower()
+    if normalized not in ("all", "global", "thread"):
+        normalized = "all"
+    return _HINDSIGHT_MEMORY_SCOPE.set(normalized)
+
+
+def reset_hindsight_memory_scope(token: Token[str]) -> None:
+    """Undo :func:`set_hindsight_memory_scope`."""
+    _HINDSIGHT_MEMORY_SCOPE.reset(token)
+
+
+def hindsight_memory_scope() -> str:
+    """Active Hindsight recall scope for the current task."""
+    return _HINDSIGHT_MEMORY_SCOPE.get()
+
+
+def _session_matches(
+    row_session_id: Any, requested_session_id: str, scope: str | None = None
+) -> bool:
+    """Return True when a recalled Hindsight row is visible in *requested_session_id*.
+
+    Matches Postgres ``store.py`` semantics (current session + shared ``global``
+    bank) while also allowing cross-thread owner recall (``owner-*``) when
+    ``scope == 'all'`` and strict single-thread isolation when ``scope == 'thread'``.
+    """
+    if row_session_id is None:
+        return True
+    row_sid = str(row_session_id).strip()
+    if not row_sid:
+        return True
+    req_sid = str(requested_session_id or "").strip()
+    if row_sid == req_sid:
+        return True
+    active_scope = (scope or hindsight_memory_scope()).strip().lower()
+    if active_scope == "thread":
+        return False
+    if row_sid in _SHARED_SESSION_IDS:
+        return True
+    if (
+        active_scope == "all"
+        and req_sid.startswith("owner-")
+        and row_sid.startswith("owner-")
+    ):
+        return True
+    return False
+
+
 def _encode_tag(**fields: Any) -> str:
     return _TAG_PREFIX + json.dumps(fields, separators=(",", ":"), sort_keys=True)
 
@@ -436,6 +494,7 @@ class HindsightMemoryStore:
         # lane or concurrent request can never leave a stale source or reason.
         self._begin_recall_telemetry()
         query_key = self._query_for_hindsight(query_text)
+        scope = hindsight_memory_scope()
         cache_key = (self._bank, session_id, query_key, int(top_k))
         now = time.monotonic()
         cached = self._recall_cache.get(cache_key)
@@ -444,8 +503,7 @@ class HindsightMemoryStore:
             filtered = [
                 dict(row)
                 for row in cached[1]
-                if row.get("session_id") is None
-                or str(row.get("session_id")) == str(session_id)
+                if _session_matches(row.get("session_id"), session_id, scope)
             ]
             if filtered:
                 return filtered
@@ -469,8 +527,7 @@ class HindsightMemoryStore:
             filtered = [
                 dict(row)
                 for row in rows
-                if row.get("session_id") is None
-                or str(row.get("session_id")) == str(session_id)
+                if _session_matches(row.get("session_id"), session_id, scope)
             ]
             if not filtered:
                 self.last_recall_source = "postgres_fallback"
@@ -562,11 +619,11 @@ class HindsightMemoryStore:
         rows = await self._recall(query_text, top_k)
         if not rows:
             return []
+        scope = hindsight_memory_scope()
         filtered = [
             dict(row)
             for row in rows
-            if row.get("session_id") is None
-            or str(row.get("session_id")) == str(session_id)
+            if _session_matches(row.get("session_id"), session_id, scope)
         ]
         if not filtered:
             self.last_recall_source = "postgres_fallback"

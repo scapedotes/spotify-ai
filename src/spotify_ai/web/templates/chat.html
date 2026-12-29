@@ -429,6 +429,20 @@
               <option value="15">15 memories</option>
             </select>
           </label>
+          <label class="chat-setting-row"><span>Memory scope</span>
+            <select class="ui-select" data-memory-setting="memory_scope" aria-label="Memory recall scope">
+              <option value="all" selected>All threads + global bank</option>
+              <option value="global">Global + current thread</option>
+              <option value="thread">Current thread only</option>
+            </select>
+          </label>
+          <label class="chat-setting-row"><span>Hindsight disposition</span>
+            <select class="ui-select" data-memory-setting="hindsight_disposition" aria-label="Hindsight reasoning disposition">
+              <option value="balanced" selected>Balanced</option>
+              <option value="analytical">Analytical — literal &amp; evidence-first</option>
+              <option value="exploratory">Exploratory — cross-era &amp; conversational</option>
+            </select>
+          </label>
           <label class="chat-setting-row"><span>Learning depth</span>
             <select class="ui-select" data-memory-setting="learning_depth" aria-label="Learning depth">
               <option value="light">Light — explicit preferences only</option>
@@ -439,6 +453,8 @@
         </div>
         <div class="chat-memory-settings-foot">
           <button type="button" class="ui-btn ui-btn-primary" data-chat-role="memory-settings-save">Save memory settings</button>
+          <button type="button" class="ui-btn ui-btn-secondary" data-chat-role="memory-reflect-now">✦ Reflect / Consolidate Now</button>
+          <button type="button" class="ui-btn ui-btn-ghost" data-chat-role="memory-settings-reset">Reset defaults</button>
           <span class="chat-setting-status" data-chat-role="memory-settings-status" role="status" aria-live="polite"></span>
         </div>
         <div class="chat-memory-examples">

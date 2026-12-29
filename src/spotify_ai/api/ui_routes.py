@@ -127,6 +127,10 @@ class MemoryListResponse(BaseModel):
     total: int
     #: How many of ``total`` are retired; the page states it beside the total.
     retired: int = 0
+    #: Full-table category counts across all matching rows (populated when include_stats=True).
+    category_counts: dict[str, int] = Field(default_factory=dict)
+    #: Full-table confidence distribution buckets (high/medium/low) when include_stats=True.
+    confidence_buckets: dict[str, int] = Field(default_factory=dict)
 
 
 #: The date windows the browser offers: ``(value, label, length)``.  One structure,
@@ -406,6 +410,12 @@ async def list_memories(
             description="Keep only memories the write-back trusted at least this much",
         ),
     ] = None,
+    include_stats: Annotated[
+        bool,
+        Query(
+            description="Include full-table category and confidence breakdown counts"
+        ),
+    ] = False,
 ) -> MemoryListResponse:
     """Return conversation_memory rows, newest first, with retirement state.
 
@@ -475,11 +485,41 @@ async def list_memories(
                     except ValueError, TypeError:
                         pass
 
+    category_counts: dict[str, int] = {}
+    confidence_buckets: dict[str, int] = {}
+    if include_stats:
+        try:
+            sub = base_q.subquery()
+            cat_rows = (
+                await db.execute(
+                    select(sub.c.memory_type, func.count()).group_by(sub.c.memory_type)
+                )
+            ).all()
+            for mtype, cnt in cat_rows:
+                key = str(mtype or "observation").lower()
+                category_counts[key] = category_counts.get(key, 0) + int(cnt or 0)
+            conf_rows = (await db.execute(select(sub.c.confidence))).all()
+            high = med = low = 0
+            for (cval,) in conf_rows:
+                score = float(cval) if cval is not None else 0.78
+                if score >= 0.8:
+                    high += 1
+                elif score >= 0.5:
+                    med += 1
+                else:
+                    low += 1
+            confidence_buckets = {"high": high, "medium": med, "low": low}
+        except Exception:  # noqa: BLE001 — stats are best-effort
+            category_counts = {}
+            confidence_buckets = {}
+
     retired = await memory_lifecycle.read_retired(db)
     pinned = await memory_lifecycle.read_pinned(db)
     return MemoryListResponse(
         total=total,
         retired=await memory_lifecycle.count_retired(db),
+        category_counts=category_counts,
+        confidence_buckets=confidence_buckets,
         memories=[
             _memory_item(
                 row[0],
