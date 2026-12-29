@@ -28,4 +28,4 @@ CREATE INDEX IF NOT EXISTS idx_saved_tracks_added_at_desc
 
 -- conversation_memory: fast active/pinned/retired filtering for Vault & Graph
 CREATE INDEX IF NOT EXISTS idx_conversation_memory_lifecycle_created
-    ON conversation_memory (retired, pinned, created_at DESC);
+    ON conversation_memory (retired_at, pinned_at, created_at DESC);

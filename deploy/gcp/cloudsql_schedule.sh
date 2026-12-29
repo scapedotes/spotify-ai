@@ -29,7 +29,7 @@
 #   gcloud sql instances patch spotify-ai-db --tier=db-g1-small
 set -euo pipefail
 
-PROJECT="project-a6cd5f66-cb83-4cbd-a21"
+PROJECT="project-fd9154a1-b4b1-47b5-8d2"
 REGION="europe-north2"
 INSTANCE="spotify-ai-db"
 # Cloud Scheduler has no europe-north2 location; the trigger only calls an API.

@@ -207,11 +207,63 @@ uv run pytest -v --tb=short smoke/ -m live                    # live smoke (real
 
 | Target | How |
 |---|---|
-| **Google Cloud Run + Cloud SQL** | `scripts/deploy.sh` — Cloud Build → Cloud Run service `spotify-ai`, then `deploy/gcp/verify_deploy.sh` and `smoke/test_deployed.py`. Guide: [deploy/gcp/README.md](deploy/gcp/README.md), plan: [docs/gcp-deployment-plan.md](docs/gcp-deployment-plan.md) |
-| **VPS (current production)** | systemd + Docker under [`deploy/aws/`](deploy/aws); Hindsight runs as a container. See [docs/aws-deploy.md](docs/aws-deploy.md) |
+| **Google Cloud Run + Cloud SQL (live migration target; DNS cutover pending)** | `scripts/deploy.sh` — Cloud Build → Cloud Run service `spotify-ai`, then `deploy/gcp/verify_deploy.sh` and `smoke/test_deployed.py`. Guide: [deploy/gcp/README.md](deploy/gcp/README.md), plan: [docs/gcp-deployment-plan.md](docs/gcp-deployment-plan.md) |
+| **Heroku sidecars (EU)** | LiteLLM proxy (`spotrecap-litellm`), n8n automation hub (`spotrecap-n8n`), Heroku Postgres `essential-0`, Heroku Key-Value Store `mini` |
+| **VPS (still serving `spotrecap.com` until DNS cutover)** | systemd + Docker under [`deploy/aws/`](deploy/aws); Hindsight runs as a container. See [docs/aws-deploy.md](docs/aws-deploy.md) |
 | **Local** | [`deploy/local/`](deploy/local) and `scripts/dev_up.sh` |
 
 Deploy checklist: run migrations (`scripts/apply_migrations.py`, incl. 027) → deploy → verify script → smoke test. Cost notes: [docs/cost-ladder.md](docs/cost-ladder.md), [docs/cloudsql-cost-and-restore.md](docs/cloudsql-cost-and-restore.md).
+
+### GCP + Heroku deployment (migrated 2026-12-29)
+
+**Live endpoints**
+
+| Service | URL |
+|---|---|
+| SpotRecap (Cloud Run, IAM-private) | `https://spotify-ai-uousjhgyea-ma.a.run.app` |
+| Hindsight (Cloud Run) | `https://hindsight-uousjhgyea-ma.a.run.app` |
+| LiteLLM proxy (Heroku EU) | `https://spotrecap-litellm-67da2061f8ac.herokuapp.com` |
+| n8n automation hub (Heroku EU) | `https://spotrecap-n8n-0f25b3ff98bc.herokuapp.com/` |
+| Cloud SQL connection | `project-fd9154a1-b4b1-47b5-8d2:europe-north2:spotify-ai-db` (private IP `10.75.0.3`) |
+| Database backups | `gs://project-fd9154a1-b4b1-47b5-8d2-exports/backups/` |
+
+**Changes in this migration**
+
+- Created Cloud SQL Postgres 17 (Enterprise, `db-g1-small`, backups + PITR) with `spotify` and `hindsight` databases; restored both VPS database dumps and applied migrations through `027_roadmap_v7_perf_and_memory.sql`.
+- Copied the required app, LLM, broker, and OAuth secrets into Google Secret Manager and Heroku Config Vars; no secret values are committed.
+- Updated `scripts/deploy.sh`, `deploy/gcp/cloudbuild.yaml`, `deploy/gcp/jobs.sh`, `deploy/gcp/verify_deploy.sh`, `smoke/test_deployed.py`, monitoring/backup scripts, and local docs for the new project, URLs, private IP, and Heroku LiteLLM/background LLM rails.
+- Deployed SpotRecap and Hindsight to Cloud Run plus 10 Cloud Run Jobs and 10 Cloud Scheduler triggers in `europe-north2`.
+- Deployed Heroku EU sidecars: LiteLLM proxy, n8n, Heroku Postgres `essential-0`, and Heroku Key-Value Store `mini`.
+- Updated this README and `deploy/gcp/README.md` with endpoints, resources, verification, DNS cutover records, and costs.
+
+- **Project / region:** `project-fd9154a1-b4b1-47b5-8d2` — `europe-north2` (Stockholm).
+- **SpotRecap Cloud Run:** `https://spotify-ai-uousjhgyea-ma.a.run.app` — 2 vCPU / 2 GiB, min 0, max 3, request timeout 3600 s; runtime SA `spotify-ai-run@project-fd9154a1-b4b1-47b5-8d2.iam.gserviceaccount.com`. The service stays **IAM-private** (anonymous → 403) until an access decision is made for the public cutover.
+- **Cloud SQL:** `spotify-ai-db` — PostgreSQL 17 Enterprise, `db-g1-small`, ZONAL, 20 GiB, backups + PITR on, private IP `10.75.0.3`. Databases: `spotify` with `vector`; `hindsight` with `vector`, `btree_gin`, `pg_trgm`.
+- **Hindsight Cloud Run:** `https://hindsight-uousjhgyea-ma.a.run.app` — 2 vCPU / 4 GiB, min 0, max 1, reads the `hindsight` database on the same Cloud SQL instance. It runs with `all` ingress and no auth so Cloud Run-to-Cloud Run calls succeed; first request after idle can take ~50 s (app recall falls back to pgvector while cold). Keep-alive costs extra if `min-instances` is raised.
+- **Background work:** `deploy/gcp/jobs.sh` provisions **10 Cloud Run Jobs** and **10 Cloud Scheduler triggers** (`europe-west1`, `Europe/Stockholm`, `*/30`, hourly, daily, weekly). Smoke-execute one with `gcloud run jobs execute spotify-ai-snapshots --region=europe-north2 --project=project-fd9154a1-b4b1-47b5-8d2 --wait`.
+- **Secret Manager secrets (names only — never commit values):** `spotify-db-password`, `hindsight-db-password`, `hindsight-database-url`, `spotify-client-id`, `spotify-client-secret`, `appwrite-api-key`, `spotify-app-api-key`, `proxy-token`, `opencode-go-api-key`, `redis-url`. Cloud Run binds them with `--set-secrets`; the runtime service account has `secretmanager.secretAccessor`.
+- **Data migration and backups:** the VPS `spotify` and Hindsight PostgreSQL dumps were taken before migration and saved locally under `~/migration-backups/` and off-host at `gs://project-fd9154a1-b4b1-47b5-8d2-exports/backups/` (`spotify-app-20261229.sql.gz`, `hindsight-20261229.sql.gz`). The restored `spotify` database has 27 applied migrations including `027_roadmap_v7_perf_and_memory.sql` and all six performance indexes.
+- **Heroku (EU region):**
+  - LiteLLM proxy: `https://spotrecap-litellm-67da2061f8ac.herokuapp.com` — Standard-2X dyno; `PROXY_ENDPOINT=https://spotrecap-litellm-67da2061f8ac.herokuapp.com/v1/chat/completions`, `PROXY_MODEL=spotify-chat`, `PROXY_TOKEN` bound from Secret Manager `proxy-token`. Its model list is `spotify-chat`, `spotify-chat-cheap`, `spotify-chat-pro` on OpenCode Go.
+  - n8n automation hub: `https://spotrecap-n8n-0f25b3ff98bc.herokuapp.com/` — Standard-2X dyno, Heroku Postgres `essential-0`, Heroku Key-Value Store `mini`; set `REPLICA_N8N_BASE_URL` / `CLOUDY_N8N_BASE_URL` to that URL. The Key-Value Store URL is stored in Secret Manager as `redis-url`; the app does not consume it yet.
+- **Verify:**
+  ```bash
+  bash deploy/gcp/verify_deploy.sh --tag "$(git rev-parse --short HEAD)" \
+    --url https://spotify-ai-uousjhgyea-ma.a.run.app
+  uv run python smoke/test_deployed.py --tag "$(git rev-parse --short HEAD)" \
+    --url https://spotify-ai-uousjhgyea-ma.a.run.app
+  ```
+  Also check `/health` (`db_available` + `ai_available`), `/api/system/status` (`db_connected`, `llm_provider=proxy`, `llm_model=spotify-chat`), and Hindsight `/health`.
+- **DNS cutover for `spotrecap.com` (not applied yet — current A records point at the onecom VPS `164.37.124.101`):**
+  1. Verify ownership of `spotrecap.com` in the new Google account and create Cloud Run domain mappings for `spotrecap.com` and `www.spotrecap.com` → service `spotify-ai` in `europe-north2`.
+  2. Replace the apex DNS records with Cloud Run's records:
+     - `spotrecap.com` **A:** `216.239.32.21`, `216.239.34.21`, `216.239.36.21`, `216.239.38.21`
+     - `spotrecap.com` **AAAA:** `2001:4860:4802:32::15`, `2001:4860:4802:34::15`, `2001:4860:4802:36::15`, `2001:4860:4802:38::15`
+     - `www.spotrecap.com` **CNAME:** `ghs.googlehosted.com`
+  3. Leave `spotrecap.cloud` on the VPS until the new domain answers and is verified.
+  4. Resolve access: the Cloud Run service currently rejects anonymous traffic; choose IAM/public access or an authenticated front door, and set `SESSION_SECRET` / `SESSION_PASSWORD` if enabling the app’s owner login gate.
+  - Spotify OAuth redirect URI is configured as `https://spotrecap.com/api/spotify/callback`; `/api/spotify/login` emits that `redirect_uri` (built-in PKCE flow; broker disabled). The Spotify dashboard must list the same callback.
+- **Estimated monthly cost:** GCP ≈ **$33–40/month** (Cloud SQL dominates: `db-g1-small` ~$25.55 + storage ~$3.40 + backups; Cloud Run scale-to-zero; 10 scheduler jobs); Heroku ≈ **$108/month** (LiteLLM Standard-2X $50 + n8n Standard-2X $50 + Postgres Essential 0 ~$5 + Key-Value Store Mini $3), so the `$300` Heroku credit lasts ~2.8 months. LLM provider usage is billed separately through LiteLLM.
 
 ---
 
@@ -219,7 +271,7 @@ Deploy checklist: run migrations (`scripts/apply_migrations.py`, incl. 027) → 
 
 - **Delivered:** Roadmap v6 and v7 (performance indexes, instant DJ, fast path, thread switcher, memory/Hindsight hardening, system status) and follow-ups #38–#41: Memory tab layout fix, dynamic Recommendations/Discover, Insights dedupe + Recent Pulse, living mid-chat suggestions.
 - **Known issues:** see [docs/known-issues.md](docs/known-issues.md) (e.g. Spotify daily quota exhaustion, Hindsight shown as degraded on `/system-status` when unreachable, some LLM rails with open circuits when keys are missing).
-- **Next:** planned migration from the VPS to Google Cloud, keeping portable services (n8n, LiteLLM, Hindsight) external. See [ROADMAP.md](ROADMAP.md), [docs/roadmap-history.md](docs/roadmap-history.md) and tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58).
+- **Next:** migration to Google Cloud + Heroku sidecars is deployed and verified (§10); remaining work is domain verification, DNS cutover for `spotrecap.com`, and the public-access/IAM decision. See [ROADMAP.md](ROADMAP.md), [docs/roadmap-history.md](docs/roadmap-history.md) and tracker [#58](https://github.com/spotrecaps/spotify-ai/issues/58).
 
 ---
 

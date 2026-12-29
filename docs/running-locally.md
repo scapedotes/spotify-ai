@@ -65,7 +65,7 @@ Cloud SQL has a private IP, so the local route is the proxy on **127.0.0.1:5432*
 
 ```bash
 cloud-sql-proxy --credentials-file <service-account.json> --port 5432 \
-  project-a6cd5f66-cb83-4cbd-a21:europe-north2:spotify-ai-db
+  project-fd9154a1-b4b1-47b5-8d2:europe-north2:spotify-ai-db
 ```
 
 and a `.env` next to the checkout (`cp .env.example .env` and fill it in). The DSN is derived from
