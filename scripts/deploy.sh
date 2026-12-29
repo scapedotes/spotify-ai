@@ -25,10 +25,9 @@
 
 set -euo pipefail
 
-PROJECT="project-a6cd5f66-cb83-4cbd-a21"
+PROJECT="project-fd9154a1-b4b1-47b5-8d2"
 REGION="europe-north2"
 SERVICE="spotify-ai"
-SERVICE_URL="https://spotify-ai-rhstl3e6ra-ma.a.run.app"
 READY_TIMEOUT_S=900
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -94,7 +93,14 @@ done
 
 image="$(gcloud run services describe "$SERVICE" --project="$PROJECT" \
     --region="$REGION" --format='value(spec.template.spec.containers[0].image)')"
+SERVICE_URL="$(gcloud run services describe "$SERVICE" --project="$PROJECT" \
+    --region="$REGION" --format='value(status.url)')"
+if [[ -z "$SERVICE_URL" ]]; then
+    echo "FAIL: could not resolve the Cloud Run service URL" >&2
+    exit 1
+fi
 echo "==> running image: ${image}"
+echo "==> service URL: ${SERVICE_URL}"
 
 # The tag assertion is the cheapest guard against "deployed" meaning "the old
 # revision is still serving".
@@ -116,7 +122,7 @@ fi
 
 if [[ "$RUN_SMOKE" == true ]]; then
     echo "==> smoke test against ${SERVICE_URL}"
-    if ! uv run python smoke/test_deployed.py --tag "$TAG"; then
+    if ! uv run python smoke/test_deployed.py --tag "$TAG" --url "$SERVICE_URL"; then
         echo "FAIL: smoke/test_deployed.py reported failures against ${SERVICE_URL}." >&2
         echo "      The deployed revision is stale or broken; see the FAIL lines above." >&2
         exit 1
