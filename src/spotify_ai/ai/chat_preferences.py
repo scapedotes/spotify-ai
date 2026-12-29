@@ -33,6 +33,8 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "memory_enabled": True,
     "hindsight_enabled": True,
     "memory_top_k": 5,
+    "memory_scope": "all",  # all | global | thread
+    "hindsight_disposition": "balanced",  # balanced | analytical | exploratory
     "learning_enabled": True,
     "learning_depth": "balanced",  # light | balanced | deep
     "memory_auto_save": True,
@@ -42,6 +44,8 @@ _ENUMS: dict[str, tuple[str, ...]] = {
     "response_style": ("concise", "balanced", "detailed"),
     "multi_model_mode": ("single", "auto", "parallel"),
     "learning_depth": ("light", "balanced", "deep"),
+    "memory_scope": ("all", "global", "thread"),
+    "hindsight_disposition": ("balanced", "analytical", "exploratory"),
 }
 
 _BOOL_KEYS = (
@@ -189,6 +193,20 @@ _LEARNING_PROMPTS: dict[str, str] = {
     ),
 }
 
+_DISPOSITION_PROMPTS: dict[str, str] = {
+    "analytical": (
+        "Hindsight disposition: analytical & literal — ground every claim in "
+        "exact play counts, dates, and explicitly recalled memories; avoid "
+        "speculative leaps."
+    ),
+    "balanced": "",
+    "exploratory": (
+        "Hindsight disposition: exploratory & conversational — weave recalled "
+        "memories, cross-era taste shifts, and unexpected musical connections "
+        "into a lively narrative."
+    ),
+}
+
 
 def preference_prompt(prefs: dict[str, Any]) -> str:
     """Turn the chatbox preferences into compact system-prompt directives."""
@@ -196,6 +214,11 @@ def preference_prompt(prefs: dict[str, Any]) -> str:
     style = _STYLE_PROMPTS.get(str(prefs.get("response_style") or "balanced"), "")
     if style:
         parts.append(style)
+    disposition = _DISPOSITION_PROMPTS.get(
+        str(prefs.get("hindsight_disposition") or "balanced"), ""
+    )
+    if disposition and prefs.get("memory_enabled", True):
+        parts.append(disposition)
     learning = _LEARNING_PROMPTS.get(str(prefs.get("learning_depth") or "balanced"), "")
     if (
         learning

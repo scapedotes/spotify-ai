@@ -65,7 +65,9 @@ from spotify_ai.ai.memory import (
 from spotify_ai.ai.memory import lifecycle as memory_lifecycle
 from spotify_ai.ai.memory.hindsight import (
     HindsightMemoryStore,
+    reset_hindsight_memory_scope,
     reset_hindsight_mirroring_enabled,
+    set_hindsight_memory_scope,
     set_hindsight_mirroring_enabled,
 )
 from spotify_ai.ai.recommender import HybridRecommender
@@ -645,6 +647,9 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                 use_local_memory = bool(prefs.get("memory_enabled", True))
                 use_hindsight_memory = bool(prefs.get("hindsight_enabled", True))
                 if use_local_memory or use_hindsight_memory:
+                    scope_token = set_hindsight_memory_scope(
+                        str(prefs.get("memory_scope") or "all")
+                    )
                     try:
                         memory_prefix = await asyncio.wait_for(
                             injector.inject(
@@ -664,6 +669,8 @@ async def chat_query(request: Request, body: ChatQueryRequest) -> EventSourceRes
                             body.session_id,
                         )
                         memory_prefix = []
+                    finally:
+                        reset_hindsight_memory_scope(scope_token)
                 else:
                     memory_prefix = []
                 context = await history_task
@@ -1342,9 +1349,19 @@ async def chat_threads(
     from spotify_ai.api.session import get_session_settings
     from spotify_ai.services.chat_thread import owner_sessions
 
-    return await owner_sessions(
+    rows = await owner_sessions(
         get_session_settings(request), limit=limit, include_archived=include_archived
     )
+    cleaned: list[dict[str, Any]] = []
+    kept_empty = False
+    for row in rows:
+        turns = int(row.get("turn_count") or 0)
+        if turns > 0:
+            cleaned.append(row)
+        elif not kept_empty:
+            cleaned.append(row)
+            kept_empty = True
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -2879,23 +2896,42 @@ async def _generate_llm_suggestions(
         ),
         "",
     )
+    asked_in_thread = {
+        _norm_query(str(message.get("content") or ""))
+        for message in facts.recent_messages
+        if isinstance(message, dict) and str(message.get("role")) == "user"
+    }
+    excluded = excluded | {q for q in asked_in_thread if q}
     recently_shown = ", ".join(sorted(excluded)[:24]) or "none"
+    listening_summary_parts: list[str] = []
+    if isinstance(facts.plays, int) and facts.plays > 0:
+        listening_summary_parts.append(f"{facts.plays:,} total plays")
+    elif isinstance(facts.plays, (list, tuple)) and facts.plays:
+        listening_summary_parts.append(f"{len(facts.plays):,} recent plays")
+    if getattr(facts, "top_genre", None):
+        listening_summary_parts.append(f"top genre: {facts.top_genre}")
+    if getattr(facts, "peak_hour", None) is not None:
+        listening_summary_parts.append(f"peak hour: {facts.peak_hour}:00")
+    if facts.active_track_name:
+        now_playing = facts.active_track_name
+        if facts.active_track_artist:
+            now_playing = f"{now_playing} by {facts.active_track_artist}"
+        listening_summary_parts.append(f"now playing: {now_playing}")
+    listening_summary = "; ".join(listening_summary_parts) or "none"
     system = (
-        "You generate short, specific follow-up suggestions for a personal "
+        "You generate short, high-signal follow-up suggestions for a personal "
         "Spotify analytics chat. Return ONLY a JSON array of objects "
         '{"label": short chip text (<= 42 chars), "query": user question (<= 110 chars), '
-        '"why": why it fits (<= 80 chars)}. Advance the conversation: reference an '
-        "entity or finding from the just-completed answer when one exists, then vary "
-        "angles (memory continuity, listening pattern, rediscovery, action). Never "
-        "repeat a question listed as recently shown. Make every set feel personal and "
-        "fresh: ground each chip in THIS conversation (quote or reference the "
-        "owner's last question or your last answer), their saved memories, and "
-        "their real listening context. Mix at least: one memory-grounded chip, "
-        "one follow-up that goes deeper into the conversation, one listening/"
-        "recommendation action, and one discovery/playlist idea. As the thread "
-        "grows, make suggestions deeper and more precise; never repeat the same "
-        "generic feature tour across turns. Do not invent names or numbers; "
-        "ground every chip in the context below."
+        '"kind": one of "followup" | "memory" | "insight" | "explore", '
+        '"why": why it fits (<= 80 chars)}. '
+        "Spread chips across distinct intents: "
+        '(1) "followup": go deeper on a specific artist, metric, or finding from the just-completed answer; '
+        '(2) "memory": connect to a recalled Hindsight memory, observation, or cross-era taste shift; '
+        '(3) "insight": surface an unexpected comparison, anomaly, or pattern from the user\'s real listening data; '
+        '(4) "explore": a concrete discovery, rediscovery, or playlist action. '
+        "Never repeat a question already asked or listed as recently shown. "
+        "As turn count increases, evolve from broad overview into sharp, specific follow-ups. "
+        "Do not invent artist/track names or numbers; ground every chip in the context below."
     )
     user = (
         f"Surface: {surface}. {context}\n"
@@ -2904,13 +2940,13 @@ async def _generate_llm_suggestions(
         f"Last user message: {_clean_name(facts.last_message)[:300] or 'none'}\n"
         f"Just-completed assistant answer:\n{last_assistant[:900] or 'none'}\n"
         f"Conversation so far (oldest first):\n{transcript or 'none'}\n"
+        f"Listening profile: {listening_summary}\n"
         f"Top artists: {artists or 'none'}\n"
         f"Top tracks: {tracks or 'none'}\n"
-        f"Saved memories: {memories or 'none'}\n"
-        f"Recently shown (never return these): {recently_shown}\n"
-        f"Return exactly {max(1, min(limit, 8))} suggestions, each different from "
-        "the last set, clearly tied to the conversation or memory, and never one "
-        "already listed as recently shown."
+        f"Hindsight memories & observations: {memories or 'none'}\n"
+        f"Recently shown or already asked (never return these): {recently_shown}\n"
+        f"Return exactly {max(1, min(limit, 8))} suggestions spanning distinct kinds "
+        "(followup, memory, insight, explore), clearly tied to this turn and never repeating prior items."
     )
     options = runtime_llm.generation_from_request(
         temperature=0.6,
@@ -2925,7 +2961,7 @@ async def _generate_llm_suggestions(
         # the deterministic builder takes over.
         raw = await asyncio.wait_for(
             llm.invoke(system, [{"role": "user", "content": user}], max_tokens=600),
-            timeout=5.0,
+            timeout=6.5,
         )
     except Exception:  # noqa: BLE001 — suggestions must never fail a refresh
         return None
@@ -2947,6 +2983,7 @@ async def _generate_llm_suggestions(
             return None
     if not isinstance(parsed, list):
         return None
+    allowed_kinds = {"followup", "memory", "insight", "explore"}
     out: list[dict[str, Any]] = []
     seen_queries: set[str] = set()
     for item in parsed:
@@ -2958,11 +2995,14 @@ async def _generate_llm_suggestions(
         if not query or normalized in excluded or normalized in seen_queries:
             continue
         seen_queries.add(normalized)
+        raw_kind = _clean_name(item.get("kind")).lower()
+        kind = raw_kind if raw_kind in allowed_kinds else "llm"
         out.append(
             {
                 "label": label[:60],
                 "query": query[:160],
-                "kind": "llm",
+                "kind": kind,
+                "source": "llm",
                 "why": _clean_name(item.get("why"))[:120],
             }
         )

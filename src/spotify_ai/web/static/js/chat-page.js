@@ -303,7 +303,7 @@
     return "other";
   }
 
-  function renderMemoryDashboard(items, totalCount) {
+  function renderMemoryDashboard(items, totalCount, serverCatCounts, serverConfBuckets) {
     cachedMemories = Array.isArray(items) ? items : [];
     var total =
       typeof totalCount === "number" && isFinite(totalCount) && totalCount >= cachedMemories.length
@@ -356,6 +356,22 @@
         if (w.length >= 4 && !stop[w]) kwCounts[w] = (kwCounts[w] || 0) + 1;
       });
     });
+
+    // Prefer full-table server aggregates when available so totals match 100%.
+    if (serverCatCounts && typeof serverCatCounts === "object" && Object.keys(serverCatCounts).length) {
+      catCounts = { preference: 0, observation: 0, behavioral_pattern: 0, sentimental: 0, insight: 0, other: 0 };
+      Object.keys(serverCatCounts).forEach(function (rawKey) {
+        var nk = normCat(rawKey);
+        catCounts[nk] = (catCounts[nk] || 0) + Number(serverCatCounts[rawKey] || 0);
+      });
+    }
+    if (serverConfBuckets && typeof serverConfBuckets === "object" && Object.keys(serverConfBuckets).length) {
+      confBuckets = {
+        high: Number(serverConfBuckets.high || 0),
+        mid: Number(serverConfBuckets.medium != null ? serverConfBuckets.medium : serverConfBuckets.mid || 0),
+        low: Number(serverConfBuckets.low || 0),
+      };
+    }
 
     var setKpi = function (k, val) {
       var el = document.querySelector('#chat-memory-kpis [data-kpi="' + k + '"]');
@@ -487,7 +503,7 @@
   }
 
   function loadMemoryDashboardStats() {
-    fetch("/api/memory?limit=200", {
+    fetch("/api/memory?limit=200&include_stats=1", {
       credentials: "same-origin",
       headers: { Accept: "application/json" }
     })
@@ -497,7 +513,12 @@
       })
       .then(function (payload) {
         if (!payload) return;
-        renderMemoryDashboard(payload.items || payload.memories || [], payload.total);
+        renderMemoryDashboard(
+          payload.items || payload.memories || [],
+          payload.total,
+          payload.category_counts,
+          payload.confidence_buckets
+        );
       })
       .catch(function (err) {
         var totalEl = document.getElementById("chat-mem-total");
@@ -522,7 +543,7 @@
       .then(function (st) {
         var pill = document.getElementById("chat-hindsight-engine-pill");
         if (!pill || !st) return;
-        var ok = st.healthy || st.available || st.status === "ok" || st.enabled;
+        var ok = Boolean(st.reachable || st.healthy || st.available || st.status === "ok");
         pill.textContent = ok ? "Hindsight: online" : "Hindsight: local store";
         pill.setAttribute("data-state", ok ? "ok" : "warn");
       })
@@ -840,11 +861,25 @@
       new MutationObserver(enhanceMemoryRows).observe(memList, { childList: true });
     }
 
-    // Load dashboard stats whenever Memory tab opens or Refresh is clicked
+    // Load dashboard stats whenever Memory tab opens or Refresh is clicked,
+    // and preserve the Chat transcript scroll position across Chat <-> Memory switches.
+    var savedChatScrollTop = null;
     var memTabBtn = root.querySelector('[data-chat-role="tab-memory"]');
+    var chatTabBtn = root.querySelector('[data-chat-role="tab-chat"]');
     if (memTabBtn) {
       memTabBtn.addEventListener("click", function () {
+        if (messages) savedChatScrollTop = messages.scrollTop;
         loadMemoryDashboardStats();
+      });
+    }
+    if (chatTabBtn) {
+      chatTabBtn.addEventListener("click", function () {
+        if (messages && savedChatScrollTop !== null) {
+          var targetY = savedChatScrollTop;
+          window.requestAnimationFrame(function () {
+            messages.scrollTop = targetY;
+          });
+        }
       });
     }
     var refreshBtn = document.getElementById("chat-memory-refresh");
@@ -857,27 +892,81 @@
     if (sortSel) {
       sortSel.addEventListener("change", applyMemorySort);
     }
+    function runReflectSynthesis(btn, statusEl) {
+      if (!btn) return;
+      btn.disabled = true;
+      var prev = btn.textContent;
+      btn.textContent = "Reflecting…";
+      if (statusEl) statusEl.textContent = "Consolidating memories into Hindsight insights…";
+      fetch("/api/hindsight/synthesize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ force: true }),
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (res) {
+          var created = Number((res && res.insights_created) || 0);
+          btn.textContent = created > 0 ? "✓ " + created + " insights" : "✓ Up to date";
+          if (statusEl) {
+            statusEl.textContent =
+              created > 0
+                ? "Consolidated " + created + " new Hindsight insights."
+                : "Consolidation complete — memories are up to date.";
+          }
+          loadMemoryDashboardStats();
+          if (refreshBtn) refreshBtn.click();
+          if (graphInstance) graphInstance.reload();
+          window.setTimeout(function () {
+            btn.textContent = prev;
+            btn.disabled = false;
+          }, 2400);
+        })
+        .catch(function () {
+          if (statusEl) statusEl.textContent = "Consolidation failed — try again shortly.";
+          btn.textContent = prev;
+          btn.disabled = false;
+        });
+    }
     var synthBtn = document.getElementById("chat-memory-synthesize-btn");
     if (synthBtn) {
       synthBtn.addEventListener("click", function () {
-        synthBtn.disabled = true;
-        var prev = synthBtn.textContent;
-        synthBtn.textContent = "Synthesizing…";
-        fetch("/api/hindsight/synthesize", { method: "POST" })
-          .then(function (r) { return r.json().catch(function () { return {}; }); })
-          .then(function () {
-            synthBtn.textContent = "✓ Updated";
-            loadMemoryDashboardStats();
-            if (refreshBtn) refreshBtn.click();
-            if (graphInstance) graphInstance.reload();
-            window.setTimeout(function () {
-              synthBtn.textContent = prev;
-              synthBtn.disabled = false;
-            }, 2200);
+        runReflectSynthesis(synthBtn, null);
+      });
+    }
+    var reflectNowBtn = memPanel.querySelector('[data-chat-role="memory-reflect-now"]');
+    var memSettingsStatus = memPanel.querySelector('[data-chat-role="memory-settings-status"]');
+    if (reflectNowBtn) {
+      reflectNowBtn.addEventListener("click", function () {
+        runReflectSynthesis(reflectNowBtn, memSettingsStatus);
+      });
+    }
+    var resetSettingsBtn = memPanel.querySelector('[data-chat-role="memory-settings-reset"]');
+    if (resetSettingsBtn) {
+      resetSettingsBtn.addEventListener("click", function () {
+        if (!window.confirm("Reset all Memory & Hindsight settings back to defaults?")) return;
+        resetSettingsBtn.disabled = true;
+        fetch("/api/chat/settings", { method: "DELETE", credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (defaults) {
+            if (defaults && typeof defaults === "object") {
+              Array.prototype.forEach.call(
+                memPanel.querySelectorAll("[data-memory-setting]"),
+                function (el) {
+                  var key = el.getAttribute("data-memory-setting");
+                  if (!key || !(key in defaults)) return;
+                  if (el.type === "checkbox") el.checked = Boolean(defaults[key]);
+                  else el.value = String(defaults[key]);
+                }
+              );
+            }
+            if (memSettingsStatus) memSettingsStatus.textContent = "Reset to defaults.";
           })
           .catch(function () {
-            synthBtn.textContent = prev;
-            synthBtn.disabled = false;
+            if (memSettingsStatus) memSettingsStatus.textContent = "Could not reset settings.";
+          })
+          .finally(function () {
+            resetSettingsBtn.disabled = false;
           });
       });
     }
@@ -893,6 +982,29 @@
       if (logTab) logTab.click();
     });
   }
+
+  // Real-time Hindsight Live Log listener from chat.js SSE memory_used events
+  window.addEventListener("spotify:memory-recalled", function (ev) {
+    var detail = (ev && ev.detail) || {};
+    var rows = Array.isArray(detail.memories) ? detail.memories : [];
+    var srcLabel = detail.source || "hindsight";
+    var nowStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    var added = false;
+    rows.forEach(function (m) {
+      var txt = String((m && (m.text || m.content || m.memory_text)) || "").trim();
+      if (!txt) return;
+      if (!liveLogEntries.some(function (e) { return e.text === txt; })) {
+        liveLogEntries.unshift({
+          text: txt,
+          category: (m && (m.category || m.memory_type || m.type)) || srcLabel,
+          confidence: m && m.confidence != null ? m.confidence : 0.85,
+          time: nowStr,
+        });
+        added = true;
+      }
+    });
+    if (added) renderLiveLog();
+  });
 
   // Track turns for context usage pill & Hindsight memory citations
   var lastCtxText = "";
@@ -912,7 +1024,9 @@
       ctxPill.textContent = nextText;
     }
     // Capture any memory pills rendered in assistant bubbles into Live Log
-    var pills = messages.querySelectorAll('[data-memory-used-item], .memory-pill-item');
+    var pills = messages.querySelectorAll(
+      '[data-memory-used-item], .memory-pill-item, [data-chat-role="memory-used-chip"], .memory-popover-item'
+    );
     if (pills.length && pills.length !== liveLogEntries.length) {
       Array.prototype.forEach.call(pills, function (p) {
         var txt = (p.textContent || "").trim();
@@ -939,7 +1053,10 @@
   }
 
   if (messages) {
-    new MutationObserver(scheduleContextPill).observe(messages, { childList: true });
+    new MutationObserver(scheduleContextPill).observe(messages, {
+      childList: true,
+      subtree: true,
+    });
     updateContextPill();
   }
 })();

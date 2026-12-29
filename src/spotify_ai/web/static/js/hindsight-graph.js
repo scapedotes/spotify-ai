@@ -87,7 +87,7 @@
     };
 
     parsed.forEach(({ m, idx, text, topic, kws, ts }) => {
-      const tk = typeKey(m.memory_type || m.category);
+      const tk = typeKey(m.memory_type || m.category || m.type);
       const baseAngle = (typeAngles[tk] || 0) + ((idx % 17) / 17) * (Math.PI * 0.65) - 0.32;
       const radius = 110 + ((idx * 37) % 190);
       const conf = Number(m.confidence != null ? m.confidence : 0.78);
