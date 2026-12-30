@@ -12,9 +12,26 @@ Environment: **lunaclone.me (default)** (`Default-8efc1cf3-ca05-4504-8673-3ed801
 
 | Asset | ID | State | Open in Copilot Studio |
 |---|---|---|---|
-| **Codebase Orchestrator** agent | `aede5f47-a2c4-42e3-a134-290b583b8d4e` | **Published** | https://copilotstudio.microsoft.com/environments/Default-8efc1cf3-ca05-4504-8673-3ed801322a0f/agents/aede5f47-a2c4-42e3-a134-290b583b8d4e/overview |
-| **Copilot MCP Dev Assistant** agent | `db95bdc1-b0a2-419d-ad28-49270bb958f0` | **Published** | https://copilotstudio.microsoft.com/environments/Default-8efc1cf3-ca05-4504-8673-3ed801322a0f/agents/db95bdc1-b0a2-419d-ad28-49270bb958f0/overview |
-| **Human review and Extract** workflow | `17f2a68e-31fd-f111-a2ce-000d3a30a188` | **Published / Activated**, agent-callable | https://copilotstudio.microsoft.com/environments/Default-8efc1cf3-ca05-4504-8673-3ed801322a0f/flows/17f2a68e-31fd-f111-a2ce-000d3a30a188 |
+| **Codebase Orchestrator** agent | `aede5f47-a2c4-42e3-a134-290b583b8d4e` | Published 2026-12-21, **no channel** | https://copilotstudio.microsoft.com/environments/Default-8efc1cf3-ca05-4504-8673-3ed801322a0f/agents/aede5f47-a2c4-42e3-a134-290b583b8d4e/overview |
+| **Copilot MCP Dev Assistant** agent | `db95bdc1-b0a2-419d-ad28-49270bb958f0` | Published 2026-12-22, **no channel** | https://copilotstudio.microsoft.com/environments/Default-8efc1cf3-ca05-4504-8673-3ed801322a0f/agents/db95bdc1-b0a2-419d-ad28-49270bb958f0/overview |
+| **Human review and Extract** workflow | `17f2a68e-31fd-f111-a2ce-000d3a30a188` | Agent-callable; **0 runs 2026-10-02 → 2026-12-30** | https://copilotstudio.microsoft.com/environments/Default-8efc1cf3-ca05-4504-8673-3ed801322a0f/flows/17f2a68e-31fd-f111-a2ce-000d3a30a188 |
+
+### Verified tenant status (2026-12-30)
+
+Checked with Power Platform admin inventory and usage data (usage window 2026-10-02 → 2026-12-30).
+Re-check before relying on these assets from other services; update this table when it changes.
+
+| Asset | Last published | Channels | Activity in window | Last activity |
+|---|---|---|---|---|
+| Codebase Orchestrator | 2026-12-21 | none | 2 sessions | 2026-12-21 |
+| Copilot MCP Dev Assistant | 2026-12-22 | none | 11 sessions | 2026-12-30 |
+| Human review and Extract | — (flow) | — | 0 runs | none recorded |
+
+Open items before other services can call these assets:
+- Add a channel (Teams / Microsoft 365 Copilot / Direct Line) to both agents.
+- Confirm the Human review and Extract flow is turned on and run it once end to end.
+- Connections use `authMode Invoker` (each caller's own sign-in); a service caller needs a
+  service-account or maker-provided connection instead.
 
 ### What the published assets do
 
