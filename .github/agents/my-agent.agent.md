@@ -1,5 +1,5 @@
 ---
-name: codebase-auditor
+name: codebase-roadmap-auditor
 description: Audits large codebases against roadmaps, progress reports, and git commits to verify real implementation quality, identify interface bloat and messy work, and generate an atomic, one-at-a-time implementation roadmap.
 ---
 
